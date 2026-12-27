@@ -4,7 +4,7 @@ import { CustomMcpDialog } from "./CustomMcpDialog";
 import type { McpListing } from "./listedMcp";
 
 afterEach(cleanup);
-const endpoint = "https://calendar.example.test/mcp";
+const endpoint = "https://calendar.example.test/workspaces/events/v1/mcp/";
 const defaults = { tenantKey: "tenant-a", csrfToken: "csrf", onClose: vi.fn(), onConnected: vi.fn(), onSessionExpired: vi.fn() };
 function listing(registration: "discover" | "cimd" | "dcr" | "preregistered"): McpListing {
   return { reference: { directory_id: "directory", integration_id: "calendar", entry_revision: 1, page: { scope: "tenant", limit: 20 } },
@@ -35,6 +35,7 @@ test.each(["discover", "cimd", "dcr", "preregistered"] as const)("listed %s keep
   const authorize = vi.fn();
   render(<CustomMcpDialog {...defaults} listing={entry} fetchImpl={fetchImpl} onAuthorize={authorize} />);
   await screen.findByText("OAuth settings discovered.");
+  expect(screen.getByRole("definition").textContent).toBe(endpoint);
   expect(screen.queryByLabelText("MCP server URL")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Authentication Type")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Grant type")).not.toBeInTheDocument();

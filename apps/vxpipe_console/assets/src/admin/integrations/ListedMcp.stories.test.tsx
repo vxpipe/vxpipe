@@ -1,21 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import meta, { Anonymous, ReadOnly, SavedDuringOutage } from "./ListedMcp.stories";
-import zendesk from "../../../../../../integrations/zendesk.json";
 
 afterEach(cleanup);
-
-test("the directory preview includes the custom server setup instructions", async () => {
-  render(<meta.component catalog="zendesk" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Zendesk Bridge" }));
-  const dialog = within(screen.getByRole("dialog"));
-  expect(dialog.getByText(zendesk.setup_notes)).toBeVisible();
-  expect(dialog.getByLabelText("MCP server URL")).toHaveValue("");
-  expect(dialog.getByLabelText("MCP server URL")).toHaveAccessibleDescription(/Check the server address/);
-  expect(dialog.queryByRole("link", { name: "Setup" })).toBeNull();
-  expect(dialog.getByRole("combobox", { name: "Authentication Type" })).toBeVisible();
-  expect(dialog.queryByRole("heading", { name: "Authentication" })).toBeNull();
-});
 
 test.each([
   ["read-only", ReadOnly.args],

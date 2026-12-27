@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { McpSetupDialog } from "./McpSetupDialog";
 import { CustomMcpDialog } from "./CustomMcpDialog";
 
 afterEach(cleanup);
@@ -8,6 +9,20 @@ const entry = { directory_id: "public", integration_id: "calendar", revision: 1,
   authentication: { type: "api_key" as const, header_name: "X-Calendar-Key" },
   setup_notes: "Create a key in <b>Calendar settings</b>.", setup_url: "https://calendar.example.test/settings", documentation_url: "https://calendar.example.test/docs" };
 const defaults = { tenantKey: "tenant-a", csrfToken: "csrf", onClose: vi.fn(), onConnected: vi.fn(), onSessionExpired: vi.fn() };
+
+test("a custom listing groups its editable server address with setup guidance", () => {
+  const guidance = { setup_notes: "Copy the server URL from your account settings." };
+  render(<McpSetupDialog {...defaults} fetchImpl={vi.fn()}
+    setup={{ type: "custom", name: "Support tools", guidance }} />);
+  expect(screen.getByText(guidance.setup_notes)).toBeVisible();
+  const address = screen.getByLabelText("MCP server URL");
+  expect(address).toHaveValue("");
+  expect(address).toBeEnabled();
+  expect(address).toHaveAccessibleDescription(/Check the server address/);
+  expect(screen.queryByRole("link", { name: "Setup" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Authentication Type" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Authentication" })).toBeNull();
+});
 
 test("a listed server pairs its URL with a label and names the bearer field once", () => {
   const listing = { reference, entry: { ...entry, authentication: { type: "bearer" as const } } };

@@ -1,17 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import meta, { SavedDuringOutage } from "./ListedMcpOAuth.stories";
-import improvado from "../../../../../../integrations/improvado-mcp.json";
 
 afterEach(cleanup);
-
-test("the directory preview discovers OAuth for the full listed server address", async () => {
-  render(<meta.component catalog="improvado-mcp" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Improvado MCP" }));
-  expect(await screen.findByText("OAuth settings discovered.")).toBeVisible();
-  expect(screen.getByRole("definition").textContent).toBe(improvado.connection.endpoint);
-  expect(screen.getByLabelText("Initial registration token")).toBeVisible();
-});
 
 test("closing the saved OAuth dialog during an outage exposes the local directory", async () => {
   render(<meta.component {...SavedDuringOutage.args} />);
