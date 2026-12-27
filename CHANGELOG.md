@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.3 - 2026-12-27
+
+### Fixed
+
+- Integration names now line up with their icons when a listing has no
+  description or capability tags.
+- MCP connection dialogs group server URLs, credentials and setup instructions
+  with their labels. Long addresses wrap on narrow screens, and bearer token
+  fields show their label once.
+
 ## 0.8.2 - 2026-12-25
 
 ### Changed

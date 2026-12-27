@@ -9,6 +9,15 @@ const entry = { directory_id: "public", integration_id: "calendar", revision: 1,
   setup_notes: "Create a key in <b>Calendar settings</b>.", setup_url: "https://calendar.example.test/settings", documentation_url: "https://calendar.example.test/docs" };
 const defaults = { tenantKey: "tenant-a", csrfToken: "csrf", onClose: vi.fn(), onConnected: vi.fn(), onSessionExpired: vi.fn() };
 
+test("a listed server pairs its URL with a label and names the bearer field once", () => {
+  const listing = { reference, entry: { ...entry, authentication: { type: "bearer" as const } } };
+  render(<CustomMcpDialog {...defaults} fetchImpl={vi.fn()} listing={listing} />);
+  expect(screen.getAllByText("Bearer token")).toHaveLength(1);
+  expect(screen.getByLabelText("Bearer token")).toHaveAttribute("type", "password");
+  expect(screen.getByRole("term")).toHaveTextContent("MCP server URL");
+  expect(screen.getByRole("definition")).toHaveTextContent(entry.endpoint);
+});
+
 test("listed API-key Connect locks the recipe and sends only its reference and secret value", async () => {
   const onConnected = vi.fn();
   const fetchImpl = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () => Response.json({ connection: { id: "new-id", generation: 1 } }, { status: 201 }));

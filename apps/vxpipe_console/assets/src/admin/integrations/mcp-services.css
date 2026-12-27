@@ -195,6 +195,15 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.mcp-services-preview .connection-title > svg {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.mcp-services-preview .connection-title > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .mcp-services-preview .existing-service-notice .setup-dialog {
   width: min(100%, var(--admin-dialog-width));
 }
@@ -208,7 +217,6 @@
   min-height: 0;
   padding: 24px;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
 }
 .mcp-dialog-form {
   display: flex;
@@ -220,7 +228,7 @@
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 16px 24px;
   flex: 0 0 auto;
   background: var(--admin-panel);
@@ -298,34 +306,42 @@
   text-align: right;
   margin: 0;
 }
+.mcp-form-section,
+.mcp-disclosure-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  line-height: 20px;
+}
 .mcp-form-section + .mcp-form-section {
   border-top: 1px solid var(--admin-row-line);
-  padding-top: 24px;
-  margin-top: 24px;
+  padding-top: 20px;
+  margin-top: 20px;
 }
-.mcp-form-section > h3 {
-  margin-bottom: 18px;
-}
+.mcp-server,
+.mcp-guidance,
+.mcp-readout,
 .mcp-field {
   display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
-  align-items: start;
-  gap: 18px;
-  margin: 0 0 16px;
-}
-.mcp-auth-type-row { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
-.mcp-auth-type-row .mcp-field { flex: 1; margin: 0; }
-.mcp-field > label {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   overflow-wrap: anywhere;
-  font-size: 13px;
-  font-weight: 500;
-  padding-top: 10px;
 }
+.mcp-server > button { justify-self: start; }
+.mcp-readout { gap: 4px; }
+.mcp-readout dd + dt { margin-top: 12px; }
+.mcp-readout dt { font-weight: 600; }
+.mcp-field > label { font-weight: 500; }
+.mcp-auth-type-row { display: flex; align-items: flex-start; gap: 12px; }
+.mcp-auth-type-row .mcp-readout { flex: 1; min-width: 0; }
+.mcp-form-section .connection-summary { font-size: 14px; gap: 16px; }
+.mcp-form-section .connection-summary dd { margin-top: 4px; }
 .mcp-services-preview input:not([type="checkbox"]),
 .mcp-services-preview select,
 .mcp-services-preview textarea {
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   color: var(--admin-ink);
   caret-color: var(--admin-ink);
   width: 100%;
@@ -349,20 +365,30 @@
   outline: 2px solid var(--admin-blue);
   outline-offset: 2px;
 }
-.mcp-hint {
-  font-size: 12px;
-  margin-top: 6px;
+.mcp-services-preview .mcp-hint,
+.mcp-guidance {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--admin-muted);
 }
-.mcp-field-note {
-  margin-left: 178px;
-  margin-top: -7px;
+.mcp-field .mcp-hint { margin-top: 6px; }
+.mcp-dialog-scroll > .mcp-hint:last-child,
+.mcp-field-note { margin-top: 16px; }
+.mcp-field-note > button { margin-top: 8px; }
+.mcp-guidance p { white-space: pre-wrap; }
+.mcp-resource-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.mcp-resource-links a {
+  color: var(--admin-ink);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .mcp-secret-field {
   display: flex;
   position: relative;
   min-width: 0;
 }
-.mcp-secret-field :is(input, textarea):has(+ button) {
+.mcp-services-preview .mcp-secret-field :is(input, textarea):has(+ button) {
   padding-right: 42px;
 }
 .mcp-secret-field > button {
@@ -373,35 +399,30 @@
 }
 .mcp-copy-field {
   display: flex;
-  gap: 7px;
+  align-items: center;
+  gap: 8px;
 }
-.mcp-services-preview .mcp-copy-field input[readonly] {
+.mcp-copy-field .copy-action > button { min-height: 40px; }
+.mcp-services-preview .mcp-copy-field textarea[readonly] {
+  field-sizing: content;
+  resize: none;
+  overflow-wrap: anywhere;
+  max-height: 8rem;
   color: var(--admin-muted);
   background: var(--admin-soft);
   border-color: var(--admin-row-line);
 }
-.mcp-auth-explanation {
-  font-size: 13px;
-  color: var(--admin-muted);
-  margin: -3px 0 18px 178px;
-}
-.mcp-auth-details > p {
-  margin-bottom: 18px;
-  color: var(--admin-muted);
-  font-size: 13px;
-}
 .mcp-disclosure {
   border-top: 1px solid var(--admin-row-line);
-  margin-top: 16px;
 }
 .mcp-disclosure > button {
-  padding: 16px 0;
+  padding: 16px 0 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   width: 100%;
   text-align: left;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
 }
 .mcp-disclosure > button svg {
@@ -410,20 +431,17 @@
 .mcp-chevron-open {
   transform: rotate(180deg);
 }
-.mcp-disclosure-content {
-  padding: 4px 0 8px;
-}
+.mcp-disclosure-content { padding-top: 16px; }
 .mcp-pairs {
-  margin: 12px 0 18px;
+  margin: 0;
   border: 0;
   padding: 0;
   min-width: 0;
 }
 .mcp-pairs legend {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
-  margin-bottom: 10px;
-  color: var(--admin-muted);
+  margin-bottom: 8px;
 }
 .mcp-pair {
   display: grid;
@@ -437,33 +455,7 @@
 .mcp-services-preview .mcp-add-pair {
   padding: 4px 0;
   min-height: 30px;
-  font-size: 12px;
-}
-.mcp-provider-note {
-  background: var(--admin-soft);
-  padding: 12px 14px;
-  margin: 0 0 20px;
-  border-radius: 6px;
   font-size: 13px;
-}
-.mcp-provider-note p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
-.mcp-resource-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
-.mcp-provider-note p + .mcp-resource-links { margin-top: 8px; }
-.mcp-provider-note a {
-  color: var(--admin-blue);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.mcp-inline-note {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--admin-muted);
-  margin: 0 0 18px 178px;
 }
 .mcp-error,
 .mcp-warning {
@@ -571,16 +563,17 @@
 .mcp-services-preview .mcp-manage-auth { min-height: 0; margin: 0; overflow-y: auto; overscroll-behavior: contain; }
 .mcp-auth-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
 .mcp-auth-fields > .mcp-hint { margin: 0; }
-.mcp-auth-actions { display: flex; justify-content: flex-start; margin-top: 20px; }
+.mcp-auth-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 24px 24px; }
 .mcp-tools-panel { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 24px; }
 .mcp-tools-panel[data-state="inactive"] { display: none; }
 .mcp-tools-panel > .mcp-search, .mcp-tools-heading { flex: none; }
 .mcp-tools-panel .mcp-tool-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .mcp-tool-list:focus-visible { outline: 2px solid var(--admin-blue); outline-offset: 2px; }
 .mcp-tool-list code { overflow-wrap: anywhere; }
-@media (max-width: 520px) {
+@media (max-width: 620px) {
   .mcp-services-preview .mcp-manage-tab-list { margin: 0 16px; }
   .mcp-tools-panel { padding: 20px 16px; }
+  .mcp-auth-actions { padding: 0 16px 20px; }
   .mcp-refresh-tools { width: 40px; min-height: 40px; padding: 0; }
   .mcp-refresh-tools > span { display: none; }
 }
@@ -631,7 +624,7 @@
     margin-left: auto;
   }
 }
-@media (max-width: 520px) {
+@media (max-width: 620px) {
   .mcp-services-preview .setup-dialog-backdrop--anchored {
     padding: 8px;
     --setup-dialog-top: 8px;
@@ -647,23 +640,10 @@
     padding: 14px 16px;
     flex-wrap: wrap;
   }
-  .mcp-field {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 7px;
-    margin-bottom: 18px;
-  }
-  .mcp-field > label {
-    padding: 0;
-  }
   .mcp-services-preview input:not([type="checkbox"]),
   .mcp-services-preview select,
   .mcp-services-preview textarea {
     font-size: 16px;
-  }
-  .mcp-field-note,
-  .mcp-auth-explanation,
-  .mcp-inline-note {
-    margin-left: 0;
   }
   .mcp-pair {
     grid-template-columns: minmax(0, 1fr) 36px;
@@ -854,8 +834,7 @@
   padding: 18px 0;
   border-bottom: 1px solid var(--admin-row-line);
 }
-.service-directory-row > :first-child,
-.service-directory-row > .service-directory-name {
+.service-directory-row > :first-child {
   align-self: flex-start;
 }
 .service-directory-name {
@@ -869,7 +848,7 @@
   gap: 6px 12px;
   overflow-wrap: anywhere;
 }
-.service-directory-name p {
+.service-directory-name p:not(:empty) {
   font-size: 13px;
   color: var(--admin-muted);
   margin-top: 4px;

@@ -30,6 +30,7 @@ test.each(["cimd", "dcr"] as const)("%s hides managed OAuth configuration and ma
 test("Own-client uses installation callback metadata and hides browser-only fields for machine grants", () => {
   render(<Form method="own_client" />);
   expect(screen.getByLabelText("Callback URL")).toHaveValue(discovery.oauthClient!.callbackUrl);
+  expect(screen.getByLabelText("Callback URL")).toHaveAccessibleDescription(/Register this exact callback/);
   fireEvent.click(screen.getByRole("button", { name: "OAuth endpoints and scopes" }));
   fireEvent.click(screen.getByRole("button", { name: "Additional parameters" }));
   expect(screen.getByLabelText("Authorization URL")).toBeVisible();

@@ -168,12 +168,13 @@ export function Disclosure({
     </section>
   );
 }
-export function CopyField({ label, value }: { label: string; value: string }) {
+export function CopyField({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <Field label={label}>
-      {(id) => (
+    <Field label={label} hint={hint}>
+      {(id, hintId) => (
         <div className="mcp-copy-field">
-          <input id={id} value={value} readOnly onFocus={event => event.target.select()} />
+          <textarea id={id} rows={2} aria-describedby={hintId} value={value} readOnly
+            onFocus={event => event.target.select()} />
           <CopyButton value={value} aria-label={`Copy ${label.toLowerCase()}`}
             errorMessage="Copy failed. Select the URL and copy it manually." />
         </div>
