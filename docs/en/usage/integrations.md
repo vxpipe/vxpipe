@@ -181,16 +181,20 @@ To share one upstream account across all tenants, open **Platform Services** wit
 For Todoist, enter `https://ai.todoist.net/mcp`. After discovery, use **OAuth - CIMD**, choose **Connect**, and sign in to the Todoist account whose tools the connection should expose.
 
 In tenant **Integrations**, choose **Connect** on a listed MCP. Check the
-server URL before entering credentials.
+**MCP server URL** before entering credentials.
 
-- A fixed listing shows its server address immediately.
-- If a dropdown appears, choose the destination first. For Intercom, select
+- For a fixed address, the dialog shows the URL below its label. Follow
+  the provider's instructions and use **Setup** or **Documentation** when
+  those links are available.
+- If a dropdown appears, choose the destination first. For Intercom, set **Region** to
   **United States** or **European Union** to match your workspace. Changing
   the selection clears credentials and starts setup again. Each tenant can
   save one listed connection per provider. Reconnecting uses its saved URL.
-- If the server URL is blank, use the provider's setup instructions to copy
-  your account's URL. Verify the host yourself. The account appears under
-  **Connected integrations** as a custom connection using the server's name.
+- If **MCP server URL** is an empty field, as it is for Zendesk Bridge and
+  Zoho CRM, paste the URL from your provider's account settings. Verify the
+  host and choose the authentication type the provider requires. The account
+  appears under **Connected integrations** as a custom connection using the
+  server's name.
 
 A custom connection needs the full
 MCP endpoint, including its path. Do not put tokens in the URL. Endpoint preflight
@@ -205,6 +209,9 @@ installation through its client metadata URL; DCR registers a client; neither
 replaces the user's consent. A provider may instead require a manually registered
 client. Use the form's advertised setup method and save a public HTTPS
 Installation URL before these flows.
+
+If the form shows **Callback URL**, select **Copy** beside it and register
+the exact address as the redirect URI in your provider's OAuth app.
 
 After credentials are saved or OAuth succeeds, Vxpipe initializes the MCP and
 discovers its tools. A token alone is not readiness. A connected server may

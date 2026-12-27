@@ -51,7 +51,7 @@ export function OAuthFieldsView({
     </SelectField>}
     <TextField label="Client ID" maxLength={2048} autoComplete="off" value={values.clientId} onChange={event => onChange({ clientId: event.target.value })} />
     <SelectField label="Client authentication" value={clientAuthConfirmed ? values.clientAuth : ""} onChange={onClientChange}>
-      {!clientAuthConfirmed && <option value="" disabled>Select the registered client authentication</option>}
+      {!clientAuthConfirmed && <option value="" disabled>Select a method</option>}
       {!choices.methods.includes(values.clientAuth) && <option value={values.clientAuth} disabled>{clients[values.clientAuth]} (unavailable)</option>}
       {choices.methods.map(method => <option key={method} value={method}>{clients[method]}</option>)}
     </SelectField>
@@ -64,7 +64,8 @@ export function OAuthFieldsView({
         {choices.algorithms.map(value => <option key={value}>{value}</option>)}
       </SelectField>
     </>}
-    {browser && callbackUrl && <><CopyField label="Callback URL" value={callbackUrl} /><p className="mcp-hint">Register this exact callback with your provider. Vxpipe manages PKCE and state.</p></>}
+    {browser && callbackUrl && <CopyField label="Callback URL" value={callbackUrl}
+      hint="Register this exact callback with your provider. Vxpipe manages PKCE and state." />}
     {!listed && <><Disclosure title="OAuth endpoints and scopes">
       <TextField label="Authorization server URL" type="url" maxLength={2048} value={issuer} onChange={event => onIssuerChange(event.target.value)} />
       {browser && <TextField label="Authorization URL" type="url" maxLength={2048} value={values.authorizationUrl} onChange={event => onChange({ authorizationUrl: event.target.value })} />}
