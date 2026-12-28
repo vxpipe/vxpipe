@@ -61,6 +61,17 @@ defmodule Vxpipe.Providers.LiveModels do
     "openai" => %{sts: "gpt-live-1.2", backend: "gpt-6-luna"}
   }
 
+  def conversational_speech,
+    do: [
+      {"google", "gemini-live-1", :live_gemini},
+      {"google", "gemini-4-live", :live_gemini},
+      {"google", "gemini-live-duplex-1", :live_gemini},
+      {"openai", "gpt-live-1.1", :live_openai},
+      {"openai", "gpt-live-1.2", :live_openai},
+      {"fish_audio", "realtime-1-mini", :live_fish_audio},
+      {"fish_audio", "live-3", :live_fish_audio}
+    ]
+
   def llm(provider), do: Map.fetch!(@models, provider)
   def speech(provider, kind), do: @speech |> Map.fetch!(provider) |> Map.fetch!(kind)
 end
