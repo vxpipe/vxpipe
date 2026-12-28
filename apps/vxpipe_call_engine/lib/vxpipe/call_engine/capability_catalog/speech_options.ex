@@ -500,7 +500,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
       when provider in ["elevenlabs", "fish_audio"] do
     adapter =
       if provider == "fish_audio",
-        do: Vxpipe.Providers.FishAudio.RealtimeSession,
+        do: Vxpipe.Providers.FishAudio.STS,
         else: RealtimeSession
 
     language =

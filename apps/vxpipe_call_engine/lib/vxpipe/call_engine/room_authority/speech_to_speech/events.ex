@@ -5,6 +5,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Events do
 
   defguard is_event(message)
            when elem(message, 0) in [
+                  :vxpipe_sts_llm_receipt,
+                  :vxpipe_sts_llm_played,
                   :vxpipe_sts_ready,
                   :vxpipe_remote_tools_ready,
                   :vxpipe_sts_readiness_timeout,
@@ -34,6 +36,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Events do
 
   def handle({:vxpipe_sts_reseed_room_barrier, _capability, _reference}, state),
     do: {:noreply, state}
+
+  def handle({:vxpipe_sts_llm_receipt, pid, ref, text, ms}, state) do
+    {:noreply, Vxpipe.CallEngine.RoomAuthority.SpeechReplies.receipt(state, pid, ref, text, ms)}
+  end
+
+  def handle({:vxpipe_sts_llm_played, pid, ref, ms}, state) do
+    {:noreply, Vxpipe.CallEngine.RoomAuthority.SpeechReplies.played(state, pid, ref, ms)}
+  end
 
   def handle({:vxpipe_sts_ready, capability}, state) do
     if SpeechToSpeech.current?(state, capability) do

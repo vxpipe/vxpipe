@@ -159,6 +159,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ResponseOrigins do
   defp options(nil), do: []
   defp options(context), do: [response_context: context]
 
+  defp dispatch(session, {:llm_reply, command}, options),
+    do: Session.reply(session, command, options)
+
   defp dispatch(session, {:audio, pcm}, options), do: Session.push_audio(session, pcm, options)
   defp dispatch(session, {:text, text}, options), do: Session.push_text(session, text, options)
 

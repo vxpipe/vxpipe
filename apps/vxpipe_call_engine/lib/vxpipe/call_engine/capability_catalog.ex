@@ -178,8 +178,10 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "google"}),
     do: Registry.resolve_capability("google", :sts)
 
-  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "fish_audio"}),
-    do: Registry.resolve_capability("fish_audio", :sts)
+  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "fish_audio", model: model}) do
+    with {:ok, catalog} <- Registry.resolve_capability("fish_audio", :sts),
+         do: {:ok, catalog.session(model)}
+  end
 
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "elevenlabs"}),
     do: Registry.resolve_capability("elevenlabs", :sts)
@@ -322,7 +324,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     do: validate_provider(GoogleSTSSession, options)
 
   defp validate_speech(%{provider: "fish_audio", kind: :speech_to_speech}, options),
-    do: validate_provider(Vxpipe.Providers.FishAudio.RealtimeSession, options)
+    do: validate_provider(Vxpipe.Providers.FishAudio.STS, options)
 
   defp validate_speech(%{provider: "elevenlabs", kind: :speech_to_speech}, options),
     do: validate_provider(RealtimeSession, options)

@@ -96,6 +96,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     :exit, _reason -> {:error, :unavailable}
   end
 
+  @spec reply(pid(), Vxpipe.CallEngine.Speech.LLMReply.command()) :: :ok | {:error, term()}
+  def reply(capability, action),
+    do: GenServer.call(capability, {:llm_reply, action}, @call_timeout)
+
   @spec begin_opening(pid(), Vxpipe.CallEngine.Speech.Opening.t()) :: :ok | {:error, term()}
   def begin_opening(capability, opening) do
     GenServer.call(capability, {:begin_opening, opening}, @call_timeout)
@@ -294,6 +298,23 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
         {:reply, result, state}
     end
   end
+
+  def handle_call(
+        {:llm_reply, action},
+        {owner, _},
+        %{owner: owner, descriptor: %{llm_reply?: true}, held?: false} = state
+      ) do
+    {result, state} =
+      Vxpipe.CallEngine.Capability.SpeechToSpeech.ResponseOrigins.submit(
+        state,
+        {:llm_reply, action}
+      )
+
+    {:reply, result, state}
+  end
+
+  def handle_call({:llm_reply, _}, _, state),
+    do: {:reply, {:error, :unsupported_operation}, state}
 
   def handle_call({:begin_opening, opening}, {caller, _tag}, state),
     do: Opening.start(opening, caller, state)
@@ -657,6 +678,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
 
   defp handle_event(%Event{kind: :output_transcript} = event, state) do
     with :ok <- Session.ack(state.session, event) do
+      if state.descriptor.llm_reply? and event.final and is_integer(event.audio_end_ms) do
+        send(
+          state.owner,
+          {:vxpipe_sts_llm_receipt, self(), event.turn_ref, event.text, event.audio_end_ms}
+        )
+      end
+
       OutputTranscript.accept(event, state)
     else
       _failure -> stop_unavailable(:provider_failed, state)

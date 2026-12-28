@@ -152,6 +152,43 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
     plan
   end
 
+  test "Fish speech and language model overrides resolve independently across mode switches" do
+    live = %{
+      provider: "fish_audio",
+      model: "live-3",
+      credential_name: "speech",
+      options: %{voice: "1c8ce946e6c847e6a3b32a88cce2a1e4"}
+    }
+
+    native = %{live | model: "realtime-1-mini"}
+    llm = %{provider: "openai", model: "gpt-6-luna", credential_name: "reasoning"}
+
+    for {default, override, expected} <- [
+          {live, %{}, "google"},
+          {live, %{llm: llm}, "openai"},
+          {native, %{speech_to_speech: live}, "google"},
+          {live, %{speech_to_speech: native, llm: llm}, nil}
+        ] do
+      input =
+        source()
+        |> put_in([:defaults, :model_type], "speech_to_speech")
+        |> put_in([:defaults, :capabilities, :speech_to_speech], default)
+        |> put_in([:participants, "assistant", :capabilities], override)
+
+      assert {:ok, spec} = Flow.new(input, resource_id: "inline", revision: 1)
+      plan = compile_spec(spec)
+      agent = plan.participants["assistant"].capabilities
+      assert agent.speech_to_speech.model == if(expected, do: "live-3", else: "realtime-1-mini")
+      assert (agent.llm && agent.llm.provider) == expected
+      assert is_nil(agent.text_to_speech)
+      assert plan.participants["__entry__"].capabilities.text_to_speech.model == "morse"
+      assert plan.participants["caller"].capabilities.speech_to_text.provider == "deepgram"
+
+      if is_nil(expected),
+        do: assert(spec.participants["assistant"].capabilities.llm.model == "gpt-6-luna")
+    end
+  end
+
   defp source do
     %{
       schema_version: Flow.schema_version(),

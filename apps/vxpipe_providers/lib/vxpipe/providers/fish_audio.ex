@@ -9,7 +9,7 @@ defmodule Vxpipe.Providers.FishAudio do
   def capabilities do
     %{
       credential: Vxpipe.Providers.APIKeyCredential,
-      sts: Vxpipe.Providers.FishAudio.RealtimeSession,
+      sts: Vxpipe.Providers.FishAudio.STS,
       stt: Vxpipe.Providers.FishAudio.STTSession,
       tts: Vxpipe.Providers.FishAudio.TTSSession
     }

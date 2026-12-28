@@ -74,6 +74,10 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
       for id <- models,
           do: assert(Enum.any?(listed, &(&1["id"] == id and &1["requires_llm"] == false)))
 
+      if provider == "fish_audio" do
+        assert Enum.any?(listed, &(&1["id"] == "live-3" and &1["requires_llm"] == true))
+      end
+
       refute response.resp_body =~ "api_key"
     end
   end

@@ -273,7 +273,27 @@ turn handling, described in [the speech runtime](../../development/speech-runtim
 
 Open **Integrations → AI models → Fish Audio → Connect**, name the connection and enter the Fish API key. You can use the same connection for conversation, synthesis and transcription. A tenant connection takes precedence over a platform connection with the same name. Saving the masked key checks its local format. Account access to each model requires separate verification.
 
-For speech to speech, choose **Realtime1-Mini** (`realtime-1-mini`) and a voice from the Fish Audio library or your workspace. The key needs `realtime:write` access. A voice ID contains 32 lowercase hexadecimal characters. Fish handles listening, replies and speech on one connection. An optional conversation language sets the speaking locale and supplies a language hint for transcripts. If the connection drops, start a new conversation.
+Both speech-to-speech models use `realtime:write`. To browse the Fish Audio library and your workspace voices, also grant `models:read`. A voice ID contains 32 lowercase hexadecimal characters. If the connection drops, start a new conversation.
+
+**Realtime1-Mini** (`realtime-1-mini`) handles listening, replies and speech on one connection. An optional conversation language sets the speaking locale and supplies a language hint for transcripts.
+
+**Live 3** (`live-3`) handles caller speech and speaks replies from your agent’s language model. Set `llm` in the Flow defaults or override it on the agent. Connect both providers before publishing. The language model handles tools. Live 3 needs no separate synthesis or transcription selection for these replies. For example, use the following Flow defaults with the default Fish Audio and OpenAI connections.
+
+```json
+{
+  "model_type": "speech_to_speech",
+  "capabilities": {
+    "speech_to_speech": {
+      "provider": "fish_audio",
+      "model": "live-3",
+      "options": { "voice": "1c8ce946e6c847e6a3b32a88cce2a1e4" }
+    },
+    "llm": { "provider": "openai", "model": "gpt-6-luna" }
+  }
+}
+```
+
+You can save a draft with the language model unset. Publishing that draft reports which agent needs the selection. Switching the agent to Realtime1-Mini keeps the saved language model available if you switch back.
 
 Select **S2.1-Pro** for text to speech. The voice picker searches public voices by title and language. Select **Workspace voices** to search voices visible to the connected account. Vxpipe saves the reference ID separately from the synthesis engine. If a saved voice becomes unavailable, select an accessible replacement. Opening audio and agent speech use 24 kHz mono PCM.
 
@@ -281,7 +301,7 @@ Conversation languages select the first supported normalization locale. Mexican 
 
 **Transcribe Stream 1 (preview)** requires preview access. It accepts 16 kHz mono PCM, detects language automatically and revises partial transcripts until the server commits the turn. The upstream recognizer uses silence-based turn detection. No language hint is sent.
 
-[Fish Audio API keys](https://docs.fish.audio/developer-guide/getting-started/api-key) · [Realtime](https://docs.fish.audio/api-reference/endpoint/websocket/realtime) · [Streaming synthesis](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live) · [Preview transcription](https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime)
+[Fish Audio key scopes](https://docs.fish.audio/developer-guide/getting-started/api-keys-and-scopes) · [Duplex Converse](https://docs.fish.audio/features/duplex-api) · [Realtime](https://docs.fish.audio/api-reference/endpoint/websocket/realtime) · [Streaming synthesis](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live) · [Preview transcription](https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime)
 
 ### Google Gemini Live
 

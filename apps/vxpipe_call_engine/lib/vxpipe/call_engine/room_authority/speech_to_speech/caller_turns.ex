@@ -17,7 +17,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns do
 
   def handle(state, capability, %{event: %Event{sequence: sequence} = event} = evidence, policy)
       when is_integer(sequence) and sequence > 0 do
-    if sequence > state.sts_caller_sequence and authorized?(state, capability, evidence, policy) do
+    if sequence > state.sts_caller_sequence and
+         authorized?(state, capability, evidence, policy, event.kind) do
       text_allowed? =
         Effective.transcript_route_permitted?(
           policy.effective,
@@ -38,7 +39,17 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns do
 
   def handle(state, _capability, _evidence, _policy), do: {:ok, state}
 
-  defp authorized?(state, capability, evidence, %Snapshot{} = policy) do
+  def authorized_final?(state, capability, evidence) do
+    authorized?(
+      state,
+      capability,
+      evidence,
+      Evidence.policy_snapshot(state),
+      :input_transcript
+    )
+  end
+
+  defp authorized?(state, capability, evidence, %Snapshot{} = policy, kind) do
     with true <- Evidence.current?(state, capability),
          {_, connection} <- Evidence.agent_connection(state),
          %{identity: identity, epoch: epoch, audio_interval: audio, transcript_interval: text} <-
@@ -50,19 +61,26 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns do
          true <- MapSet.member?(policy.present_participant_ids, connection.participant_id),
          true <- MapSet.member?(policy.present_participant_ids, agent),
          false <- MapSet.member?(state.held_participant_ids, connection.participant_id),
-         nil <- Map.get(state.speech_to_text_runtime, connection.participant_id) do
+         :sts <-
+           Vxpipe.CallEngine.Speech.ResponsePath.caller_source(
+             reply_source(state.speech_to_speech_runtime),
+             not is_nil(Map.get(state.speech_to_text_runtime, connection.participant_id))
+           ) do
       audio == Snapshot.interval(policy, :audio_input, connection.participant_id) and
         text == Snapshot.interval(policy, :speech_to_text, connection.participant_id) and
         Effective.audio_route_permitted?(policy.effective, connection.participant_id, agent) and
-        text_allowed?(policy, evidence.event, connection.participant_id, agent)
+        text_allowed?(policy, kind, connection.participant_id, agent)
     else
       _invalid -> false
     end
   end
 
-  defp authorized?(_state, _capability, _evidence, _policy), do: false
+  defp authorized?(_state, _capability, _evidence, _policy, _kind), do: false
 
-  defp text_allowed?(policy, %Event{kind: :input_transcript}, source, agent),
+  defp reply_source(%{reply_source: :agent}), do: :agent
+  defp reply_source(_), do: :provider
+
+  defp text_allowed?(policy, :input_transcript, source, agent),
     do: Effective.transcript_route_permitted?(policy.effective, source, agent)
 
   defp text_allowed?(_policy, _event, _source, _agent), do: true
@@ -205,8 +223,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns do
       ]
   end
 
-  defp put_turn(state, key, %{ended?: true, final?: true} = turn),
-    do: Vxpipe.CallEngine.RoomAuthority.NativeInput.complete(state, key, turn)
+  defp put_turn(state, key, %{ended?: true, final?: true} = turn) do
+    state
+    |> Vxpipe.CallEngine.RoomAuthority.NativeInput.complete(key, turn)
+    |> Vxpipe.CallEngine.RoomAuthority.SpeechReplies.committed(key, turn)
+  end
 
   defp put_turn(state, key, turn),
     do: %{state | sts_caller_turns: Map.put(state.sts_caller_turns, key, turn)}

@@ -320,6 +320,43 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
              Vxpipe.CallEngine.PlanStartup.validate(plan, [])
   end
 
+  test "Live 3 requires the inherited language model at publication but allows a draft" do
+    speech = %{
+      provider: "fish_audio",
+      model: "live-3",
+      options: %{voice: "1c8ce946e6c847e6a3b32a88cce2a1e4"}
+    }
+
+    source =
+      put_in(flow_source(), [:defaults], %{
+        model_type: "speech_to_speech",
+        capabilities: %{speech_to_speech: speech}
+      })
+
+    assert {:ok, flow} = Flow.new(source, resource_id: "flow", revision: 1)
+
+    assert [%{code: :missing_model_selection, details: details}] =
+             CapabilityRequirements.missing_models(flow)
+
+    assert details["path"] == ["defaults", "capabilities", "llm"]
+    assert details["consumer"] == "agent"
+
+    assert [%{kind: :speech_to_speech}, %{kind: :llm}] =
+             CapabilityRequirements.responses(flow.participants["agent"], flow)
+
+    assert [%{kind: :speech_to_text, status: :optional}] =
+             CapabilityRequirements.runtimes(flow.participants["caller"], flow)
+
+    assert [%{kind: :speech_to_speech}] =
+             CapabilityRequirements.voice_uses(
+               nil,
+               "speech_to_speech",
+               nil,
+               source.defaults.capabilities,
+               "agent"
+             )
+  end
+
   defp flow_source do
     %{
       schema_version: Flow.schema_version(),

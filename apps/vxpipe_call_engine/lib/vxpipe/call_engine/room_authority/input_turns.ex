@@ -101,6 +101,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
           STSSourceCutover.private_input_held?(state, connection_id) and signal.kind != :connected ->
             state
 
+          delegated_caller?(state, connection_id, signal.kind) ->
+            state
+
           current_native_signal?(signal, connection, state) ->
             state = CallerSpeechRecovery.signal(state, connection_id, signal)
 
@@ -120,6 +123,18 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
         state
     end
   end
+
+  defp delegated_caller?(
+         %{
+           speech_to_speech_runtime: %{reply_source: :agent},
+           speech_to_speech_capability: %{connection_id: id}
+         },
+         id,
+         kind
+       ),
+       do: kind in [:turn_started, :turn_ended, :transcript_updated]
+
+  defp delegated_caller?(_, _, _), do: false
 
   defp apply_speech_to_text_signal(
          %Signal{kind: :connected} = signal,
@@ -397,7 +412,34 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
     %{state | next_sequence: state.next_sequence + 1}
   end
 
-  defp dispatch_committed_audio_turn(connection_id, connection, turn, text, state, observation) do
+  def dispatch_speech_reply(state, connection_id, connection, turn) do
+    audio_turn = %{
+      command_id: turn.command_id,
+      id: turn.correlation_id,
+      policy_revision: turn.evidence.transcript_interval,
+      agent_mode: TurnState.mode(state)
+    }
+
+    dispatch_committed_audio_turn(
+      connection_id,
+      connection,
+      audio_turn,
+      turn.last_text,
+      state,
+      nil,
+      :speech_with_llm
+    )
+  end
+
+  defp dispatch_committed_audio_turn(
+         connection_id,
+         connection,
+         turn,
+         text,
+         state,
+         observation,
+         path \\ :llm_tts
+       ) do
     content = String.trim(text)
 
     result =
@@ -423,12 +465,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
 
     case result do
       {:ok, command}
-      when state.text_capability != nil and state.speech_to_speech_runtime == nil and
-             state.speech_to_speech_capability == nil ->
+      when state.text_capability != nil and
+             (path == :speech_with_llm or
+                (state.speech_to_speech_runtime == nil and
+                   state.speech_to_speech_capability == nil)) ->
         source_policy =
           transcript_source_policy(state, command.participant_id, turn.policy_revision)
 
-        command = with_model_input(command, turn.agent_mode, source_policy, state)
+        command = with_model_input(command, turn.agent_mode, source_policy, state, path)
 
         case AgentOutput.interrupt(command, state) do
           {:ok, state} ->
@@ -581,14 +625,16 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
     )
   end
 
-  defp with_model_input(command, mode, source_policy, state) do
+  defp with_model_input(command, mode, source_policy, state, path \\ :typed) do
     {:ok, input} =
       Vxpipe.AgentRuntime.Input.participant(command.participant_id, command.content, mode)
 
     %{
       command
       | model_input: input,
-        caller_observer: CallerMessages.observer(state, command),
+        # The native transcript already captured this caller message at publication.
+        caller_observer:
+          if(path != :speech_with_llm, do: CallerMessages.observer(state, command)),
         source_transcript_policy: source_policy,
         attachment: Map.fetch!(state.connections, command.connection_id).attachment
     }

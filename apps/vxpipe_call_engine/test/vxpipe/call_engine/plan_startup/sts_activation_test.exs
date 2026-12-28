@@ -8,6 +8,67 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
   alias Vxpipe.CallEngine.TestTenantCredentialSource
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
 
+  test "Live 3 starts one reasoning owner and one speech session with independent credentials" do
+    speech = %{
+      provider: "fish_audio",
+      model: "live-3",
+      credential_name: "speech",
+      options: %{voice: "1c8ce946e6c847e6a3b32a88cce2a1e4"}
+    }
+
+    llm = %{provider: "openai", model: "gpt-6-luna", credential_name: "reasoning"}
+    plan = compile_plan(%{speech_to_speech: speech, llm: llm})
+    adapter = Vxpipe.Providers.FishAudio.LiveSession
+
+    bindings = %{
+      {"tenant-sts", "fish_audio", "speech"} => %{"api_key" => "fish-speech-marker"},
+      {"tenant-sts", "openai", "reasoning"} => %{"api_key" => "reasoning-marker"}
+    }
+
+    settings =
+      options()
+      |> Keyword.put(:owner, self())
+      |> Keyword.put(
+        :agent_runtime,
+        Application.fetch_env!(:vxpipe_call_engine, Vxpipe.CallEngine.Application)
+        |> Keyword.fetch!(:agent_runtime)
+      )
+      |> Keyword.put(:credential_source, {TestTenantCredentialSource, {self(), bindings}})
+      |> Keyword.put(:speech_to_speech, providers: %{adapter => [enabled: true]})
+
+    assert :ok = PlanStartup.validate(plan, settings)
+    assert {:ok, startup} = PlanStartup.new(plan, settings)
+    assert {^adapter, public} = startup.speech_to_speech.provider
+    assert public[:model] == "live-3"
+    assert startup.speech_to_speech.usage_provider.model == "live-3"
+    assert startup.agent_activation[:usage_provider].model == "gpt-6-luna"
+    assert is_nil(startup.speech_to_speech.tool_registry)
+    assert is_nil(startup.speech_to_speech.remote_mcp)
+    assert is_nil(startup.text_to_speech)
+    assert Enum.all?(startup.speech_to_text_runtimes, fn {_, runtime} -> is_nil(runtime) end)
+    config = startup.speech_to_speech.provider_private[:config]
+    assert config.api_key == "fish-speech-marker"
+    refute Map.has_key?(config, :tools)
+    refute Map.has_key?(config, :system_prompt)
+    refute inspect(startup.speech_to_speech) =~ "fish-speech-marker"
+
+    for binding <- Map.keys(bindings) do
+      missing =
+        Keyword.put(
+          settings,
+          :credential_source,
+          {TestTenantCredentialSource, {self(), Map.delete(bindings, binding)}}
+        )
+
+      assert {:error, _} = PlanStartup.new(plan, missing)
+    end
+
+    broken = put_in(plan.participants["assistant"].capabilities.llm, nil)
+
+    assert {:error, %{details: %{"path" => ["participants", "assistant", "capabilities", "llm"]}}} =
+             PlanStartup.validate(broken, settings)
+  end
+
   test "Fish Realtime uses only the Fish key with no separate LLM, recognition or synthesis" do
     selection = %{
       provider: "fish_audio",

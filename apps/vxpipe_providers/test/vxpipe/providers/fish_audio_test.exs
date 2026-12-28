@@ -9,7 +9,7 @@ defmodule Vxpipe.Providers.FishAudioTest do
 
     assert FishAudio.capabilities() == %{
              credential: APIKeyCredential,
-             sts: FishAudio.RealtimeSession,
+             sts: FishAudio.STS,
              stt: FishAudio.STTSession,
              tts: FishAudio.TTSSession
            }

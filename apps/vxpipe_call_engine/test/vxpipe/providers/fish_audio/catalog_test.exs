@@ -68,6 +68,7 @@ defmodule Vxpipe.Providers.FishAudio.CatalogTest do
     assert {:ok, ^entry} = VoiceCatalog.get(@scope, @id, @key, @plug)
     speech = %{@scope | model: "realtime-1-mini", capability: "speech_to_speech"}
     assert {:ok, ^entry} = VoiceCatalog.get(speech, @id, @key, @plug)
+    assert {:ok, ^entry} = VoiceCatalog.get(%{speech | model: "live-3"}, @id, @key, @plug)
 
     assert {:ok, %{voices: [^entry]}} =
              VoiceCatalog.list(
