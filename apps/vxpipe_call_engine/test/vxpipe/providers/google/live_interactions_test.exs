@@ -123,6 +123,26 @@ defmodule Vxpipe.Providers.Google.LiveInteractionsTest do
     assert {:ok, _, :pending} = update(tracks, "stop", "c", %{})
   end
 
+  test "two model streams cannot interleave their words on a shared audio burst" do
+    {:ok, tracks, :pending} = update(LiveTranscripts.new(), "start", "a", %{"source" => "model"})
+
+    {:ok, tracks, :pending} =
+      update(tracks, "delta", "a", %{"transcription_type" => "final", "text" => "Clo"})
+
+    {tracks, %{text: "Clo"}} = LiveTranscripts.take_model(tracks, true)
+    assert {:error, :invalid_transcript} = update(tracks, "start", "b", %{"source" => "model"})
+  end
+
+  test "moving final deltas into audio does not reset a transcript's size limit" do
+    {:ok, tracks, :pending} = update(LiveTranscripts.new(), "start", "a", %{"source" => "model"})
+    payload = %{"transcription_type" => "final", "text" => String.duplicate("x", 65_536)}
+    assert {:ok, tracks, :pending} = update(tracks, "delta", "a", payload)
+    {tracks, %{text: _}} = LiveTranscripts.take_model(tracks, true)
+
+    assert {:error, :invalid_transcript} =
+             update(tracks, "delta", "a", %{payload | "text" => "x"})
+  end
+
   defp decode(type, fields),
     do: LiveInteractions.decode(JSON.encode!(Map.put(fields, "event_type", type)))
 

@@ -15,6 +15,7 @@ defmodule Vxpipe.Providers.Google.DuplexMedia do
       channel: channel,
       opening: opening,
       early: [],
+      opening_tail: <<>>,
       early_bytes: 0,
       segmenter: segmenter,
       retired_segmenter: nil,
@@ -47,7 +48,9 @@ defmodule Vxpipe.Providers.Google.DuplexMedia do
   end
 
   def idle(media) do
-    if Output.burst?(media),
+    waiting = not is_nil(media.fixed_opening) and LiveTranscripts.model_open?(media.transcripts)
+
+    if Output.burst?(media) and not waiting,
       do: accept(media, {:audio, :binary.copy(<<0, 0>>, @gap_ms * 24)}),
       else: {:ok, media}
   end
@@ -112,15 +115,61 @@ defmodule Vxpipe.Providers.Google.DuplexMedia do
   end
 
   def accept(media, {:audio, pcm}) do
-    with {:ok, next} <- Output.push_pcm(media, pcm) do
-      {:ok, Output.schedule_idle(retire_transcripts(media, next))}
-    end
+    with {:ok, next} <- push_audio(media, pcm), do: {:ok, Output.schedule_idle(next)}
   end
 
   def accept(media, {:transcript, event}) do
     with {:ok, tracks, result} <-
-           LiveTranscripts.update(media.transcripts, event, segmenter(media).produced_ms) do
-      publish(%{media | transcripts: tracks}, result)
+           LiveTranscripts.update(media.transcripts, event, segmenter(media).produced_ms),
+         :ok <- verify_stop(media, tracks, result),
+         {:ok, next} <- publish(%{media | transcripts: tracks}, result) do
+      attach_model(next)
+    end
+  end
+
+  defp verify_stop(%{fixed_opening: fixed} = media, tracks, :pending) when not is_nil(fixed) do
+    if LiveTranscripts.model_open?(media.transcripts) and not LiveTranscripts.model_open?(tracks),
+      do: {:error, :empty_opening},
+      else: :ok
+  end
+
+  defp verify_stop(_, _, _), do: :ok
+
+  defp push_audio(media, <<>>), do: {:ok, media}
+
+  defp push_audio(media, pcm) do
+    model? = LiveTranscripts.model_open?(media.transcripts)
+
+    cond do
+      model? and not Output.burst?(media) ->
+        # A single packet can both open and close a burst. Bind leading words
+        # on its first active frame, before consuming the rest of the packet.
+        size = min(segmenter(media).config.frame_bytes, byte_size(pcm))
+        <<frame::binary-size(^size), rest::binary>> = pcm
+
+        with {:ok, next} <- Output.push_pcm(media, frame),
+             {:ok, next} <- attach_model(retire_transcripts(media, next)),
+             do: push_audio(next, rest)
+
+      model? and not is_nil(media.fixed_opening) ->
+        # A fixed greeting needs the complete transcript before even a matching
+        # prefix can cross the playback boundary.
+        if byte_size(media.opening_tail) + byte_size(pcm) <= 2 * 1_024 * 1_024,
+          do: {:ok, %{media | opening_tail: media.opening_tail <> pcm}},
+          else: {:error, :opening_overflow}
+
+      true ->
+        with {:ok, next} <- Output.push_pcm(media, pcm),
+             do: {:ok, retire_transcripts(media, next)}
+    end
+  end
+
+  defp attach_model(%{fixed_opening: fixed} = media) when not is_nil(fixed), do: {:ok, media}
+
+  defp attach_model(media) do
+    case LiveTranscripts.take_model(media.transcripts, Output.burst?(media)) do
+      {_, nil} -> {:ok, media}
+      {tracks, fragment} -> Output.fragment(%{media | transcripts: tracks}, fragment)
     end
   end
 
@@ -162,6 +211,11 @@ defmodule Vxpipe.Providers.Google.DuplexMedia do
   end
 
   defp publish(media, {:model, text, _, _}) do
-    Output.fragment(media, %{text: text, timing: :burst})
+    with {:ok, next} <- Output.fragment(media, %{text: text, timing: :burst}) do
+      case next.opening_tail do
+        <<>> -> {:ok, Output.schedule_idle(next)}
+        pcm -> accept(%{next | opening_tail: <<>>}, {:audio, pcm})
+      end
+    end
   end
 end

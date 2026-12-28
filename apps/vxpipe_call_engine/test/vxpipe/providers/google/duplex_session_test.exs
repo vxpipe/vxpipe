@@ -317,7 +317,99 @@ defmodule Vxpipe.Providers.Google.DuplexSessionTest do
     assert ms >= 1000
   end
 
-  test "a final arriving after its burst closes cannot become the next reply" do
+  test "a burst without a caller origin cannot donate words to the first admitted reply" do
+    {session, wire, context} = ready()
+    start_transcript(wire, "model", "a", "Old")
+    output(wire, @tone)
+    :ok = Session.push_audio(session, <<0, 0>>, response_context: context)
+    output(wire, @tone)
+    first = event(session, :response_started).turn_ref
+    assert {:ok, _handle} = Session.admit_output(session, first)
+    deliver(wire, "output.transcript.stop", %{"transcript_id" => "a"})
+    transcript(wire, "model", "b", "New")
+    output(wire, :binary.copy(<<0, 0>>, 19_200))
+    assert %Event{text: "New"} = event(session, :output_transcript)
+  end
+
+  test "leading final text follows the first admitted burst even if one packet closes it" do
+    {session, wire, context} = ready()
+    :ok = Session.push_audio(session, <<0, 0>>, response_context: context)
+    start_transcript(wire, "model", "a", "Clock")
+    output(wire, @tone <> :binary.copy(<<0, 0>>, 19_200))
+    first = event(session, :response_started).turn_ref
+    assert {:ok, _handle} = Session.admit_output(session, first)
+    assert %Event{text: "Clock", audio_end_ms: 820} = event(session, :output_transcript)
+  end
+
+  test "an empty fixed opening transcript cannot donate its buffered audio to a later greeting" do
+    {session, wire, context} = ready({:fixed, "Welcome"})
+    provider = Session.provider(session)
+    monitor = Process.monitor(provider)
+    assert :ok = Session.begin_opening(session, {:fixed, "Welcome"}, response_context: context)
+    start_transcript(wire, "model", "a", "")
+    output(wire, @tone <> :binary.copy(<<0, 0>>, 19_200))
+    deliver(wire, "output.transcript.stop", %{"transcript_id" => "a"})
+    assert_receive {:DOWN, ^monitor, :process, ^provider, _}, 500
+    refute_received {:vxpipe_speech, %Event{kind: :response_started}}
+  end
+
+  for suffix <- ["", " extra"] do
+    test "a fixed greeting waits for stop with suffix #{inspect(suffix)}" do
+      fixed_late_stop(unquote(suffix))
+    end
+  end
+
+  defp fixed_late_stop(suffix) do
+    {session, wire, context} = ready({:fixed, "Welcome"})
+    provider = Session.provider(session)
+    monitor = Process.monitor(provider)
+    assert :ok = Session.begin_opening(session, {:fixed, "Welcome"}, response_context: context)
+    if suffix != "", do: output(wire, @tone)
+    start_transcript(wire, "model", "a", "Welcome")
+    output(wire, @tone <> :binary.copy(<<0, 0>>, 19_200))
+    _ = :sys.get_state(provider)
+    refute_received {:vxpipe_speech, %Event{kind: :response_started}}
+
+    deliver(wire, "output.transcript.delta", %{
+      "transcript_id" => "a",
+      "transcription_type" => "final",
+      "text" => suffix
+    })
+
+    deliver(wire, "output.transcript.stop", %{"transcript_id" => "a"})
+
+    if suffix == "" do
+      assert event(session, :response_started).response_context == context
+    else
+      assert_receive {:DOWN, ^monitor, :process, ^provider, _}, 1000
+      refute_received {:vxpipe_speech, %Event{kind: :response_started}}
+    end
+  end
+
+  test "final model deltas around the first audio belong to the burst even before stop" do
+    {session, wire, context} = ready()
+    :ok = Session.push_audio(session, <<0, 0>>, response_context: context)
+    start_transcript(wire, "model", "a", "Clo")
+    output(wire, @tone)
+    first = event(session, :response_started).turn_ref
+    assert {:ok, _handle} = Session.admit_output(session, first)
+
+    for {kind, text} <- [{"interim", "private"}, {"final", "ck"}, {"final", " ready."}] do
+      deliver(wire, "output.transcript.delta", %{
+        "transcript_id" => "a",
+        "transcription_type" => kind,
+        "text" => text
+      })
+    end
+
+    refute_received {:vxpipe_speech, %Event{kind: :output_transcript}}
+    output(wire, :binary.copy(<<0, 0>>, 19_200))
+    assert %Event{text: "Clock ready.", audio_end_ms: 820} = event(session, :output_transcript)
+    deliver(wire, "output.transcript.stop", %{"transcript_id" => "a"})
+    refute_received {:vxpipe_speech, %Event{kind: :output_transcript, text: "Clock ready."}}
+  end
+
+  test "a stop arriving after its burst closes cannot become the next reply" do
     {session, wire, context} = ready()
     :ok = Session.push_audio(session, <<0, 0>>, response_context: context)
     output(wire, @tone)
@@ -325,6 +417,7 @@ defmodule Vxpipe.Providers.Google.DuplexSessionTest do
     assert {:ok, handle} = Session.admit_output(session, first)
     start_transcript(wire, "model", "a", "Old")
     output(wire, :binary.copy(<<0, 0>>, 19_200))
+    assert %Event{text: "Old", audio_end_ms: 820} = event(session, :output_transcript)
     drain(session)
     assert :ok = Session.settle_output(session, handle, 820)
     output(wire, @tone)

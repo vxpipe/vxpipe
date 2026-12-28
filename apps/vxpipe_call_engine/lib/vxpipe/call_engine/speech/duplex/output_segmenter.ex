@@ -108,12 +108,19 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
   @doc "Align one provider output transcript fragment to an admitted output."
   @spec fragment(t(), map()) :: {t(), [term()]}
   # With no provider timings we can attribute text only to the whole burst.
-  def fragment(%__MODULE__{} = state, %{text: text, timing: :burst}) do
+  def fragment(%__MODULE__{} = state, %{text: text, timing: :burst} = fragment) do
+    separator =
+      if state.burst_text == "" or Map.get(fragment, :continuation?, false), do: "", else: " "
+
     cond do
-      state.phase == :closed -> {state, [{:dropped, text}]}
-      byte_size(state.burst_text) + byte_size(text) + 1 > 65_536 -> {state, [{:dropped, text}]}
-      state.burst_text == "" -> {%{state | burst_text: text}, []}
-      true -> {%{state | burst_text: state.burst_text <> " " <> text}, []}
+      state.phase == :closed ->
+        {state, [{:dropped, text}]}
+
+      byte_size(state.burst_text) + byte_size(text) + byte_size(separator) > 65_536 ->
+        {state, [{:dropped, text}]}
+
+      true ->
+        {%{state | burst_text: state.burst_text <> separator <> text}, []}
     end
   end
 
