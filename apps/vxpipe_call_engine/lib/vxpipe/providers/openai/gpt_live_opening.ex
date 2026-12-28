@@ -45,12 +45,28 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOpening do
 
   def decode(state, payload) do
     case {state.fixed_opening, GPTLive.decode(payload)} do
-      {nil, result} -> result
-      {_opening, {:ok, {:input_fragment, _fragment}}} -> {:ok, :opening_interrupted}
-      {_opening, {:ok, {:delegation, _id, _target, _response_id}}} -> {:ok, :opening_interrupted}
-      {_opening, result} -> result
+      {nil, result} ->
+        result
+
+      {_opening, {:ok, {:input_fragment, _fragment}}} ->
+        {:ok, :opening_interrupted}
+
+      {_opening, {:ok, {:delegation, _id, _target, _response_id}}} ->
+        {:ok, :opening_interrupted}
+
+      {opening, {:ok, {:output_fragment, %{text: " " <> rest} = fragment}}} ->
+        # GPT Live can prefix the first word with its inter-word separator.
+        trim? = drop_separator?(opening.fragments, String.starts_with?(opening.expected, " "))
+        text = if trim?, do: rest, else: fragment.text
+        {:ok, {:output_fragment, %{fragment | text: text}}}
+
+      {_opening, result} ->
+        result
     end
   end
+
+  @doc false
+  def drop_separator?(fragments, authored?), do: fragments == 0 and not authored?
 
   defp cue(:generated),
     do:

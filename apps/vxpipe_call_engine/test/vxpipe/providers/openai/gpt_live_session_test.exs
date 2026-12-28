@@ -120,6 +120,37 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
     refute_received {:vxpipe_speech, %Event{session: ^session, kind: :turn_ended}}
   end
 
+  test "a leading separator on the first GPT transcript fragment does not change a fixed greeting" do
+    {session, wire} = start_ready_session(output_gap_ms: 80)
+    context = make_ref()
+    assert :ok = Session.begin_opening(session, {:fixed, "GOOD DAY"}, response_context: context)
+
+    for {word, offset} <- [{" GOOD", 0}, {" DAY", 20}] do
+      TestGPTLiveTransport.deliver_sync(wire, %{
+        "type" => "session.output_transcript.delta",
+        "delta" => word,
+        "start_ms" => offset,
+        "end_ms" => offset + 20
+      })
+    end
+
+    tone = :binary.copy(<<0, 16>>, 960)
+    silence = :binary.copy(<<0, 0>>, 1920)
+
+    TestGPTLiveTransport.deliver(wire, %{
+      "type" => "session.output_audio.delta",
+      "delta" => Base.encode64(tone <> silence)
+    })
+
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :response_started} = started},
+                   1000
+
+    :ok = Session.ack(session, started)
+    assert {:ok, _} = Session.admit_output(session, started.turn_ref)
+    assert {pcm, "GOOD DAY"} = collect_opening_output(session, [], [])
+    assert pcm == tone <> silence
+  end
+
   test "fixed opening rejects altered, missing and unsupported speech evidence without audio" do
     for text <- [nil, "GOOD DAY EXTRA", "GOOD DAY"] do
       {session, wire} = start_ready_session(output_gap_ms: 80)
