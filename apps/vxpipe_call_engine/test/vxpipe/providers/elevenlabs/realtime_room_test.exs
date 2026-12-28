@@ -482,7 +482,7 @@ defmodule Vxpipe.Providers.ElevenLabs.RealtimeRoomTest do
           %{"type" => "response.created", "response" => %{"id" => "response_2"}},
           audio(context.pcm)
         ] do
-      send(context.provider, {:elevenlabs_realtime, wire, JSON.encode!(message)})
+      send(context.provider, {:vxpipe_realtime, wire, JSON.encode!(message)})
     end
 
     _ = :sys.get_state(context.authority)

@@ -1,7 +1,7 @@
-defmodule Vxpipe.Providers.ElevenLabs.RealtimeInput do
+defmodule Vxpipe.CallEngine.Speech.Realtime.RealtimeInput do
   @moduledoc "Orders live audio, explicit caller text and private continuations around server VAD."
   alias Vxpipe.CallEngine.Speech.InputSignal
-  alias Vxpipe.Providers.ElevenLabs.Realtime
+  alias Vxpipe.CallEngine.Speech.Realtime.Protocol, as: Realtime
 
   def audio(state, context, pcm) do
     with true <- not explicit_waiting?(state) and not queued_input?(state),

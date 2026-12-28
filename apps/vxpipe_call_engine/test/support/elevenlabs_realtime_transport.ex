@@ -23,7 +23,7 @@ defmodule Vxpipe.CallEngine.TestElevenLabsRealtimeTransport do
   end
 
   def handle_call({:deliver, message}, _from, state) do
-    send(state.owner, {:elevenlabs_realtime, self(), JSON.encode!(message)})
+    send(state.owner, {:vxpipe_realtime, self(), JSON.encode!(message)})
     {:reply, :ok, state}
   end
 end

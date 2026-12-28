@@ -1,4 +1,4 @@
-defmodule Vxpipe.Providers.ElevenLabs.RealtimeOutput do
+defmodule Vxpipe.CallEngine.Speech.Realtime.RealtimeOutput do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Speech.{Channel, Event}

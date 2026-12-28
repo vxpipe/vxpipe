@@ -5,7 +5,8 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
   alias Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation
   alias Vxpipe.Providers.Google.{STS, STSSession}
   alias Vxpipe.Providers.OpenAI.{GPTLive, GPTLiveSession}
-  alias Vxpipe.Providers.ElevenLabs.{Realtime, RealtimeOpening, RealtimeSession}
+  alias Vxpipe.Providers.ElevenLabs.{Realtime, RealtimeSession}
+  alias Vxpipe.CallEngine.Speech.Realtime.RealtimeOpening
 
   @derive {Inspect, only: [:call_id, :participant_id, :activation_id, :usage_provider]}
   @enforce_keys [

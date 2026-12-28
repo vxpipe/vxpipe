@@ -1,4 +1,4 @@
-defmodule Vxpipe.Providers.ElevenLabs.RealtimeWatchdog do
+defmodule Vxpipe.CallEngine.Speech.Realtime.RealtimeWatchdog do
   @moduledoc false
 
   @timeout 30_000
