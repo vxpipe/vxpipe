@@ -99,6 +99,94 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
              )
   end
 
+  test "speech discovery and publication keep the language model separate from Fish options",
+       ctx do
+    session = initialize(ctx.endpoint)
+
+    call = fn name, args ->
+      request = Map.put(args, :tenant_key, ctx.tenant.key)
+      response = invoke(ctx.endpoint, session, System.unique_integer([:positive]), name, request)
+
+      assert %{"result" => %{"isError" => false, "structuredContent" => content}} =
+               JSON.decode!(response.resp_body)
+
+      content
+    end
+
+    catalog =
+      call.("list_provider_models", %{provider: "fish_audio", capability: "speech_to_speech"})
+
+    assert Map.new(catalog["items"], &{&1["id"], &1["requires_llm"]}) ==
+             %{"live-3" => true, "realtime-1-mini" => false}
+
+    speech = %{"provider" => "fish_audio", "model" => "realtime-1-mini"}
+
+    mini =
+      Map.put(source(), "defaults", %{
+        "model_type" => "speech_to_speech",
+        "capabilities" => %{"speech_to_speech" => speech}
+      })
+
+    assert %{"flow_id" => id, "revision" => 1} = call.("create_flow", %{flow_definition: mini})
+
+    assert %{"published_revision" => 1} =
+             call.("publish_flow_revision", %{flow_id: id, revision: 1})
+
+    live =
+      mini
+      |> put_in(["defaults", "capabilities", "speech_to_speech", "model"], "live-3")
+      |> put_in(["defaults", "capabilities", "llm"], %{
+        "provider" => "openai",
+        "model" => "gpt-6-luna"
+      })
+
+    assert %{"validation_errors" => []} = call.("validate_flow", %{flow_definition: live})
+
+    assert %{"revision" => 2} =
+             call.("update_flow", %{flow_id: id, base_revision: 1, flow_definition: live})
+
+    assert %{"published_revision" => 2} =
+             call.("publish_flow_revision", %{flow_id: id, revision: 2})
+
+    assert %{"flow_definition" => ^mini} = call.("get_flow", %{flow_id: id, revision: 1})
+    assert %{"flow_definition" => ^live} = call.("get_flow", %{flow_id: id, revision: 2})
+  end
+
+  def resolve(_owner, tenant, provider, "default") when provider in ["openai", "fish_audio"] do
+    {:ok,
+     %Vxpipe.Calls.ResolvedProviderCredential{
+       credential: %Vxpipe.Calls.ProviderCredential{
+         id: "fixture-#{provider}",
+         tenant_key: tenant,
+         owner: {:tenant, tenant},
+         provider: provider,
+         name: "default",
+         auth_kind: "api_key"
+       },
+       payload: %{"api_key" => "synthetic"}
+     }}
+  end
+
+  def with_active(_owner, _tenant, _requirements, operation), do: operation.()
+
+  def list_bindings(_owner, tenant) do
+    bindings =
+      for provider <- ["openai", "fish_audio"] do
+        %{
+          provider: provider,
+          name: "default",
+          source: :tenant,
+          status: :connected,
+          credential_id: "fixture-#{provider}",
+          platform_available: false,
+          saved_fields: ["api_key"],
+          last_validated_at: nil
+        }
+      end
+
+    {:ok, %{tenant: %{key: tenant, name: "Fixture"}, bindings: bindings}}
+  end
+
   def authenticate(actor, _secret), do: {:ok, actor}
   def list(_owner, _tenant), do: {:ok, []}
 
