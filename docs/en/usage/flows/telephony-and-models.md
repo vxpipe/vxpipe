@@ -316,9 +316,11 @@ Keep provider detection for transfer destinations.
 For continuous audio, choose [Gemini Live Duplex 1](https://aistudio.google.com/docs/live-api/duplex)
 (`gemini-live-duplex-1`). Google controls when to speak and when to yield.
 Choose a preset such as `Fola` and keep turn detection set to `provider`.
-The opening is part of session creation. Vxpipe checks the spoken words of
-a fixed greeting before playing it. The model accepts audio and tool results
-during the call. For typed turns or the private notices required by
+For a configured greeting, Vxpipe asks the model to speak first even if the caller
+is silent. For a fixed greeting, Vxpipe verifies the words before playback
+and ends the session if verification fails or takes longer than 30 seconds.
+The model accepts audio and tool results during the call. For typed turns
+or the private notices required by
 `data_request`, choose a turn-based model. A draft can keep that combination
 while you edit, and publication identifies the affected agent.
 

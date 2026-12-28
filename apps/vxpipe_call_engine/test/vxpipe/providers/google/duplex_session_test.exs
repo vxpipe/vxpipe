@@ -4,6 +4,7 @@ defmodule Vxpipe.Providers.Google.DuplexSessionTest do
   alias Vxpipe.CallEngine.Speech.{CapabilityTree, Event, Session}
   alias Vxpipe.Providers.Google.{Duplex, DuplexSession}
   alias Vxpipe.CallEngine.TestGoogleSTSTransport, as: Wire
+  @keepalive :binary.copy(<<0>>, 3_200)
   @tone :binary.copy(<<0, 16>>, 480)
 
   test "a live interaction acknowledges creation before continuous paced input and caller evidence" do
@@ -19,7 +20,7 @@ defmodule Vxpipe.Providers.Google.DuplexSessionTest do
     assert Base.decode64!(data) == pcm
     assert %{"data" => ^data} = control(wire, "input.audio.append")
     assert %{"data" => silent} = control(wire, "input.audio.append")
-    assert Base.decode64!(silent) == :binary.copy(<<0>>, 640)
+    assert Base.decode64!(silent) == @keepalive
     transcript(wire, "user", "caller", "Hello")
     ref = event(session, :speech_started).turn_ref
     assert %Event{turn_ref: ^ref, text: "Hello", final: true} = event(session, :input_transcript)
@@ -139,6 +140,7 @@ defmodule Vxpipe.Providers.Google.DuplexSessionTest do
   test "a protected fixed opening buffers until its exact spoken words have been verified" do
     {session, wire, context} = ready({:fixed, "Welcome"})
     assert :ok = Session.begin_opening(session, {:fixed, "Welcome"}, response_context: context)
+    assert Base.decode64!(control(wire, "input.audio.append")["data"]) == @keepalive
     output(wire, @tone)
     transcript(wire, "model", "first", "Welcome")
     refute_received {:vxpipe_speech_audio, _}
@@ -333,7 +335,7 @@ defmodule Vxpipe.Providers.Google.DuplexSessionTest do
 
     for _ <- 1..2 do
       assert Base.decode64!(control(wire, "input.audio.append")["data"]) ==
-               :binary.copy(<<0>>, 640)
+               @keepalive
     end
 
     transcript(wire, "user", "held", "Hello")
@@ -584,7 +586,7 @@ defmodule Vxpipe.Providers.Google.DuplexSessionTest do
   defp next_voice(wire, left) when left > 0 do
     %{"data" => data} = control(wire, "input.audio.append")
 
-    if Base.decode64!(data) == :binary.copy(<<0>>, 640),
+    if Base.decode64!(data) == @keepalive,
       do: next_voice(wire, left - 1),
       else: data
   end

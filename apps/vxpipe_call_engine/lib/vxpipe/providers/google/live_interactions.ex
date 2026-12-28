@@ -17,7 +17,7 @@ defmodule Vxpipe.Providers.Google.LiveInteractions do
       event_type: "interaction.create",
       model: config.model,
       store: false,
-      system_instruction: config.system_prompt <> "\n" <> opening(config.opening),
+      system_instruction: instructions(config.system_prompt, config.opening),
       tools: tools,
       generation_config: %{
         speech_config: [%{voice: config.voice, language: config.language}],
@@ -30,11 +30,24 @@ defmodule Vxpipe.Providers.Google.LiveInteractions do
   def complete, do: JSON.encode!(%{event_type: "interaction.complete"})
   def audio(pcm), do: JSON.encode!(%{event_type: "input.audio.append", data: Base.encode64(pcm)})
 
-  defp opening(nil), do: "Wait for the caller to speak before responding."
-  defp opening(:generated), do: "Greet the caller briefly now, then wait for their reply."
+  @doc false
+  def speak_first?({:fixed, _}), do: true
+  def speak_first?(:generated), do: true
+  def speak_first?(nil), do: false
 
-  defp opening({:fixed, text}),
-    do: "Begin now. Say exactly the following words, then wait for the caller.\n" <> text
+  defp instructions(prompt, opening) do
+    if speak_first?(opening) do
+      "Speak first as soon as the session starts, even if the caller is silent.\n\n" <>
+        prompt <> "\n\nThe call is connected. Greet the user now" <> greeting(opening)
+    else
+      prompt <> "\nWait for the caller to speak before responding."
+    end
+  end
+
+  defp greeting(:generated), do: " with a brief welcome, then wait for their reply."
+
+  defp greeting({:fixed, text}),
+    do: " with exactly these words, then wait for their reply.\n" <> text
 
   def result(id, name, value) when is_map(value) do
     encoded =

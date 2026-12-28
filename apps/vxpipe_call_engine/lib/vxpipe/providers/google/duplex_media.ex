@@ -4,7 +4,9 @@ defmodule Vxpipe.Providers.Google.DuplexMedia do
   alias Vxpipe.CallEngine.Speech.Event
   alias Vxpipe.Providers.Google.LiveTranscripts
 
-  @silence :binary.copy(<<0>>, 640)
+  @bytes_per_ms 32
+  @frame_bytes 20 * @bytes_per_ms
+  @keepalive :binary.copy(<<0>>, 100 * @bytes_per_ms)
   @gap_ms 800
 
   def new(channel, opening) do
@@ -66,11 +68,15 @@ defmodule Vxpipe.Providers.Google.DuplexMedia do
     end
   end
 
-  def next(%{input: <<pcm::binary-size(640), rest::binary>>} = media),
+  def input_ms(bytes), do: div(bytes, @bytes_per_ms)
+
+  def next(%{input: <<>>} = media), do: {@keepalive, media}
+
+  def next(%{input: <<pcm::binary-size(@frame_bytes), rest::binary>>} = media),
     do: {pcm, %{media | input: rest}}
 
   def next(media) do
-    pcm = media.input <> binary_part(@silence, 0, 640 - byte_size(media.input))
+    pcm = media.input <> binary_part(@keepalive, 0, @frame_bytes - byte_size(media.input))
     {pcm, %{media | input: <<>>}}
   end
 

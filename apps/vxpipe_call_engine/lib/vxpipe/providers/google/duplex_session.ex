@@ -226,7 +226,7 @@ defmodule Vxpipe.Providers.Google.DuplexSession do
     {pcm, media} = DuplexMedia.next(state.media)
 
     case write(state, LiveInteractions.audio(pcm)) do
-      :ok -> {:noreply, schedule(%{state | media: media})}
+      :ok -> {:noreply, schedule(%{state | media: media}, DuplexMedia.input_ms(byte_size(pcm)))}
       _ when state.rotating? -> {:noreply, state}
       _ -> stop(state)
     end
@@ -375,11 +375,11 @@ defmodule Vxpipe.Providers.Google.DuplexSession do
   end
 
   defp ready(state),
-    do: schedule(%{state | phase: :ready, tick: System.monotonic_time(:millisecond)})
+    do: schedule(%{state | phase: :ready, tick: System.monotonic_time(:millisecond)}, 20)
 
-  defp schedule(state) do
+  defp schedule(state, delay_ms) do
     now = System.monotonic_time(:millisecond)
-    tick = max(state.tick + 20, now + 1)
+    tick = max(state.tick + delay_ms, now + 1)
     Process.send_after(self(), {:audio_tick, state.wire}, tick - now)
     %{state | tick: tick}
   end

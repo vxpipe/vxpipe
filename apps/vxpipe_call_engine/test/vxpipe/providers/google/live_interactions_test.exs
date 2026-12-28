@@ -41,7 +41,7 @@ defmodule Vxpipe.Providers.Google.LiveInteractionsTest do
              }
            } = JSON.decode!(LiveInteractions.start(config, nil))
 
-    assert prompt =~ "Welcome." and prompt =~ "Help"
+    assert String.ends_with?(prompt, "\nWelcome.")
 
     assert JSON.decode!(LiveInteractions.start(config, "session")) == %{
              "event_type" => "interaction.connect",
@@ -59,6 +59,22 @@ defmodule Vxpipe.Providers.Google.LiveInteractionsTest do
           [opening: {:fixed, ""}]
         ] do
       assert {:error, :invalid_configuration} = Duplex.new([api_key: "key"] ++ invalid)
+    end
+  end
+
+  test "Duplex explicitly invites speech on silence only for an opening" do
+    for opening <- [:generated, {:fixed, "Welcome."}, nil] do
+      {:ok, config} = Duplex.new(api_key: "test-key", system_prompt: "Help.", opening: opening)
+      %{"system_instruction" => prompt} = JSON.decode!(LiveInteractions.start(config, nil))
+
+      if opening do
+        assert String.starts_with?(prompt, "Speak first as soon as the session starts")
+        assert prompt =~ "even if the caller is silent"
+        assert prompt =~ "\n\nHelp.\n\nThe call is connected. Greet the user now"
+      else
+        refute prompt =~ "Speak first"
+        assert prompt =~ "Wait for the caller"
+      end
     end
   end
 
