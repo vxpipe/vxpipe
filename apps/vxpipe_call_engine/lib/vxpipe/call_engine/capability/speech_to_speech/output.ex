@@ -75,8 +75,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
       {<<>>, _} ->
         finish_generation(state)
 
-      {pcm, _} ->
-        frame = playout_frame(output, pcm, state)
+      {pcm, timestamp} ->
+        frame = playout_frame(output, pcm, timestamp, state)
         _ = Vxpipe.CallEngine.Diagnostics.ProbeCapture.filtered_tail(frame)
         {request, timer} = OutputSink.request_push(state.sink, frame)
 
@@ -404,14 +404,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
     do: Effective.transcript_route_permitted?(policy, source, recipient)
 
   defp output_frame(output, %Audio{payload: payload} = audio, state) do
-    {pcm, filter} =
+    {pcm, timestamp, filter} =
       if state.descriptor.format.sample_rate == 24_000 and state.room_format.sample_rate == 16_000 do
-        {pcm, _, filter} =
-          PlaybackDownsampler.push(output.filter || PlaybackDownsampler.new(), payload)
-
-        {pcm, filter}
+        PlaybackDownsampler.push(output.filter || PlaybackDownsampler.new(), payload)
       else
-        {pcm, _} =
+        {pcm, timestamp} =
           PCMResampler.resample(
             payload,
             output.input_samples,
@@ -419,7 +416,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
             state.room_format.sample_rate
           )
 
-        {pcm, nil}
+        {pcm, timestamp, nil}
       end
 
     updated = %{
@@ -428,7 +425,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
         filter: filter
     }
 
-    frame = playout_frame(output, pcm, state)
+    frame = playout_frame(output, pcm, timestamp, state)
 
     _ =
       Vxpipe.CallEngine.Diagnostics.ProbeCapture.reply(
@@ -440,7 +437,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
     {frame, %{state | active_output: updated}}
   end
 
-  defp playout_frame(output, payload, state) do
+  defp playout_frame(output, payload, timestamp, state) do
     format = state.descriptor.format
     identity = state.frame_identity
 
@@ -452,6 +449,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
       connection_id: Map.get(identity, :connection_id, "connection"),
       command_id: Map.get(identity, :command_id, "command"),
       correlation_id: output.sink_turn,
+      source_frame: {output.output.ref, div(timestamp, state.room_format.frame_samples)},
       codec: format.encoding,
       sample_rate: state.room_format.sample_rate,
       channels: format.channels,

@@ -29,6 +29,8 @@
 - Phone recordings keep the last confirmed speech frame when a call ends
   immediately after playback. A late playback timer no longer inserts a
   silent frame into continuous speech.
+- Recordings keep a single copy of shared speech and wait sounds when
+  listeners join at different times or their playback clocks drift apart.
 
 ## 0.8.3 - 2026-12-27
 

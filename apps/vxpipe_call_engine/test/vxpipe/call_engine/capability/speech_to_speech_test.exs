@@ -91,6 +91,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechTest do
     assert_receive {:test_audio_output, _sink, frame}
     assert frame.sample_rate == 16_000
 
+    assert {source, 0} = frame.source_frame
+    assert is_reference(source)
     assert frame.payload == reply_pcm_prefix("RECEIVED HI", byte_size(frame.payload))
 
     complete_playback(20)
@@ -274,6 +276,44 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechTest do
 
     assert_receive {:test_audio_output, ^sink, frame}
     assert {frame.sample_rate, byte_size(frame.payload)} == {16_000, 32}
+    assert_receive {:test_audio_output_finish, ^sink, _}
+  end
+
+  test "native speech packets start at their room sample offset across chunks and drain" do
+    {_tree, capability, sink} =
+      start_capability(
+        policy: unrestricted(),
+        provider: {Vxpipe.CallEngine.SpeechSTSContractProvider, [sample_rate: 24_000]},
+        provider_private: [observer: self()],
+        room_format: %{sample_rate: 16_000, frame_samples: 320, channels: 1}
+      )
+
+    provider = Vxpipe.CallEngine.Speech.Session.provider(:sys.get_state(capability).session)
+    turn = make_ref()
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :turn_ended, [turn_ref: turn, text: "CALLER", endpointing: :provider_gap]}
+             )
+
+    assert_receive {:sts_output_permitted, ^provider, _, ^turn, ref}
+
+    for packet <- [0, 4] do
+      assert {:ok, _} =
+               GenServer.call(provider, {:output, ref, :binary.copy(<<1000::little-16>>, 2_400)})
+
+      assert_receive {:test_audio_output, ^sink, %{source_frame: {^ref, ^packet}}}
+      assert_receive {:vxpipe_speech_credit, _, ^ref, _, :ok}
+    end
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :output_completed, [turn_ref: turn, request_ref: ref]}
+             )
+
+    assert_receive {:test_audio_output, ^sink, %{source_frame: {^ref, 9}}}
     assert_receive {:test_audio_output_finish, ^sink, _}
   end
 

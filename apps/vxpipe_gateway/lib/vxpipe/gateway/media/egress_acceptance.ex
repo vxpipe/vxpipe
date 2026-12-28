@@ -23,6 +23,7 @@ defmodule Vxpipe.Gateway.Media.EgressAcceptance do
         incarnation_id: current.incarnation_id,
         source_participant_id: current.source_participant_id,
         connection_id: connection_id,
+        source_frame: source_frame(current),
         sample_rate: Map.get(current, :sample_rate, handoff.format.sample_rate),
         channels: Map.get(current, :channels, handoff.format.channels),
         origin: Map.get(current, :origin, :participant),
@@ -34,6 +35,17 @@ defmodule Vxpipe.Gateway.Media.EgressAcceptance do
 
     :ok
   end
+
+  # Both transports accept one 20 ms packet at a time. Their counts start
+  # at zero even when the listener joined an existing run partway through.
+  @doc false
+  def source_frame(%{source_frame: {run, first}, played_frames: count}),
+    do: {run, first + count}
+
+  def source_frame(%{source_frame: {run, first}, played_packets: count}),
+    do: {run, first + count}
+
+  def source_frame(_current), do: nil
 
   # Private room assets are subject to the handoff's listener and permission
   # checks. Private participant audio (e.g. a transfer briefing) never leaves here.

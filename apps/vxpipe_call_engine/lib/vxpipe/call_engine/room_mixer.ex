@@ -475,6 +475,7 @@ defmodule Vxpipe.CallEngine.RoomMixer do
       recording_egress_room_duplicate_frames: egress_stats.room_duplicate_frames,
       recording_egress_agent_duplicate_frames: Map.get(egress_stats, :agent_duplicate_frames, 0),
       recording_egress_duplicate_frames: Map.get(egress_stats, :recording_duplicate_frames, 0),
+      recording_egress_late_duplicate_frames: egress_stats.late_duplicate_frames,
       recording_egress_selected_connection_ids:
         Map.get(egress_stats, :selected_connection_ids, [])
     }

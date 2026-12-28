@@ -4,6 +4,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputRecordingTest do
   alias Vxpipe.CallEngine.Media.{AudioOutputFrame, OutputSink}
   alias Vxpipe.CallEngine.MediaPolicy.{Effective, Enforcer, Snapshot}
   alias Vxpipe.CallEngine.RoomMixer
+  alias Vxpipe.Gateway.Media.EgressAcceptance
   alias Vxpipe.Gateway.Media.AudioOutput
 
   @identity [tenant_id: "tenant", room_id: "room", incarnation_id: "incarnation"]
@@ -26,6 +27,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputRecordingTest do
            Map.to_list(format) ++
            [
              recording_token: token,
+             recording_caller: if(context[:room_track], do: :standalone),
              clock: now,
              clock_origin_ms: @origin,
              awaiting_opening_audio: true,
@@ -43,7 +45,8 @@ defmodule Vxpipe.Gateway.Media.AudioOutputRecordingTest do
         @identity ++
           [
             id: "agent",
-            mode: {:individual_tracks, ["agent"]},
+            mode:
+              if(context[:room_track], do: :room_track, else: {:individual_tracks, ["agent"]}),
             recording_token: token,
             subscriber: self()
           ]
@@ -91,6 +94,37 @@ defmodule Vxpipe.Gateway.Media.AudioOutputRecordingTest do
     confirm(ctx, tick, 20)
     completed(ctx, 20)
     assert Enum.map(tail(ctx), & &1.payload) == [pcm]
+  end
+
+  @tag room_track: true
+  test "a mid-cue phone join records the same positions as a delayed second output", ctx do
+    run = make_ref()
+    packets = play(ctx, [8, 9], origin: :room, audio_scope: :private, source_frame: {run, 25})
+
+    for index <- 0..1, do: confirm(ctx, sent(ctx, index, 20), 20)
+    completed(ctx, 40)
+
+    assert {:ok, other} = RoomMixer.open_recording_egress(ctx.mixer, "other")
+
+    current =
+      Map.new(
+        @identity ++
+          [
+            source_participant_id: "agent",
+            origin: :room,
+            audio_scope: :private,
+            source_frame: {run, 24}
+          ]
+      )
+
+    for {pcm, count} <- Enum.with_index(packets, 1) do
+      :ok = EgressAcceptance.record(other, Map.put(current, :played_packets, count), "other", pcm)
+      :atomics.add(ctx.clock, 1, 20)
+    end
+
+    assert length(tail(ctx)) == 2
+    assert Enum.map(tail(ctx), & &1.payload) == packets
+    assert RoomMixer.stats(ctx.mixer).recording_egress_room_duplicate_frames == 2
   end
 
   @tag rate: 16_000, start_ms: 119

@@ -309,6 +309,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioEgress do
       incarnation_id: frame.incarnation_id,
       room_id: frame.room_id,
       source_participant_id: frame.participant_id,
+      source_frame: frame.source_frame,
       sample_rate: frame.sample_rate,
       channels: frame.channels,
       tenant_id: frame.tenant_id,

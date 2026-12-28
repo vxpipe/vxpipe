@@ -17,7 +17,7 @@ defmodule Vxpipe.CallEngine.Media.EgressAcceptedFrame do
     :channels,
     :payload
   ]
-  defstruct @enforce_keys ++ [origin: :participant]
+  defstruct @enforce_keys ++ [origin: :participant, source_frame: nil]
 
   @type t :: %__MODULE__{
           tenant_id: String.t(),
@@ -28,6 +28,7 @@ defmodule Vxpipe.CallEngine.Media.EgressAcceptedFrame do
           sample_rate: pos_integer(),
           channels: pos_integer(),
           origin: :participant | :room,
+          source_frame: nil | Vxpipe.CallEngine.Media.AudioOutputFrame.source_frame(),
           payload: binary()
         }
 end

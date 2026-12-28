@@ -10,13 +10,21 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
   Duplicate evidence keeps an exact counter (`room_duplicate_frames` /
   `agent_duplicate_frames`) while `selected_connection_ids` is only a bounded
   sample (first 64 distinct duplicate choices, sorted for stats). The sample
-  may omit ids under sustained duplication; the counters never do.
+  may omit ids under sustained duplication. The counters include late copies.
+  `late_duplicate_frames` counts those suppressed after the writer received
+  the winning frame, so its immutable chunk cannot include them.
   """
 
   alias Vxpipe.CallEngine.Media.NormalizedFrame
   alias Vxpipe.CallEngine.MediaPolicy.Snapshot
   alias Vxpipe.CallEngine.Recording.EgressHandoff
-  alias Vxpipe.CallEngine.RoomMixer.{RecordingSelection, SubscriptionCatalog, TimestampBuffer}
+
+  alias Vxpipe.CallEngine.RoomMixer.{
+    RecordingPositions,
+    RecordingSelection,
+    SubscriptionCatalog,
+    TimestampBuffer
+  }
 
   @maximum_selected_connections 64
 
@@ -36,8 +44,10 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
                 connection_seq: 0,
                 room_duplicate_frames: 0,
                 agent_duplicate_frames: 0,
+                late_duplicate_frames: 0,
                 selected_connection_ids: MapSet.new(),
                 flushed_ends: %{},
+                positions: %RecordingPositions{},
                 live_handoffs: %{},
                 bound_listeners: %{}
               ]
@@ -68,6 +78,8 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
                clock: Keyword.get(options, :clock, fn -> System.monotonic_time(:millisecond) end),
                clock_origin_ms: clock_origin_ms,
                frame_samples: format.frame_samples,
+               history_frames:
+                 max(maximum_timestamps, Keyword.fetch!(options, :maximum_sink_frames)),
                gate: counters,
                sample_rate: format.sample_rate
              },
@@ -155,7 +167,14 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
     # listener must not retain a room-cue exception through re-entry. It also
     # drops the admission rank so a reused connection id re-admits as most
     # recent and the rank registry stays bounded by live connections.
-    cleared = %{state | live_handoffs: Map.new(live), source_sequences: source_sequences}
+    live = Map.new(live)
+
+    cleared = %{
+      state
+      | live_handoffs: live,
+        source_sequences: source_sequences,
+        positions: RecordingPositions.retain(state.positions, live)
+    }
 
     cleared = %{
       cleared
@@ -200,6 +219,7 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
     %{
       state
       | live_handoffs: live,
+        positions: RecordingPositions.retain(state.positions, live),
         bound_listeners: bound_listeners,
         connection_order: connection_order
     }
@@ -266,7 +286,8 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
         snapshot.effective.record_audio
       )
 
-    {dropped, %{state | buffer: buffer}}
+    positions = RecordingPositions.install_policy(state.positions, revision)
+    {dropped, %{state | buffer: buffer, positions: positions}}
   end
 
   @spec put(t(), EgressHandoff.t(), NormalizedFrame.t(), Snapshot.t(), SubscriptionCatalog.t()) ::
@@ -294,6 +315,7 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
       }
 
       size = state.configuration.frame_samples
+      frame = RecordingPositions.assign(state.positions, handoff, frame, size)
       slot = div(frame.timestamp, size) * size
 
       last_end = Map.get(state.flushed_ends, RecordingSelection.group_key(frame), 0)
@@ -302,7 +324,25 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
         :ok = EgressHandoff.count_rejection(handoff)
         {:error, :stale_timestamp, state}
       else
-        dedupe_put(state, frame, slot, size)
+        case RecordingPositions.check(state.positions, frame) do
+          :retired ->
+            :ok = EgressHandoff.count_rejection(handoff)
+            {:error, :stale_sequence, state}
+
+          {:duplicate, selected} ->
+            positions = state.positions
+            state = count_duplicate(state, frame, selected)
+
+            {:ok,
+             %{
+               state
+               | positions: RecordingPositions.remember(positions, handoff, frame, nil),
+                 late_duplicate_frames: state.late_duplicate_frames + 1
+             }}
+
+          {:new, frame} ->
+            dedupe_put(state, handoff, frame, size)
+        end
       end
     else
       {:error, reason} ->
@@ -318,7 +358,11 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
     case TimestampBuffer.take_through(state.buffer, timestamp) do
       {:ok, buckets, buffer} ->
         ends = flushed_ends(state, buckets, timestamp)
-        {:ok, buckets, %{state | buffer: buffer, flushed_ends: ends}}
+
+        positions =
+          RecordingPositions.flush(state.positions, buckets, timestamp, state.configuration)
+
+        {:ok, buckets, %{state | buffer: buffer, flushed_ends: ends, positions: positions}}
 
       {:error, reason} ->
         {:error, reason}
@@ -349,6 +393,7 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
       room_duplicate_frames: 0,
       agent_duplicate_frames: 0,
       recording_duplicate_frames: 0,
+      late_duplicate_frames: 0,
       selected_connection_ids: []
     }
 
@@ -360,6 +405,7 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
       buffer_overflows: state.buffer_overflows,
       room_duplicate_frames: state.room_duplicate_frames,
       agent_duplicate_frames: state.agent_duplicate_frames,
+      late_duplicate_frames: state.late_duplicate_frames,
       recording_duplicate_frames: state.room_duplicate_frames + state.agent_duplicate_frames,
       selected_connection_ids: state.selected_connection_ids |> MapSet.to_list() |> Enum.sort()
     })
@@ -367,31 +413,59 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
 
   # The room grid bounds memory. Select by actual playback intervals on
   # either side of a boundary, and keep the PCM offset separate from its key.
-  defp dedupe_put(state, frame, slot, size) do
+  defp dedupe_put(state, handoff, frame, size) do
+    buffer = state.buffer
+    slot = div(frame.timestamp, size) * size
+
     matches =
-      for at <- [slot - size, slot, slot + size],
-          {key, other} <- Map.get(state.buffer.buckets, at, %{}),
+      for {at, bucket} <- buffer.buckets,
+          {key, other} <- bucket,
           RecordingSelection.same_group?(other, frame, size) do
         {at, key, other}
       end
-      |> Enum.sort_by(fn {_, _, other} -> {other.payload != frame.payload, other.timestamp} end)
+      |> Enum.sort_by(fn {_, _, other} ->
+        {not RecordingSelection.same_position?(other, frame), other.payload != frame.payload,
+         other.timestamp}
+      end)
 
     case matches do
       [] ->
-        insert(
-          state,
-          state.buffer,
-          slot,
-          frame_with_evidence(frame, 0, nil, state.connection_order)
-        )
+        winner = frame_with_evidence(frame, 0, nil, state.connection_order)
+        positions = RecordingPositions.remember(state.positions, handoff, frame, nil)
+        insert(state, buffer, slot, winner, positions)
 
-      [{at, key, kept} | rest] ->
-        {winner, selected} = select(kept, frame, rest, state.connection_order, size)
-        duplicates = kept.recording_duplicate_frames + 1
+      [{_, _, kept} | _] ->
+        {winner, selected, replaced} =
+          resolve_matches(frame, matches, state.connection_order, size)
+
+        duplicates = Enum.sum_by(replaced, fn {_, _, f} -> f.recording_duplicate_frames + 1 end)
         winner = frame_with_evidence(winner, duplicates, selected, state.connection_order)
-        buffer = TimestampBuffer.delete(state.buffer, at, key)
+
+        buffer =
+          Enum.reduce(replaced, buffer, fn {at, key, _}, acc ->
+            TimestampBuffer.delete(acc, at, key)
+          end)
+
         target = div(winner.timestamp, size) * size
-        insert(count_duplicate(state, frame, selected), buffer, target, winner)
+        positions = RecordingPositions.remember(state.positions, handoff, frame, kept)
+        state = count_duplicate(state, frame, selected, length(replaced))
+        insert(state, buffer, target, winner, positions)
+    end
+  end
+
+  # While one sink is ahead, its future positions can overlap or precede
+  # several earlier packets confirmed by another sink. Prefer the ordered
+  # prefix. After a flush, current audio also wins over late copies that
+  # straddle it. Preserve unrelated conflicts unless every comparison wins.
+  defp resolve_matches(frame, [{_, _, kept} = first | rest] = matches, order, size) do
+    if Enum.any?(matches, fn {_, _, f} -> RecordingSelection.prefer?(frame, f) end) and
+         Enum.all?(matches, fn {_, _, f} ->
+           match?({:replace, _, _}, RecordingSelection.resolve(f, frame, order, size))
+         end) do
+      {frame, frame.connection_id, matches}
+    else
+      {winner, selected} = select(kept, frame, rest, order, size)
+      {winner, selected, [first]}
     end
   end
 
@@ -402,7 +476,7 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
       {:keep_first, 1, selected} ->
         winner = RecordingSelection.track_equivalent(kept, incoming, order)
 
-        if rest == [] and incoming.payload == kept.payload do
+        if rest == [] and RecordingSelection.equivalent?(incoming, kept) do
           {%{winner | timestamp: min(incoming.timestamp, kept.timestamp)}, selected}
         else
           {winner, selected}
@@ -416,10 +490,10 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
     end
   end
 
-  defp insert(state, buffer, slot, frame) do
+  defp insert(state, buffer, slot, frame, positions) do
     case TimestampBuffer.put(buffer, frame, slot) do
       {:ok, updated} ->
-        {:ok, %{state | buffer: updated}}
+        {:ok, %{state | buffer: updated, positions: positions}}
 
       {:error, :buffer_full} ->
         {:error, :buffer_full, %{state | buffer_overflows: state.buffer_overflows + 1}}
@@ -449,7 +523,7 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
     }
   end
 
-  defp count_duplicate(state, frame, selected) do
+  defp count_duplicate(state, frame, selected, count \\ 1) do
     # Bounded 64-entry sample of duplicate choices. The exact duplicate
     # counters below always increment; only the sampled id set is capped,
     # keeping the first 64 distinct winners.
@@ -457,7 +531,7 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
 
     selected_ids =
       cond do
-        MapSet.member?(selected_ids, selected) ->
+        is_nil(selected) or MapSet.member?(selected_ids, selected) ->
           selected_ids
 
         MapSet.size(selected_ids) < @maximum_selected_connections ->
@@ -471,14 +545,14 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
       :room ->
         %{
           state
-          | room_duplicate_frames: state.room_duplicate_frames + 1,
+          | room_duplicate_frames: state.room_duplicate_frames + count,
             selected_connection_ids: selected_ids
         }
 
       _participant ->
         %{
           state
-          | agent_duplicate_frames: state.agent_duplicate_frames + 1,
+          | agent_duplicate_frames: state.agent_duplicate_frames + count,
             selected_connection_ids: selected_ids
         }
     end

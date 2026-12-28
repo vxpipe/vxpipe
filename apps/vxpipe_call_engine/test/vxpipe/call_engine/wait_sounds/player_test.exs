@@ -177,6 +177,9 @@ defmodule Vxpipe.CallEngine.WaitSounds.PlayerTest do
     assert_receive {:test_audio_output, ^second_sink, second}
     assert first.payload == second.payload
     assert first.correlation_id == second.correlation_id
+    assert {run, 0} = first.source_frame
+    assert is_reference(run)
+    assert {^run, 0} = second.source_frame
 
     assert_receive {:player_pressure, ^player, %{depth: 2, limit: 2},
                     %{kind: :wait, status: :queued}}
@@ -193,7 +196,7 @@ defmodule Vxpipe.CallEngine.WaitSounds.PlayerTest do
   test "adding and replacing sinks retains the participant cursor and ignores retired outputs" do
     asset = asset(for i <- 0..499, into: <<>>, do: :binary.copy(<<i::little-signed-16>>, 960))
     {player, first} = start_player(asset, "changing")
-    assert_receive {:test_audio_output, ^first, _}
+    assert_receive {:test_audio_output, ^first, initial}
     assert :ok = TestAudioOutputSink.playback_progress(first, 3_000, 3_000)
     Player.pause(player)
     assert_receive {:vxpipe_wait_playback, ^player, "changing", {:paused, 144_000}}
@@ -214,6 +217,9 @@ defmodule Vxpipe.CallEngine.WaitSounds.PlayerTest do
     assert frame.payload == :binary.copy(<<150::little-signed-16>>, 960)
     assert frame.payload == old_frame.payload
     assert frame.correlation_id == old_frame.correlation_id
+    assert {run, 0} = frame.source_frame
+    refute initial.source_frame == {run, 0}
+    assert {^run, 0} = old_frame.source_frame
 
     replacement = start_supervised!({TestAudioOutputSink, observer: self()}, id: make_ref())
     sinks = %{"connection-changing" => replacement, "second" => second}
@@ -226,6 +232,9 @@ defmodule Vxpipe.CallEngine.WaitSounds.PlayerTest do
     assert_receive {:test_audio_output, ^second, retained_frame}, 1_000
     retained_frame = await_payload(second, retained_frame, replaced_frame.payload)
     assert replaced_frame.correlation_id == retained_frame.correlation_id
+    assert {^run, position} = replaced_frame.source_frame
+    assert position > 0
+    assert {^run, ^position} = retained_frame.source_frame
     refute_received {:test_audio_output, ^first, _}
     Player.stop(player)
     assert_receive {:vxpipe_wait_playback, ^player, "changing", :stopped}

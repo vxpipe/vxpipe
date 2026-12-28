@@ -34,8 +34,46 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingSelection do
 
   @spec same_group?(NormalizedFrame.t(), NormalizedFrame.t(), pos_integer()) :: boolean()
   def same_group?(%NormalizedFrame{} = a, %NormalizedFrame{} = b, size \\ 1) do
-    overlap?(a.timestamp, b.timestamp, size) and group_key(a) == group_key(b)
+    group_key(a) == group_key(b) and
+      (overlap?(a.timestamp, b.timestamp, size) or same_position?(a, b) or
+         crosses?(a, b) or crosses?(b, a))
   end
+
+  def same_position?(a, b) do
+    a.recording_position != nil and a.recording_position == b.recording_position and
+      a.policy_revision == b.policy_revision and
+      a.source_participant_id == b.source_participant_id and
+      a.payload == b.payload
+  end
+
+  # A newly attached listener can receive later packets from the same
+  # buffered cue before the first listener confirms the preceding packets.
+  # An earlier position that is confirmed later cannot follow its own
+  # successor on the one recorded track. Never move PCM into a future slot.
+  # Once the writer passed a gap, a late packet can occupy free time.
+  # It cannot restore the original ordering or evict live audio.
+  defp crosses?(a, b),
+    do:
+      not a.recording_backfill? and not b.recording_backfill? and
+        a.timestamp > b.timestamp and prefer?(a, b)
+
+  def prefer?(%{recording_position: {ref, i}} = a, %{recording_position: {ref, j}} = b)
+      when is_reference(ref) do
+    a.policy_revision == b.policy_revision and
+      a.source_participant_id == b.source_participant_id and
+      prefer_position?(i, a.recording_backfill?, j, b.recording_backfill?)
+  end
+
+  def prefer?(_, _), do: false
+
+  @doc false
+  def prefer_position?(i, late, j, other_late),
+    do: if(late == other_late, do: i < j, else: other_late)
+
+  def equivalent?(%{recording_position: {a, _}} = first, %{recording_position: {b, _}} = second)
+      when is_reference(a) and is_reference(b), do: same_position?(first, second)
+
+  def equivalent?(a, b), do: a.payload == b.payload
 
   @spec equivalent_max_order(NormalizedFrame.t(), %{String.t() => non_neg_integer()}) ::
           non_neg_integer()
@@ -60,7 +98,7 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingSelection do
         }) :: NormalizedFrame.t()
   def track_equivalent(%NormalizedFrame{} = kept, %NormalizedFrame{} = incoming, connection_order)
       when is_map(connection_order) do
-    if kept.payload == incoming.payload do
+    if equivalent?(kept, incoming) do
       max_order =
         max(
           equivalent_max_order(kept, connection_order),
@@ -104,28 +142,29 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingSelection do
         size \\ 1
       )
       when is_map(connection_order) do
-    if same_group?(kept, incoming, size) do
-      if kept.payload == incoming.payload do
-        selected = Map.get(kept, :recording_selected_connection_id) || kept.connection_id
-        {:keep_first, 1, selected}
-      else
-        kept_max = equivalent_max_order(kept, connection_order)
-        incoming_order = Map.get(connection_order, incoming.connection_id, 0)
-        kept_selected = Map.get(kept, :recording_selected_connection_id) || kept.connection_id
+    kept_selected = kept.recording_selected_connection_id || kept.connection_id
 
-        cond do
-          incoming_order > kept_max -> {:replace, 1, incoming.connection_id}
-          incoming_order < kept_max -> {:keep_first, 1, kept_selected}
-          # Same admission rank (should not happen for distinct connections):
-          # fall back to first accepted to keep behaviour deterministic.
-          # When the kept payload already represents several equivalent
-          # arrivals, kept_max is the highest rank seen for that payload, so
-          # a tie still prefers the preserved first equivalent frame.
-          true -> {:keep_first, 1, kept_selected}
-        end
-      end
-    else
-      :distinct
+    cond do
+      not same_group?(kept, incoming, size) ->
+        :distinct
+
+      equivalent?(kept, incoming) ->
+        {:keep_first, 1, kept_selected}
+
+      prefer?(kept, incoming) or prefer?(incoming, kept) ->
+        choose(prefer?(incoming, kept), kept_selected, incoming)
+
+      kept.payload == incoming.payload ->
+        # Equal samples on different turns keep the earlier turn's identity.
+        choose(incoming.timestamp < kept.timestamp, kept_selected, incoming)
+
+      true ->
+        kept_max = equivalent_max_order(kept, connection_order)
+        incoming_order = admission_order(incoming.connection_id, connection_order)
+        choose(incoming_order > kept_max, kept_selected, incoming)
     end
   end
+
+  defp choose(true, _, incoming), do: {:replace, 1, incoming.connection_id}
+  defp choose(false, kept_selected, _), do: {:keep_first, 1, kept_selected}
 end

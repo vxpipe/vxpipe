@@ -493,8 +493,8 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
         state = %{state | current: current}
 
         with :ok <- Session.validate_audio(state.session, audio),
-             {pcm, filter} <- convert_audio(audio.payload, state),
-             :ok <- push_converted(pcm, audio, request, state) do
+             {pcm, timestamp, filter} <- convert_audio(audio.payload, state),
+             :ok <- push_converted(pcm, timestamp, audio, request, state) do
           samples = current.input_samples + div(byte_size(audio.payload), 2)
 
           current =
@@ -657,12 +657,11 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
   end
 
   defp convert_audio(payload, %{current: %{filter: %PlaybackDownsampler{} = filter}}) do
-    {pcm, _timestamp, filter} = PlaybackDownsampler.push(filter, payload)
-    {pcm, filter}
+    PlaybackDownsampler.push(filter, payload)
   end
 
   defp convert_audio(payload, state) do
-    {pcm, _timestamp} =
+    {pcm, timestamp} =
       PCMResampler.resample(
         payload,
         state.current.input_samples,
@@ -670,11 +669,11 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
         state.room_format.sample_rate
       )
 
-    {pcm, nil}
+    {pcm, timestamp, nil}
   end
 
-  defp push_converted(pcm, audio, request, state) do
-    frame = output_frame(request, pcm, state)
+  defp push_converted(pcm, timestamp, audio, request, state) do
+    frame = output_frame(request, pcm, timestamp, state)
 
     _ =
       Vxpipe.CallEngine.Diagnostics.ProbeCapture.reply(
@@ -689,7 +688,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
   end
 
   defp finish_output(state, reference, request) do
-    {tail, _timestamp} =
+    {tail, timestamp} =
       if state.current.filter,
         do: PlaybackDownsampler.finish(state.current.filter),
         else: {<<>>, 0}
@@ -697,13 +696,13 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     if tail == <<>> do
       Output.finish(state.output, self(), reference, request)
     else
-      frame = output_frame(request, tail, state)
+      frame = output_frame(request, tail, timestamp, state)
       _ = Vxpipe.CallEngine.Diagnostics.ProbeCapture.filtered_tail(frame)
       Output.push_tail(state.output, self(), reference, request.output_sink, frame)
     end
   end
 
-  defp output_frame(request, normalized, state) do
+  defp output_frame(request, normalized, timestamp, state) do
     format = state.descriptor.format
 
     struct!(AudioOutputFrame, %{
@@ -714,6 +713,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
       connection_id: request.connection_id,
       command_id: request.command_id,
       correlation_id: request.correlation_id,
+      source_frame: {state.current.handle.ref, div(timestamp, state.room_format.frame_samples)},
       codec: format.encoding,
       sample_rate: state.room_format.sample_rate,
       channels: format.channels,

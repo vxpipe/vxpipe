@@ -25,6 +25,8 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeechFormatTest do
       credit = TestTextToSpeechTransport.deliver_audio_with_result(wire, {context, pcm})
       assert_receive {:test_audio_output, ^sink, first}, 1_000
       assert_playout(first, 100, request)
+      assert {source, 0} = first.source_frame
+      assert is_reference(source)
       refute_receive {:test_tts_audio_result, ^credit, _result}
       assert :ok = GenServer.call(sink, {:complete_output, :ok})
       assert_receive {:test_tts_audio_result, ^credit, :ok}, 1_000
@@ -33,6 +35,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeechFormatTest do
       credit = TestTextToSpeechTransport.deliver_audio_with_result(wire, {context, pcm})
       assert_receive {:test_audio_output, ^sink, second}, 1_000
       assert_playout(second, -200, request)
+      assert {^source, 0} = second.source_frame
       assert_receive {:test_tts_audio_result, ^credit, :ok}, 1_000
 
       TestTextToSpeechTransport.deliver_control(wire, {:final, context})
@@ -77,6 +80,11 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeechFormatTest do
 
     TestTextToSpeechTransport.deliver_control(wire, {:final, context})
     assert_receive {:test_audio_output_finish, ^sink, "turn-format"}, 1000
+    # The 24-to-16 kHz filter holds the final 2 ms until drain. If a
+    # listener reattaches, the chunks start in packets 0, 4 and 9.
+    assert_receive {:test_audio_output, ^sink, %{source_frame: {run, 0}}}
+    assert_receive {:test_audio_output, ^sink, %{source_frame: {^run, 4}}}
+    assert_receive {:test_audio_output, ^sink, %{source_frame: {^run, 9}}}
     assert :ok = TestAudioOutputSink.playback_progress(sink, 120, 200)
 
     assert {:ok, [{^first, 120, {:cut, "Quick brown", :character}}]} =
