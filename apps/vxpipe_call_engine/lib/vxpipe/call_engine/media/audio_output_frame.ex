@@ -17,7 +17,15 @@ defmodule Vxpipe.CallEngine.Media.AudioOutputFrame do
     :reply_to
   ]
   defstruct @enforce_keys ++
-              [audio_scope: :conversation, origin: :participant, output_generation: 0]
+              [
+                audio_scope: :conversation,
+                origin: :participant,
+                output_generation: 0,
+                source_frame: nil
+              ]
+
+  # Private to the output path. A listener can join partway through a cue.
+  @type source_frame :: {reference(), non_neg_integer()}
 
   @type t :: %__MODULE__{
           tenant_id: String.t(),
@@ -35,6 +43,7 @@ defmodule Vxpipe.CallEngine.Media.AudioOutputFrame do
           audio_scope: :conversation | :private | :mixed,
           origin: :participant | :room,
           output_generation: non_neg_integer(),
+          source_frame: nil | source_frame(),
           reply_to: pid()
         }
 end

@@ -3,7 +3,12 @@ defmodule Vxpipe.CallEngine.RecordingTailLawsTest do
   use Lynx.Case
   @moduletag :laws
 
-  alias Vxpipe.CallEngine.RoomMixer.{OpeningGate, RecordingSelection, RecordingTail}
+  alias Vxpipe.CallEngine.RoomMixer.{
+    OpeningGate,
+    RecordingPositions,
+    RecordingSelection,
+    RecordingTail
+  }
 
   # Admission uses the unrounded start. At 16 kHz a room that opens at
   # 119 ms accepts sample 1,904 and can save the entire frame at 139 ms.
@@ -52,5 +57,30 @@ defmodule Vxpipe.CallEngine.RecordingTailLawsTest do
     law(boundary(), expects: RecordingTail.retained_samples(320, 320, 320) == 0)
     law(future(), expects: RecordingTail.retained_samples(640, 320, 320) == 0)
     law(wideband(), expects: RecordingTail.retained_samples(960, 1_440, 960) == 480)
+  end
+
+  # The source supplies a new reference per run. Runtime tests verify
+  # matching PCM, credential checks and non-contiguous written ranges.
+  laws "an inferred run requires consecutive deliveries without a pause" do
+    law(drift(), expects: RecordingPositions.continuous?(21, 20, 336, 0, 320))
+    law(skipped(), expects: not RecordingPositions.continuous?(22, 20, 336, 0, 320))
+    law(paused(), expects: not RecordingPositions.continuous?(21, 20, 640, 0, 320))
+    law(rewound(), expects: not RecordingPositions.continuous?(21, 20, 100, 120, 320))
+  end
+
+  laws "a listener can only repeat positions actually written in a contiguous run" do
+    law(before(), expects: not RecordingPositions.contains?(20, 41, 19))
+    law(first_written(), expects: RecordingPositions.contains?(20, 41, 20))
+    law(last(), expects: RecordingPositions.contains?(20, 41, 41))
+    law(not_written(), expects: not RecordingPositions.contains?(20, 41, 42))
+  end
+
+  # Both offers here name distinct positions on one authorized source.
+  # Only an earlier flush can turn a missing packet into late backfill.
+  laws "a delayed position yields to the current stream after the writer passes it" do
+    law(ordered(), expects: RecordingSelection.prefer_position?(1, false, 6, false))
+    law(ahead(), expects: not RecordingSelection.prefer_position?(6, false, 1, false))
+    law(late(), expects: not RecordingSelection.prefer_position?(1, true, 4, false))
+    law(current(), expects: RecordingSelection.prefer_position?(4, false, 1, true))
   end
 end

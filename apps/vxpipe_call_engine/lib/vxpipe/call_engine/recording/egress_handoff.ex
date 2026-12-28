@@ -247,6 +247,7 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
       sequence_number: next_sequence(handoff.cursor),
       timestamp: timestamp,
       recording_window: window,
+      recording_position: frame.source_frame,
       policy_revision: revision,
       sample_rate: frame.sample_rate,
       channels: frame.channels,

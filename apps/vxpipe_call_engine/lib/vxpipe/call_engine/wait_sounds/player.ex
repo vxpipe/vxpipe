@@ -213,7 +213,7 @@ defmodule Vxpipe.CallEngine.WaitSounds.Player do
 
   defp start_run(state) do
     correlation = "#{state.episode_id}:#{state.connection_generation}:#{state.sequence}"
-    run = %{correlation: correlation, started_ms: now(), frames: 0}
+    run = %{correlation: correlation, source: make_ref(), started_ms: now(), frames: 0}
     push_next(%{state | run: run, cursor: state.offset, sequence: state.sequence + 1})
   end
 
@@ -413,6 +413,7 @@ defmodule Vxpipe.CallEngine.WaitSounds.Player do
       connection_id: connection,
       command_id: state.episode_id,
       correlation_id: state.run.correlation,
+      source_frame: {state.run.source, state.run.frames},
       codec: :linear16,
       sample_rate: state.asset.sample_rate,
       channels: 1,

@@ -22,6 +22,8 @@ defmodule Vxpipe.CallEngine.Media.NormalizedFrame do
               [
                 origin: :participant,
                 recording_window: nil,
+                recording_position: nil,
+                recording_backfill?: false,
                 recording_duplicate_frames: 0,
                 recording_selected_connection_id: nil,
                 recording_equivalent_max_order: nil
@@ -36,6 +38,8 @@ defmodule Vxpipe.CallEngine.Media.NormalizedFrame do
           track_id: String.t(),
           sequence_number: non_neg_integer(),
           timestamp: non_neg_integer(),
+          recording_backfill?: boolean(),
+          recording_position: nil | {reference() | {:inferred, reference()}, non_neg_integer()},
           recording_window: nil | {non_neg_integer(), non_neg_integer()},
           policy_revision: non_neg_integer(),
           sample_rate: pos_integer(),

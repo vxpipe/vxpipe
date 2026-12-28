@@ -79,6 +79,13 @@ room-clock zero, with silence covering gaps and the time before a track starts.
 The [opening](opening-audio.md) is captured on the room track, never on the
 caller's track.
 
+When several listeners receive the same speech or wait sound, the recording
+keeps one copy even if their playback clocks drift apart. A listener joining
+halfway through a sound does not start it over on the recording. A new play
+of the same sound is recorded separately. When listeners receive different
+audio at the same time, a shared track can carry only one version. A late
+copy cannot replace audio already written to that track.
+
 Playback and download require a Console session with read access to the call.
 API keys cannot access recordings. See the
 [call artifact routes](../platform-api.md#browser-session-operations).

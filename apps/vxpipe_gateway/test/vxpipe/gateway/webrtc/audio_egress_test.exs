@@ -424,24 +424,32 @@ defmodule Vxpipe.Gateway.WebRTC.AudioEgressTest do
     handoff = recording_handoff("connection-test")
     assert :ok = OutputSink.bind_recording(egress, handoff)
 
+    run = make_ref()
+
     room_private =
-      frame(:binary.copy(<<1, 0>>, 960))
+      frame(:binary.copy(<<1, 0>>, 1_920))
       |> Map.put(:audio_scope, :private)
       |> Map.put(:origin, :room)
+      |> Map.put(:source_frame, {run, 33})
 
     assert :ok = OutputSink.push(egress, room_private)
     assert :ok = OutputSink.finish(egress, "turn-test", self())
-    assert_receive {:test_rtp, %Packet{sequence_number: 0}}
-    assert_receive {:pace, ^egress, message}
-    send(egress, message)
-    assert_receive {:vxpipe_audio_playback, ^egress, "turn-test", {:completed, 20}}
 
-    assert_receive {:vxpipe_recording_egress, ^handoff,
-                    %NormalizedFrame{origin: :room} = accepted}
+    for index <- 0..1 do
+      assert_receive {:test_rtp, %Packet{sequence_number: ^index}}
 
-    assert accepted.source_participant_id == "agent-test"
-    assert accepted.connection_id == "connection-test"
-    :ok = EgressHandoff.release(handoff)
+      assert_receive {:vxpipe_recording_egress, ^handoff,
+                      %NormalizedFrame{origin: :room} = accepted}
+
+      assert accepted.source_participant_id == "agent-test"
+      assert accepted.connection_id == "connection-test"
+      assert accepted.recording_position == {run, 33 + index}
+      :ok = EgressHandoff.release(handoff)
+      assert_receive {:pace, ^egress, message}
+      send(egress, message)
+    end
+
+    assert_receive {:vxpipe_audio_playback, ^egress, "turn-test", {:completed, 40}}
   end
 
   test "participant-origin private briefing plays without entering recording" do
