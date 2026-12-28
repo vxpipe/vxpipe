@@ -413,6 +413,99 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     _ = :sys.get_state(authority)
   end
 
+  test "interrupting GPT-Live during retained silence publishes and reseeds no words" do
+    context = gpt_live_room("test:unavailable")
+    push_caller_audio(context)
+    wire = context.wire
+    gpt_audio(wire, 300, 0)
+    gpt_audio(wire, 200, 4096)
+    assert_receive {:test_audio_output, sink, %{audio_scope: :conversation} = first}, 2_000
+    samples = div(first.sample_rate * 20, 1_000)
+    assert binary_part(first.payload, 0, samples * 2) == :binary.copy(<<0, 0>>, samples)
+    gpt_caption(wire, "Hello", 300, 500)
+    gpt_audio(wire, 800, 0)
+    turn = first.correlation_id
+    assert_receive {:test_audio_output_finish, ^sink, ^turn}, 2_000
+    :ok = TestAudioOutputSink.playback_started(sink)
+    :ok = TestAudioOutputSink.playback_progress(sink, 20, 1_300)
+    assert {:ok, 20} = CallEngine.Capability.SpeechToSpeech.interrupt(context.capability)
+    assert_receive {:vxpipe_event, %CallEngine.Event.AgentTurnInterrupted{played_ms: 20}}, 2_000
+    refute_received {:vxpipe_event, %CallEngine.Event.TextOutput{}}
+    assert reseeded_replies(context) == []
+  end
+
+  test "a delayed GPT-Live caption cannot replace the next spoken reply on reconnect" do
+    context = gpt_live_room("test:unavailable")
+    push_caller_audio(context)
+    wire = context.wire
+    gpt_audio(wire, 200, 4096)
+
+    assert_receive {:test_audio_output, sink,
+                    %{audio_scope: :conversation, correlation_id: first}},
+                   2_000
+
+    gpt_caption(wire, "Thank", 0, 100)
+    gpt_audio(wire, 800, 0)
+    assert_receive {:test_audio_output_finish, ^sink, ^first}, 2_000
+    :ok = TestAudioOutputSink.playback_started(sink)
+    :ok = TestAudioOutputSink.playback_progress(sink, 1_000, 1_000)
+    :ok = TestAudioOutputSink.playback_completed(sink)
+    assert_receive {:vxpipe_event, %CallEngine.Event.TextOutput{text: "Thank"}}, 2_000
+    assert_receive {:vxpipe_event, %CallEngine.Event.AgentTurnCompleted{}}, 2_000
+
+    gpt_audio(wire, 200, 8192)
+
+    assert_receive {:test_audio_output, ^sink,
+                    %{audio_scope: :conversation, correlation_id: next}}
+                   when next != first,
+                   2_000
+
+    gpt_caption(wire, " you.", 100, 200)
+    gpt_caption(wire, "Bye.", 1_000, 1_200)
+    gpt_audio(wire, 800, 0)
+    assert_receive {:test_audio_output_finish, ^sink, ^next}, 2_000
+    :ok = TestAudioOutputSink.playback_started(sink)
+    :ok = TestAudioOutputSink.playback_progress(sink, 40, 1_000)
+    assert {:ok, 40} = CallEngine.Capability.SpeechToSpeech.interrupt(context.capability)
+    assert_receive {:vxpipe_event, %CallEngine.Event.AgentTurnInterrupted{played_ms: 40}}, 2_000
+    assert_received {:vxpipe_event, %CallEngine.Event.TextOutput{text: text}}
+    assert text == "Bye."
+    assert reseeded_replies(context) == ["Thank", "Bye."]
+  end
+
+  defp gpt_audio(wire, ms, sample) do
+    pcm = :binary.copy(<<sample::signed-little-16>>, 24 * ms)
+
+    TestGPTLiveTransport.deliver_sync(wire, %{
+      "type" => "session.output_audio.delta",
+      "delta" => Base.encode64(pcm)
+    })
+  end
+
+  defp gpt_caption(wire, text, start_ms, end_ms) do
+    TestGPTLiveTransport.deliver_sync(wire, %{
+      "type" => "session.output_transcript.delta",
+      "delta" => text,
+      "start_ms" => start_ms,
+      "end_ms" => end_ms
+    })
+  end
+
+  defp reseeded_replies(context) do
+    _ = :sys.get_state(context.authority)
+    _ = :sys.get_state(context.capability)
+    TestGPTLiveTransport.disconnect(context.wire)
+    assert_receive {:test_gpt_live_started, replacement, _}, 2_000
+
+    assert_receive {:test_gpt_live_control, ^replacement,
+                    %{"type" => "session.start", "session" => seed}},
+                   2_000
+
+    for %{"role" => "assistant", "content" => [%{"type" => "output_text", "text" => text}]} <-
+          seed["input"] || [],
+        do: text
+  end
+
   test "a failed GPT-Live provider-originated transfer releases the same socket" do
     context = gpt_live_room("test:unavailable")
     provider_monitor = Process.monitor(context.provider)

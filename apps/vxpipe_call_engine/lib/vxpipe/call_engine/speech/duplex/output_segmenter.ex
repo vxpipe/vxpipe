@@ -13,9 +13,9 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
   `Session.admit_output/2`, the credited PCM path and `:output_completed`.
 
   Transcript fragments are aligned to bursts with `fragment/2`. The first
-  aligned fragment fixes the offset between the provider timeline and the output
-  audio; later fragments are reported relative to that output. A fragment whose
-  audio already played attaches to its earlier output. A fragment with no
+  aligned fragment sets the provider time of the speech onset. Playback also
+  includes the quiet frames retained before that onset. A delayed fragment in
+  an earlier speech interval stays with that output. A fragment with no
   matching audio after `fragment_timeout_ms` of further output is dropped and
   counted, never published as spoken text.
   """
@@ -47,6 +47,8 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
     :produced_ms,
     :held,
     :dropped,
+    provider_ms: 0,
+    previous_end_ms: 0,
     closed_bursts: 0,
     burst_text: "",
     pre_roll_ms: 0
@@ -71,13 +73,18 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
   def new(_options), do: {:error, :invalid_configuration}
 
   @doc "Push provider output PCM; returns forwarded events or an explicit overflow."
-  @spec push_pcm(t(), binary()) :: {t(), [term()]} | {:error, :buffer_overflow, t()}
-  def push_pcm(%__MODULE__{} = state, pcm) when is_binary(pcm) do
+  @spec push_pcm(t(), binary(), :provider | :idle) ::
+          {t(), [term()]} | {:error, :buffer_overflow, t()}
+  def push_pcm(%__MODULE__{} = state, pcm, source \\ :provider) when is_binary(pcm) do
     state = %{state | pending: state.pending <> pcm}
     {frames, pending} = split_frames(state.pending, state.config.frame_bytes)
     state = %{state | pending: pending}
 
-    case process_frames(state, frames) do
+    # A local idle timer can complete the closing gap without receiving
+    # another provider sample. It cannot advance the provider clock.
+    step_ms = if source == :idle, do: 0, else: state.config.frame_ms
+
+    case process_frames(state, frames, step_ms) do
       {:error, :buffer_overflow, state} ->
         {:error, :buffer_overflow, state}
 
@@ -250,15 +257,17 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
     {[frame | frames], rest}
   end
 
-  defp process_frames(state, []), do: {state, []}
+  defp process_frames(state, [], _step_ms), do: {state, []}
 
-  defp process_frames(state, [frame | rest]) do
+  defp process_frames(state, [frame | rest], step_ms) do
+    state = %{state | provider_ms: state.provider_ms + step_ms}
+
     case apply_frame(state, frame) do
       {:error, :buffer_overflow, state} ->
         {:error, :buffer_overflow, state}
 
       {state, events} ->
-        case process_frames(state, rest) do
+        case process_frames(state, rest, step_ms) do
           {:error, :buffer_overflow, state} -> {:error, :buffer_overflow, state}
           {state, more} -> {state, events ++ more}
         end
@@ -298,7 +307,6 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
     ref = state.output_ref
     state = %{state | burst_ms: state.burst_ms + state.config.frame_ms}
     state = %{state | produced_ms: state.produced_ms + state.config.frame_ms}
-    state = update_output_duration(state, ref, state.burst_ms)
     state = count_silence(state, frame)
 
     if silence_gap_reached?(state) do
@@ -313,8 +321,15 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
     ref = make_ref()
     pre_roll = IO.iodata_to_binary(Enum.reverse(state.pre_roll))
 
+    # Pre-roll is newest first. Only the quiet onset contiguous with the
+    # activation frame belongs to the word. Forward all the PCM either way.
+    lead = Enum.drop_while(state.pre_roll, &(not silent?(state, &1)))
+    lead_ms = length(lead) * state.config.frame_ms
+    pre_roll_ms = length(state.pre_roll) * state.config.frame_ms
+    onset_ms = state.provider_ms - state.config.frame_ms - (pre_roll_ms - lead_ms)
+    output = %{base_ms: nil, lead_ms: lead_ms, onset_ms: onset_ms}
     order = Enum.take([ref | state.output_order], @maximum_retired_outputs)
-    outputs = state.outputs |> Map.take(order) |> Map.put(ref, %{base_ms: nil, duration_ms: 0})
+    outputs = state.outputs |> Map.take(order) |> Map.put(ref, output)
 
     state = %{
       state
@@ -324,7 +339,7 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
         outputs: outputs,
         pre_roll: [],
         burst_ms: state.config.frame_ms,
-        pre_roll_ms: length(state.pre_roll) * state.config.frame_ms,
+        pre_roll_ms: pre_roll_ms,
         buffer: pre_roll <> frame,
         produced_ms: state.produced_ms + state.config.frame_ms,
         silence_frames: silence_frames(state, frame)
@@ -341,33 +356,39 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
 
   defp close_burst(state) do
     ref = state.output_ref
-    state = update_output_duration(state, ref, state.burst_ms)
     {state, fragments} = check_held(state)
+    duration_ms = state.pre_roll_ms + state.burst_ms
 
     fragments =
       if state.burst_text == "",
         do: fragments,
-        else:
-          fragments ++
-            [{:transcript, ref, state.burst_text, 0, state.pre_roll_ms + state.burst_ms}]
+        else: fragments ++ [{:transcript, ref, state.burst_text, 0, duration_ms}]
 
-    outputs =
-      if state.phase == :awaiting do
-        Map.update!(state.outputs, ref, &Map.put(&1, :pending_pcm, state.buffer))
-      else
-        state.outputs
-      end
+    output = Map.fetch!(state.outputs, ref)
+    speech_end_ms = duration_ms - state.silence_frames * state.config.frame_ms
+    output = Map.merge(output, %{duration_ms: duration_ms, speech_end_ms: speech_end_ms})
+
+    output =
+      if state.phase == :awaiting, do: Map.put(output, :pending_pcm, state.buffer), else: output
+
+    # Project only provider PCM onto the caption clock. Without a caption
+    # origin, elapsed provider audio alone gives a conservative lower bound.
+    previous_end_ms =
+      if is_nil(output.base_ms),
+        do: state.provider_ms,
+        else: output.base_ms + (state.provider_ms - output.onset_ms)
 
     state = %{
       state
       | phase: :closed,
+        previous_end_ms: previous_end_ms,
         output_ref: nil,
         burst_text: "",
         closed_bursts: state.closed_bursts + 1,
         burst_ms: 0,
         buffer: <<>>,
         silence_frames: 0,
-        outputs: outputs
+        outputs: Map.put(state.outputs, ref, output)
     }
 
     {state, fragments ++ [{:close, ref}]}
@@ -384,64 +405,64 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
   defp silence_gap_reached?(state),
     do: state.silence_frames * state.config.frame_ms >= state.config.gap_ms
 
-  defp update_output_duration(state, ref, duration_ms) do
-    outputs =
-      Map.update(
-        state.outputs,
-        ref,
-        %{base_ms: nil, duration_ms: duration_ms},
-        &Map.put(&1, :duration_ms, duration_ms)
-      )
-
-    %{state | outputs: outputs}
-  end
-
   defp align(state, text, start_ms, end_ms) do
-    case current_output(state) do
-      %{ref: ref, base_ms: nil} ->
-        outputs =
-          Map.update(
-            state.outputs,
-            ref,
-            %{base_ms: start_ms, duration_ms: 0},
-            &Map.put(&1, :base_ms, start_ms)
-          )
+    current = Map.get(state.outputs, state.output_ref)
 
-        {:ok, %{state | outputs: outputs}, {:transcript, ref, text, 0, end_ms - start_ms}}
+    case find_output(state, text, start_ms) do
+      {ref, output} ->
+        aligned(state, ref, output, text, start_ms, end_ms)
 
-      _other ->
-        case find_output(state, start_ms) do
-          {:ok, ref, base_ms} ->
-            {:ok, state, {:transcript, ref, text, start_ms - base_ms, end_ms - base_ms}}
+      :unmatched when start_ms < state.previous_end_ms and end_ms <= state.previous_end_ms ->
+        {:ok, %{state | dropped: state.dropped + 1}, {:dropped, text}}
 
-          :none ->
-            :pending
+      :unmatched when is_map(current) and is_nil(current.base_ms) ->
+        output = %{current | base_ms: start_ms}
+        state = %{state | outputs: Map.put(state.outputs, state.output_ref, output)}
+        aligned(state, state.output_ref, output, text, start_ms, end_ms)
+
+      _waiting ->
+        :pending
+    end
+  end
+
+  defp aligned(state, ref, output, text, start_ms, end_ms) do
+    first = playback_ms(start_ms, output.base_ms, output.lead_ms)
+    last = playback_ms(end_ms, output.base_ms, output.lead_ms)
+    {:ok, state, {:transcript, ref, text, first, last}}
+  end
+
+  # The most recent origin at or before this caption owns the interval.
+  # An early delta must wait for that output's PCM, never fall back to an
+  # older output whose closing gap happens to cover the same timestamp.
+  defp find_output(state, text, start_ms) do
+    Enum.find_value(state.output_order, :unmatched, fn ref ->
+      output = Map.fetch!(state.outputs, ref)
+
+      if is_integer(output.base_ms) and output.base_ms <= start_ms do
+        limit = matching_end(state, ref, output, text)
+
+        cond do
+          covers?(start_ms, output.base_ms, output.lead_ms, limit) -> {ref, output}
+          ref == state.output_ref -> :pending
+          true -> :unmatched
         end
-    end
-  end
-
-  defp current_output(%{output_ref: nil}), do: nil
-
-  defp current_output(state) do
-    case Map.fetch(state.outputs, state.output_ref) do
-      {:ok, output} -> Map.put(output, :ref, state.output_ref)
-      :error -> nil
-    end
-  end
-
-  defp find_output(state, start_ms) do
-    Enum.find_value(state.output_order, :none, fn ref ->
-      case Map.fetch(state.outputs, ref) do
-        {:ok, %{base_ms: base_ms} = output} when is_integer(base_ms) ->
-          if start_ms >= base_ms and start_ms < base_ms + output.duration_ms,
-            do: {:ok, ref, base_ms},
-            else: nil
-
-        _other ->
-          nil
       end
     end)
   end
+
+  # Only trailing punctuation can belong to a closed burst's silent tail.
+  defp matching_end(%{output_ref: ref} = state, ref, _, _), do: state.pre_roll_ms + state.burst_ms
+
+  defp matching_end(_, _, output, text) do
+    if Regex.match?(~r/^[\p{P}\s]+$/u, text), do: output.duration_ms, else: output.speech_end_ms
+  end
+
+  @doc false
+  def playback_ms(session_ms, base_ms, lead_ms), do: session_ms - base_ms + lead_ms
+
+  @doc false
+  def covers?(start_ms, base_ms, lead_ms, limit_ms),
+    do: start_ms >= base_ms and playback_ms(start_ms, base_ms, lead_ms) < limit_ms
 
   defp check_held(state) do
     {state, results} =

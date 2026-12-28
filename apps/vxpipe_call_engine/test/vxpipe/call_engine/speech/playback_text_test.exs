@@ -5,6 +5,22 @@ defmodule Vxpipe.CallEngine.Speech.PlaybackTextTest do
   @text "Quick brown fox"
   @words [{"Quick", 0, 200}, {"brown", 300, 500}, {"fox", 600, 800}]
 
+  test "the provider's timed word can include attached punctuation" do
+    words = PlaybackText.add(nil, {:word, [{"Really?—Yes.", 0, 240}, {"OK", 240, 400}]})
+    assert {:cut, "Really?—Yes.", :word} = PlaybackText.cut(words, "Really?—Yes. OK", 20)
+  end
+
+  test "expanding a timed character stops at punctuation even in the same script" do
+    for {text, first} <- [
+          {"أجل؟نعم؟ربما؟", "أجل"},
+          {"हां।नहीं।बिलकुल", "हां"},
+          {"ממש׃כן׃לא", "ממש"}
+        ] do
+      chars = PlaybackText.add(nil, {:character, [{String.first(text), 0, 100}]})
+      assert {:cut, ^first, :character} = PlaybackText.cut(chars, text, 20)
+    end
+  end
+
   test "a retired sink turn cannot confirm silence" do
     alias Vxpipe.CallEngine.Capability.TextToSpeech.Interruption
     timing = PlaybackText.add(nil, {:word, @words})

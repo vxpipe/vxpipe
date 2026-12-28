@@ -3,6 +3,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
 
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.Output
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.Opening
+  alias Vxpipe.CallEngine.Speech.PlaybackText
 
   @default_timeout_ms 5_000
   @maximum_timeout_ms 30_000
@@ -65,10 +66,33 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
 
   defp add_text(_output, _foreign_output), do: :ignore
 
-  def text(%{fragments: [_ | _]} = output, played_ms) do
-    output.fragments
-    |> Enum.reverse()
-    |> Enum.take_while(fn {_start_ms, end_ms, _text} -> end_ms <= played_ms end)
+  # The first GPT-Live timestamp includes the retained lead. Only after the
+  # entire output played can we accept an approximate end shifted beyond the
+  # PCM by that lead. Interruptions and provider receipts stay on the strict clock.
+  def completed_text(
+        %{fragments: [_ | _] = fragments, input_samples: samples},
+        played_ms,
+        %{usage_identity: %{provider: :openai}, format: format}
+      )
+      when is_integer(played_ms) and samples > 0 and
+             played_ms * format.sample_rate * format.channels >= samples * 1_000 do
+    [{lead_ms, _, _} | _] = ordered = Enum.reverse(fragments)
+    played_fragments(ordered, played_ms, lead_ms)
+  end
+
+  def completed_text(output, played_ms, _descriptor), do: text(output, played_ms)
+
+  def text(%{fragments: [_ | _]} = output, played_ms),
+    do: played_fragments(Enum.reverse(output.fragments), played_ms, 0)
+
+  def text(%{pending_text: ""}, _played_ms), do: nil
+  def text(%{pending_text: text}, _played_ms), do: text
+
+  defp played_fragments(fragments, played_ms, lead_ms) do
+    fragments
+    |> Enum.take_while(fn {start_ms, end_ms, _text} ->
+      end_ms <= played_ms or (start_ms < played_ms and end_ms - lead_ms <= played_ms)
+    end)
     |> Enum.map_join("", fn {_start_ms, _end_ms, text} -> text end)
     |> case do
       "" -> nil
@@ -76,15 +100,12 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
     end
   end
 
-  def text(%{pending_text: ""}, _played_ms), do: nil
-  def text(%{pending_text: text}, _played_ms), do: text
-
   def prefix(_, ms, _) when not is_integer(ms) or ms <= 0, do: nil
 
   def prefix(%{word_spans: [_ | _] = spans, pending_text: text}, ms, :google) do
-    timing = Vxpipe.CallEngine.Speech.PlaybackText.add(nil, {:word, spans})
+    timing = PlaybackText.add(nil, {:word, spans})
 
-    case Vxpipe.CallEngine.Speech.PlaybackText.cut(timing, text, ms) do
+    case PlaybackText.cut(timing, text, ms) do
       {:cut, text, _} when text != "" -> text
       _ -> nil
     end
@@ -96,14 +117,16 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
   def prefix(%{fragments: [_ | _] = reversed}, ms, :openai) do
     fragments = Enum.reverse(reversed)
     all = Enum.map_join(fragments, "", &elem(&1, 2))
-    {before, remaining} = Enum.split_while(fragments, fn {_, stop, _} -> stop <= ms end)
+
+    {before, remaining} =
+      Enum.split_while(fragments, fn {start, stop, _} -> start < ms and stop <= ms end)
+
     played = Enum.map_join(before, "", &elem(&1, 2))
 
     head =
       case remaining do
         [{start, _, part} | _] when start < ms ->
-          [first] = Regex.run(~r/^\s*\S*/u, part)
-          played <> first
+          played <> PlaybackText.started_word(part)
 
         _ ->
           played
@@ -120,7 +143,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
   defp rounded_fragment(head, all) do
     tail = binary_part(all, byte_size(head), byte_size(all) - byte_size(head))
 
-    case Vxpipe.CallEngine.Speech.PlaybackText.round_word(head, tail) do
+    case PlaybackText.round_word(head, tail) do
       "" -> nil
       text -> text
     end

@@ -118,6 +118,19 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
     assert :ok = Session.settle_output(session, output, 3_080)
     refute_received {:vxpipe_speech, %Event{session: ^session, kind: :input_transcript}}
     refute_received {:vxpipe_speech, %Event{session: ^session, kind: :turn_ended}}
+
+    # A caption entirely in the closing silence is not extra greeting audio.
+    TestGPTLiveTransport.deliver_sync(wire, %{
+      "type" => "session.output_transcript.delta",
+      "delta" => " Hi",
+      "start_ms" => 3_020,
+      "end_ms" => 3_080
+    })
+
+    assert :ok = Session.push_audio(session, <<1, 0>>, response_context: make_ref())
+
+    assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.append"}},
+                   1_000
   end
 
   test "a leading separator on the first GPT transcript fragment does not change a fixed greeting" do
@@ -369,6 +382,31 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
 
     assert_receive {:test_gpt_live_control, ^wire,
                     %{"type" => "session.input_audio.append", "audio" => "AQA="}}
+  end
+
+  test "a rejected mute write reports session failure even when the provider exits" do
+    {session, wire} = start_ready_session()
+    :ok = TestGPTLiveTransport.disconnect_on_write(wire)
+
+    assert {:error, :session_failed} = Session.set_input_hold(session, true)
+    assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 1_000
+  end
+
+  test "a failed hold settles before the consumer drains the last usage report" do
+    {session, wire} = start_ready_session()
+
+    TestGPTLiveTransport.deliver(wire, %{
+      "type" => "session.usage.updated",
+      "usage" => %{"seconds" => 1.25}
+    })
+
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :provider_usage} = report},
+                   1_000
+
+    :ok = TestGPTLiveTransport.disconnect_on_write(wire)
+    assert {:error, :session_failed} = Session.set_input_hold(session, true)
+    assert :ok = Session.ack(session, report)
+    assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 1_000
   end
 
   test "hold waits for the mute acknowledgment before adding context or completing" do
@@ -768,8 +806,29 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
     assert :ok = Session.ack(session, new_session)
   end
 
-  test "an output burst completes after the wire falls silent" do
-    {session, wire} = start_ready_session(output_gap_ms: 40)
+  test "an expiring audio credit fails a pending hold before the channel closes" do
+    {session, wire} = start_ready_session()
+    {_output, audio} = first_output_audio(session, wire)
+    channel = GenServer.whereis(Channel.address(session))
+
+    # Fire the matching credit timer only after the provider has sent mute.
+    responder =
+      start_supervised!(
+        {Task,
+         fn ->
+           receive do
+             {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.mute"}} ->
+               send(channel, {:credit_expired, audio.ref})
+           end
+         end}
+      )
+
+    :sys.replace_state(wire, &%{&1 | observer: responder})
+    assert {:error, :session_failed} = Session.set_input_hold(session, true)
+    assert_receive {:vxpipe_speech_closed, ^session, :audio_output_failed}, 1_000
+  end
+
+  defp first_output_audio(session, wire) do
     assert :ok = Session.push_audio(session, <<1, 0>>, response_context: make_ref())
     assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.append"}}
 
@@ -787,6 +846,12 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
     assert {:ok, output} = Session.admit_output(session, turn)
     assert_receive {:vxpipe_speech_audio, %Audio{session: ^session} = audio}
     assert :ok = Session.validate_audio(session, audio)
+    {output, audio}
+  end
+
+  test "an output burst completes after the wire falls silent" do
+    {session, wire} = start_ready_session(output_gap_ms: 40)
+    {output, audio} = first_output_audio(session, wire)
     assert :ok = Session.ack_audio(session, audio)
 
     assert_receive {:vxpipe_speech_audio, %Audio{session: ^session} = trailing}, 500

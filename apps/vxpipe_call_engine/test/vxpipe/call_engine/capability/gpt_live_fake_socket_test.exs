@@ -72,6 +72,95 @@ defmodule Vxpipe.CallEngine.Capability.GPTLiveFakeSocketTest do
     end
   end
 
+  test "an output racing the mute acknowledgement does not block hold or reach the sink" do
+    {capability, wire} = start_ready_capability(output_gap_ms: 40)
+    assert :ok = SpeechToSpeech.push_audio(capability, "human1", <<1, 0>>)
+    assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.append"}}
+
+    before_ack = fn ->
+      pcm = :binary.copy(<<0, 16>>, 480) <> :binary.copy(<<0, 0>>, 960)
+
+      TestGPTLiveTransport.deliver_sync(wire, %{
+        "type" => "session.output_audio.delta",
+        "delta" => Base.encode64(pcm)
+      })
+    end
+
+    assert :ok = change_hold(capability, wire, true, before_ack)
+    assert :ok = change_hold(capability, wire, false)
+    refute_received {:test_audio_output, _, _}
+    assert :ok = SpeechToSpeech.push_audio(capability, "human1", <<2, 0>>)
+
+    assert_receive {:test_gpt_live_control, ^wire,
+                    %{"type" => "session.input_audio.append", "audio" => "AgA="}}
+  end
+
+  test "the last credit and an earlier published history entry can cross" do
+    {capability, wire} = start_ready_capability(output_gap_ms: 40)
+    assert :ok = SpeechToSpeech.push_audio(capability, "human1", <<1, 0>>)
+    assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.append"}}
+    %{session: session, sink: sink} = :sys.get_state(capability)
+    provider = Session.provider(session)
+    :ok = GenServer.call(sink, {:block_output, true})
+    pcm = :binary.copy(<<0, 16>>, 480) <> :binary.copy(<<0, 0>>, 960)
+
+    TestGPTLiveTransport.deliver_sync(wire, %{
+      "type" => "session.output_transcript.delta",
+      "delta" => "Hello",
+      "start_ms" => 0,
+      "end_ms" => 20
+    })
+
+    TestGPTLiveTransport.deliver_sync(wire, %{
+      "type" => "session.output_audio.delta",
+      "delta" => Base.encode64(pcm)
+    })
+
+    assert_receive {:test_audio_output, ^sink, %{correlation_id: turn}}, 1_000
+
+    # Queue the actual credit and history request in that order. On resume,
+    # GPT-Live must publish its final events before it can answer the request.
+    :ok = :sys.suspend(provider)
+
+    try do
+      :erlang.trace(provider, true, [:receive])
+      :ok = GenServer.call(sink, {:complete_output, :ok})
+      assert_receive {:trace, ^provider, :receive, {:vxpipe_speech_credit, _, _, _, :ok}}, 1_000
+      send(capability, {:vxpipe_sts_published_history, self(), {:caller, "Question"}})
+
+      assert_receive {:trace, ^provider, :receive,
+                      {:"$gen_call", _, {:append_history, {:caller, "Question"}}}},
+                     1_000
+    after
+      :erlang.trace(provider, false, [:receive])
+      :sys.resume(provider)
+    end
+
+    assert_receive {:test_audio_output_finish, ^sink, ^turn}, 1_000
+    :ok = TestAudioOutputSink.settle_playback(sink, turn, 60)
+
+    assert_receive {:vxpipe_sts_agent_transcript, ^capability, "agent1", "Hello", _, _, _, _},
+                   1_000
+
+    TestGPTLiveTransport.disconnect(wire)
+    assert_receive {:test_gpt_live_started, replacement, _}, 1_000
+
+    assert_receive {:test_gpt_live_control, ^replacement,
+                    %{"type" => "session.start", "session" => seed}},
+                   1_000
+
+    assert [%{"role" => "user", "content" => [%{"text" => "Question"}]}] = seed["input"]
+  end
+
+  test "only the adopted consumer can request a hold or publish history" do
+    {capability, _wire} = start_ready_capability()
+    session = :sys.get_state(capability).session
+    assert {:error, :unsupported_operation} = Session.set_input_hold(session, true)
+
+    assert {:error, :unsupported_operation} =
+             Session.append_history(session, {:caller, "Foreign"})
+  end
+
   # Review 2026-10-06: the opening gate cleared only when the opening output completed. A
   # hold fences that output, so after release every caller frame was still replaced with
   # silence for the rest of the call.
@@ -576,6 +665,35 @@ defmodule Vxpipe.CallEngine.Capability.GPTLiveFakeSocketTest do
     end
   end
 
+  test "confirmed playback keeps a complete caption whose estimated end overran the audio" do
+    {capability, wire} = start_ready_capability(output_gap_ms: 40)
+    assert :ok = SpeechToSpeech.push_audio(capability, "human1", <<1, 0>>)
+    assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.append"}}
+
+    TestGPTLiveTransport.deliver_sync(wire, %{
+      "type" => "session.output_transcript.delta",
+      "delta" => "Hello there.",
+      "start_ms" => 300,
+      "end_ms" => 560
+    })
+
+    pcm = :binary.copy(<<0, 0>>, 300 * 24) <> :binary.copy(<<0, 16>>, 200 * 24)
+
+    TestGPTLiveTransport.deliver_sync(wire, %{
+      "type" => "session.output_audio.delta",
+      "delta" => Base.encode64(pcm)
+    })
+
+    assert_receive {:vxpipe_sts_turn_started, ^capability, "agent1", turn, _}, 1_000
+    assert_receive {:test_audio_output_finish, sink, _}, 2_000
+    :ok = TestAudioOutputSink.playback_progress(sink, 540, 540)
+    :ok = TestAudioOutputSink.playback_completed(sink)
+    assert_receive {:vxpipe_sts_turn_completed, ^capability, "agent1", ^turn, _}, 1_000
+
+    assert_received {:vxpipe_sts_agent_transcript, ^capability, "agent1", "Hello there.", ^turn,
+                     _, _, _}
+  end
+
   test "a fake GPT-Live caller fragment and spoken burst pass through the real capability" do
     {:ok, config} = GPTLive.new(api_key: "synthetic", backend_model: "gpt-5.6")
     sink = start_supervised!({TestAudioOutputSink, observer: self()}, id: make_ref())
@@ -841,7 +959,7 @@ defmodule Vxpipe.CallEngine.Capability.GPTLiveFakeSocketTest do
     {ingress, identity, format}
   end
 
-  defp change_hold(capability, wire, held?) do
+  defp change_hold(capability, wire, held?, before_ack \\ fn -> :ok end) do
     observer = self()
 
     start_supervised!(
@@ -865,6 +983,7 @@ defmodule Vxpipe.CallEngine.Capability.GPTLiveFakeSocketTest do
     assert_receive {:test_gpt_live_control, ^wire, %{"type" => ^command, "event_id" => event_id}},
                    1_000
 
+    before_ack.()
     TestGPTLiveTransport.deliver_sync(wire, %{"type" => event, "client_event_id" => event_id})
     assert_receive {:hold_result, result}, 1_000
     result

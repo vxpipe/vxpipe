@@ -30,11 +30,11 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.FixedOpening do
     %__MODULE__{segmenter: segmenter, expected: text, deadline: deadline, timer: timer}
   end
 
-  def push_pcm(opening, pcm) do
+  def push_pcm(opening, pcm, source \\ :provider) do
     bytes = opening.received_bytes + byte_size(pcm)
 
     if bytes <= @maximum_bytes do
-      feed(%{opening | received_bytes: bytes}, pcm)
+      feed(%{opening | received_bytes: bytes}, pcm, source)
     else
       {:error, :session_failed}
     end
@@ -52,17 +52,17 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.FixedOpening do
     end
   end
 
-  defp feed(opening, <<>>), do: {:ok, opening}
+  defp feed(opening, <<>>, _source), do: {:ok, opening}
 
-  defp feed(opening, pcm) do
+  defp feed(opening, pcm, source) do
     size = min(byte_size(pcm), opening.segmenter.config.frame_bytes)
     <<piece::binary-size(^size), rest::binary>> = pcm
 
-    case OutputSegmenter.push_pcm(opening.segmenter, piece) do
+    case OutputSegmenter.push_pcm(opening.segmenter, piece, source) do
       {segmenter, events} ->
         case collect(%{opening | segmenter: segmenter}, events) do
           {:ok, %{closed?: true} = opening} -> verify(opening, rest)
-          {:ok, opening} -> feed(opening, rest)
+          {:ok, opening} -> feed(opening, rest, source)
           {:error, _reason} = error -> error
         end
 
@@ -117,8 +117,10 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.FixedOpening do
     text = opening.text |> Enum.reverse() |> IO.iodata_to_binary()
     duration_ms = div(opening.bytes * 1_000, opening.segmenter.config.sample_rate * 2)
 
+    # Validate the same provider span as before alignment. Its approximate
+    # end cannot extend a verified greeting beyond the actual buffered PCM.
     if text == opening.expected and opening.bytes > 0 and
-         is_integer(opening.start_ms) and opening.end_ms <= duration_ms and
+         is_integer(opening.start_ms) and opening.end_ms - opening.start_ms <= duration_ms and
          opening.segmenter.held == [] do
       Process.cancel_timer(opening.timer)
       pcm = opening.pcm |> Enum.reverse() |> IO.iodata_to_binary()
@@ -128,7 +130,7 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.FixedOpening do
         segmenter: opening.segmenter,
         chunks: chunks(pcm),
         bytes: opening.bytes,
-        fragment: {text, opening.start_ms, opening.end_ms}
+        fragment: {text, opening.start_ms, min(opening.end_ms, duration_ms)}
       }
 
       {:verified, verified, rest}

@@ -8,6 +8,8 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
 
   @moduletag timeout: 75_000
   @moduletag :capture_log
+  @frame_bytes 20 * 48
+  @opening_bytes 320 * 48
   @phrase "Quick brown fox jumps over the lazy dog and runs across the field."
   @instructions "Start with exactly this sentence in English and say nothing else. " <> @phrase
 
@@ -41,6 +43,7 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
         collect(session, context, provider, %{
           handle: nil,
           bytes: 0,
+          opening: <<>>,
           fragments: [],
           pending_text: nil,
           word_spans: nil,
@@ -117,7 +120,7 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
         assert result.handle.ref == audio.request_ref
         assert :ok = Session.validate_audio(session, audio)
         assert :ok = Session.ack_audio(session, audio)
-        result = %{result | bytes: result.bytes + byte_size(audio.payload)}
+        result = track_audio(provider, result, audio.payload)
         result = maybe_cancel(session, context, provider, result)
         collect(session, context, provider, result)
 
@@ -133,6 +136,18 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
             )
 
         collect(session, context, provider, result)
+    end
+  end
+
+  # Retain at most the pre-roll and activation frame for the PCM check.
+  defp track_audio(provider, result, pcm) do
+    result = %{result | bytes: result.bytes + byte_size(pcm)}
+
+    if provider == "openai" and byte_size(result.opening) < @opening_bytes do
+      take = min(byte_size(pcm), @opening_bytes - byte_size(result.opening))
+      %{result | opening: result.opening <> binary_part(pcm, 0, take)}
+    else
+      result
     end
   end
 
@@ -213,6 +228,8 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
 
     assert length(String.split(full)) >= 3, "provider session returned insufficient output"
     assert OutputTranscript.prefix(output, 0, type) == nil
+    if type == :openai, do: verify_opening(output, full)
+
     # A provider may emit several words in one fragment. Check the first
     # actual change to a later word instead of assuming one delta per word.
     {ms, prefix} =
@@ -228,5 +245,28 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
     assert length(String.split(prefix)) < length(String.split(full))
     assert :ok = Session.settle_output(session, output.handle, ms)
     IO.puts("cutoff evidence #{provider} at #{ms} ms of #{duration} ms")
+  end
+
+  defp verify_opening(output, full) do
+    {start_ms, _, _} = List.last(output.fragments)
+    assert start_ms in 0..300//20
+    peaks = for <<frame::binary-size(@frame_bytes) <- output.opening>>, do: peak(frame)
+    {before, [onset | _]} = Enum.split(peaks, div(start_ms, 20))
+    assert Enum.all?(before, &(&1 <= 1_000))
+    assert onset > 300
+    assert OutputTranscript.prefix(output, start_ms, :openai) == nil
+    first = OutputTranscript.prefix(output, start_ms + 1, :openai)
+    assert is_binary(first) and length(String.split(first)) == 1
+    assert String.starts_with?(full, first)
+
+    IO.puts(
+      "cutoff evidence openai first caption at #{start_ms} ms, #{Enum.count(before, &(&1 == 0))} zero frames"
+    )
+  end
+
+  defp peak(frame) do
+    for <<sample::signed-little-16 <- frame>>, reduce: 0 do
+      level -> max(level, abs(sample))
+    end
   end
 end

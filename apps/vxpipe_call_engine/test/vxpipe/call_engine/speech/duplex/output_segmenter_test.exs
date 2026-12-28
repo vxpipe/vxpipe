@@ -1,6 +1,7 @@
 defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenterTest do
   use ExUnit.Case, async: true
 
+  alias Vxpipe.CallEngine.Speech.Duplex.FixedOpening
   alias Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter
 
   @loud 6_000
@@ -90,6 +91,192 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenterTest do
   end
 
   describe "fragment alignment" do
+    test "timed captions count only the leading frames that reached this output" do
+      segmenter = new(pre_roll_ms: 20, gap_ms: 30)
+      {segmenter, []} = OutputSegmenter.fragment(segmenter, fragment("One", 500, 510))
+
+      {segmenter, [{:open, ref}, first]} =
+        push(segmenter, [@silence, @silence, @silence, @loud, @loud])
+
+      {segmenter, [{:audio, ^ref, pcm}]} = OutputSegmenter.admitted(segmenter, ref)
+      assert pcm == frame(@silence) <> frame(@silence) <> frame(@loud) <> frame(@loud)
+      assert first == {:transcript, ref, "One", 20, 30}
+      {segmenter, _} = push(segmenter, [@loud])
+
+      assert {_, [{:transcript, ^ref, " two", 30, 40}]} =
+               OutputSegmenter.fragment(segmenter, fragment(" two", 510, 520))
+    end
+
+    test "an earlier caption cannot set the next burst's origin or inherit its pre-roll" do
+      segmenter = new(gap_ms: 30)
+      {segmenter, [{:open, first}]} = push(segmenter, [@silence, @loud, @loud])
+      {segmenter, _} = OutputSegmenter.admitted(segmenter, first)
+      {segmenter, _} = OutputSegmenter.fragment(segmenter, fragment("Thank", 100, 110))
+      {segmenter, _} = push(segmenter, [@silence, @silence, @silence])
+      {segmenter, [{:open, next}]} = push(segmenter, [@loud])
+
+      assert {segmenter, [{:transcript, ^first, " you.", 20, 30}]} =
+               OutputSegmenter.fragment(segmenter, fragment(" you.", 110, 120))
+
+      # The earlier output ended at 150 including its closing silence. A
+      # slightly early new timestamp in that gap can still start a new burst.
+      assert {_, [{:transcript, ^next, "Bye.", 0, 20}]} =
+               OutputSegmenter.fragment(segmenter, fragment("Bye.", 140, 160))
+    end
+
+    test "a quiet onset after silence still counts toward the first timed word" do
+      {segmenter, [{:open, ref}]} = push(new([]), [@silence, @onset, @loud])
+
+      assert {_, [{:transcript, ^ref, "Hello", 10, 30}]} =
+               OutputSegmenter.fragment(segmenter, fragment("Hello", 0, 20))
+    end
+
+    test "an isolated noise before the quiet onset cannot shift the word into silence" do
+      {segmenter, [{:open, ref}]} =
+        push(new([]), [@onset, @silence, @silence, @onset, @loud])
+
+      assert {_, [{:transcript, ^ref, "Hello", 30, 50}]} =
+               OutputSegmenter.fragment(segmenter, fragment("Hello", 0, 20))
+    end
+
+    test "a fixed greeting keeps its verified text and fits the retained audio" do
+      opening = FixedOpening.new(new(gap_ms: 20), "Hello")
+      pcm = Enum.map_join([@silence, @silence, @loud, @silence, @silence], &frame/1)
+      {:ok, opening} = FixedOpening.fragment(opening, fragment("Hello", 100, 150))
+      assert {:verified, verified, ""} = FixedOpening.push_pcm(opening, pcm)
+      assert verified.chunks == [pcm]
+      assert verified.fragment == {"Hello", 20, 50}
+
+      too_long = FixedOpening.new(new(gap_ms: 20), "Hello")
+      {:ok, too_long} = FixedOpening.fragment(too_long, fragment("Hello", 100, 151))
+      assert {:error, :session_failed} = FixedOpening.push_pcm(too_long, pcm)
+    end
+
+    test "several early captions align against one retained lead before admission" do
+      {segmenter, []} = OutputSegmenter.fragment(new([]), fragment("One", 500, 510))
+      {segmenter, []} = OutputSegmenter.fragment(segmenter, fragment(" two", 510, 520))
+      {_, events} = push(segmenter, [@silence, @silence, @loud, @loud])
+
+      assert [{:open, ref}, {:transcript, ref, "One", 20, 30}, {:transcript, ref, " two", 30, 40}] =
+               events
+    end
+
+    test "a caption starting in the old speech stays there even if it ends in the closing gap" do
+      {segmenter, [{:open, first}]} = push(new(gap_ms: 20), [@loud, @loud])
+      {segmenter, _} = OutputSegmenter.fragment(segmenter, fragment("One", 100, 110))
+
+      {segmenter, [{:close, ^first}, {:open, next}]} =
+        push(segmenter, [@silence, @silence, @loud])
+
+      assert {segmenter, [{:transcript, ^first, " two", 10, 30}]} =
+               OutputSegmenter.fragment(segmenter, fragment(" two", 110, 130))
+
+      assert {_, [{:transcript, ^next, "Three", 0, 10}]} =
+               OutputSegmenter.fragment(segmenter, fragment("Three", 140, 150))
+    end
+
+    test "early deltas for an anchored reply wait for its PCM instead of using an old gap" do
+      {segmenter, [{:open, first}]} = push(new(gap_ms: 40), [@loud, @loud])
+      {segmenter, _} = OutputSegmenter.fragment(segmenter, fragment("Thanks.", 0, 20))
+
+      {segmenter, [{:close, ^first}]} =
+        OutputSegmenter.push_pcm(segmenter, :binary.copy(frame(@silence), 4), :idle)
+
+      {segmenter, [{:open, next}]} = push(segmenter, [@loud])
+
+      {segmenter, [{:transcript, ^next, "See", 0, 10}]} =
+        OutputSegmenter.fragment(segmenter, fragment("See", 20, 30))
+
+      assert {segmenter, []} = OutputSegmenter.fragment(segmenter, fragment(" you", 30, 40))
+      assert {segmenter, []} = OutputSegmenter.fragment(segmenter, fragment(" later.", 40, 50))
+
+      assert {_, [{:transcript, ^next, " you", 10, 20}, {:transcript, ^next, " later.", 20, 30}]} =
+               push(segmenter, [@loud, @loud])
+    end
+
+    test "a caption wholly inside an earlier silent gap cannot anchor a new reply" do
+      {segmenter, [{:open, first}]} = push(new(gap_ms: 20), [@loud, @loud])
+      {segmenter, _} = OutputSegmenter.fragment(segmenter, fragment("One", 100, 110))
+
+      {segmenter, [{:close, ^first}, {:open, next}]} =
+        push(segmenter, [@silence, @silence, @loud])
+
+      assert {segmenter, [{:dropped, " two"}]} =
+               OutputSegmenter.fragment(segmenter, fragment(" two", 120, 130))
+
+      assert {_, [{:transcript, ^next, "Bye.", 0, 10}]} =
+               OutputSegmenter.fragment(segmenter, fragment("Bye.", 140, 150))
+    end
+
+    test "only the provider part of a mixed idle gap advances the previous time range" do
+      {segmenter, [{:open, first}]} = push(new(gap_ms: 20), [@loud, @loud])
+      {segmenter, _} = OutputSegmenter.fragment(segmenter, fragment("One", 100, 120))
+      {segmenter, _} = push(segmenter, [@silence])
+
+      {segmenter, [{:close, ^first}]} =
+        OutputSegmenter.push_pcm(segmenter, frame(@silence), :idle)
+
+      {segmenter, [{:open, next}]} = push(segmenter, [@loud])
+
+      assert {segmenter, [{:dropped, "2"}]} =
+               OutputSegmenter.fragment(segmenter, fragment("2", 120, 130))
+
+      assert {_, [{:transcript, ^next, "3", 0, 10}]} =
+               OutputSegmenter.fragment(segmenter, fragment("3", 130, 140))
+    end
+
+    test "punctuation at the end of old speech cannot anchor the new reply" do
+      {segmenter, [{:open, first}]} = push(new(gap_ms: 20), [@loud, @loud])
+      {segmenter, _} = OutputSegmenter.fragment(segmenter, fragment("Hi", 100, 120))
+
+      {segmenter, [{:close, ^first}, {:open, next}]} =
+        push(segmenter, [@silence, @silence, @loud])
+
+      assert {segmenter, [{:transcript, ^first, ".", 20, 20}]} =
+               OutputSegmenter.fragment(segmenter, fragment(".", 120, 120))
+
+      assert {_, [{:transcript, ^next, "Bye.", 0, 10}]} =
+               OutputSegmenter.fragment(segmenter, fragment("Bye.", 140, 150))
+    end
+
+    test "opening punctuation with no earlier match stays with the greeting" do
+      opening = FixedOpening.new(new(gap_ms: 20), "¿Bien?")
+      {:ok, opening} = FixedOpening.fragment(opening, fragment("¿", 50, 50))
+      {:ok, opening} = FixedOpening.fragment(opening, fragment("Bien?", 50, 60))
+      pcm = Enum.map_join([@loud, @silence, @silence], &frame/1)
+      assert {:verified, verified, ""} = FixedOpening.push_pcm(opening, pcm)
+      assert verified.fragment == {"¿Bien?", 0, 10}
+    end
+
+    test "a first-ever caption entirely before the next burst cannot anchor it" do
+      {segmenter, [{:open, first}, {:close, first}, {:open, second}]} =
+        push(new(gap_ms: 20), [@loud, @loud, @silence, @silence, @loud])
+
+      assert {segmenter, [{:dropped, "Thanks."}]} =
+               OutputSegmenter.fragment(segmenter, fragment("Thanks.", 0, 20))
+
+      assert OutputSegmenter.dropped(segmenter) == 1
+
+      assert {_, [{:transcript, ^second, "Bye.", 0, 10}]} =
+               OutputSegmenter.fragment(segmenter, fragment("Bye.", 40, 50))
+    end
+
+    test "a gap padded by the idle timer cannot rule out the first available caption" do
+      {segmenter, [{:open, first}]} =
+        push(new(gap_ms: 20), [@silence, @silence, @loud, @loud])
+
+      {segmenter, [{:close, ^first}]} =
+        OutputSegmenter.push_pcm(segmenter, frame(@silence) <> frame(@silence), :idle)
+
+      {segmenter, [{:open, second}]} = push(segmenter, [@loud])
+
+      assert {segmenter, [{:dropped, "Old"}]} =
+               OutputSegmenter.fragment(segmenter, fragment("Old", 20, 40))
+
+      assert {_, [{:transcript, ^second, "Bye.", 0, 10}]} =
+               OutputSegmenter.fragment(segmenter, fragment("Bye.", 35, 45))
+    end
+
     test "the first fragment fixes the provider offset for the burst" do
       segmenter = new(gap_ms: 500)
 

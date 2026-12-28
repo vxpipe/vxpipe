@@ -11,9 +11,18 @@ defmodule Vxpipe.CallEngine.Speech.PlaybackText do
   # Limit expansion to scripts where a word boundary is visible in the source.
   @scripts ~w(Latin Cyrillic Greek Arabic Hebrew Hangul Devanagari Bengali Gurmukhi
               Gujarati Tamil Telugu Kannada Malayalam)
-  @letter "[" <> Enum.map_join(@scripts, "", &("\\p{" <> &1 <> "}")) <> "\\d]"
+  # Script properties can also match punctuation such as the Arabic question mark.
+  @letter "(?=[\\p{L}\\d])[" <> Enum.map_join(@scripts, "", &("\\p{" <> &1 <> "}")) <> "\\d]"
   @word_start Regex.compile!("^" <> @letter, "u")
   @continuation Regex.compile!("^(?:['’-]?" <> @letter <> "\\p{M}*)*", "u")
+  # A fragment onset gives us at most one identifiable word. Allow opening
+  # punctuation, contractions and dotted words/numbers in the same scripts
+  # we can already complete. Whitespace alone cannot segment every language.
+  @numeric_separator "(?<=\\d)[,:/](?=\\d)"
+  @caption_word Regex.compile!(
+                  "^\\s*[^\\s\\p{L}\\p{N}]*#{@letter}(?:['’.-]?#{@letter}|\\p{M}|#{@numeric_separator})*%?",
+                  "u"
+                )
   @limit 65_536
 
   def add(nil, evidence), do: add(%__MODULE__{}, evidence)
@@ -133,6 +142,18 @@ defmodule Vxpipe.CallEngine.Speech.PlaybackText do
   defp finish(head, tail, _) do
     [punctuation] = Regex.run(~r/^[\p{Pe}\p{Pf}.,!?…。、！？]*/u, tail)
     String.trim_trailing(head <> punctuation)
+  end
+
+  @doc "The defensible first word of a started, approximately timed caption."
+  def started_word(caption) do
+    case Regex.run(@caption_word, caption) do
+      [word] ->
+        tail = binary_part(caption, byte_size(word), byte_size(caption) - byte_size(word))
+        finish(word, tail, :word)
+
+      nil ->
+        ""
+    end
   end
 
   @doc "Complete the final started grapheme and, for spaced scripts, the rest of its word."
