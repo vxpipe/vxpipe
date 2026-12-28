@@ -52,7 +52,8 @@ defmodule Vxpipe.Persistence.FlowSaveTaskTest do
   end
 
   @tag :tmp_dir
-  test "save, publish and read back Fish models with distinct active credentials", ctx do
+  test "save, publish and read back conversational models with distinct active credentials",
+       ctx do
     tenant = ctx.tenant.key
     alias Vxpipe.Persistence.{CredentialKeyring, ProviderCredentialStore}
     {:ok, keyring} = CredentialKeyring.new("cli", %{"cli" => :crypto.strong_rand_bytes(32)})
@@ -66,7 +67,12 @@ defmodule Vxpipe.Persistence.FlowSaveTaskTest do
 
     Application.put_env(:vxpipe_calls, Calls, options)
 
-    for {provider, name} <- [{"openai", "replies"}, {"fish_audio", "voice"}] do
+    for {provider, name} <- [
+          {"openai", "replies"},
+          {"fish_audio", "voice"},
+          {"google", "voice"},
+          {"openai", "voice"}
+        ] do
       assert {:ok, _} =
                Calls.ProviderCredentials.provision(
                  tenant,
@@ -103,7 +109,14 @@ defmodule Vxpipe.Persistence.FlowSaveTaskTest do
 
     args = ["--tenant", tenant]
 
-    for definition <- [mini, live] do
+    native =
+      for {provider, model, _} <- Vxpipe.Providers.LiveModels.conversational_speech(),
+          provider != "fish_audio" do
+        selection = %{"provider" => provider, "model" => model, "credential_name" => "voice"}
+        put_in(mini, ["defaults", "capabilities", "speech_to_speech"], selection)
+      end
+
+    for definition <- [mini, live | native] do
       File.write!(path, JSON.encode!(definition))
       Save.run(args ++ ["--file", path])
       assert_receive {:mix_shell, :info, [saved]}

@@ -99,19 +99,32 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
              )
   end
 
+  test "each new Google and OpenAI speech model is discoverable and publishes without an LLM",
+       ctx do
+    call = tools(ctx)
+
+    for {provider, model, _} <- Vxpipe.Providers.LiveModels.conversational_speech(),
+        provider != "fish_audio" do
+      catalog =
+        call.("list_provider_models", %{provider: provider, capability: "speech_to_speech"})
+
+      assert Enum.any?(catalog["items"], &(&1["id"] == model and &1["requires_llm"] == false))
+
+      definition = speech_flow(provider, model)
+
+      assert %{"flow_id" => id, "revision" => 1, "validation_errors" => []} =
+               call.("create_flow", %{flow_definition: definition})
+
+      assert %{"published_revision" => 1} =
+               call.("publish_flow_revision", %{flow_id: id, revision: 1})
+
+      assert %{"flow_definition" => ^definition} = call.("get_flow", %{flow_id: id, revision: 1})
+    end
+  end
+
   test "speech discovery and publication keep the language model separate from Fish options",
        ctx do
-    session = initialize(ctx.endpoint)
-
-    call = fn name, args ->
-      request = Map.put(args, :tenant_key, ctx.tenant.key)
-      response = invoke(ctx.endpoint, session, System.unique_integer([:positive]), name, request)
-
-      assert %{"result" => %{"isError" => false, "structuredContent" => content}} =
-               JSON.decode!(response.resp_body)
-
-      content
-    end
+    call = tools(ctx)
 
     catalog =
       call.("list_provider_models", %{provider: "fish_audio", capability: "speech_to_speech"})
@@ -119,13 +132,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
     assert Map.new(catalog["items"], &{&1["id"], &1["requires_llm"]}) ==
              %{"live-3" => true, "realtime-1-mini" => false}
 
-    speech = %{"provider" => "fish_audio", "model" => "realtime-1-mini"}
-
-    mini =
-      Map.put(source(), "defaults", %{
-        "model_type" => "speech_to_speech",
-        "capabilities" => %{"speech_to_speech" => speech}
-      })
+    mini = speech_flow("fish_audio", "realtime-1-mini")
 
     assert %{"flow_id" => id, "revision" => 1} = call.("create_flow", %{flow_definition: mini})
 
@@ -152,7 +159,8 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
     assert %{"flow_definition" => ^live} = call.("get_flow", %{flow_id: id, revision: 2})
   end
 
-  def resolve(_owner, tenant, provider, "default") when provider in ["openai", "fish_audio"] do
+  def resolve(_owner, tenant, provider, "default")
+      when provider in ["openai", "google", "fish_audio"] do
     {:ok,
      %Vxpipe.Calls.ResolvedProviderCredential{
        credential: %Vxpipe.Calls.ProviderCredential{
@@ -171,7 +179,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
 
   def list_bindings(_owner, tenant) do
     bindings =
-      for provider <- ["openai", "fish_audio"] do
+      for provider <- ["openai", "google", "fish_audio"] do
         %{
           provider: provider,
           name: "default",
@@ -189,6 +197,27 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
 
   def authenticate(actor, _secret), do: {:ok, actor}
   def list(_owner, _tenant), do: {:ok, []}
+
+  defp tools(ctx) do
+    session = initialize(ctx.endpoint)
+
+    fn name, args ->
+      request = Map.put(args, :tenant_key, ctx.tenant.key)
+      response = invoke(ctx.endpoint, session, System.unique_integer([:positive]), name, request)
+
+      assert %{"result" => %{"isError" => false, "structuredContent" => content}} =
+               JSON.decode!(response.resp_body)
+
+      content
+    end
+  end
+
+  defp speech_flow(provider, model) do
+    Map.put(source(), "defaults", %{
+      "model_type" => "speech_to_speech",
+      "capabilities" => %{"speech_to_speech" => %{"provider" => provider, "model" => model}}
+    })
+  end
 
   defp source do
     %{
