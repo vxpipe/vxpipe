@@ -14,10 +14,10 @@ defmodule Vxpipe.CallEngine.SpeechSelectionTest do
 
   alias Vxpipe.Providers.Google.STS
 
-  laws "only the new turn-based Gemini models use the extended voice API" do
+  laws "current Gemini models share the extended voice API across speech protocols" do
     law(original_catalog(), expects: not STS.extended_voices?("gemini-3.8-live"))
     law(four(), expects: STS.extended_voices?("gemini-4-live"))
     law(one(), expects: STS.extended_voices?("gemini-live-1"))
-    law(separate_protocol(), expects: not STS.extended_voices?("gemini-live-duplex-1"))
+    law(duplex(), expects: STS.extended_voices?("gemini-live-duplex-1"))
   end
 end
