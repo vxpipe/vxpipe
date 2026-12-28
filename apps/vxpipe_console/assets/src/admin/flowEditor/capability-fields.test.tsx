@@ -147,6 +147,28 @@ test("matching the default GPT-Live revision retains the agent's own connection 
   expect(onChange).toHaveBeenCalledWith({ ...value, model: inherited.model });
 });
 
+test.each([
+  ["google", "gemini-live-1", "gemini-live-duplex-1", "Gemini Live Duplex 1"],
+  ["fish_audio", "live-3", "realtime-1-mini", "Realtime1-Mini"],
+])("matching an inherited %s model keeps the agent connection across protocols", async (provider, model, target, label) => {
+  const value = { provider, model, credential_name: "studio" };
+  const inherited = { provider, model: target, credential_name: "team" };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} inherited={inherited} onChange={onChange} />);
+  await choose("Model", label);
+  expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ ...value, model: target }));
+});
+
+test("selecting Duplex clears an incompatible external turn policy and retains the connection", async () => {
+  const value = { provider: "google", model: "gemini-live-1", credential_name: "studio", options: { voice: "Puck", turn_control: "external" } };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} onChange={onChange} />);
+  await choose("Model", "Gemini Live Duplex 1");
+  const selection = onChange.mock.calls[0]?.[0];
+  expect(selection).toMatchObject({ provider: "google", model: "gemini-live-duplex-1", credential_name: "studio" });
+  expect(selection.options?.turn_control).not.toBe("external");
+});
+
 test("Gemini upgrades preserve the voice and turn policy", async () => {
   const value = { provider: "google", model: "gemini-3.8-live", options: { voice: "Puck", turn_control: "external" } };
   const onChange = vi.fn();

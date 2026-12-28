@@ -159,6 +159,14 @@ test("Mistral offers the installed chat alias for a named connection", () => {
   expect(provider).toMatchObject({id: "mistral", defaultModels: {llm: "mistral-small-latest"}});
 });
 
+test("Fish Audio recommends its self-contained speech model only on installed STS connections", () => {
+  const [provider] = installedProviders({fish_audio: ["credential", "stt", "tts", "sts"]});
+  expect(provider?.capabilities).toEqual(["stt", "tts", "s2s"]);
+  expect(provider?.defaultModels.s2s).toEqual("realtime-1-mini");
+  expect(provider?.recommendedModels.s2s?.requires_llm).toBe(false);
+  expect(modelCatalogFixture.speech_to_speech?.fish_audio?.find(model => model.id === "live-3")?.requires_llm).toBe(true);
+});
+
 test("Fish Audio binds both reviewed speech models to one connection", () => {
   const [provider] = installedProviders({fish_audio: ["credential", "stt", "tts"]});
   expect(provider?.recommendedModels.stt?.name).toMatch(/automatic language detection/i);

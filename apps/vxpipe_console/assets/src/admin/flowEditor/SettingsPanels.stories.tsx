@@ -10,7 +10,7 @@ import { MediaPolicyFields } from "./media-policy-fields";
 import { WaitSoundsPanel } from "./wait-sounds-panel";
 import { AdvancedPanel } from "./advanced-panel";
 import { DefaultsPanel } from "./defaults-panel";
-import { fishSpeechCatalog, modelCatalogFixture } from "../modelCatalogFixtures";
+import { modelCatalogFixture } from "../modelCatalogFixtures";
 import type { ModelCatalog } from "../modelCatalog";
 import { editorStoryFixture as editorFixture, fishSpeechFixture } from "./editorFixtures";
 import { validateSource } from "./validation";
@@ -61,7 +61,7 @@ export const DefaultModels: Story = { args: { panel: "defaults", initial: { ...e
   speech_to_text: { provider: "morse", model: "morse" },
 } } } } } };
 export const FishLive3Defaults: Story = {
-  args: { panel: "defaults", theme: "light", initial: fishSpeechFixture("live-3"), catalog: fishSpeechCatalog },
+  args: { panel: "defaults", theme: "light", initial: fishSpeechFixture("live-3") },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByRole("region", { name: "LLM" })).toBeVisible();

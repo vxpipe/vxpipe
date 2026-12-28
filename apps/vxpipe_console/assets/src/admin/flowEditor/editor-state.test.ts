@@ -1,6 +1,7 @@
 import { addParticipantWithDefaults } from "./participants";
 import { expect, test } from "vitest";
-import { editorFixture } from "./editorFixtures";
+import { modelCatalogFixture } from "../modelCatalogFixtures";
+import { editorFixture, fishSpeechFixture } from "./editorFixtures";
 import { createEditorState, editorReducer, isDirty } from "./editor-state";
 
 const document = structuredClone(editorFixture);
@@ -14,6 +15,24 @@ document.source.defaults = {
 };
 const saved = () => createEditorState({ document, saved: { flowId: "appointments", revision: 3, publishedRevision: 2 } });
 const editName = (state: ReturnType<typeof saved>, name: string) => editorReducer(state, { type: "edit", document: { ...state.document, source: { ...state.document.source, name } } });
+
+test("publication follows the effective speech model and the independently inherited language model", () => {
+  const initial = fishSpeechFixture("live-3", "missing");
+  initial.source.defaults!.capabilities!.text_to_speech = { provider: "morse", model: "morse" };
+  const state = createEditorState({ document: initial });
+  const publish = { type: "start", action: "publish" } as const;
+  const save = editorReducer(state, { type: "start", action: "save" }, modelCatalogFixture);
+  expect(save.pending?.source).toEqual(initial.source);
+  expect(editorReducer(state, publish, modelCatalogFixture).pending).toBeUndefined();
+  const next = structuredClone(initial);
+  next.source.participants.intake!.capabilities = { llm: { provider: "openai", model: "gpt-5" } };
+  const withOverride = editorReducer(state, { type: "edit", document: next }, modelCatalogFixture);
+  expect(editorReducer(withOverride, publish, modelCatalogFixture).pending?.publishAfterSave).toBe(true);
+  const mini = structuredClone(initial);
+  mini.source.participants.intake!.capabilities = { speech_to_speech: { provider: "fish_audio", model: "realtime-1-mini" } };
+  const native = editorReducer(state, { type: "edit", document: mini }, modelCatalogFixture);
+  expect(editorReducer(native, publish, modelCatalogFixture).pending?.publishAfterSave).toBe(true);
+});
 
 test("new documents are unsaved; loaded sources keep their exact baseline", () => {
   expect(isDirty(createEditorState({ document }))).toBe(true);

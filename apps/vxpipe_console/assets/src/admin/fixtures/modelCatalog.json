@@ -99,22 +99,48 @@
   "speech_to_speech": {
     "elevenlabs": [
       {
+        "default": true,
         "id": "eleven_realtime_v1_mini",
         "name": "Eleven Realtime v1 Mini",
-        "default": true,
+        "requires_llm": false,
         "voices": {
-          "type": "free_text",
           "default": "brian",
+          "type": "free_text",
           "parameter": "voice"
         }
       },
       {
+        "default": false,
         "id": "eleven_realtime_v1_max",
         "name": "Eleven Realtime v1 Max",
-        "default": false,
+        "requires_llm": false,
         "voices": {
-          "type": "free_text",
           "default": "brian",
+          "type": "free_text",
+          "parameter": "voice"
+        }
+      }
+    ],
+    "fish_audio": [
+      {
+        "default": true,
+        "id": "realtime-1-mini",
+        "name": "Realtime1-Mini",
+        "requires_llm": false,
+        "voices": {
+          "default": "2321552f1b0d4120b89e59a108bfa9d7",
+          "type": "free_text",
+          "parameter": "voice"
+        }
+      },
+      {
+        "default": false,
+        "id": "live-3",
+        "name": "Live 3",
+        "requires_llm": true,
+        "voices": {
+          "default": "1c8ce946e6c847e6a3b32a88cce2a1e4",
+          "type": "free_text",
           "parameter": "voice"
         }
       }
@@ -124,6 +150,7 @@
         "default": false,
         "id": "gemini-live-1",
         "name": "Gemini Live 1",
+        "requires_llm": false,
         "voices": {
           "default": "Kore",
           "type": "free_text",
@@ -134,6 +161,7 @@
         "default": false,
         "id": "gemini-4-live",
         "name": "Gemini 4 Live",
+        "requires_llm": false,
         "voices": {
           "default": "Kore",
           "type": "free_text",
@@ -144,8 +172,20 @@
         "default": true,
         "id": "gemini-3.8-live",
         "name": "Gemini 3.8 Live",
+        "requires_llm": false,
         "voices": {
           "default": "Kore",
+          "type": "free_text",
+          "parameter": "voice"
+        }
+      },
+      {
+        "default": false,
+        "id": "gemini-live-duplex-1",
+        "name": "Gemini Live Duplex 1",
+        "requires_llm": false,
+        "voices": {
+          "default": "Fola",
           "type": "free_text",
           "parameter": "voice"
         }
@@ -164,6 +204,7 @@
         "default": true,
         "id": "gpt-live-1.2",
         "name": "GPT-Live 1.2",
+        "requires_llm": false,
         "voices": {
           "default": "marin",
           "type": "free_text",
@@ -174,6 +215,7 @@
         "default": false,
         "id": "gpt-live-1.1",
         "name": "GPT-Live 1.1",
+        "requires_llm": false,
         "voices": {
           "default": "marin",
           "type": "free_text",
@@ -184,6 +226,7 @@
         "default": false,
         "id": "gpt-live-1",
         "name": "GPT-Live 1",
+        "requires_llm": false,
         "voices": {
           "default": "marin",
           "type": "free_text",

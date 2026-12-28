@@ -30,6 +30,27 @@ function mockClient() {
   };
 }
 
+test("JSON preloads a new agent speech descriptor while allowing an incomplete draft", async () => {
+  const client = mockClient();
+  client.providers.mockResolvedValue([{ id: "fish_audio" }]);
+  client.models.mockImplementation(async provider => provider === "fish_audio"
+    ? [{ id: "live-3", name: "Live 3", default: false, voices: null, requires_llm: true }]
+    : []);
+  const onChange = vi.fn();
+  const next = structuredClone(editorFixture.source);
+  if (next.participants.intake?.type !== "agent") throw new Error("Missing intake agent");
+  next.participants.intake.model_type = "speech_to_speech";
+  next.participants.intake!.capabilities = { speech_to_speech: { provider: "fish_audio", model: "live-3" } };
+  delete next.defaults!.capabilities!.llm;
+  render(<ModelCatalogClientContext value={client as unknown as ModelCatalogClient}>
+    <SourceView open onOpenChange={vi.fn()} source={editorFixture.source} catalog={{}} onChange={onChange} onFeedback={vi.fn()} />
+  </ModelCatalogClientContext>);
+  fireEvent.change(screen.getByRole("textbox", { name: "Flow JSON" }), { target: { value: JSON.stringify(next) } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply JSON" }));
+  await waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+  expect(client.models).toHaveBeenCalledWith("fish_audio", "speech_to_speech");
+});
+
 test("flow JSON dialog fetches a previously unloaded TTS model and blocks missing voice", async () => {
   const client = mockClient() as unknown as ModelCatalogClient;
   let current: SourceDocument = structuredClone(editorFixture);

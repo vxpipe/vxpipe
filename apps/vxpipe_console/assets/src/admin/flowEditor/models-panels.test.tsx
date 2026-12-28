@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "vitest";
 import { DefaultsPanel } from "./defaults-panel";
 import { AgentModelsPanel } from "./agent-models-panel";
 import { editorFixture } from "./editorFixtures";
-import { fishSpeechCatalog, modelCatalogFixture } from "../modelCatalogFixtures";
+import { modelCatalogFixture } from "../modelCatalogFixtures";
 import type { SourceDocument } from "./types";
 
 afterEach(cleanup);
@@ -35,7 +35,7 @@ function fishAgent() {
 }
 
 test("call settings explain the LLM requirement without adding a second selector", async () => {
-  render(<DefaultsHarness initial={fishAgent()} catalog={fishSpeechCatalog} />);
+  render(<DefaultsHarness initial={fishAgent()} />);
   const speech = within(screen.getByRole("region", { name: "Speech-to-Speech (STS)" }));
   expect(speech.getByText(/uses the LLM above/)).toBeVisible();
   expect(screen.getAllByRole("region", { name: "LLM" })).toHaveLength(1);
@@ -48,14 +48,14 @@ test("call settings explain the LLM requirement without adding a second selector
 test("call settings point to the missing LLM when Live 3 has no default", () => {
   const initial = fishAgent();
   delete initial.source.defaults!.capabilities!.llm;
-  render(<DefaultsHarness initial={initial} catalog={fishSpeechCatalog} />);
+  render(<DefaultsHarness initial={initial} />);
   const speech = within(screen.getByRole("region", { name: "Speech-to-Speech (STS)" }));
   expect(speech.getByText(/Choose an LLM above/)).toBeVisible();
 });
 
 test("inheriting Live 3 shows the editable call language model once without writing an override", () => {
   const initial = fishAgent();
-  render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
+  render(<AgentHarness initial={initial} />);
   const speech = within(screen.getByRole("region", { name: "Speech to speech" }));
   const note = speech.getByText("This speech model needs a language model too");
   expect(speech.getByRole("combobox", { name: "Model" })).toAppearBefore(note);
@@ -77,7 +77,7 @@ test("a Live 3 agent keeps its language model override across a switch to Mini a
     llm: { provider: "openai", model: "gpt-5", credential_name: "office", provider_options: { temperature: 0.3 } },
     text_to_speech: { provider: "deepgram", model: "flux" },
   };
-  render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
+  render(<AgentHarness initial={initial} />);
   const llm = within(screen.getByRole("region", { name: "Language model" }));
   expect(llm.getByRole("combobox", { name: "Provider" })).toHaveTextContent("OpenAI");
   expect(screen.getAllByText("Inactive")).toHaveLength(1);
@@ -101,7 +101,7 @@ test("a Live 3 agent keeps its language model override across a switch to Mini a
 test("a missing language model has instructions beside the required control", () => {
   const initial = fishAgent();
   delete initial.source.defaults!.capabilities!.llm;
-  render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
+  render(<AgentHarness initial={initial} />);
   const llm = screen.getByRole("region", { name: "Language model" });
   expect(llm).toHaveAccessibleDescription(/Required for replies. Choose a provider and model/);
 });
@@ -111,7 +111,7 @@ test.each([["fish_audio", "realtime-1-mini"], ["other", "live-3"], ["constructor
   (provider, model) => {
     const initial = fishAgent();
     initial.source.participants.intake!.capabilities = { speech_to_speech: { provider, model } };
-    render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
+    render(<AgentHarness initial={initial} />);
     expect(screen.queryByRole("region", { name: "Language model" })).not.toBeInTheDocument();
   },
 );

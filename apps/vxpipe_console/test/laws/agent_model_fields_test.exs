@@ -16,6 +16,25 @@ defmodule Vxpipe.Console.AgentModelFieldsTest do
     law(absent(), expects: not active_llm?(:speech, nil))
   end
 
+  # This is the publication gate after resolving the speech and LLM overrides
+  # independently. Drafts are still editable with an absent language model.
+  def can_publish_speech?(requires_llm, selected), do: requires_llm != true or selected == true
+
+  laws "only speech models with an external reply owner require an LLM" do
+    law(native(), expects: can_publish_speech?(false, false))
+    law(incomplete(), expects: not can_publish_speech?(true, false))
+    law(inherited(), expects: can_publish_speech?(true, true))
+  end
+
+  def keep_override?(same_connection, compatible, same_options),
+    do: not same_connection or (compatible and not same_options)
+
+  laws "matching the default speech model never drops a separate connection" do
+    law(distinct(), expects: keep_override?(false, false, true))
+    law(inherit(), expects: not keep_override?(true, false, false))
+    law(voice(), expects: keep_override?(true, true, false))
+  end
+
   # The editor may carry an explicit voice and backend only within compatible revisions.
   def retain_options?(capability, provider),
     do: capability == :speech_to_speech and (provider == :openai or provider == :google_bidi)

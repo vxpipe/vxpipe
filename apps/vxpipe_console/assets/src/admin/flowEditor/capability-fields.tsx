@@ -222,9 +222,9 @@ function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: m
         (value.provider === "google" && gemini.includes(value.model) && gemini.includes(id)));
       const option = value.provider === "openai" ? "backend_model" : "turn_control";
       if (kind !== "text_to_speech" && value.provider === inherited?.provider && id === inherited.model) {
-        const overrides = upgrade && (value.credential_name !== inherited.credential_name ||
-          value.options?.voice !== inherited.options?.voice ||
-          value.options?.[option] !== inherited.options?.[option]);
+        const overrides = (kind === "speech_to_speech" && value.credential_name !== inherited.credential_name) ||
+          (upgrade && (value.options?.voice !== inherited.options?.voice ||
+            value.options?.[option] !== inherited.options?.[option]));
         if (!overrides) { onChange(undefined); return; }
       }
       const next = { ...value };

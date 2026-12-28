@@ -60,8 +60,8 @@
     {
       "id": "fish_audio",
       "name": "Fish Audio",
-      "description": "Speak with S2.1-Pro and transcribe with Transcribe Stream 1 (preview).",
-      "capabilities": ["stt", "tts"],
+      "description": "Use Realtime1-Mini or Live 3 for conversations, S2.1-Pro for speech and Transcribe Stream 1 for transcription.",
+      "capabilities": ["stt", "tts", "s2s"],
       "sampleCapabilities": ["stt", "tts"]
     },
     {

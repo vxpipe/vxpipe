@@ -7,7 +7,7 @@ import { expect, userEvent, within } from "storybook/test";
 import { EditorTheme } from "./EditorTheme";
 import type { AgentInspectorTab } from "./agent-inspector";
 import { editorStoryFixture as editorFixture, fishSpeechFixture } from "./editorFixtures";
-import { fishSpeechCatalog, modelCatalogFixture } from "../modelCatalogFixtures";
+import { modelCatalogFixture } from "../modelCatalogFixtures";
 import type { ModelCatalog } from "../modelCatalog";
 import type { ToolCatalog } from "./inspectorTypes";
 import type { SourceDocument } from "./types";
@@ -82,7 +82,7 @@ export const AgentTransfers: Story = { args: { initialTab: "transfers" }, play: 
 export const InvalidLegacyTransfer: Story = { args: { initialTab: "transfers", initial: invalidLegacyTransfer } };
 export const VoiceAndModel: Story = { name: "Models", args: { initialTab: "voice", initial: voice } };
 export const SpeechToSpeech: Story = { args: { initialTab: "voice", initial: speechToSpeech } };
-const fishModels = { initialTab: "voice", theme: "light", catalog: fishSpeechCatalog } as const;
+const fishModels = { initialTab: "voice", theme: "light" } as const;
 export const FishLive3: Story = {
   args: { ...fishModels, initial: fishSpeechFixture("live-3") },
   play: async ({ canvasElement }) => {
