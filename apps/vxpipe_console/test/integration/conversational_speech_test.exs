@@ -88,10 +88,35 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     assert next.loud == 0
     assert is_nil(next.audible_at)
 
+    for text <- ["Please check the current time using the clock tool.", "The clock failed"] do
+      echoed = next |> update(start) |> update(reply.(text)) |> update(stop)
+      refute echoed.spoken
+    end
+
+    answered = next |> update(start) |> update(reply.("Clock, READY.")) |> update(stop)
+    assert answered.spoken
+
     follow =
       %{next | expected: :pong} |> update(start) |> update(reply.("Clock ready")) |> update(stop)
 
     refute follow.spoken
+  end
+
+  @tag :integration
+  test "each response requires final caller evidence specific to that microphone turn" do
+    speech = fn text ->
+      %{"type" => "user-transcription", "data" => %{"text" => text, "final" => true}}
+    end
+
+    first = %{expected: :clock, input: false}
+    second = %{expected: :pong, input: false}
+    question = speech.("Please check the current time using the clock tool.")
+    check = speech.("This is a sound check. Can you hear me?")
+    refute update(first, check).input
+    refute update(second, question).input
+    refute update(first, put_in(question, ["data", "final"], false)).input
+    assert update(first, question).input
+    assert update(second, check).input
   end
 
   @tag :integration
@@ -201,8 +226,8 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       next
     end
 
-    seq = exchange.("greeting", 0, if(provider == "morse", do: :local, else: :clock))
-    if provider != "morse", do: exchange.("ping", seq, :pong)
+    seq = exchange.("clock", 0, if(provider == "morse", do: :local, else: :clock))
+    if provider != "morse", do: exchange.("sound", seq, :pong)
 
     Web.finish(c, active)
     alias Vxpipe.Persistence.Schema.{Call, UsageObservation}
@@ -281,14 +306,35 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
         },
         "assistant" => %{
           type: "agent",
-          prompt:
-            "Wait for the caller. On their first utterance, call get_current_time exactly once before speaking. After receiving the result, say exactly Clock ready. On the next utterance say only Pong.",
+          prompt: probe_prompt(provider),
           first_message: %{mode: "wait_for_input"},
           tools: tools,
           transfers: []
         }
       }
     }
+  end
+
+  defp probe_prompt("openai") do
+    """
+    Wait for the caller. Speak only English. This is a two-turn audio equipment test.
+    Use exactly two short answers. First answer: "Clock ready". Second answer: "Pong".
+    For the first turn you MUST delegate the clock request to the backend and wait for the result.
+    The backend MUST call get_current_time exactly once. Never say a time, number, date or timestamp.
+    Once the tool succeeds, say exactly "Clock ready". When the caller asks if you can hear them
+    for the sound check, just say "Pong". Do not use any tools on the second turn. Do not speak filler.
+    """
+  end
+
+  defp probe_prompt(_) do
+    """
+    Wait for the caller. You have a function named get_current_time.
+    The caller needs a live clock reading. You do not know the time.
+    For a clock question, invoke get_current_time exactly once and wait for its result before you answer.
+    Once you have the timestamp, say only Clock ready.
+    For the caller's next sound check, answer only Pong without calling any tool again.
+    Never announce the time itself.
+    """
   end
 
   defp settings("morse"),
@@ -310,7 +356,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
   defp sample(_, name) do
     path =
       Path.expand(
-        "../../../vxpipe_call_engine/test/fixtures/gpt_live/#{name}_24k_mono_s16le.pcm",
+        "../fixtures/conversational_speech/#{name}_24k_mono_s16le.pcm",
         __DIR__
       )
 
@@ -402,12 +448,18 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     do: flunk("RTVI reported a call error")
 
   defp update(e, %{"type" => "user-transcription", "data" => %{"final" => true, "text" => text}})
-       when is_binary(text) and text != "",
-       do: %{
-         e
-         | input:
-             e.input or e.expected != :pong or String.contains?(String.downcase(text), "ping")
-       }
+       when is_binary(text) and text != "" do
+    heard = String.downcase(text)
+
+    match? =
+      case e.expected do
+        :clock -> String.contains?(heard, ["clock", "time"])
+        :pong -> String.contains?(heard, ["sound check", "soundcheck", "hear me"])
+        :local -> true
+      end
+
+    %{e | input: e.input or match?}
+  end
 
   defp update(%{tool: true} = e, %{"type" => "bot-started-speaking"}),
     do: %{e | started: true, spoken: false, done: false, loud: 0, audible_at: nil}
@@ -422,12 +474,12 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
        when is_binary(text) and text != "" do
     marker =
       case e.expected do
-        :local -> "received"
-        :clock -> "clock"
-        :pong -> "pong"
+        :local -> ~r/\breceived\b/iu
+        :clock -> ~r/\bclock[\s\p{P}]+ready\b/iu
+        :pong -> ~r/\bpong\b/iu
       end
 
-    %{e | spoken: e.spoken or (e.started and String.contains?(String.downcase(text), marker))}
+    %{e | spoken: e.spoken or (e.started and Regex.match?(marker, text))}
   end
 
   defp update(e, %{"type" => "bot-stopped-speaking"}), do: %{e | done: e.started}
