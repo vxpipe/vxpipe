@@ -218,8 +218,62 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     refute_received {:test_agent_runtime_stream, _, _}
   end
 
+  test "a slow blocking tool runs once and only its continuation may speak" do
+    Application.put_env(:vxpipe_call_engine, :submitted_host_tool_observer, self())
+    on_exit(fn -> Application.delete_env(:vxpipe_call_engine, :submitted_host_tool_observer) end)
+    {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, :tool)
+    caller(wire, "one", "Can you check?")
+    assert_receive {:test_agent_runtime_stream, model, input}, 2000
+    assert Enum.any?(input.tools, &(&1.name == "submitted_host_tool"))
+
+    {:ok, operation} =
+      Vxpipe.AgentRuntime.ToolCall.new(
+        id: "lookup",
+        name: "submitted_host_tool",
+        arguments: %{"value" => "verified"}
+      )
+
+    {:ok, response} = ModelResponse.new(text: "", tool_calls: [operation])
+    send(model, {:test_agent_runtime_response, {:ok, response}})
+    assert_receive {:submitted_host_tool_started, execution, "verified"}, 2000
+
+    Wire.deliver(wire, %{
+      "type" => "turn.committed",
+      "turn_id" => "one",
+      "kind" => "turn",
+      "text" => "Can you check?"
+    })
+
+    %{owner: provider} = :sys.get_state(wire)
+    _ = :sys.get_state(provider)
+    refute_received {:live_sent, ^wire, %{"type" => "reply.text"}}
+    refute_received {:test_agent_runtime_stream, _, _}
+    send(execution, :release_submitted_host_tool)
+
+    assert_receive {:vxpipe_event, %CallEngine.Event.ToolCallCompleted{tool_call_id: "lookup"}},
+                   2000
+
+    assert_receive {:test_agent_runtime_stream, continuation, request}, 2000
+    assert Enum.count(request.messages, &(&1.role == :tool and &1.tool_call_id == "lookup")) == 1
+
+    [completion] =
+      Enum.filter(
+        request.messages,
+        &(&1.origin == :engine and &1.content =~ "tool_invocation_completion")
+      )
+
+    assert completion.content =~ "verified"
+    answer(continuation, "All done.")
+    hear(wire, sink, "All done.")
+    caller(wire, "two", "Next question")
+    assert_receive {:test_agent_runtime_stream, _, followup}, 2000
+    assert List.last(followup.messages).content =~ "Next question"
+    refute_received {:submitted_host_tool_started, _, _}
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
   test "a data request sees the caller message exactly once" do
-    {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, true)
+    {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, :data)
     assert_receive {:authority, authority}
     caller(wire, "one", "Look this up")
     assert_receive {:test_agent_runtime_stream, model, _}, 2000
@@ -401,7 +455,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     refute_received {:vxpipe_event, %AgentTurnCompleted{}}
   end
 
-  defp start_room(opening, caller_options \\ %{}, data? \\ false) do
+  defp start_room(opening, caller_options \\ %{}, fixture \\ :plain) do
     source = %{
       schema_version: Flow.schema_version(),
       wait_sounds: %{call_setup: nil},
@@ -431,16 +485,27 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     source = update_in(source, [:defaults, :capabilities], &Map.merge(&1, caller_options))
 
     source =
-      if data? do
-        source
-        |> Map.put(:call_variables, %{sections: CallEngine.TestDataRequestVoice.sections()})
-        |> put_in([:participants, "assistant", :variable_permissions], %{"crm" => ["read"]})
-        |> put_in(
-          [:participants, "assistant", :tools],
-          CallEngine.TestDataRequestVoice.tools(%{})
-        )
-      else
-        source
+      case fixture do
+        :tool ->
+          put_in(source, [:participants, "assistant", :tools], %{
+            "submitted_host_tool" => %{
+              type: "host",
+              tool: "submitted_host_tool",
+              conversation_mode: "blocking"
+            }
+          })
+
+        :data ->
+          source
+          |> Map.put(:call_variables, %{sections: CallEngine.TestDataRequestVoice.sections()})
+          |> put_in([:participants, "assistant", :variable_permissions], %{"crm" => ["read"]})
+          |> put_in(
+            [:participants, "assistant", :tools],
+            CallEngine.TestDataRequestVoice.tools(%{})
+          )
+
+        :plain ->
+          source
       end
 
     assert {:ok, flow} = Flow.new(source, resource_id: "speech-llm", revision: 1)
@@ -452,8 +517,12 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
                actor_id: "operator"
              )
 
-    assert {:ok, plan} = FlowCompiler.compile(flow, invocation, %{host_tools: %{}})
-    plan = if data?, do: CallEngine.TestDataRequestVoice.pin(plan, flow), else: plan
+    assert {:ok, plan} =
+             FlowCompiler.compile(flow, invocation, %{
+               host_tools: %{"submitted_host_tool" => CallEngine.TestSubmittedHostTool}
+             })
+
+    plan = if fixture == :data, do: CallEngine.TestDataRequestVoice.pin(plan, flow), else: plan
     sink = start_supervised!({TestAudioOutputSink, observer: self()})
     bindings = %{{plan.tenant_id, "fish_audio", "default"} => %{"api_key" => "test-only"}}
 
