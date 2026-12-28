@@ -35,6 +35,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       assert :ok = Vxpipe.CallEngine.PlanStartup.validate(prepared.plan, opts)
       assert {:ok, startup} = Vxpipe.CallEngine.PlanStartup.new(prepared.plan, opts)
       assert startup.speech_to_speech.usage_provider.model == model
+      assert_displayed_models(c, prepared.id, unquote(provider), model)
 
       if model == "live-3" do
         assert startup.agent_activation[:usage_provider].model == LiveModels.llm("openai").model
@@ -159,6 +160,8 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     {:ok, keyring} = CredentialKeyring.new("test", %{"test" => :crypto.strong_rand_bytes(32)})
 
     credentials = [
+      inspection_repository: {Vxpipe.Persistence.InspectionStore, Repo},
+      artifact_repository: {Vxpipe.Persistence.ArtifactStore, Repo},
       usage_repository: {Vxpipe.Persistence.UsageStore, Repo},
       provider_credential_repository: {ProviderCredentialStore, [repo: Repo, keyring: keyring]}
     ]
@@ -233,6 +236,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     alias Vxpipe.Persistence.Schema.{Call, UsageObservation}
     stored = Repo.get_by!(Call, public_id: active.call.id)
     assert stored.state == :ended
+    assert_displayed_models(c, active.call.id, provider, model)
     assert {:error, :not_found} = Vxpipe.Gateway.Session.claim(active.session_id)
     usage = Repo.all_by(UsageObservation, call_id: stored.id)
 
@@ -258,6 +262,26 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       assert Enum.any?(usage, &completed_inference?(&1, agent.capabilities.llm))
 
       refute Enum.any?(usage, &(&1.capability == :text_to_speech))
+    end
+  end
+
+  defp assert_displayed_models(c, id, provider, model) do
+    alias Vxpipe.Console.{CallInspectionPresenter, CallInspectionQuery, CallsInspectionBackend}
+
+    {:ok, principal} = Calls.Administration.authenticate(c.tenant, c.secret, :calls, c.options)
+
+    assert {:ok, details} =
+             CallInspectionQuery.run(principal, id, backend: {CallsInspectionBackend, c.options})
+
+    page = CallInspectionPresenter.present(details)
+    [agent] = for %{"value" => %{"role" => "agent"} = value} <- page["participants"], do: value
+    speech = %{"name" => "STS", "provider" => provider, "model" => model}
+
+    if model == "live-3" do
+      llm = %{"name" => "LLM", "provider" => "openai", "model" => LiveModels.llm("openai").model}
+      assert agent["capabilities"] == [llm, speech]
+    else
+      assert agent["capabilities"] == [speech]
     end
   end
 
