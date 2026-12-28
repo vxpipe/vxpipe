@@ -103,13 +103,14 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
         ~w(en en-US en-GB en-AU en-CA en-IE en-NZ zh zh-CN zh-Hans-CN zh-TW ja ja-JP ko ko-KR es es-ES es-MX fr fr-FR fr-CA de de-DE it it-IT pt pt-BR ru ru-RU ar ar-EG tr tr-TR tl tl-PH fil fil-PH sv sv-SE ms ms-MY)
       )
 
-  def descriptor(:sts, "google", model) when model in ~w(gemini-live-1 gemini-4-live),
-    do:
-      field(
-        false,
-        "en-US",
-        ~w(af ak am ar as az be bg bn bs ca ceb cs cy da de el en en-AU en-GB en-IN en-NG en-SG en-US es et eu fa fi fil fo fr fy ga gl gu ha he hi hr hu hy id is it ja ka kk km kn ko ku ky lo lt lv mi mk ml mn mr ms mt my nb ne nl no om or pa pl ps pt-BR pt-PT qu rm ro ru rw sd si sk sl so sq sr st sv sw ta te tg th tk tn tr uk ur uz vi wo yo zh-Hans zh-Hant zu)
-      )
+  def descriptor(:sts, "google", model)
+      when model in ~w(gemini-live-1 gemini-4-live gemini-live-duplex-1),
+      do:
+        field(
+          false,
+          "en-US",
+          ~w(af ak am ar as az be bg bn bs ca ceb cs cy da de el en en-AU en-GB en-IN en-NG en-SG en-US es et eu fa fi fil fo fr fy ga gl gu ha he hi hr hu hy id is it ja ka kk km kn ko ku ky lo lt lv mi mk ml mn mr ms mt my nb ne nl no om or pa pl ps pt-BR pt-PT qu rm ro ru rw sd si sk sl so sq sr st sv sw ta te tg th tk tn tr uk ur uz vi wo yo zh-Hans zh-Hant zu)
+        )
 
   def descriptor(:sts, "elevenlabs", model)
       when model in ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"],
