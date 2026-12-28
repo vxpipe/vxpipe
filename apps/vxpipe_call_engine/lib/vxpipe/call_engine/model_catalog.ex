@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.ModelCatalog do
   @moduledoc "Installed provider and public model listings for flow capabilities."
 
-  alias Vxpipe.CallEngine.Speech.CatalogLanguages
+  alias Vxpipe.CallEngine.Speech.{CatalogLanguages, ResponsePath}
   alias Vxpipe.Providers.Registry
 
   @capabilities %{
@@ -96,6 +96,13 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
   end
 
   defp language_descriptor(model, kind, provider, source) do
+    model =
+      if kind == :sts do
+        Map.put(model, :requires_llm, ResponsePath.from_descriptor(model) == :speech_with_llm)
+      else
+        model
+      end
+
     case CatalogLanguages.describe(kind, provider, model.id, source) do
       nil -> model
       descriptor -> Map.put(model, :languages, descriptor)

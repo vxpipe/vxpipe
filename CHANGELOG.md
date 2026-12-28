@@ -4,6 +4,8 @@
 
 ### Added
 
+- Check `requires_llm` in the speech-to-speech model catalog to see whether
+  an agent needs a separate language model.
 - Use Gemini Live 1 or Gemini 4 Live with Google AI Studio. Search the
   expanded voice library and keep your turn settings when upgrading.
 - Choose OpenAI GPT-Live 1.1 or 1.2 for speech-to-speech agents. You can

@@ -696,7 +696,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
 
   defp validate_agent_path(agent, decisions) do
     mode = CapabilityRequirements.planned_model_type(agent)
-    kinds = CapabilityRequirements.response_kinds(mode)
+    kinds = CapabilityRequirements.response_kinds(mode, agent.capabilities.speech_to_speech)
     missing = Enum.find(kinds, &is_nil(Map.fetch!(agent.capabilities, &1)))
     inactive = [:llm, :text_to_speech, :speech_to_speech] -- kinds
     unexpected = Enum.find(inactive, &Map.fetch!(agent.capabilities, &1))

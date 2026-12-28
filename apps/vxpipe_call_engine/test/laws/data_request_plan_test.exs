@@ -5,12 +5,15 @@ defmodule Vxpipe.CallEngine.DataRequest.PlanLawsTest do
   @moduletag :laws
   # Model the presence of validated resolved selections, after inheritance.
   laws "a requester needs exactly one complete voice path" do
-    law(llm(), expects: Plan.voice?(:llm, true, true, false))
-    law(no_model(), expects: not Plan.voice?(:llm, false, true, false))
-    law(no_voice(), expects: not Plan.voice?(:llm, true, false, false))
-    law(native(), expects: Plan.voice?(:speech_to_speech, false, false, true))
-    law(no_native(), expects: not Plan.voice?(:speech_to_speech, false, false, false))
-    law(mixed(), expects: not Plan.voice?(:speech_to_speech, true, true, true))
+    law(llm(), expects: Plan.voice?(:llm_tts, true, true, false))
+    law(no_model(), expects: not Plan.voice?(:llm_tts, false, true, false))
+    law(no_voice(), expects: not Plan.voice?(:llm_tts, true, false, false))
+    law(native(), expects: Plan.voice?(:native_speech, false, false, true))
+    law(no_native(), expects: not Plan.voice?(:native_speech, false, false, false))
+    law(assisted(), expects: Plan.voice?(:speech_with_llm, true, false, true))
+    law(missing_llm(), expects: not Plan.voice?(:speech_with_llm, false, false, true))
+    law(extra_voice(), expects: not Plan.voice?(:speech_with_llm, true, true, true))
+    law(mixed(), expects: not Plan.voice?(:native_speech, true, true, true))
   end
 
   # Publication lookup supplies an integer version distinct from the draft revision.

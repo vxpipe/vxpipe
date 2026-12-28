@@ -3,6 +3,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
   alias Vxpipe.CallEngine.{CapabilityCatalog, Flow}
   alias Vxpipe.CallEngine.Flow.{Capabilities, Guardrails}
+  alias Vxpipe.CallEngine.Speech.ResponsePath
 
   def consumers(%Flow{} = flow) do
     flow.participants
@@ -15,8 +16,8 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
   def model_type(agent, flow), do: agent.model_type || flow.default_model_type
 
-  def response_kinds(:llm), do: [:llm, :text_to_speech]
-  def response_kinds(:speech_to_speech), do: [:speech_to_speech]
+  def response_kinds(mode, speech),
+    do: mode |> ResponsePath.resolve(speech) |> ResponsePath.kinds()
 
   @doc """
   Response uses for one agent, shared by compiled and raw consumers.
@@ -38,7 +39,11 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
           }
         ]
   def response_uses(participant_id, effective_type, agent_caps, default_caps) do
-    uses_for_kinds(participant_id, response_kinds(effective_type), agent_caps, default_caps)
+    {speech, _path} =
+      response_binding(agent_caps, default_caps, :speech_to_speech, participant_id)
+
+    kinds = response_kinds(effective_type, speech)
+    uses_for_kinds(participant_id, kinds, agent_caps, default_caps)
   end
 
   @doc """
@@ -178,7 +183,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
   defp needs_caller_stt?(%{kind: :agent} = agent, flow) do
     case responses(agent, flow) do
-      [%{kind: :speech_to_speech, selection: selection}] ->
+      [%{kind: :speech_to_speech, selection: selection} | _] ->
         not is_nil(selection) and
           Map.get(selection.options, "turn_control") in ["external", "hybrid"]
 
