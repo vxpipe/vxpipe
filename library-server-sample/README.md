@@ -13,7 +13,7 @@ separately. Other searches match all supplied words anywhere in the record.
 
 Edit [books.py](books.py) to change the fictional catalog and restart.
 
-For live QA checks with the private Asterisk demo, see the [Vxpipe call probe skill](SKILL.md).
+For live QA checks with the private Asterisk demo, see the [Vxpipe call probe skill](../.agents/skills/vxpipe-call-probe/SKILL.md).
 
 ## Set up the flow
 
