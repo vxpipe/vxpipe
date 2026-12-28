@@ -26,6 +26,7 @@ type Props = {
   defaultDisabled?: boolean;
   conversationLanguages?: string[] | null;
   inherited?: CapabilitySelection;
+  modelHint?: string;
 };
 
 const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
@@ -53,7 +54,7 @@ export function CapabilityFields(props: Props) {
   return <CapabilityEditor key={JSON.stringify([props.kind, ...props.path])} {...props} />;
 }
 
-function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: modelClientProp, disabled, issues, defaultLabel = "Not configured", defaultDisabled = false, inherited, conversationLanguages }: Props) {
+function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: modelClientProp, disabled, issues, defaultLabel = "Not configured", defaultDisabled = false, inherited, conversationLanguages, modelHint }: Props) {
   const credentialNames = useContext(CredentialNamesContext);
   const voiceCatalog = useContext(VoiceCatalogContext);
   const contextClient = useContext(ModelCatalogClientContext);
@@ -225,6 +226,7 @@ function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: m
   }
   return <CapabilityFieldsView {...{ path, issues, disabled, models, modelsLoading, summary, locale, loadError, retryLoad, onProvider, onModel }}
     provider={activeProvider ?? ""}
+    modelHint={pendingProvider ? undefined : modelHint}
     providerChoices={[...(inherited ? [] : [{ value: "", label: defaultLabel, disabled: defaultDisabled }]), ...providerChoices]}
     model={pendingProvider ? "" : value?.model ?? ""}
     voiceLoading={modelsLoading && (kind === "text_to_speech" || kind === "speech_to_speech")}
@@ -237,7 +239,7 @@ function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: m
 }
 
 export function CapabilityFieldsView({ path, issues, disabled, provider, providerChoices, model, models,
-  modelsLoading, summary, locale, loadError, retryLoad, onProvider, onModel, voiceLoading, voiceField }: {
+  modelsLoading, modelHint, summary, locale, loadError, retryLoad, onProvider, onModel, voiceLoading, voiceField }: {
   path: string[];
   issues?: SourceIssue[];
   disabled?: boolean;
@@ -246,6 +248,7 @@ export function CapabilityFieldsView({ path, issues, disabled, provider, provide
   model: string;
   models: ModelDescriptor[];
   modelsLoading: boolean;
+  modelHint?: string;
   summary?: string | null;
   locale?: string;
   loadError?: string | null;
@@ -263,6 +266,7 @@ export function CapabilityFieldsView({ path, issues, disabled, provider, provide
       <ModelField path={[...path, "model"]} issues={issues} disabled={disabled || !provider} loading={modelsLoading} value={model} models={models}
         onChange={onModel} />
     </div>
+    {modelHint && <p className="text-xs text-muted-foreground">{modelHint}</p>}
     {loadError && <p role="alert" className="text-xs text-destructive">{loadError} <button type="button" className="underline underline-offset-4" onClick={retryLoad}>Retry loading models</button></p>}
     {voiceLoading &&
       <div role="status" aria-label="Loading voice details" className="space-y-1.5">

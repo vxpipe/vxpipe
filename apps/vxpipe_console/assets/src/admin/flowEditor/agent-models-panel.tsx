@@ -21,18 +21,18 @@ export function AgentModelsPanel(props: InspectorProps & { participantKey: strin
     : defaults?.model_inference ? "Inherited from call settings."
     : "Required for replies. Choose a provider and model.";
   return <AgentModelsPanelView {...{ participantKey, issues, selected }} readOnly={document.readOnly}
-    hint={needsLlm ? "This speech model needs a language model for replies." : undefined}
+    hideModeHint={needsLlm}
     onMode={mode => onChange(setAgentModelMode(document, participantKey, mode))}
     active={<ParticipantCapabilities key={effective} {...props} kinds={activeKinds} llmHint={needsLlm ? llmHint : undefined} required />}
     inactive={inactiveKinds.map(kind => ({ kind, field: <ParticipantCapabilities {...props} kinds={[kind]} required={false} /> }))}
     decisions={<DecisionsAgentField {...props} participantKey={participantKey} />} />;
 }
 
-export function AgentModelsPanelView({ participantKey, issues, selected, hint, readOnly, onMode, active, inactive, decisions }: {
+export function AgentModelsPanelView({ participantKey, issues, selected, hideModeHint, readOnly, onMode, active, inactive, decisions }: {
   participantKey: string;
   issues?: InspectorProps["issues"];
   selected: AgentModelMode | "inherit";
-  hint?: string;
+  hideModeHint?: boolean;
   readOnly: boolean;
   onMode: (mode: AgentModelMode | "inherit") => void;
   active: React.ReactNode;
@@ -42,7 +42,7 @@ export function AgentModelsPanelView({ participantKey, issues, selected, hint, r
   return <div className="space-y-5">
     <ModelTypeField path={["participants", participantKey, "model_type"]} issues={issues} disabled={readOnly} value={selected}
       onInherit={() => onMode("inherit")}
-      hint={hint ?? (selected === "inherit" ? "Inherits the call response path. Stored selections are kept and remain editable." : selected === "speech_to_speech" ? "One model handles speech input and speech output." : "Choose an LLM for responses and Text-to-Speech for this agent's voice.")}
+      hint={hideModeHint ? undefined : selected === "inherit" ? "Inherits the call response path. Stored selections are kept and remain editable." : selected === "speech_to_speech" ? "One model handles speech input and speech output." : "Choose an LLM for responses and Text-to-Speech for this agent's voice."}
       onSelect={onMode} />
     {active}
     {inactive.length > 0 && <div className="space-y-3">

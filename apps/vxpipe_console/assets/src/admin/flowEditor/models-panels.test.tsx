@@ -56,6 +56,10 @@ test("call settings point to the missing LLM when Live 3 has no default", () => 
 test("inheriting Live 3 shows the editable call language model once without writing an override", () => {
   const initial = fishAgent();
   render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
+  const speech = within(screen.getByRole("region", { name: "Speech to speech" }));
+  const note = speech.getByText("This speech model needs a language model too");
+  expect(speech.getByRole("combobox", { name: "Model" })).toAppearBefore(note);
+  expect(screen.queryByText("This speech model needs a language model for replies.")).not.toBeInTheDocument();
   const llm = within(screen.getByRole("region", { name: "Language model" }));
   expect(llm.getByText(/Inherited from call settings/)).toBeVisible();
   expect(llm.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Google");

@@ -12,6 +12,7 @@ export function ParticipantCapabilities({ document, onChange, issues, participan
     const field = (
       <CapabilityFields conversationLanguages={document.source.conversation_languages} kind={kind} path={["participants", participantKey, "capabilities", kind]} value={target.capabilities?.[kind] ?? inherited} catalog={catalog} issues={issues} disabled={document.readOnly || disabled}
         inherited={inherited} defaultLabel={required && !inherited ? "Choose provider" : "Not configured"} defaultDisabled={required && !inherited}
+        modelHint={kind === "speech_to_speech" && llmHint ? "This speech model needs a language model too" : undefined}
         onChange={(selection) => onChange(setCapability(document, participantKey, kind, selection))} />
     );
     return { kind, field, hint: kind === "model_inference" ? llmHint : undefined };
