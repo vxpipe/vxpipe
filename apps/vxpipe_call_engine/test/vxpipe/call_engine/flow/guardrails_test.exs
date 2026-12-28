@@ -476,7 +476,7 @@ defmodule Vxpipe.CallEngine.Flow.GuardrailsTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "default"},
+          llm: %{provider: "fixture", model: "default"},
           text_to_speech: %{provider: "morse", model: "morse"},
           decisions: %{
             provider: "openai",
@@ -500,7 +500,7 @@ defmodule Vxpipe.CallEngine.Flow.GuardrailsTest do
           description: "The receiving agent",
           prompt: "Answer clearly.",
           first_message: %{mode: "wait_for_input"},
-          capabilities: %{model_inference: %{provider: "fixture", model: "careful"}},
+          capabilities: %{llm: %{provider: "fixture", model: "careful"}},
           tools: %{
             "get_current_time" => %{type: "host", tool: "get_current_time"}
           },

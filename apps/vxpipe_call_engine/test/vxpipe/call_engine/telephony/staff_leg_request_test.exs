@@ -16,7 +16,7 @@ defmodule Vxpipe.CallEngine.Telephony.StaffLegRequestTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "test"},
+          llm: %{provider: "fixture", model: "test"},
           text_to_speech: %{provider: "morse", model: "morse"},
           speech_to_text: %{provider: "morse", model: "morse"}
         }

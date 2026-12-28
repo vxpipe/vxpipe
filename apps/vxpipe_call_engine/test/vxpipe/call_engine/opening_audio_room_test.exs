@@ -2407,7 +2407,7 @@ defmodule Vxpipe.CallEngine.OpeningAudioRoomTest do
           end
 
         capabilities = %{
-          model_inference: %{
+          llm: %{
             provider: "fixture",
             model: Keyword.get(options, :model, "test:scripted")
           },

@@ -23,7 +23,7 @@ defmodule Vxpipe.CallEngine.Flow.DirectionTest do
         Map.put(source, :defaults, %{
           model_type: "llm",
           capabilities: %{
-            model_inference: %{provider: "fixture", model: "local"},
+            llm: %{provider: "fixture", model: "local"},
             text_to_speech: %{provider: "morse", model: "morse"},
             speech_to_text: %{provider: "morse", model: "morse"}
           }

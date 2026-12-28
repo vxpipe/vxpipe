@@ -344,7 +344,7 @@ defmodule Vxpipe.Console.CallRecordingMatroskaEndpointTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "test:scripted"},
+          llm: %{provider: "fixture", model: "test:scripted"},
           speech_to_text: %{provider: "morse", model: "morse"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }

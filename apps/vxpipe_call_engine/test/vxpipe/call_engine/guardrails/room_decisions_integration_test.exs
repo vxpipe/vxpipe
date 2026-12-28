@@ -22,7 +22,7 @@ defmodule Vxpipe.CallEngine.Guardrails.RoomDecisionsIntegrationTest do
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
           text_to_speech: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "default"},
+          llm: %{provider: "fixture", model: "default"},
           decisions: %{provider: "openai", model: "gpt-6-luna", credential_name: "policy"}
         }
       },
@@ -168,7 +168,7 @@ defmodule Vxpipe.CallEngine.Guardrails.RoomDecisionsIntegrationTest do
             [:participants, "billing"],
             %{agent | guardrails: %{}, description: "Billing"}
             |> Map.put(:capabilities, %{
-              model_inference: %{provider: "fixture", model: "default"},
+              llm: %{provider: "fixture", model: "default"},
               text_to_speech: %{provider: "morse", model: "morse"}
             })
           )

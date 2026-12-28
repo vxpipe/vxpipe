@@ -309,7 +309,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.DestinationCredentialsTest do
     source =
       TestTurnCall.flow()
       |> put_in([:defaults, :capabilities], %{
-        model_inference: %{
+        llm: %{
           provider: "google",
           model: "gemini-2.5-flash",
           options: %{temperature: 0.2}
@@ -322,7 +322,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.DestinationCredentialsTest do
         prompt: "Destination prompt.",
         first_message: %{mode: "wait_for_input"},
         capabilities: %{
-          model_inference: %{
+          llm: %{
             provider: "google",
             model: "gemini-2.5-flash-lite",
             credential_name: "destination-model",

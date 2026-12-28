@@ -370,7 +370,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.GuardrailsTest do
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
           text_to_speech: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "default"},
+          llm: %{provider: "fixture", model: "default"},
           decisions: %{provider: "openai", model: "gpt-6-luna", credential_name: "policy"}
         }
       },

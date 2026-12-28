@@ -2090,7 +2090,7 @@ defmodule Vxpipe.CallEngine.AgentTransferRoomTest do
 
   defp agent_capabilities(model, true) do
     %{
-      model_inference: %{provider: "fixture", model: model},
+      llm: %{provider: "fixture", model: model},
       text_to_speech: %{
         provider: "deepgram",
         model: "flux-test-voice",
@@ -2100,7 +2100,7 @@ defmodule Vxpipe.CallEngine.AgentTransferRoomTest do
   end
 
   defp agent_capabilities(model, false),
-    do: %{model_inference: %{provider: "fixture", model: model}}
+    do: %{llm: %{provider: "fixture", model: model}}
 
   defp configure_text_to_speech(transport_options \\ []) do
     settings = Application.fetch_env!(:vxpipe_call_engine, Vxpipe.CallEngine.Application)

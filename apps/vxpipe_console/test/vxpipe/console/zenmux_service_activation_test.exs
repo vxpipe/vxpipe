@@ -151,7 +151,7 @@ defmodule Vxpipe.Console.ZenmuxServiceActivationTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "echo"},
+          llm: %{provider: "fixture", model: "echo"},
           speech_to_text: %{provider: "morse", model: "morse"},
           text_to_speech: %{
             provider: "zenmux",

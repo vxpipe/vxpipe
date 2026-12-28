@@ -2965,7 +2965,7 @@ defmodule Vxpipe.CallEngine.HumanWebTransferRoomTest do
                      type: "agent",
                      prompt: "Route callers safely.",
                      capabilities: %{
-                       model_inference: %{provider: "fixture", model: "test:scripted"},
+                       llm: %{provider: "fixture", model: "test:scripted"},
                        text_to_speech: %{
                          provider: "deepgram",
                          model: "flux-test-voice",
@@ -3081,7 +3081,7 @@ defmodule Vxpipe.CallEngine.HumanWebTransferRoomTest do
           type: "agent",
           prompt: "Route callers safely.",
           capabilities: %{
-            model_inference: %{provider: "fixture", model: "test:scripted"},
+            llm: %{provider: "fixture", model: "test:scripted"},
             text_to_speech: %{provider: "morse", model: "morse"}
           },
           tools: %{},

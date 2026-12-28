@@ -305,7 +305,7 @@ defmodule Vxpipe.Console.ElevenLabsServiceActivationTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "echo"},
+          llm: %{provider: "fixture", model: "echo"},
           speech_to_text: %{
             provider: "elevenlabs",
             model: "scribe_v2_realtime",

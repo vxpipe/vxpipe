@@ -719,7 +719,7 @@ defmodule Vxpipe.Console.Test.LiveDiagnosticsBrowserScenario do
           prompt: "Fixture reply",
           first_message: %{mode: "wait_for_input"},
           capabilities: %{
-            model_inference: %{provider: "fixture", model: "echo"},
+            llm: %{provider: "fixture", model: "echo"},
             text_to_speech: %{
               provider: "deepgram",
               model: "flux-test-voice",

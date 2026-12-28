@@ -145,7 +145,7 @@ defmodule Vxpipe.CallEngine.Diagnostics.RoomCompositionTest do
                      prompt: "Answer requests.",
                      first_message: %{mode: "wait_for_input"},
                      capabilities: %{
-                       model_inference: %{provider: "fixture", model: "test:scripted"}
+                       llm: %{provider: "fixture", model: "test:scripted"}
                      },
                      tools: %{}
                    }

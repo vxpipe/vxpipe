@@ -398,7 +398,7 @@ defmodule Vxpipe.CallEngine.HumanBriefingDestinationVoiceRoomTest do
       prompt: "Handle billing.",
       first_message: %{mode: "fixed", text: "Billing is ready."},
       capabilities: %{
-        model_inference: %{provider: "fixture", model: "test:scripted"},
+        llm: %{provider: "fixture", model: "test:scripted"},
         text_to_speech: tts(@billing_voice)
       }
     }
@@ -417,7 +417,7 @@ defmodule Vxpipe.CallEngine.HumanBriefingDestinationVoiceRoomTest do
       type: "agent",
       prompt: "Route callers safely.",
       capabilities: %{
-        model_inference: %{provider: "fixture", model: "test:scripted"},
+        llm: %{provider: "fixture", model: "test:scripted"},
         text_to_speech: tts(@source_voice)
       },
       transfers: ["human-support"]

@@ -314,7 +314,7 @@ defmodule Vxpipe.Calls.FlowVoiceSummaryIdentityTest do
         url: "https://example.com/silence.mp3"
       })
       |> put_in([:participants, "assistant", :capabilities], %{
-        model_inference: %{provider: "fixture", model: "test"}
+        llm: %{provider: "fixture", model: "test"}
       })
 
     assert {:ok, saved} =
@@ -416,7 +416,7 @@ defmodule Vxpipe.Calls.FlowVoiceSummaryIdentityTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "test"},
+          llm: %{provider: "fixture", model: "test"},
           text_to_speech: @tts
         }
       },

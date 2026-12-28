@@ -299,7 +299,7 @@ defmodule Vxpipe.Persistence.Integration.DestinationCredentialActivationTest do
       prompt: "Help at the destination.",
       first_message: %{mode: "wait_for_input"},
       capabilities: %{
-        model_inference: %{
+        llm: %{
           provider: "google",
           model: "gemini-3.5-flash-lite",
           credential_name: "destination"

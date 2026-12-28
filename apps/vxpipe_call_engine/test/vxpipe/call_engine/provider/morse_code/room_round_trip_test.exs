@@ -281,7 +281,7 @@ defmodule Vxpipe.CallEngine.Provider.MorseCode.RoomRoundTripTest do
             model: "morse",
             options: %{sample_rate: 16_000, unit_duration_ms: 20}
           },
-          model_inference: %{provider: "fixture", model: "local"},
+          llm: %{provider: "fixture", model: "local"},
           text_to_speech: %{
             provider: "morse",
             model: "morse",

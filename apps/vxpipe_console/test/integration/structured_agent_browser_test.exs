@@ -429,7 +429,7 @@ defmodule Vxpipe.Console.Integration.StructuredAgentBrowserTest do
             "This is an acceptance call. Interpret the participant's exact command. Every spoken reply is a main response with agent_mode speaker, including tool acknowledgment. SHORT: say Ready. LONG: give a single sentence of about sixty words about a garden. QUIET: return listener with null and say nothing. LOOKUP: call wait_for_test exactly once. When its native result says status running, immediately return speaker with message Checking; do not wait for completion and do not return listener/null for this acknowledgment. MATH: say Four without calling tools. When the lookup's real completion arrives, say Lookup complete. Do not repeat a running tool. IDLE_SPOKEN: call idle exactly once with duration_seconds 10, then say Okay, I will wait. IDLE_SILENT: call idle exactly once with duration_seconds 10, then return listener with null. On idle_timeout say Ready again without calling any tool.",
           first_message: %{mode: "wait_for_input"},
           capabilities: %{
-            model_inference: %{
+            llm: %{
               provider: provider,
               model: LiveModels.llm(provider).model,
               credential_name: "llm",

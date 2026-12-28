@@ -399,7 +399,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanDestinationPr
                      type: "agent",
                      prompt: "Route callers.",
                      capabilities: %{
-                       model_inference: %{provider: "fixture", model: "test:scripted"},
+                       llm: %{provider: "fixture", model: "test:scripted"},
                        text_to_speech: %{
                          provider: "deepgram",
                          model: "flux-test-voice",

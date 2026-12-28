@@ -122,7 +122,7 @@ defmodule Vxpipe.Calls.TypedPromptMentionsTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "default"},
+          llm: %{provider: "fixture", model: "default"},
           text_to_speech: %{provider: "morse", model: "morse"},
           speech_to_text: %{provider: "morse", model: "morse"}
         }
@@ -195,7 +195,7 @@ defmodule Vxpipe.Calls.TypedPromptMentionsTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "default"},
+          llm: %{provider: "fixture", model: "default"},
           text_to_speech: %{provider: "morse", model: "morse"},
           speech_to_text: %{provider: "morse", model: "morse"}
         }

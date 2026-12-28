@@ -20,7 +20,7 @@ defmodule Vxpipe.CallEngine.TestTurnCall do
           %{speech_to_text: selection, text_to_speech: morse_tts}
       end
 
-    model = %{model_inference: %{provider: "fixture", model: "test:turns"}}
+    model = %{llm: %{provider: "fixture", model: "test:turns"}}
 
     output =
       if Keyword.get(options, :text_to_speech, false),

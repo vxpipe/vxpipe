@@ -160,7 +160,7 @@ defmodule Vxpipe.Console.Integration.UniversalReplyHangupTest do
           prompt:
             "You are a synthetic office receptionist. When explicitly asked to end the call, invoke end_call exactly once. Do not call current_time unless asked for the time. Do not speak before the requested Hangup action.",
           capabilities: %{
-            model_inference: %{
+            llm: %{
               provider: provider,
               model: selection.model,
               credential_name: "llm",

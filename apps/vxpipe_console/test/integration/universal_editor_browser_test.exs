@@ -63,7 +63,7 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
         tenant: tenant.key,
         source: source,
         catalog: %{
-          model_inference: %{provider => [%{id: model, name: model, default: true, voices: nil}]}
+          llm: %{provider => [%{id: model, name: model, default: true, voices: nil}]}
         },
         lookups: %{
           credentialNames: %{provider => ["browser"]},
@@ -125,7 +125,7 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{
+          llm: %{
             provider: provider,
             model: model,
             credential_name: "browser",

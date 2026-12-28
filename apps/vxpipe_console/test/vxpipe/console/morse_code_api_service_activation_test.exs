@@ -186,7 +186,7 @@ defmodule Vxpipe.Console.MorseCodeApiServiceActivationTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "echo"},
+          llm: %{provider: "fixture", model: "echo"},
           speech_to_text: %{
             provider: "morse_code_api",
             model: "morse_stt_v1",

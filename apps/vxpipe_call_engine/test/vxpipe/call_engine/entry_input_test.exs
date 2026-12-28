@@ -135,7 +135,7 @@ defmodule Vxpipe.CallEngine.Entry.InputTest do
           type: "agent",
           prompt: "Answer clearly.",
           first_message: %{mode: "wait_for_input"},
-          capabilities: %{model_inference: %{provider: "fixture", model: "test:scripted"}},
+          capabilities: %{llm: %{provider: "fixture", model: "test:scripted"}},
           tools: %{},
           transfers: []
         },

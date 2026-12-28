@@ -688,7 +688,7 @@ defmodule Vxpipe.CallEngine.AgentRuntime.ToolConversationRoomTest do
           type: "agent",
           prompt: "Use the available tool.",
           first_message: %{mode: "wait_for_input"},
-          capabilities: %{model_inference: %{provider: "fixture", model: "test:scripted"}},
+          capabilities: %{llm: %{provider: "fixture", model: "test:scripted"}},
           tools: %{"wait_for_test" => tool},
           transfers: []
         }

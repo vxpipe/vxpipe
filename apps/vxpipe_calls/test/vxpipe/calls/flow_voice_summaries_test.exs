@@ -484,7 +484,7 @@ defmodule Vxpipe.Calls.FlowVoiceSummariesTest do
 
     source =
       put_in(source, [:participants, "assistant", :capabilities], %{
-        model_inference: %{provider: "fixture", model: "test"}
+        llm: %{provider: "fixture", model: "test"}
       })
 
     assert {:ok, saved} =
@@ -746,7 +746,7 @@ defmodule Vxpipe.Calls.FlowVoiceSummariesTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "test"},
+          llm: %{provider: "fixture", model: "test"},
           text_to_speech: @tts
         }
       },

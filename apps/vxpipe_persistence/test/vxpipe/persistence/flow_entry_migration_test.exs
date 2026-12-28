@@ -183,7 +183,7 @@ defmodule Vxpipe.Persistence.FlowEntryMigrationTest do
       "schema_version" => version,
       "opening_audio" => %{"type" => "text", "text" => "Welcome", "text_to_speech" => @voice},
       "defaults" => %{
-        "capabilities" => %{"model_inference" => %{"provider" => "fixture", "model" => "test"}}
+        "capabilities" => %{"llm" => %{"provider" => "fixture", "model" => "test"}}
       },
       "participants" => %{
         "entry" => %{

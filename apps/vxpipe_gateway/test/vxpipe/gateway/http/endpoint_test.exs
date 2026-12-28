@@ -359,7 +359,7 @@ defmodule Vxpipe.Gateway.HTTP.EndpointTest do
             type: "agent",
             prompt: "Answer briefly.",
             first_message: %{mode: "wait_for_input"},
-            capabilities: %{model_inference: %{provider: "fixture", model: "test:scripted"}},
+            capabilities: %{llm: %{provider: "fixture", model: "test:scripted"}},
             tools: %{
               "get_current_time" => %{type: "host", tool: "get_current_time"}
             },
