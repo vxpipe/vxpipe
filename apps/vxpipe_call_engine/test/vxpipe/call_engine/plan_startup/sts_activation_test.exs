@@ -225,6 +225,49 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
     end
   end
 
+  test "Duplex resolves the saved key, greeting, language and provider turn policy before connecting" do
+    provider = Vxpipe.Providers.Google.DuplexSession
+    bindings = %{{"tenant-sts", "google", "default"} => %{"api_key" => "google-tenant-marker"}}
+
+    settings =
+      options()
+      |> Keyword.put(:credential_source, {TestTenantCredentialSource, {self(), bindings}})
+      |> Keyword.put(:speech_to_speech, providers: %{provider => [enabled: true]})
+
+    speech = %{
+      provider: "google",
+      model: "gemini-live-duplex-1",
+      options: %{voice: "Fola", turn_control: "provider"}
+    }
+
+    for {first, opening} <- [
+          {%{mode: "wait_for_input"}, nil},
+          {%{mode: "fixed", text: "Hello!"}, {:fixed, "Hello!"}},
+          {%{mode: "generated"}, :generated}
+        ] do
+      assert {:ok, plan} = compile_result(%{speech_to_speech: speech}, %{}, first)
+      assert :ok = PlanStartup.validate(plan, settings)
+      assert {:ok, startup} = PlanStartup.new(plan, settings)
+      assert {^provider, public} = startup.speech_to_speech.provider
+      assert {:ok, descriptor} = provider.configure(public)
+      assert descriptor.barge_in == :provider
+      assert descriptor.output_shape == :continuous
+      config = Keyword.fetch!(startup.speech_to_speech.provider_private, :config)
+      assert config.opening == opening
+      assert config.language == "en-US"
+      assert config.voice == "Fola"
+      assert config.headers == [{"x-goog-api-key", "google-tenant-marker"}]
+      assert config.system_prompt =~ "Answer briefly."
+      assert startup.speech_to_speech.usage_provider.model == speech.model
+      refute inspect(startup) =~ "tenant-marker"
+    end
+
+    assert {:error, _} =
+             compile_result(%{
+               speech_to_speech: put_in(speech, [:options, :turn_control], "external")
+             })
+  end
+
   for id <- ~w(gemini-3.8-live gemini-4-live gemini-live-1) do
     test "#{id} starts from the saved Google key with validated public speech options" do
       model = unquote(id)
@@ -410,7 +453,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
     end
   end
 
-  defp compile_result(agent_caps, tools \\ %{}) do
+  defp compile_result(agent_caps, tools \\ %{}, first \\ %{mode: "wait_for_input"}) do
     source = %{
       schema_version: Flow.schema_version(),
       name: "STS activation",
@@ -424,7 +467,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
         "assistant" => %{
           type: "agent",
           prompt: "Answer briefly.",
-          first_message: %{mode: "wait_for_input"},
+          first_message: first,
           tools: tools,
           transfers: [],
           capabilities: agent_caps

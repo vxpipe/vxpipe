@@ -38,7 +38,7 @@ defmodule Vxpipe.Providers.RegistryTest do
     assert {:error, :unsupported_provider_capability} =
              Registry.fetch_capability("telnyx", :stt)
 
-    assert {:ok, Vxpipe.Providers.Google.STSSession} = Registry.fetch_capability("google", :sts)
+    assert {:ok, Vxpipe.Providers.Google.Speech} = Registry.fetch_capability("google", :sts)
 
     assert {:ok, Vxpipe.Providers.ElevenLabs.RealtimeSession} =
              Registry.fetch_capability("elevenlabs", :sts)

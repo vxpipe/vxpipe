@@ -79,7 +79,8 @@ defmodule Vxpipe.CallEngine.DataRequest.Plan do
          }
        })
        when type in [:llm, :speech_to_speech] do
-    voice?(ResponsePath.resolve(type, native), model != nil, voice != nil, native != nil)
+    DataRequest.accepts_notices?(native) and
+      voice?(ResponsePath.resolve(type, native), model != nil, voice != nil, native != nil)
   end
 
   defp voice_path?(_), do: false

@@ -46,6 +46,32 @@ defmodule Vxpipe.CallEngine.Flow.DataRequestTest do
 
   defp parse(input), do: Flow.new(input, resource_id: "support", revision: 1)
 
+  test "Duplex data requests stay editable but publication points at the selection that cannot receive notices" do
+    speech = %{provider: "google", model: "gemini-live-duplex-1"}
+
+    draft =
+      source()
+      |> put_in([:defaults, :model_type], "speech_to_speech")
+      |> put_in([:defaults, :capabilities, :speech_to_speech], speech)
+
+    assert {:ok, flow} = parse(draft)
+    assert [%{code: :unsupported_call_plan, details: details}] = Flow.model_issues(flow)
+    assert details["path"] == ["defaults", "capabilities", "speech_to_speech"]
+    assert details["reason"] =~ "data_request"
+    assert details["reason"] =~ "intake"
+
+    assert {:ok, other} =
+             parse(
+               put_in(draft, [:participants, "intake", :capabilities], %{
+                 speech_to_speech: %{speech | model: "gemini-live-1"}
+               })
+             )
+
+    assert [] == Flow.model_issues(other)
+    assert {:ok, inactive} = parse(put_in(draft, [:defaults, :model_type], "llm"))
+    assert [] == Flow.model_issues(inactive)
+  end
+
   test "automatic retry is explicit and existing definitions stay agent-directed" do
     path = [:participants, "intake", :tools, "data_request", :settings, :retry_mode]
     assert {:ok, parsed} = parse(source())

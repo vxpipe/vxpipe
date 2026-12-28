@@ -42,7 +42,7 @@ defmodule Vxpipe.CallEngine.ProviderVoiceCatalogTest do
       end
     end)
 
-    for model <- ~w(gemini-live-1 gemini-4-live) do
+    for model <- ~w(gemini-live-1 gemini-4-live gemini-live-duplex-1) do
       selected = scope("google", model, "speech_to_speech")
       query = %{"cursor" => "second", "search" => "Fol", "filters" => %{"language" => "en-GB"}}
 

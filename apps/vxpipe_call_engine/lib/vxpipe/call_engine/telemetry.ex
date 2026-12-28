@@ -251,6 +251,7 @@ defmodule Vxpipe.CallEngine.Telemetry do
   defp provider(Vxpipe.Providers.FishAudio.RealtimeSession), do: :fish_audio
   defp provider(Vxpipe.Providers.ElevenLabs.RealtimeSession), do: :elevenlabs
   defp provider(Vxpipe.Providers.Google.STSSession), do: :google
+  defp provider(Vxpipe.Providers.Google.DuplexSession), do: :google
   defp provider(Vxpipe.Providers.OpenAI.GPTLiveSession), do: :openai
   defp provider(Vxpipe.Providers.FishAudio.TTSSession), do: :fish_audio
   defp provider(Vxpipe.Providers.FishAudio.STTSession), do: :fish_audio

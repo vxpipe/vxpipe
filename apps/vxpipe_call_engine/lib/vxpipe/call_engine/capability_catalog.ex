@@ -12,7 +12,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.FishAudio.STTSession, as: FishAudioSTTSession
   alias Vxpipe.Providers.FishAudio.TTSSession, as: FishAudioTTSSession
-  alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
+  alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.Google.STTSession, as: GoogleSTTSession
   alias Vxpipe.Providers.Google.TTSSession, as: GoogleTTSSession
   alias Vxpipe.Providers.Zenmux.TTSSession, as: ZenmuxTTSSession
@@ -175,11 +175,9 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "morse"}),
     do: Registry.resolve_capability("morse", :stt)
 
-  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "google"}),
-    do: Registry.resolve_capability("google", :sts)
-
-  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "fish_audio", model: model}) do
-    with {:ok, catalog} <- Registry.resolve_capability("fish_audio", :sts),
+  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model})
+      when provider in ["google", "fish_audio"] do
+    with {:ok, catalog} <- Registry.resolve_capability(provider, :sts),
          do: {:ok, catalog.session(model)}
   end
 
@@ -321,7 +319,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   end
 
   defp validate_speech(%{provider: "google", kind: :speech_to_speech}, options),
-    do: validate_provider(GoogleSTSSession, options)
+    do: validate_provider(GoogleSpeech, options)
 
   defp validate_speech(%{provider: "fish_audio", kind: :speech_to_speech}, options),
     do: validate_provider(Vxpipe.Providers.FishAudio.STS, options)

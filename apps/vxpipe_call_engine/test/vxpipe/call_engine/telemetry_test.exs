@@ -147,6 +147,7 @@ defmodule Vxpipe.CallEngine.TelemetryTest do
           {Vxpipe.Providers.FishAudio.LiveSession, :fish_audio},
           {Vxpipe.Providers.ElevenLabs.RealtimeSession, :elevenlabs},
           {Vxpipe.Providers.Google.STSSession, :google},
+          {Vxpipe.Providers.Google.DuplexSession, :google},
           {Vxpipe.Providers.OpenAI.GPTLiveSession, :openai}
         ] do
       assert :ok = Telemetry.provider_failure(:sts, adapter, :provider_failed)

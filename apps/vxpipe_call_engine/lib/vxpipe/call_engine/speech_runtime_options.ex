@@ -291,6 +291,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   defp validate_options(adapter, :speech_to_speech, settings)
        when adapter in [
               RealtimeSession,
+              Vxpipe.Providers.Google.DuplexSession,
               Vxpipe.Providers.FishAudio.RealtimeSession,
               Vxpipe.Providers.FishAudio.LiveSession
             ],

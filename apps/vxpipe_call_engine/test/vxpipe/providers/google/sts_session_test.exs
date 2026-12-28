@@ -1716,7 +1716,8 @@ defmodule Vxpipe.Providers.Google.STSSessionTest do
   end
 
   test "Google STS is declared and accepts the configured Gemini selection" do
-    assert {:ok, STSSession} = Vxpipe.Providers.Registry.fetch_capability("google", :sts)
+    assert {:ok, Vxpipe.Providers.Google.Speech} =
+             Vxpipe.Providers.Registry.fetch_capability("google", :sts)
 
     selection = %Vxpipe.CallEngine.Flow.CapabilitySelection{
       kind: :speech_to_speech,

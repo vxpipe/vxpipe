@@ -16,6 +16,17 @@ defmodule Vxpipe.CallEngine.DataRequest.PlanLawsTest do
     law(mixed(), expects: not Plan.voice?(:native_speech, true, true, true))
   end
 
+  laws "a requester needs a model that can receive private notices" do
+    law(duplex(),
+      expects:
+        not Vxpipe.CallEngine.Flow.DataRequest.accepts_notices?("google", "gemini-live-duplex-1")
+    )
+
+    law(turn_based(),
+      expects: Vxpipe.CallEngine.Flow.DataRequest.accepts_notices?("google", "gemini-live-1")
+    )
+  end
+
   # Publication lookup supplies an integer version distinct from the draft revision.
   laws "only published revisions have authority" do
     law(unpublished(), expects: not Plan.positive?(0))

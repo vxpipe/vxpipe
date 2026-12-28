@@ -94,7 +94,8 @@ defmodule Vxpipe.CallEngine.Flow do
         }
 
   def model_issues(%__MODULE__{} = flow) do
-    CapabilityRequirements.missing_models(flow) ++ TransferTurnControl.issues(flow)
+    CapabilityRequirements.missing_models(flow) ++
+      TransferTurnControl.issues(flow) ++ Vxpipe.CallEngine.Flow.DataRequest.model_issues(flow)
   end
 
   @doc false

@@ -313,6 +313,15 @@ language sets the preferred voice locale. If none matches, Google defaults to
 `en-US` voice conditioning. Both models support provider or external turn detection.
 Keep provider detection for transfer destinations.
 
+For continuous audio, choose [Gemini Live Duplex 1](https://aistudio.google.com/docs/live-api/duplex)
+(`gemini-live-duplex-1`). Google controls when to speak and when to yield.
+Choose a preset such as `Fola` and keep turn detection set to `provider`.
+The opening is part of session creation. Vxpipe checks the spoken words of
+a fixed greeting before playing it. The model accepts audio and tool results
+during the call. For typed turns or the private notices required by
+`data_request`, choose a turn-based model. A draft can keep that combination
+while you edit, and publication identifies the affected agent.
+
 Existing `gemini-3.8-live` selections keep their voice list and settings.
 To upgrade, select a new model, test it and publish the Flow.
 

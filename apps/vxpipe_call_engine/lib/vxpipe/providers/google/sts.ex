@@ -27,7 +27,7 @@ defmodule Vxpipe.Providers.Google.STS do
 
   alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
 
-  def extended_voices?(model), do: model == "gemini-live-1" or model == "gemini-4-live"
+  def extended_voices?(model), do: model in ~w(gemini-live-1 gemini-4-live gemini-live-duplex-1)
 
   def preset?(id) when is_binary(id) do
     byte_size(id) in 1..64 and Regex.match?(@voice_pattern, id) and

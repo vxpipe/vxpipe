@@ -125,7 +125,7 @@ defmodule Vxpipe.Gateway.HTTP.FlowIdentityTest do
         {"fish_audio", "realtime-1-mini", [], %{"voice" => "2321552f1b0d4120b89e59a108bfa9d7"}},
         {"openai", "gpt-live-1", ~w(gpt-live-1.1 gpt-live-1.2),
          %{"voice" => "cedar", "backend_model" => "gpt-6-luna"}},
-        {"google", "gemini-3.8-live", ~w(gemini-4-live gemini-live-1),
+        {"google", "gemini-3.8-live", ~w(gemini-4-live gemini-live-1 gemini-live-duplex-1),
          %{"voice" => "Puck", "turn_control" => "provider"}}
       ] do
     test "#{provider} speech upgrades publish explicitly and keep earlier revisions pinned",

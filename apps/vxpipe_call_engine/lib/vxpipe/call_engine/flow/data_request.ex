@@ -31,6 +31,30 @@ defmodule Vxpipe.CallEngine.Flow.DataRequest do
           success_field: %{section: String.t(), variable: String.t()}
         }
 
+  def model_issues(flow) do
+    for {key, %{kind: :agent, tools: %{"data_request" => %{settings: %__MODULE__{}}}} = agent} <-
+          Enum.sort(flow.participants),
+        %{kind: :speech_to_speech, selection: selection, path: path} <-
+          Vxpipe.CallEngine.Flow.CapabilityRequirements.responses(agent, flow),
+        not accepts_notices?(selection) do
+      reason =
+        "The data_request tool on #{key} needs private notices during a call. Choose another speech model or remove the tool."
+
+      Vxpipe.CallEngine.Error.new(
+        :unsupported_call_plan,
+        "The speech model cannot receive private notices.",
+        details: %{"path" => path, "reason" => reason}
+      )
+    end
+  end
+
+  def accepts_notices?(%{provider: provider, model: model}), do: accepts_notices?(provider, model)
+  def accepts_notices?(_), do: true
+
+  @doc false
+  def accepts_notices?("google", "gemini-live-duplex-1"), do: false
+  def accepts_notices?(_, _), do: true
+
   def settings("data_request", :platform, "data_request", input, path) do
     path = path ++ ["settings"]
 

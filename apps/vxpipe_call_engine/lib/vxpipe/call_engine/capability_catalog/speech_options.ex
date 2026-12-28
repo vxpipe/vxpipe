@@ -12,7 +12,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
   alias Vxpipe.Providers.FishAudio.STT, as: FishAudioSTT
   alias Vxpipe.Providers.FishAudio.TTS, as: FishAudioTTS
-  alias Vxpipe.Providers.Google.STS, as: GoogleSTS
+  alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.Google.STT, as: GoogleSTT
   alias Vxpipe.Providers.Google.TTS, as: GoogleTTS
   alias Vxpipe.Providers.Inworld.STT, as: InworldSTT
@@ -497,11 +497,13 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
           options: input
         } = selection
       )
-      when provider in ["elevenlabs", "fish_audio"] do
+      when provider in ["elevenlabs", "fish_audio", "google"] do
     adapter =
-      if provider == "fish_audio",
-        do: Vxpipe.Providers.FishAudio.STS,
-        else: RealtimeSession
+      case provider do
+        "fish_audio" -> Vxpipe.Providers.FishAudio.STS
+        "google" -> GoogleSpeech
+        "elevenlabs" -> RealtimeSession
+      end
 
     language =
       Vxpipe.CallEngine.Speech.ModelLanguages.option(
@@ -513,27 +515,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
            adapter.configure(language ++ Keyword.put(options, :model, model)) do
       public = descriptor.settings
 
-      {:ok,
-       language ++ [model: public.model, voice: public.voice, turn_control: public.turn_control]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          kind: :speech_to_speech,
-          provider: "google",
-          model: model,
-          options: input
-        } = selection
-      ) do
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:voice, :turn_control]),
-         {:ok, public} <-
-           GoogleSTS.public_options(language ++ Keyword.put(options, :model, model)) do
       {:ok,
        language ++ [model: public.model, voice: public.voice, turn_control: public.turn_control]}
     end
