@@ -61,7 +61,7 @@ defmodule Vxpipe.Console.ConfiguredTelephonyTransferFixtureTest do
 
     assert assistant.capabilities.speech_to_speech == %{
              provider: "openai",
-             model: "gpt-live-1",
+             model: "gpt-live-1.2",
              credential_name: "live-telephony",
              options: %{backend_model: "gpt-6-luna"}
            }

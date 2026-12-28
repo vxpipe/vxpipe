@@ -528,11 +528,11 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   def speech_options(%CapabilitySelection{
         kind: :speech_to_speech,
         provider: "openai",
-        model: "gpt-live-1",
+        model: model,
         options: input
       }) do
     with {:ok, options} <- normalize(input, [:voice, :backend_model]),
-         {:ok, public} <- GPTLive.public_options(Keyword.put(options, :model, "gpt-live-1")) do
+         {:ok, public} <- GPTLive.public_options(Keyword.put(options, :model, model)) do
       {:ok, [model: public.model, voice: public.voice, backend_model: public.backend_model]}
     end
   end

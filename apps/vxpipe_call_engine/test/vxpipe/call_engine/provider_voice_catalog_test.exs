@@ -212,6 +212,8 @@ defmodule Vxpipe.CallEngine.ProviderVoiceCatalogTest do
     cases = [
       {scope("google", "gemini-3.1-flash-tts-preview"), Google.TTS, "Kore", 30},
       {scope("google", "gemini-3.8-live", "speech_to_speech"), Google.STS, "Kore", 30},
+      {scope("openai", "gpt-live-1.2", "speech_to_speech"), OpenAI.GPTLive, "marin", 38},
+      {scope("openai", "gpt-live-1.1", "speech_to_speech"), OpenAI.GPTLive, "marin", 38},
       {scope("openai", "gpt-live-1", "speech_to_speech"), OpenAI.GPTLive, "marin", 38},
       {scope("deepgram", "flux"), Deepgram.FluxTextToSpeech, "hannah", 36}
     ]

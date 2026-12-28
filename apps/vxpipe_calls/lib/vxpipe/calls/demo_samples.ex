@@ -119,12 +119,36 @@ defmodule Vxpipe.Calls.DemoSamples do
     with {:ok, next} <- Repositories.call(repository, :next_revision, [tenant_key, id]),
          {:ok, latest} <- Flows.fetch(tenant_key, id, next - 1, options),
          true <- latest.tenant_key == tenant_key and latest.flow_id == id,
-         true <- latest.source == entry.source |> JSON.encode!() |> JSON.decode!(),
+         true <- original_sample?(latest, entry.source, options),
          {:ok, published} <- publish_if_needed(actor, tenant_key, latest, repository, options) do
       installed(entry, published)
     else
       false -> %{id: entry.id, name: entry.name, status: :conflict}
       {:error, reason} -> failed(entry, reason)
+    end
+  end
+
+  defp original_sample?(latest, template, options) do
+    saved = latest.source
+    current = template |> JSON.encode!() |> JSON.decode!()
+    path = ["defaults", "capabilities", "speech_to_speech"]
+
+    case get_in(current, path) do
+      %{"provider" => "openai", "model" => "gpt-live-1.2"} ->
+        allowed = [current, put_in(current, path ++ ["model"], "gpt-live-1")]
+        saved in allowed and unchanged_since_install?(latest, options)
+
+      _ ->
+        saved == current
+    end
+  end
+
+  defp unchanged_since_install?(%{revision: 1}, _options), do: true
+
+  defp unchanged_since_install?(latest, options) do
+    case Flows.fetch(latest.tenant_key, latest.flow_id, 1, options) do
+      {:ok, first} -> first.source == latest.source
+      _ -> false
     end
   end
 

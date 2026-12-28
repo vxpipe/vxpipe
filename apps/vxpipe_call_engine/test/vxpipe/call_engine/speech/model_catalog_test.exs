@@ -37,7 +37,7 @@ defmodule Vxpipe.CallEngine.Speech.ModelCatalogTest do
           {"google", :stt, "gemini-3.5-transcribe-live"},
           {"google", :tts, "gemini-3.1-flash-tts-preview"},
           {"google", :sts, "gemini-3.8-live"},
-          {"openai", :sts, "gpt-live-1"},
+          {"openai", :sts, "gpt-live-1.2"},
           {"rime", :tts, "coda"}
         ] do
       assert {:ok, adapter} = Registry.resolve_capability(provider, capability)

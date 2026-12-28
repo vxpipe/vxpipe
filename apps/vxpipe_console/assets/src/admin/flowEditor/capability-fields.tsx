@@ -217,11 +217,26 @@ function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: m
   function onModel(id: string) {
     const selected = models.find((model) => model.id === id);
     if (selected && value && id !== value.model) {
-      if (kind !== "text_to_speech" && value.provider === inherited?.provider && id === inherited.model) { onChange(undefined); return; }
+      const upgrade = kind === "speech_to_speech" && value.provider === "openai";
+      if (kind !== "text_to_speech" && value.provider === inherited?.provider && id === inherited.model) {
+        const overrides = upgrade && (value.credential_name !== inherited.credential_name ||
+          value.options?.voice !== inherited.options?.voice ||
+          value.options?.backend_model !== inherited.options?.backend_model);
+        if (!overrides) { onChange(undefined); return; }
+      }
       const next = { ...value };
       delete next.options;
       delete next.languages;
-      onChange({ ...next, ...selectionForModel(value.provider, selected, kind) });
+      const replacement = selectionForModel(value.provider, selected, kind);
+      if (upgrade && value.options) {
+        const { voice, backend_model } = value.options;
+        replacement.options = {
+          ...replacement.options,
+          ...(typeof voice === "string" && { voice }),
+          ...(typeof backend_model === "string" && { backend_model }),
+        };
+      }
+      onChange({ ...next, ...replacement });
     }
   }
   return <CapabilityFieldsView {...{ path, issues, disabled, models, modelsLoading, summary, locale, loadError, retryLoad, onProvider, onModel }}

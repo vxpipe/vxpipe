@@ -57,7 +57,7 @@ defmodule Vxpipe.Providers.LiveModels do
       tts: "flux-haley-en",
       fixture_tts: "aura-2-thalia-en"
     },
-    "openai" => %{sts: "gpt-live-1", backend: "gpt-6-luna"}
+    "openai" => %{sts: "gpt-live-1.2", backend: "gpt-6-luna"}
   }
 
   def llm(provider), do: Map.fetch!(@models, provider)

@@ -3,10 +3,10 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveTest do
 
   alias Vxpipe.Providers.OpenAI.{GPTLive, GPTLiveSession}
 
-  test "configures one fixed duplex model and a private credential" do
+  test "configures the recommended duplex model and a private credential" do
     assert {:ok, descriptor} = GPTLiveSession.configure(backend_model: "gpt-5.6")
     assert descriptor.kind == :sts
-    assert descriptor.settings.model == "gpt-live-1"
+    assert descriptor.settings.model == "gpt-live-1.2"
     assert descriptor.settings.voice == "marin"
     assert descriptor.settings.backend_model == "gpt-5.6"
     assert descriptor.turn_control == "provider"
@@ -37,13 +37,44 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveTest do
            }
   end
 
+  test "all GPT-Live selections retain the selected voice and delegated model on the wire" do
+    for model <- ~w(gpt-live-1 gpt-live-1.1 gpt-live-1.2) do
+      input = %{
+        provider: "openai",
+        model: model,
+        options: %{voice: "cedar", backend_model: "gpt-5.6"}
+      }
+
+      assert {:ok, selection} =
+               Vxpipe.CallEngine.Flow.CapabilitySelection.new(input, :speech_to_speech, [])
+
+      assert selection.model == model
+
+      assert {:ok, config} =
+               GPTLive.new(
+                 api_key: "synthetic",
+                 model: model,
+                 voice: "cedar",
+                 backend_model: "gpt-5.6"
+               )
+
+      assert %{
+               "session" => %{
+                 "model" => ^model,
+                 "audio" => %{"output" => %{"voice" => "cedar"}},
+                 "delegation" => %{"responses" => %{"model" => "gpt-5.6"}}
+               }
+             } = GPTLive.start(config, [])
+    end
+  end
+
   test "startup and audio commands use the documented JSON protocol" do
     assert {:ok, config} = GPTLive.new(api_key: "synthetic", backend_model: "gpt-5.6")
 
     assert GPTLive.start(config, []) == %{
              "type" => "session.start",
              "session" => %{
-               "model" => "gpt-live-1",
+               "model" => "gpt-live-1.2",
                "instructions" => "",
                "input" => [],
                "audio" => %{
@@ -94,7 +125,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveTest do
   end
 
   test "decodes typed events and rejects malformed or unknown events" do
-    assert {:ok, {:started, "session_1"}} =
+    assert {:ok, {:started, "session_1", %{}}} =
              GPTLive.decode(~s({"type":"session.started","session":{"id":"session_1"}}))
 
     assert {:ok, {:input_fragment, %{text: "Hi", start_ms: 10, end_ms: 80}}} =

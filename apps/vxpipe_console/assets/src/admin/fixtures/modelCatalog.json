@@ -142,6 +142,26 @@
     "openai": [
       {
         "default": true,
+        "id": "gpt-live-1.2",
+        "name": "GPT-Live 1.2",
+        "voices": {
+          "default": "marin",
+          "type": "free_text",
+          "parameter": "voice"
+        }
+      },
+      {
+        "default": false,
+        "id": "gpt-live-1.1",
+        "name": "GPT-Live 1.1",
+        "voices": {
+          "default": "marin",
+          "type": "free_text",
+          "parameter": "voice"
+        }
+      },
+      {
+        "default": false,
         "id": "gpt-live-1",
         "name": "GPT-Live 1",
         "voices": {

@@ -686,72 +686,81 @@ defmodule Vxpipe.CallEngine.Capability.GPTLiveFakeSocketTest do
            ]
   end
 
-  test "provider voice and delegated backend usage become distinct call observations" do
-    {:ok, config} = GPTLive.new(api_key: "synthetic", backend_model: "gpt-5.6")
-    sink = start_supervised!({TestAudioOutputSink, observer: self()}, id: make_ref())
+  for id <- ~w(gpt-live-1 gpt-live-1.1 gpt-live-1.2) do
+    test "#{id} voice and delegated backend usage become distinct call observations" do
+      model = unquote(id)
+      {:ok, config} = GPTLive.new(api_key: "synthetic", model: model, backend_model: "gpt-5.6")
+      sink = start_supervised!({TestAudioOutputSink, observer: self()}, id: make_ref())
 
-    {:ok, private} =
-      PrivateInit.open(
-        [config: config, wire_module: TestGPTLiveTransport, wire_options: [observer: self()]],
-        5_000
-      )
-
-    tree =
-      start_supervised!(
-        Supervisor.child_spec(
-          {SpeechToSpeech.Tree,
-           [
-             owner: self(),
-             agent_id: "agent1",
-             human_id: "human1",
-             provider: {GPTLiveSession, [backend_model: "gpt-5.6"]},
-             provider_private: private,
-             sink: sink,
-             frame_identity: %{},
-             caller_source: :sts,
-             policy: unrestricted(),
-             usage_context: %{
-               tenant_id: "tenant1",
-               call_id: "call1",
-               room_id: "room1",
-               incarnation_id: "inc1",
-               participant_id: "agent1"
-             }
-           ]},
-          id: make_ref()
+      {:ok, private} =
+        PrivateInit.open(
+          [config: config, wire_module: TestGPTLiveTransport, wire_options: [observer: self()]],
+          5_000
         )
-      )
 
-    capability = SpeechToSpeech.Tree.capability(tree)
-    assert_receive {:test_gpt_live_started, wire, _connection}, 5_000
-    assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.start"}}, 5_000
+      tree =
+        start_supervised!(
+          Supervisor.child_spec(
+            {SpeechToSpeech.Tree,
+             [
+               owner: self(),
+               agent_id: "agent1",
+               human_id: "human1",
+               provider: {GPTLiveSession, [model: model, backend_model: "gpt-5.6"]},
+               provider_private: private,
+               sink: sink,
+               frame_identity: %{},
+               caller_source: :sts,
+               policy: unrestricted(),
+               usage_context: %{
+                 tenant_id: "tenant1",
+                 call_id: "call1",
+                 room_id: "room1",
+                 incarnation_id: "inc1",
+                 participant_id: "agent1"
+               }
+             ]},
+            id: make_ref()
+          )
+        )
 
-    TestGPTLiveTransport.deliver(wire, %{"type" => "session.started", "session" => %{"id" => "s"}})
+      capability = SpeechToSpeech.Tree.capability(tree)
+      assert_receive {:test_gpt_live_started, wire, _connection}, 5_000
 
-    assert_receive {:vxpipe_sts_ready, ^capability}, 5_000
+      assert_receive {:test_gpt_live_control, ^wire,
+                      %{"type" => "session.start", "session" => %{"model" => ^model}}},
+                     5_000
 
-    deliver_capability_fixture(wire, "voice_125")
+      TestGPTLiveTransport.deliver(wire, %{
+        "type" => "session.started",
+        "session" => %{"id" => "s"}
+      })
 
-    assert_receive {:vxpipe_usage_observations, ^capability, [voice]}
-    assert voice.capability == :speech_to_speech
-    assert voice.provider.model == "gpt-live-1"
-    assert voice.measurement.quantity == 1_250
-    assert voice.measurement.provenance == :provider_reported
+      assert_receive {:vxpipe_sts_ready, ^capability}, 5_000
 
-    deliver_capability_fixture(wire, "voice_125")
-    deliver_capability_fixture(wire, "voice_150")
+      deliver_capability_fixture(wire, "voice_125")
 
-    assert_receive {:vxpipe_usage_observations, ^capability, [voice_delta]}
-    assert voice_delta.measurement.quantity == 250
+      assert_receive {:vxpipe_usage_observations, ^capability, [voice]}
+      assert voice.capability == :speech_to_speech
+      assert voice.provider.model == model
+      assert voice.measurement.quantity == 1_250
+      assert voice.measurement.provenance == :provider_reported
 
-    deliver_capability_fixture(wire, "backend_delegation")
-    deliver_capability_fixture(wire, "backend_completed")
+      deliver_capability_fixture(wire, "voice_125")
+      deliver_capability_fixture(wire, "voice_150")
 
-    assert_receive {:vxpipe_usage_observations, ^capability, backend}
-    assert Enum.map(backend, & &1.measurement.quantity) == [3, 2]
-    assert Enum.all?(backend, &(&1.provider.model == "gpt-5.6"))
-    assert Enum.all?(backend, &(&1.capability == :model_inference))
-    assert Enum.all?(backend, &(&1.measurement.provenance == :provider_reported))
+      assert_receive {:vxpipe_usage_observations, ^capability, [voice_delta]}
+      assert voice_delta.measurement.quantity == 250
+
+      deliver_capability_fixture(wire, "backend_delegation")
+      deliver_capability_fixture(wire, "backend_completed")
+
+      assert_receive {:vxpipe_usage_observations, ^capability, backend}
+      assert Enum.map(backend, & &1.measurement.quantity) == [3, 2]
+      assert Enum.all?(backend, &(&1.provider.model == "gpt-5.6"))
+      assert Enum.all?(backend, &(&1.capability == :model_inference))
+      assert Enum.all?(backend, &(&1.measurement.provenance == :provider_reported))
+    end
   end
 
   defp unrestricted do
@@ -885,7 +894,29 @@ defmodule Vxpipe.CallEngine.Capability.GPTLiveFakeSocketTest do
     :ok
   end
 
-  defp start_ready_capability(options \\ []) do
+  for {event, reason} <- [
+        {%{"type" => "error", "error" => %{"code" => "model_not_found", "message" => "private"}},
+         :model_unavailable},
+        {%{
+           "type" => "session.started",
+           "session" => %{"id" => "s", "audio" => %{"output" => %{"voice" => "wrong"}}}
+         }, :model_mismatch},
+        {%{
+           "type" => "session.started",
+           "session" => %{"id" => "s", "delegation" => %{"responses" => %{"model" => "wrong"}}}
+         }, :model_mismatch}
+      ] do
+    test "owner gets bounded #{reason} for #{inspect(event)}" do
+      {capability, wire} = start_pending_capability([])
+      reason = unquote(reason)
+      TestGPTLiveTransport.deliver(wire, unquote(Macro.escape(event)))
+      assert_receive {:vxpipe_sts_unavailable, ^capability, ^reason}, 1_000
+      refute_received {:vxpipe_sts_ready, ^capability}
+      refute_received {:test_gpt_live_started, _, _}
+    end
+  end
+
+  defp start_pending_capability(options) do
     {room_format, options} =
       Keyword.pop(options, :room_format, Vxpipe.CallEngine.Media.RoomFormat.from_options([]))
 
@@ -928,6 +959,12 @@ defmodule Vxpipe.CallEngine.Capability.GPTLiveFakeSocketTest do
                     %{"type" => "session.start", "session" => %{"store" => false}}}
 
     refute_received {:vxpipe_sts_ready, ^capability}
+
+    {capability, wire}
+  end
+
+  defp start_ready_capability(options \\ []) do
+    {capability, wire} = start_pending_capability(options)
 
     TestGPTLiveTransport.deliver(wire, %{"type" => "session.started", "session" => %{"id" => "s"}})
 

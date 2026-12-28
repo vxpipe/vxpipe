@@ -19,7 +19,9 @@ defmodule Vxpipe.CallEngine.VoiceCatalog.NamedVoices do
   defp entries(%{provider: "zenmux", model: "google/gemini-3.1-flash-tts-preview"}),
     do: entries(%{provider: "google", model: "gemini-3.1-flash-tts-preview"})
 
-  defp entries(%{provider: "openai", model: "gpt-live-1"}), do: named(@openai)
+  defp entries(%{provider: "openai", model: model})
+       when model in ~w(gpt-live-1 gpt-live-1.1 gpt-live-1.2), do: named(@openai)
+
   defp entries(%{provider: "deepgram", model: "flux"}), do: named(@flux)
   defp entries(_), do: []
   defp named(names), do: Enum.map(names, &%{id: &1, name: String.capitalize(&1), attributes: []})

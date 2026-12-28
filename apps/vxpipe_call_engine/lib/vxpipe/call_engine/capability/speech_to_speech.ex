@@ -8,6 +8,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
   """
 
   use GenServer
+  require Vxpipe.CallEngine.Speech.ChannelFailure
 
   @behaviour Vxpipe.CallEngine.Readiness.Adapter
 
@@ -494,9 +495,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
 
   def handle_info(
         {:vxpipe_speech_closed, session, reason},
-        %{session: session, descriptor: %{continuity: :history_reseed}} = state
+        %{session: session} = state
       )
-      when reason in [:reseed_failed, :moderation] do
+      when Vxpipe.CallEngine.Speech.ChannelFailure.is_sts_shutdown(reason) do
     Failure.report(:session_closed, reason)
     stop_unavailable(reason, state)
   end
@@ -557,6 +558,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
               :input_unavailable,
               :invalid_provider_message,
               :missing_output_transcript,
+              :model_mismatch,
+              :model_unavailable,
               :moderation,
               :output_text_overflow,
               :output_transcript_missing,

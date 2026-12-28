@@ -1,5 +1,7 @@
 defmodule Vxpipe.CallEngine.Integration.GPTLiveHostedTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case,
+    async: false,
+    parameterize: [%{model: "gpt-live-1.1"}, %{model: "gpt-live-1.2"}]
 
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
   alias Vxpipe.CallEngine.TestGPTLiveHostedTransport
@@ -22,9 +24,9 @@ defmodule Vxpipe.CallEngine.Integration.GPTLiveHostedTest do
 
   @fixture_bytes_limit 144_000
 
-  test "short turn, talk-over yield, mute hold and forced history reseed" do
+  test "short turn, talk-over yield, mute hold and forced history reseed", %{model: model} do
     deadline = deadline()
-    {session, provider, wire, outputs} = start_ready_session([], deadline)
+    {session, provider, wire, outputs} = start_ready_session(model, [], deadline)
 
     assert :ok = Session.set_input_hold(session, true)
     assert {:error, :busy} = Session.push_audio(session, <<0, 0>>, response_context: make_ref())
@@ -68,7 +70,7 @@ defmodule Vxpipe.CallEngine.Integration.GPTLiveHostedTest do
     assert_settled(outputs)
   end
 
-  test "delegated function result continues into spoken output" do
+  test "delegated function result continues into spoken output", %{model: model} do
     deadline = deadline()
 
     tools = [
@@ -81,6 +83,7 @@ defmodule Vxpipe.CallEngine.Integration.GPTLiveHostedTest do
 
     {session, _provider, _wire, outputs} =
       start_ready_session(
+        model,
         [
           tools: tools,
           system_prompt: """
@@ -111,12 +114,15 @@ defmodule Vxpipe.CallEngine.Integration.GPTLiveHostedTest do
     assert_settled(outputs)
   end
 
-  defp start_ready_session(options, deadline) do
+  defp start_ready_session(model, options, deadline) do
     scope = start_supervised!({CapabilityTree, owner: self()})
     api_key = System.fetch_env!("OPENAI_API_KEY")
 
+    public = [model: model, backend_model: Vxpipe.Providers.LiveModels.speech("openai", :backend)]
+
     config_options =
-      [api_key: api_key, backend_model: Vxpipe.Providers.LiveModels.speech("openai", :backend)] ++
+      [api_key: api_key] ++
+        public ++
         Keyword.take(options, [:tools, :system_prompt])
 
     {:ok, config} = GPTLive.new(config_options)
@@ -124,7 +130,7 @@ defmodule Vxpipe.CallEngine.Integration.GPTLiveHostedTest do
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(scope),
                provider: GPTLiveSession,
-               options: [backend_model: Vxpipe.Providers.LiveModels.speech("openai", :backend)],
+               options: public,
                private: [
                  config: config,
                  wire_module: TestGPTLiveHostedTransport,

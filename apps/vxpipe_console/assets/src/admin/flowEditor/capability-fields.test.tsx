@@ -130,6 +130,23 @@ test("without a catalog client the manual voice input is unavailable", () => {
 });
 
 
+test.each(["1.1", "1.2"])("upgrading to GPT-Live %s retains compatible voice and delegation", async version => {
+  const value = { provider: "openai", model: "gpt-live-1", credential_name: "office", options: { voice: "cedar", backend_model: "gpt-5.6" } };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} onChange={onChange} />);
+  await choose("Model", `GPT-Live ${version}`);
+  expect(onChange).toHaveBeenCalledWith({ ...value, model: `gpt-live-${version}` });
+});
+
+test("matching the default GPT-Live revision retains the agent's own connection and options", async () => {
+  const value = { provider: "openai", model: "gpt-live-1", credential_name: "office", options: { voice: "cedar", backend_model: "gpt-5.6" } };
+  const inherited = { provider: "openai", model: "gpt-live-1.2", credential_name: "team", options: { voice: "marin" } };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} inherited={inherited} onChange={onChange} />);
+  await choose("Model", "GPT-Live 1.2");
+  expect(onChange).toHaveBeenCalledWith({ ...value, model: inherited.model });
+});
+
 test("new provider selections bind to the configured connection while model changes keep it", async () => {
   render(<CredentialNamesContext value={{ deepgram: ["office"] }}><Harness /></CredentialNamesContext>);
   await choose("Provider", "Deepgram");

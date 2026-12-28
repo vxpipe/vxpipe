@@ -11,6 +11,7 @@ defmodule Vxpipe.Gateway.HTTP.FlowIdentityTest do
     options = [
       credential_repository: {TestMemoryRepository, repository},
       flow_repository: {TestMemoryRepository, repository},
+      provider_credential_repository: {__MODULE__, nil},
       registries: %{host_tools: %{}}
     ]
 
@@ -19,6 +20,7 @@ defmodule Vxpipe.Gateway.HTTP.FlowIdentityTest do
 
     endpoint =
       Endpoint.init(
+        flow_reads: [enabled: true, calls_options: options],
         flow_authoring: [enabled: true, backend: {Vxpipe.Gateway.FlowAuthoring, options}]
       )
 
@@ -75,6 +77,75 @@ defmodule Vxpipe.Gateway.HTTP.FlowIdentityTest do
 
     assert {:error, :not_found} =
              Flows.fetch(ctx.tenant.key, foreign.flow_id, 1, ctx.options)
+  end
+
+  for {provider, original, upgrades, options} <- [
+        {"openai", "gpt-live-1", ~w(gpt-live-1.1 gpt-live-1.2),
+         %{"voice" => "cedar", "backend_model" => "gpt-6-luna"}}
+      ] do
+    test "#{provider} speech upgrades publish explicitly and keep earlier revisions pinned",
+         ctx do
+      selections =
+        for model <- unquote([original | upgrades]) do
+          %{
+            "provider" => unquote(provider),
+            "model" => model,
+            "options" => unquote(Macro.escape(options))
+          }
+        end
+
+      id =
+        selections
+        |> Enum.with_index(1)
+        |> Enum.reduce(nil, fn {selection, revision}, id ->
+          definition =
+            source()
+            |> put_in(["defaults", "model_type"], "speech_to_speech")
+            |> put_in(["defaults", "capabilities", "speech_to_speech"], selection)
+
+          {method, path} = if id, do: {:put, ctx.path <> "/" <> id}, else: {:post, ctx.path}
+          saved = request(ctx, method, path, %{"flow_definition" => definition})
+          assert saved.status == 201, saved.resp_body
+
+          assert %{"flow" => %{"flow_id" => flow_id, "revision" => ^revision}} =
+                   JSON.decode!(saved.resp_body)
+
+          published =
+            request(ctx, :post, "#{ctx.path}/#{flow_id}/revisions/#{revision}/publish", %{})
+
+          assert published.status == 200, published.resp_body
+          flow_id
+        end)
+
+      for {selection, revision} <- Enum.with_index(selections, 1) do
+        reopened = request(ctx, :get, "#{ctx.path}/#{id}?revision=#{revision}", %{})
+        assert reopened.status == 200, reopened.resp_body
+        flow = JSON.decode!(reopened.resp_body)["flow"]
+        assert flow["revision"] == revision
+        assert flow["published_revision"] == length(selections)
+
+        assert get_in(flow, ["flow_definition", "defaults", "capabilities", "speech_to_speech"]) ==
+                 selection
+      end
+    end
+  end
+
+  def with_active(_context, _tenant, _requirements, operation), do: operation.()
+
+  def resolve(_context, tenant, provider, "default")
+      when provider in ~w(openai google fish_audio elevenlabs) do
+    {:ok,
+     %Vxpipe.Calls.ResolvedProviderCredential{
+       credential: %Vxpipe.Calls.ProviderCredential{
+         id: "speech-" <> provider,
+         tenant_key: tenant,
+         owner: {:tenant, tenant},
+         provider: provider,
+         name: "default",
+         auth_kind: "api_key"
+       },
+       payload: %{"api_key" => "synthetic-tenant"}
+     }}
   end
 
   defp request(ctx, method, path, body) do

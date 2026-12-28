@@ -1058,7 +1058,25 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
     monitor
   end
 
-  defp start_ready_session(options \\ []) do
+  for {event, reason} <- [
+        {%{"type" => "session.started", "session" => %{"id" => "s", "model" => "wrong"}},
+         :model_mismatch},
+        {%{"type" => "error", "error" => %{"code" => "model_not_found", "message" => "private"}},
+         :model_unavailable}
+      ] do
+    test "fails startup without a substitute session on #{reason}" do
+      {session, wire} = start_pending_session([])
+      provider = Session.provider(session)
+      monitor = Process.monitor(provider)
+      reason = unquote(reason)
+      TestGPTLiveTransport.deliver(wire, unquote(Macro.escape(event)))
+      assert_receive {:DOWN, ^monitor, :process, ^provider, {:shutdown, ^reason}}, 1_000
+      refute_received {:vxpipe_speech, %Event{session: ^session, kind: :ready}}
+      refute_received {:test_gpt_live_started, _, _}
+    end
+  end
+
+  defp start_pending_session(options) do
     {test_config, options} = Keyword.pop(options, :test_config)
 
     scope =
@@ -1082,6 +1100,12 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
 
     assert_receive {:test_gpt_live_started, wire, _connection}, 1_000
     assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.start"}}, 1_000
+
+    {session, wire}
+  end
+
+  defp start_ready_session(options \\ []) do
+    {session, wire} = start_pending_session(options)
 
     TestGPTLiveTransport.deliver(wire, %{"type" => "session.started", "session" => %{"id" => "s"}})
 

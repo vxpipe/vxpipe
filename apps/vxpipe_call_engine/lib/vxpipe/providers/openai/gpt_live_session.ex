@@ -350,8 +350,10 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
   @impl true
   def handle_info({:vxpipe_sts_transport, wire, {:message, payload}}, %{wire: wire} = state) do
     case GPTLiveOpening.decode(state, payload) do
-      {:ok, {:started, id}} when not state.ready? ->
-        started(state, id)
+      {:ok, {:started, id, session}} when not state.ready? ->
+        if GPTLive.matches_session?(state.config, session),
+          do: started(state, id),
+          else: {:stop, {:shutdown, :model_mismatch}, state}
 
       {:ok, {:closed, reason, usage}} ->
         closed_with_usage(state, reason, usage)
@@ -393,10 +395,8 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
       {:ok, {:response_event, id, event}} ->
         response_event(state, id, event)
 
-      {:ok, {:error, error}} ->
-        if fatal_error?(error),
-          do: {:stop, {:shutdown, :provider_failure}, state},
-          else: {:noreply, state}
+      {:ok, {:fatal, reason}} ->
+        {:stop, {:shutdown, reason}, state}
 
       {:ok, {:acknowledged, type, event_id}} ->
         acknowledge_hold(state, type, event_id)
@@ -751,15 +751,6 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
 
   defp failure_reason(%{reseed_attempted?: true}), do: :reseed_failed
   defp failure_reason(_state), do: :session_failed
-
-  defp fatal_error?(error) do
-    Map.get(error, "code") in [
-      "invalid_request_error",
-      "authentication_error",
-      "permission_denied"
-    ] or
-      Map.get(error, "type") in ["invalid_request_error", "authentication_error"]
-  end
 
   defp acknowledge_hold(
          %{pending_hold: %{event_id: event_id, held?: held?} = pending} = state,

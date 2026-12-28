@@ -180,23 +180,27 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
     end
   end
 
-  test "OpenAI speech starts from one saved API key and the default backend model" do
-    plan =
-      compile_plan(%{speech_to_speech: %{provider: "openai", model: "gpt-live-1", options: %{}}})
+  for id <- ~w(gpt-live-1 gpt-live-1.1 gpt-live-1.2) do
+    test "OpenAI #{id} starts from one saved API key and the default backend model" do
+      model = unquote(id)
 
-    bindings = %{{"tenant-sts", "openai", "default"} => %{"api_key" => "openai-tenant-marker"}}
+      plan =
+        compile_plan(%{speech_to_speech: %{provider: "openai", model: model, options: %{}}})
 
-    settings =
-      options()
-      |> Keyword.put(:credential_source, {TestTenantCredentialSource, {self(), bindings}})
-      |> Keyword.put(:speech_to_speech, providers: %{GPTLiveSession => [enabled: true]})
+      bindings = %{{"tenant-sts", "openai", "default"} => %{"api_key" => "openai-tenant-marker"}}
 
-    assert :ok = PlanStartup.validate(plan, settings)
-    assert {:ok, startup} = PlanStartup.new(plan, settings)
-    assert {GPTLiveSession, public} = startup.speech_to_speech.provider
-    assert public[:model] == "gpt-live-1"
-    assert public[:backend_model] == "gpt-5"
-    refute inspect(startup) =~ "tenant-marker"
+      settings =
+        options()
+        |> Keyword.put(:credential_source, {TestTenantCredentialSource, {self(), bindings}})
+        |> Keyword.put(:speech_to_speech, providers: %{GPTLiveSession => [enabled: true]})
+
+      assert :ok = PlanStartup.validate(plan, settings)
+      assert {:ok, startup} = PlanStartup.new(plan, settings)
+      assert {GPTLiveSession, public} = startup.speech_to_speech.provider
+      assert public[:model] == model
+      assert public[:backend_model] == if(model == "gpt-live-1", do: "gpt-5", else: "gpt-6-luna")
+      refute inspect(startup) =~ "tenant-marker"
+    end
   end
 
   test "morse STS resolves an agent runtime without a text model" do

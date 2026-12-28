@@ -70,7 +70,16 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
     state.descriptor.kind == :sts and EventQueue.pending_kind?(state.events, :provider_usage)
   end
 
-  def producer_down(state) do
+  defguard is_sts_shutdown(reason)
+           when reason in [:reseed_failed, :moderation, :model_mismatch, :model_unavailable]
+
+  def producer_down(
+        %{descriptor: %{kind: :sts, continuity: :history_reseed}} = state,
+        {:shutdown, reason}
+      )
+      when is_sts_shutdown(reason), do: provider_shutdown(state, reason)
+
+  def producer_down(state, _reason) do
     state = %{state | producer: nil, producer_monitor: nil, producer_down?: true}
 
     if drainable_stt_failure?(state) or drainable_sts_usage?(state) do
@@ -96,7 +105,7 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
     {:stop, :normal, {:error, reason}, state}
   end
 
-  def provider_shutdown(state, reason) when reason in [:reseed_failed, :moderation] do
+  defp provider_shutdown(state, reason) do
     if drainable_sts_usage?(state) do
       {:noreply, begin_producer_failure_drain(state, reason)}
     else

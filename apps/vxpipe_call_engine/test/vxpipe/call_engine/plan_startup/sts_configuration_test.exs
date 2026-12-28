@@ -194,30 +194,38 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSConfigurationTest do
     end
   end
 
-  test "OpenAI activation keeps tenant auth, prompt and tools private" do
-    options = [api_key: "synthetic-openai-secret", backend_model: "gpt-5.6-luna"]
-    assert {:ok, ^options} = SpeechToSpeechRuntime.configure(GPTLiveSession, options)
-    assert {:ok, activation, _registry} = SpeechToSpeechActivation.resolve(nil, participant(), [])
+  for id <- ~w(gpt-live-1 gpt-live-1.1 gpt-live-1.2) do
+    test "OpenAI #{id} activation keeps tenant auth, prompt and tools private" do
+      model = unquote(id)
+      options = [model: model, api_key: "synthetic-openai-secret", backend_model: "gpt-5.6-luna"]
+      assert {:ok, ^options} = SpeechToSpeechRuntime.configure(GPTLiveSession, options)
 
-    assert {:ok, {GPTLiveSession, public}, private} =
-             SpeechToSpeechRuntime.provider({GPTLiveSession, options}, [], activation)
+      assert {:ok, activation, _registry} =
+               SpeechToSpeechActivation.resolve(nil, participant(), [])
 
-    refute Keyword.has_key?(public, :api_key)
-    assert {:ok, _descriptor} = GPTLiveSession.configure(public)
-    config = Keyword.fetch!(private, :config)
-    start = GPTLive.start(config, [])
-    assert {:ok, shared} = Vxpipe.AgentRuntime.Prompt.load(:shared)
-    assert start["session"]["instructions"] == shared.text <> "\n\nprivate-prompt-marker"
+      assert {:ok, {GPTLiveSession, public}, private} =
+               SpeechToSpeechRuntime.provider({GPTLiveSession, options}, [], activation)
 
-    assert [%{"type" => "function", "name" => "echo_context"}] =
-             Enum.map(
-               start["session"]["delegation"]["responses"]["tools"],
-               &Map.take(&1, ["type", "name"])
-             )
+      refute Keyword.has_key?(public, :api_key)
+      assert {:ok, _descriptor} = GPTLiveSession.configure(public)
+      config = Keyword.fetch!(private, :config)
+      start = GPTLive.start(config, [])
+      assert start["session"]["model"] == model
+      assert start["session"]["delegation"]["responses"]["model"] == "gpt-5.6-luna"
+      assert public[:model] == model
+      assert {:ok, shared} = Vxpipe.AgentRuntime.Prompt.load(:shared)
+      assert start["session"]["instructions"] == shared.text <> "\n\nprivate-prompt-marker"
 
-    for visible <- [public, private, config] do
-      refute inspect(visible) =~ "synthetic-openai-secret"
-      refute inspect(visible) =~ "private-prompt-marker"
+      assert [%{"type" => "function", "name" => "echo_context"}] =
+               Enum.map(
+                 start["session"]["delegation"]["responses"]["tools"],
+                 &Map.take(&1, ["type", "name"])
+               )
+
+      for visible <- [public, private, config] do
+        refute inspect(visible) =~ "synthetic-openai-secret"
+        refute inspect(visible) =~ "private-prompt-marker"
+      end
     end
   end
 

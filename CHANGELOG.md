@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Choose OpenAI GPT-Live 1.1 or 1.2 for speech-to-speech agents. You can
+  keep the same connection and choose the voice and delegated model separately.
+
 ### Changed
 
 - Configure the language model with `defaults.capabilities.llm` or override it

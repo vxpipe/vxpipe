@@ -322,6 +322,20 @@ operator [enables it](../operations.md#morsecode-api-provider).
 Select `morse_stt_v1` for recognition and `morse_v1` with the Morse voice for
 synthesis. The service exchanges Morse tones, not human speech.
 
+### OpenAI GPT-Live
+
+Connect an OpenAI API key with access to Live sessions and Responses. For
+speech-to-speech agents, choose `gpt-live-1.2` or `gpt-live-1.1`. Both default
+to the `marin` voice and delegate reasoning and tools to `gpt-6-luna`.
+Set `options.voice` and `options.backend_model` on the speech selection
+to change them independently. Both use the same OpenAI connection.
+
+Saved `gpt-live-1` selections retain their original settings, including the
+`gpt-5` default. [OpenAI schedules retirement for June 1, 2027](https://developers.openai.com/api/docs/deprecations).
+Select the new speech model, check access to the delegated model, test a call
+and publish the updated Flow. If OpenAI refuses the model or acknowledges
+a different model, startup stops. Check the IDs and account permissions.
+
 ### Sarvam
 
 Connect **Sarvam** under **Integrations → AI models**. Enter the API key
