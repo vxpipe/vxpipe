@@ -10,9 +10,9 @@ import { MediaPolicyFields } from "./media-policy-fields";
 import { WaitSoundsPanel } from "./wait-sounds-panel";
 import { AdvancedPanel } from "./advanced-panel";
 import { DefaultsPanel } from "./defaults-panel";
-import { modelCatalogFixture } from "../modelCatalogFixtures";
+import { fishSpeechCatalog, modelCatalogFixture } from "../modelCatalogFixtures";
 import type { ModelCatalog } from "../modelCatalog";
-import { editorStoryFixture as editorFixture } from "./editorFixtures";
+import { editorStoryFixture as editorFixture, fishSpeechFixture } from "./editorFixtures";
 import { validateSource } from "./validation";
 import type { SourceDocument } from "./types";
 import "../admin.css";
@@ -60,6 +60,14 @@ export const DefaultModels: Story = { args: { panel: "defaults", initial: { ...e
   text_to_speech: { provider: "morse", model: "morse" },
   speech_to_text: { provider: "morse", model: "morse" },
 } } } } } };
+export const FishLive3Defaults: Story = {
+  args: { panel: "defaults", theme: "light", initial: fishSpeechFixture("live-3"), catalog: fishSpeechCatalog },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByRole("region", { name: "LLM" })).toBeVisible();
+    await expect(canvas.getByText(/uses the LLM above/)).toBeVisible();
+  },
+};
 export const BothFamiliesPreserved: Story = { args: { panel: "defaults", initial: { ...editorFixture, source: { ...editorFixture.source, defaults: { model_type: "speech_to_speech", capabilities: {
   model_inference: { provider: "google", model: "gemini-2.5-flash" },
   text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "haley" } },

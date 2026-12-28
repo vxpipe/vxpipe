@@ -3,7 +3,7 @@ import { CredentialNamesContext } from "./credential-names";
 import { ModelCatalogClientContext } from "./model-catalog-context";
 import type { ModelCatalog } from "../modelCatalog";
 import { CapabilityFields } from "./capability-fields";
-import { agentModelKinds, type AgentModelMode } from "./agent-models";
+import { agentModelKinds, type AgentModelMode, speechRequiresLlm } from "./agent-models";
 import { defaultAgentModelMode, setDefaultAgentModelMode } from "./default-agent-models";
 import { firstProviderModels } from "./model-catalog-client";
 import { ModelTypeField } from "./model-type-field";
@@ -81,7 +81,12 @@ export function DefaultsPanel(props: DefaultsPanelProps) {
     );
   }
 
+  const defaults = document.source.defaults?.capabilities;
+  const speechHint = defaults?.model_inference
+    ? "This model uses the LLM above for replies unless an agent overrides it."
+    : "Choose an LLM above for replies or set one for each agent.";
   return <DefaultsPanelView {...{ mode, loading, error, issues }} readOnly={document.readOnly}
+    speechHint={speechRequiresLlm(catalog, defaults?.speech_to_speech) ? speechHint : undefined}
     onSelect={selectCallMode}
     fields={{
       text_to_speech: field("text_to_speech"),
@@ -92,8 +97,9 @@ export function DefaultsPanel(props: DefaultsPanelProps) {
     decisions={<DecisionsCallField {...props} catalog={catalog} />} />;
 }
 
-export function DefaultsPanelView({ mode, loading, error, issues, readOnly, onSelect, fields, decisions }: {
+export function DefaultsPanelView({ mode, loading, error, issues, readOnly, speechHint, onSelect, fields, decisions }: {
   mode: AgentModelMode;
+  speechHint?: string;
   loading: boolean;
   error: boolean;
   issues?: InspectorProps["issues"];
@@ -113,6 +119,7 @@ export function DefaultsPanelView({ mode, loading, error, issues, readOnly, onSe
     {(["text_to_speech", "model_inference", "speech_to_speech", "speech_to_text"] as const).map(kind =>
       <section key={kind} aria-label={labels[kind]} className="space-y-3 rounded-md border p-4">
         <h4 className="text-sm font-medium">{labels[kind]}</h4>
+        {kind === "speech_to_speech" && speechHint && <p className="text-xs text-muted-foreground">{speechHint}</p>}
         {kind === "speech_to_text" && <p className="text-xs text-muted-foreground">Recognizes caller and staff speech. Media settings control who receives live transcripts and whether transcripts are saved.</p>}
         {fields[kind]}
       </section>)}

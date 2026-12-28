@@ -38,11 +38,12 @@ export function ModelField({ models, value, loading, onChange, ...field }: Props
           <CommandList aria-label="Models">
             <CommandEmpty>No matching models.</CommandEmpty>
             <CommandGroup>{ordered.map(model =>
-              <CommandItem key={model.id} value={model.id} keywords={[model.name]} aria-label={model.id === value ? model.name + " (selected)" : model.name}
+              <CommandItem key={model.id} value={model.id} keywords={[model.name]} aria-label={model.name + (model.id === value ? " (selected)" : "") + (model.requires_llm ? " · Requires LLM" : "")}
                 onSelect={() => { onChange(model.id); setOpen(false); }}>
                 <Check aria-hidden="true" className={model.id === value ? "" : "invisible"} />
                 {model.id === value && <span className="sr-only">(selected)</span>}
                 <span className="min-w-0 break-words">{model.name}
+                  {model.requires_llm && <small className="block text-muted-foreground">Requires LLM</small>}
                   {model.context_limit && <small className="block text-muted-foreground">{model.context_limit.toLocaleString("en")} tokens</small>}
                 </span>
                 {model.default && <small className="ml-auto text-muted-foreground">Recommended</small>}

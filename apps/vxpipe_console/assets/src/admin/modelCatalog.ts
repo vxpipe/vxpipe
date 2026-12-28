@@ -21,6 +21,7 @@ export type ModelDescriptor = {
   voices: ModelVoices | null;
   languages?: ModelLanguages;
   tool_support?: boolean;
+  requires_llm?: boolean;
   context_limit?: number | null;
   options?: Record<string, string | number | boolean | null>;
 };
@@ -60,6 +61,7 @@ function model(value: unknown): value is ModelDescriptor {
     (value.options === undefined || (record(value.options) && Object.values(value.options).every((option) =>
       option === null || typeof option === "string" || typeof option === "boolean" || (typeof option === "number" && Number.isFinite(option))))) &&
     (value.tool_support === undefined || typeof value.tool_support === "boolean") &&
+    (value.requires_llm === undefined || typeof value.requires_llm === "boolean") &&
     (value.context_limit === undefined || value.context_limit === null ||
       (typeof value.context_limit === "number" && Number.isSafeInteger(value.context_limit) && value.context_limit > 0));
 }

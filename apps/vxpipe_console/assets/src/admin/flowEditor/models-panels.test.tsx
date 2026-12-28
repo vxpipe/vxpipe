@@ -4,14 +4,14 @@ import { afterEach, expect, test } from "vitest";
 import { DefaultsPanel } from "./defaults-panel";
 import { AgentModelsPanel } from "./agent-models-panel";
 import { editorFixture } from "./editorFixtures";
-import { modelCatalogFixture } from "../modelCatalogFixtures";
+import { fishSpeechCatalog, modelCatalogFixture } from "../modelCatalogFixtures";
 import type { SourceDocument } from "./types";
 
 afterEach(cleanup);
 
-function DefaultsHarness({ initial = editorFixture }: { initial?: SourceDocument }) {
+function DefaultsHarness({ initial = editorFixture, catalog = modelCatalogFixture }: { initial?: SourceDocument; catalog?: typeof modelCatalogFixture }) {
   const [document, onChange] = useState(initial);
-  return <><DefaultsPanel document={document} onChange={onChange} catalog={modelCatalogFixture} /><output data-testid="source">{JSON.stringify(document.source)}</output></>;
+  return <><DefaultsPanel document={document} onChange={onChange} catalog={catalog} /><output data-testid="source">{JSON.stringify(document.source)}</output></>;
 }
 
 function AgentHarness({ initial = editorFixture, catalog = modelCatalogFixture }: { initial?: SourceDocument; catalog?: typeof modelCatalogFixture }) {
@@ -21,6 +21,107 @@ function AgentHarness({ initial = editorFixture, catalog = modelCatalogFixture }
 }
 
 const saved = () => JSON.parse(screen.getByTestId("source").textContent!);
+
+function fishAgent() {
+  const initial = structuredClone(editorFixture);
+  initial.source.defaults = {
+    model_type: "speech_to_speech",
+    capabilities: {
+      speech_to_speech: { provider: "fish_audio", model: "live-3" },
+      model_inference: { provider: "google", model: "gemini-2.5-flash" },
+    },
+  };
+  return initial;
+}
+
+test("call settings explain the LLM requirement without adding a second selector", async () => {
+  render(<DefaultsHarness initial={fishAgent()} catalog={fishSpeechCatalog} />);
+  const speech = within(screen.getByRole("region", { name: "Speech-to-Speech (STS)" }));
+  expect(speech.getByText(/uses the LLM above/)).toBeVisible();
+  expect(screen.getAllByRole("region", { name: "LLM" })).toHaveLength(1);
+  fireEvent.click(speech.getByRole("combobox", { name: "Model" }));
+  expect(await screen.findByRole("option", { name: /Live 3.*Requires LLM/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("option", { name: "Realtime1-Mini" }));
+  expect(speech.queryByText(/uses the LLM above/)).not.toBeInTheDocument();
+});
+
+test("call settings point to the missing LLM when Live 3 has no default", () => {
+  const initial = fishAgent();
+  delete initial.source.defaults!.capabilities!.model_inference;
+  render(<DefaultsHarness initial={initial} catalog={fishSpeechCatalog} />);
+  const speech = within(screen.getByRole("region", { name: "Speech-to-Speech (STS)" }));
+  expect(speech.getByText(/Choose an LLM above/)).toBeVisible();
+});
+
+test("inheriting Live 3 shows the editable call language model once without writing an override", () => {
+  const initial = fishAgent();
+  render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
+  const llm = within(screen.getByRole("region", { name: "Language model" }));
+  expect(llm.getByText(/Inherited from call settings/)).toBeVisible();
+  expect(llm.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Google");
+  expect(llm.getByRole("combobox", { name: "Model" })).toBeEnabled();
+  expect(screen.queryByText("Inactive")).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Text to speech" })).not.toBeInTheDocument();
+  expect(saved()).toEqual(initial.source);
+});
+
+test("a Live 3 agent keeps its language model override across a switch to Mini and back", async () => {
+  const initial = fishAgent();
+  initial.source.defaults!.capabilities!.speech_to_speech!.model = "realtime-1-mini";
+  initial.source.participants.intake!.capabilities = {
+    speech_to_speech: { provider: "fish_audio", model: "live-3" },
+    model_inference: { provider: "openai", model: "gpt-5", credential_name: "office", provider_options: { temperature: 0.3 } },
+    text_to_speech: { provider: "deepgram", model: "flux" },
+  };
+  render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
+  const llm = within(screen.getByRole("region", { name: "Language model" }));
+  expect(llm.getByRole("combobox", { name: "Provider" })).toHaveTextContent("OpenAI");
+  expect(screen.getAllByText("Inactive")).toHaveLength(1);
+  expect(saved()).toEqual(initial.source);
+  const speech = within(screen.getByRole("region", { name: "Speech to speech" }));
+  fireEvent.click(speech.getByRole("combobox", { name: "Model" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Realtime1-Mini" }));
+  expect(screen.getAllByText("Inactive")).toHaveLength(2);
+  fireEvent.click(speech.getByRole("combobox", { name: "Model" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Live 3/ }));
+  expect(screen.getAllByText("Inactive")).toHaveLength(1);
+  expect(saved().participants.intake.capabilities.model_inference).toEqual(initial.source.participants.intake!.capabilities!.model_inference);
+  const restored = within(screen.getByRole("region", { name: "Language model" }));
+  expect(restored.getByText(/Set for this agent/)).toBeVisible();
+  fireEvent.keyDown(restored.getByRole("combobox", { name: "Provider" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: /Google/ }));
+  expect(saved().participants.intake.capabilities).not.toHaveProperty("model_inference");
+  expect(restored.getByText(/Inherited from call settings/)).toBeVisible();
+});
+
+test("a missing language model has instructions beside the required control", () => {
+  const initial = fishAgent();
+  delete initial.source.defaults!.capabilities!.model_inference;
+  render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
+  const llm = screen.getByRole("region", { name: "Language model" });
+  expect(llm).toHaveAccessibleDescription(/Required for replies. Choose a provider and model/);
+});
+
+test.each([["fish_audio", "realtime-1-mini"], ["other", "live-3"], ["constructor", "live-3"]])(
+  "%s / %s overrides Live 3 without exposing a call language model",
+  (provider, model) => {
+    const initial = fishAgent();
+    initial.source.participants.intake!.capabilities = { speech_to_speech: { provider, model } };
+    render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
+    expect(screen.queryByRole("region", { name: "Language model" })).not.toBeInTheDocument();
+  },
+);
+
+test("the catalog determines which speech models need an LLM, including when a descriptor arrives later", () => {
+  const initial = fishAgent();
+  initial.source.defaults!.capabilities!.speech_to_speech = { provider: "example", model: "duplex" };
+  const { rerender } = render(<AgentHarness initial={initial} catalog={{}} />);
+  expect(screen.queryByRole("region", { name: "Language model" })).not.toBeInTheDocument();
+  const catalog = { speech_to_speech: { example: [{ id: "duplex", name: "Duplex", default: true, voices: null, requires_llm: true }] } };
+  rerender(<AgentHarness initial={initial} catalog={catalog} />);
+  expect(screen.getByRole("region", { name: "Language model" })).toBeVisible();
+  expect(saved()).toEqual(initial.source);
+});
 
 test("Call settings Models presents six controls in order", () => {
   render(<DefaultsHarness />);

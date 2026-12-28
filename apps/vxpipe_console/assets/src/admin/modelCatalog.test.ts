@@ -9,6 +9,12 @@ test("parses the backend model and separate voice contract", () => {
   expect(parseModelCatalog(catalog)).toEqual(catalog);
 });
 
+test("the optional speech model LLM requirement must be a boolean", () => {
+  const speech = (requires_llm: unknown) => ({ speech_to_speech: { example: [{ ...model, requires_llm }] } });
+  for (const required of [true, false]) expect(parseModelCatalog(speech(required))).toEqual(speech(required));
+  expect(() => parseModelCatalog(speech("false"))).toThrow();
+});
+
 test("a malformed catalog cannot silently replace provider recommendations", () => {
   for (const value of [{ speech_to_text: { deepgram: [{ ...model, options: "invalid" }] } }, null, [], { unknown: {} }, { text_to_speech: { deepgram: [] } },
     { text_to_speech: { deepgram: [model, { ...model, id: "duplicate-default" }] } },

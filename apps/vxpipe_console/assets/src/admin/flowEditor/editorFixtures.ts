@@ -31,3 +31,18 @@ if (editorStoryFixture.source.defaults?.capabilities) {
 if (editorStoryFixture.source.participants.intake?.type === "agent") {
   editorStoryFixture.source.participants.intake.tools = { get_current_time: { type: "platform", tool: "get_current_time" } };
 }
+
+export function fishSpeechFixture(model: "live-3" | "realtime-1-mini", llm: "inherited" | "override" | "missing" = "inherited") {
+  const document = structuredClone(editorStoryFixture);
+  document.source.defaults = {
+    model_type: "speech_to_speech",
+    capabilities: {
+      speech_to_speech: { provider: "fish_audio", model },
+      ...(llm === "missing" ? {} : { model_inference: { provider: "google", model: "gemini-2.5-flash" } }),
+    },
+  };
+  if (llm === "override") {
+    document.source.participants.intake!.capabilities = { model_inference: { provider: "openai", model: "gpt-5" } };
+  }
+  return document;
+}
