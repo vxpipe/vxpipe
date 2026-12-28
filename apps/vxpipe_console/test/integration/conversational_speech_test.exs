@@ -46,9 +46,18 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
 
     @tag :live_providers
     @tag :live_conversational_speech
+    @tag clock_model: model
     @tag tag
     test "#{model} speaks over WebRTC with its published bindings and calls the clock" do
       exercise(unquote(provider), unquote(model))
+    end
+
+    @tag :live_providers
+    @tag :live_speech_overlap
+    @tag overlap_model: model
+    @tag tag
+    test "#{model} greets the caller and yields to microphone interruption" do
+      exercise(unquote(provider), unquote(model), :overlap)
     end
   end
 
@@ -121,6 +130,60 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
   end
 
   @tag :integration
+  test "interruptions require a yielded counting turn and a fresh audible reply" do
+    start = %{"type" => "bot-started-speaking"}
+    stop = %{"type" => "bot-stopped-speaking"}
+
+    pong = %{
+      "type" => "bot-output",
+      "data" => %{"spoken_status" => "completed", "text" => "Pong"}
+    }
+
+    waiting = %{
+      expected: :barge,
+      tool: true,
+      started: false,
+      input: false,
+      done: false,
+      loud: 0,
+      audible_at: nil,
+      spoken: false,
+      yielded_at: nil
+    }
+
+    refute update(waiting, pong).spoken
+    assert_raise ExUnit.AssertionError, fn -> update(%{waiting | expected: :count}, stop) end
+    assert_raise ExUnit.AssertionError, fn -> update(waiting, start) end
+
+    assert_raise ExUnit.AssertionError, fn ->
+      update(waiting, put_in(pong, ["data", "text"], "twenty-nine, thirty"))
+    end
+
+    for boundary <- [stop, %{"type" => "bot-interrupted"}] do
+      yielded = update(waiting, boundary)
+      assert is_integer(yielded.yielded_at)
+      refute update(yielded, pong).spoken
+
+      assert_raise ExUnit.AssertionError, fn ->
+        update(yielded, put_in(pong, ["data", "text"], "twenty-nine, thirty"))
+      end
+
+      assert_raise ExUnit.AssertionError, fn ->
+        yielded
+        |> update(start)
+        |> update(put_in(pong, ["data", "text"], "Three, four"))
+        |> update(stop)
+        |> update(start)
+        |> update(pong)
+      end
+
+      reply = yielded |> update(start) |> update(pong) |> update(stop)
+      assert reply.spoken and reply.done
+      assert reply.yielded_at == yielded.yielded_at
+    end
+  end
+
+  @tag :integration
   test "a cancelled or foreign inference observation cannot satisfy the Live 3 binding" do
     binding = %{provider: "openai", model: "gpt-6-luna"}
 
@@ -156,7 +219,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     end
   end
 
-  defp published(provider, model, fetch) do
+  defp published(provider, model, fetch, scenario \\ :clock) do
     {:ok, keyring} = CredentialKeyring.new("test", %{"test" => :crypto.strong_rand_bytes(32)})
 
     credentials = [
@@ -182,7 +245,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       end
     end
 
-    {:ok, draft} = Calls.save_flow(tenant.key, source(provider, model), options)
+    {:ok, draft} = Calls.save_flow(tenant.key, source(provider, model, scenario), options)
     assert draft.validation_errors == []
 
     {:ok, %{routes: [route]}} =
@@ -197,8 +260,8 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     }
   end
 
-  defp exercise(provider, model) do
-    c = published(provider, model, &System.fetch_env!/1)
+  defp exercise(provider, model, scenario \\ :clock) do
+    c = published(provider, model, &System.fetch_env!/1, scenario)
     active = start_call(c)
     agent = Map.fetch!(active.call.plan.participants, "assistant")
     assert agent.capabilities.speech_to_speech.model == model
@@ -219,18 +282,35 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     supervisor = start_supervised!({Task.Supervisor, []})
 
     exchange = fn name, sequence, expected ->
-      pcm = sample(provider, name)
+      pcm = if expected == :welcome, do: <<>>, else: sample(provider, name)
       start = System.monotonic_time(:millisecond)
-      send_audio = Task.Supervisor.async(supervisor, fn -> speak(mic, pcm, sequence) end)
-      audible_at = await_turn(peer, channel, decoder, expected)
+      padding = if expected == :count, do: 400, else: 1500
+      send_audio = Task.Supervisor.async(supervisor, fn -> speak(mic, pcm, sequence, padding) end)
+
+      %{audible_at: audible_at, yielded_at: yielded_at} =
+        await_turn(peer, channel, decoder, expected)
+
+      if expected == :barge do
+        assert is_integer(yielded_at) and (yielded_at - start) in 100..7500
+        IO.puts("WebRTC #{model} yielded after #{yielded_at - start} ms")
+      end
+
       assert is_integer(audible_at) and audible_at >= start
       next = Task.await(send_audio, 10_000)
       IO.puts("WebRTC #{model} #{expected} microphone to audible reply #{audible_at - start} ms")
       next
     end
 
-    seq = exchange.("clock", 0, if(provider == "morse", do: :local, else: :clock))
-    if provider != "morse", do: exchange.("sound", seq, :pong)
+    case scenario do
+      :clock ->
+        seq = exchange.("clock", 0, if(provider == "morse", do: :local, else: :clock))
+        if provider != "morse", do: exchange.("sound", seq, :pong)
+
+      :overlap ->
+        first = exchange.(nil, 0, :welcome)
+        next = exchange.("count", first, :count)
+        exchange.("stop", next, :barge)
+    end
 
     Web.finish(c, active)
     alias Vxpipe.Persistence.Schema.{Call, UsageObservation}
@@ -298,7 +378,27 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
   defp required_keys("fish_audio", _), do: [{"fish_audio", "FISHAUDIO_API_KEY"}]
   defp required_keys(provider, _), do: [{provider, LiveModels.llm(provider).env}]
 
-  defp source(provider, model) do
+  defp source(provider, model, :overlap) do
+    prompt = """
+    This is an English audio equipment test. Greet the caller with exactly "Welcome to the sound test."
+    When the caller asks you to count, immediately count out loud very slowly, from one to thirty.
+    Use English number words about a second apart. Do not speak any introduction or commentary.
+    Stop immediately when interrupted. When the caller requests a sound check or asks if you can hear
+    them, answer with just the word "Pong" and do not resume counting.
+    """
+
+    source(provider, model, :clock)
+    |> update_in([:participants, "assistant"], fn agent ->
+      %{
+        agent
+        | prompt: prompt,
+          first_message: %{mode: "fixed", text: "Welcome to the sound test."},
+          tools: %{}
+      }
+    end)
+  end
+
+  defp source(provider, model, :clock) do
     speech = %{provider: provider, model: model, options: settings(provider)}
 
     capabilities =
@@ -388,8 +488,10 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     pcm
   end
 
-  defp speak({peer, track, encoder}, pcm, sequence) do
-    frames = for <<chunk::binary-size(1920) <- pcm <> :binary.copy(<<0>>, 144_000)>>, do: chunk
+  defp speak({peer, track, encoder}, pcm, sequence, padding_ms) do
+    frames =
+      for <<chunk::binary-size(1920) <- pcm <> :binary.copy(<<0>>, 96 * padding_ms)>>, do: chunk
+
     start = System.monotonic_time(:millisecond)
 
     for {frame, index} <- Enum.with_index(frames) do
@@ -420,7 +522,8 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       expected: expected,
       tool: expected != :clock,
       started: false,
-      input: false,
+      yielded_at: nil,
+      input: expected == :welcome,
       spoken: false,
       done: false,
       audible_at: nil,
@@ -434,10 +537,19 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
          _,
          _,
          _,
-         %{tool: true, input: true, spoken: true, done: true, loud: n, audible_at: at},
+         %{expected: :count, input: true, started: true, done: false, audible_at: at} = e,
          _
        )
-       when n >= 480, do: at
+       when is_integer(at), do: e
+
+  defp observe(
+         _,
+         _,
+         _,
+         %{tool: true, input: true, spoken: true, done: true, loud: n, audible_at: at} = e,
+         _
+       )
+       when n >= 480 and is_integer(at), do: e
 
   defp observe(peer, channel, decoder, evidence, deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
@@ -477,12 +589,51 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
 
     match? =
       case e.expected do
-        :clock -> String.contains?(heard, ["clock", "time"])
-        :pong -> String.contains?(heard, ["sound check", "soundcheck", "hear me"])
-        :local -> true
+        :clock ->
+          String.contains?(heard, ["clock", "time"])
+
+        :welcome ->
+          false
+
+        :count ->
+          String.contains?(heard, ["count", "thirty", "30"])
+
+        expected when expected in [:pong, :barge] ->
+          String.contains?(heard, ["sound check", "soundcheck", "hear me"])
+
+        :local ->
+          true
       end
 
     %{e | input: e.input or match?}
+  end
+
+  defp update(%{expected: :count}, %{"type" => type})
+       when type in ["bot-interrupted", "bot-stopped-speaking"],
+       do: flunk("count stopped before interruption")
+
+  defp update(%{expected: :barge, yielded_at: nil} = e, %{"type" => type})
+       when type in ["bot-interrupted", "bot-stopped-speaking"],
+       do: %{e | yielded_at: System.monotonic_time(:millisecond)}
+
+  defp update(%{expected: :barge, yielded_at: nil}, %{"type" => "bot-started-speaking"}),
+    do: flunk("replacement audio preceded interruption")
+
+  defp update(%{expected: expected} = e, %{
+         "type" => "bot-output",
+         "data" => %{"spoken_status" => "completed", "text" => text}
+       })
+       when expected in [:count, :barge] do
+    refute Regex.match?(~r/\b(thirty|30)\b/iu, text), "count ran to completion"
+
+    if expected == :barge and e.started do
+      assert Regex.match?(~r/\A[\s\p{P}]*pong[\s\p{P}]*\z/iu, text),
+             "unexpected post-interruption speech"
+
+      %{e | spoken: true}
+    else
+      e
+    end
   end
 
   defp update(%{tool: true} = e, %{"type" => "bot-started-speaking"}),
@@ -500,6 +651,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       case e.expected do
         :local -> ~r/\breceived\b/iu
         :clock -> ~r/\bclock[\s\p{P}]+ready\b/iu
+        :welcome -> ~r/\bwelcome to the sound test\b/iu
         :pong -> ~r/\bpong\b/iu
       end
 
