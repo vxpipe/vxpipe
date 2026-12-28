@@ -331,9 +331,11 @@ defmodule Vxpipe.Providers.Google.STS do
       :error ->
         {:ok, []}
 
-      {:ok, %{"text" => text}}
+      {:ok, %{"text" => text} = data}
       when is_binary(text) and byte_size(text) <= @maximum_text_bytes ->
-        if String.valid?(text), do: {:ok, [{event, text}]}, else: {:error, :invalid_message}
+        if String.valid?(text),
+          do: {:ok, [{event, transcript_part(event, text, data)}]},
+          else: {:error, :invalid_message}
 
       _invalid ->
         {:error, :invalid_message}
@@ -341,6 +343,27 @@ defmodule Vxpipe.Providers.Google.STS do
   end
 
   # Model text (including thoughts) is not the selected audio transcription.
+  defp transcript_part(:output_transcript, text, %{"startOffset" => a, "endOffset" => b}) do
+    with {:ok, start} <- offset_ms(a),
+         {:ok, stop} when stop > start <- offset_ms(b),
+         true <- Regex.match?(~r/^\s*\S+\s*$/u, text) do
+      {text, start, stop}
+    else
+      _ -> text
+    end
+  end
+
+  defp transcript_part(_, text, _), do: text
+
+  defp offset_ms(value) when is_binary(value) and byte_size(value) <= 20 do
+    case Float.parse(value) do
+      {seconds, "s"} when seconds >= 0 and seconds <= 3600 -> {:ok, round(seconds * 1000)}
+      _ -> :invalid
+    end
+  end
+
+  defp offset_ms(_), do: :invalid
+
   defp validate_model_text(%{"modelTurn" => %{"parts" => parts}}) when is_list(parts) do
     Enum.reduce_while(parts, :ok, fn part, :ok ->
       case part do

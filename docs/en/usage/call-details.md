@@ -38,6 +38,20 @@ Messages, tool actions, failures and interruptions remain visible by default.
 Filtering changes presentation only: archived evidence and Usage totals remain
 intact. Large filtered conversations show 100 items per page.
 
+### Interrupted replies
+
+When an agent is interrupted, **Conversation** can shorten a saved reply
+to the words supported by playback. If playback stops during “Quick bro”
+in “Quick brown fox”, character alignment lets Vxpipe keep “Quick brown”.
+The original generated message remains separate under the call's retention
+policy. A later receipt can update the same conversation row.
+
+Vxpipe prefers a provider's spoken and remaining text, then word timings,
+character timings and finally estimated word timings. Timings can be approximate.
+If the model sends no usable alignment or playback cannot be confirmed,
+Vxpipe leaves the transcript unchanged. The displayed words alone cannot
+prove that a caller heard them.
+
 ## Audio quality
 
 Open **Audio Quality** to compare samples received by Vxpipe with audio sent

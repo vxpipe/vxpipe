@@ -4,6 +4,13 @@ defmodule Vxpipe.Providers.Deepgram.FluxTextToSpeechTest do
   alias Vxpipe.Providers.Deepgram.FluxTextToSpeech
   alias Vxpipe.Providers.Deepgram.FluxTextToSpeech.Signal
 
+  test "an interrupt without an optional split is still terminal" do
+    assert {:ok, %{kind: :speech_interrupted, text_spoken: nil}} =
+             Vxpipe.Providers.Deepgram.FluxTextToSpeech.decode(
+               ~s({"type":"SpeechInterrupted","metadata":{"speech_id":"s"}})
+             )
+  end
+
   test "builds a redacted streaming linear16 connection" do
     assert {:ok, provider} =
              FluxTextToSpeech.new(

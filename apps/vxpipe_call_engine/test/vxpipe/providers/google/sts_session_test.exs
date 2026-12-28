@@ -42,7 +42,11 @@ defmodule Vxpipe.Providers.Google.STSSessionTest do
       deliver(wire, %{
         "serverContent" => %{
           "inputTranscription" => %{"text" => cue},
-          "outputTranscription" => %{"text" => "HELLO"},
+          "outputTranscription" => %{
+            "text" => "HELLO",
+            "startOffset" => "0.001s",
+            "endOffset" => "0.020s"
+          },
           "modelTurn" => %{
             "parts" => [
               %{
@@ -76,6 +80,7 @@ defmodule Vxpipe.Providers.Google.STSSessionTest do
       assert_receive {:vxpipe_speech,
                       %Event{session: ^session, kind: :output_transcript, text: "HELLO"} = text}
 
+      assert text.word_spans == [{"HELLO", 1, 20}]
       assert :ok = Session.ack(session, text)
       assert_receive {:vxpipe_speech_audio, %Audio{session: ^session, payload: ^pcm} = audio}
       assert :ok = Session.ack_audio(session, audio)

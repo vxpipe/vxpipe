@@ -282,10 +282,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
         {0, state}
 
       %{sink_turn: turn, provider_turn: provider_turn} = output ->
-        played_ms =
+        {played_ms, boundary} =
           case OutputSink.interrupt(state.sink, turn, self()) do
-            {:ok, played} -> played
-            {:error, _reason} -> 0
+            {:ok, played} -> {played, provider_playback_ms(state, output, played)}
+            {:error, _reason} -> {0, :unknown}
           end
 
         _ = clear_sink(state)
@@ -300,7 +300,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
         _ = emit_turn_usage(state, provider_turn, :cancelled, played_ms)
         state = cancel_text_deadline(state)
 
-        prefix = interrupted_prefix(output, played_ms)
+        prefix = interrupted_prefix(output, boundary, state)
 
         send(
           state.owner,
@@ -328,20 +328,21 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
     %{state | active_output: %{state.active_output | text_deadline: nil}}
   end
 
-  defp interrupted_prefix(_output, played_ms) when played_ms <= 0, do: :no_prefix
+  defp interrupted_prefix(_, ms, _) when ms in [0, :unknown], do: :no_prefix
 
-  defp interrupted_prefix(output, played_ms) do
-    text = OutputTranscript.text(output, played_ms)
-
+  defp interrupted_prefix(output, ms, state) do
     cond do
-      is_nil(text) ->
+      not transcript_route_permitted?(state, state.agent_id, state.human_id) ->
         :no_prefix
 
-      OutputTranscript.aligned?(output) ->
-        {:aligned_prefix, text, output.transcript_interval}
+      state.descriptor.llm_reply? ->
+        {:awaiting_receipt, output.transcript_interval}
 
       true ->
-        {:unverified_prefix, text}
+        case OutputTranscript.prefix(output, ms, state.descriptor.usage_identity.provider) do
+          nil -> :no_prefix
+          text -> {:aligned_prefix, text, output.transcript_interval}
+        end
     end
   end
 

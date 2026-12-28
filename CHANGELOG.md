@@ -4,6 +4,9 @@
 
 ### Added
 
+- When a caller interrupts an agent, Call Details can show the spoken part
+  of the reply. Vxpipe uses the model's timing or interruption receipt and
+  the confirmed playback position to keep the next reply in context.
 - Run a speech-to-speech agent with Fish Audio Realtime1-Mini, or pair
   Live 3 with your own language model for replies and tools. Both support
   voices from your Fish Audio workspace.
@@ -20,6 +23,12 @@
 - Configure the language model with `defaults.capabilities.llm` or override it
   for one agent with `participants.<agent>.capabilities.llm`. Provider discovery
   and validation use the same `llm` key.
+
+### Fixed
+
+- Phone recordings keep the last confirmed speech frame when a call ends
+  immediately after playback. A late playback timer no longer inserts a
+  silent frame into continuous speech.
 
 ## 0.8.3 - 2026-12-27
 

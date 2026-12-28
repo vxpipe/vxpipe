@@ -193,6 +193,20 @@ defmodule Vxpipe.Providers.Cartesia.TTSSessionTest do
     refute_received {:vxpipe_speech, %Event{request_ref: ^request, kind: :cancelled}}
   end
 
+  test "only the active context can supply timings, including while its PCM drains" do
+    {session, wire} = start_session()
+    {:ok, %{ref: request}} = Session.speak(session, "Hello")
+    context = assert_open(wire, "Hello")
+    assert %Event{kind: :input_submitted} = next_event(session)
+
+    for id <- ["other", context] do
+      TestTextToSpeechTransport.deliver_control(wire, {:timing, id, {:word, [{"Hello", 0, 200}]}})
+    end
+
+    assert_receive {:vxpipe_tts_timing, ^session, ^request, {:word, [{"Hello", 0, 200}]}}
+    refute_received {:vxpipe_tts_timing, _, _, _}
+  end
+
   defp complete_utterance(session, wire, request, context, pcm) do
     wire_ref = TestTextToSpeechTransport.deliver_audio_with_result(wire, {context, pcm})
 

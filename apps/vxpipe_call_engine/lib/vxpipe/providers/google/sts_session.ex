@@ -32,6 +32,7 @@ defmodule Vxpipe.Providers.Google.STSSession do
   @setup_timeout 15_000
   import Vxpipe.Providers.Google.STSOutput,
     only: [
+      interrupted_output: 1,
       buffer_audio: 2,
       buffer_transcript: 2,
       publish_transcript: 1,
@@ -98,6 +99,7 @@ defmodule Vxpipe.Providers.Google.STSSession do
     responses: nil,
     output: nil,
     output_text: nil,
+    output_words: nil,
     audio_buffer: [],
     pending_tools: %{},
     usage: nil
@@ -766,6 +768,7 @@ defmodule Vxpipe.Providers.Google.STSSession do
          state
          | output: output,
            output_text: nil,
+           output_words: nil,
            audio_buffer: [],
            audio_fenced?: true,
            input_turn: caller_turn,
@@ -775,24 +778,4 @@ defmodule Vxpipe.Providers.Google.STSSession do
        }}
     end
   end
-
-  defp interrupted_output(%{output: nil}), do: {:ok, nil}
-  defp interrupted_output(%{output: %{completed_emitted?: true} = output}), do: {:ok, output}
-
-  defp interrupted_output(%{output: %{awaiting: nil} = output} = state) do
-    case Event.emit(state.channel, :output_completed,
-           turn_ref: output.turn_ref,
-           request_ref: output.output_ref
-         ) do
-      :ok ->
-        {:ok,
-         %{output | queue: [], interrupted?: true, completed_emitted?: true, awaiting: :completed}}
-
-      _failure ->
-        {:error, :session_failed}
-    end
-  end
-
-  defp interrupted_output(%{output: output}),
-    do: {:ok, %{output | queue: [], interrupted?: true}}
 end

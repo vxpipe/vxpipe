@@ -9,6 +9,7 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
   @rejected_index 3
   @sequence_index 1
   @timestamp_index 2
+  @interval_index 3
   @track_id "agent-egress"
 
   @enforce_keys [
@@ -29,6 +30,8 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
   defstruct @enforce_keys ++ [on_exclusion: nil, room_audio?: true]
 
   @opaque t :: %__MODULE__{}
+  @opaque interval :: {:record, non_neg_integer()} | :ignore
+  @type playout :: {integer(), integer(), interval()}
 
   @doc false
   @spec new(pid(), reference(), map(), map(), String.t(), pos_integer(), reference()) :: t()
@@ -36,7 +39,7 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
       when is_pid(receiver) and is_reference(token) and is_map(identity) and
              is_map(configuration) and is_binary(connection_id) and is_integer(capacity) and
              capacity > 0 and is_reference(counters) do
-    cursor = :atomics.new(2, signed: true)
+    cursor = :atomics.new(3, signed: true)
     :ok = :atomics.put(cursor, @timestamp_index, -configuration.frame_samples)
     valid = :atomics.new(1, signed: false)
     :ok = :atomics.put(valid, 1, 1)
@@ -71,17 +74,25 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
   def room_audio?(nil, _listener), do: false
   def room_audio?(caller, listener), do: caller == listener
 
-  @spec offer(t(), EgressAcceptedFrame.t()) :: :ok | :ignored | {:error, term()}
+  @spec interval(t() | nil) :: interval()
+  def interval(nil), do: :ignore
+  def interval(%__MODULE__{} = handoff), do: policy(handoff.gate)
 
-  def offer(%__MODULE__{} = handoff, %EgressAcceptedFrame{} = frame) do
+  @doc false
+  @spec reset_cadence(t()) :: :ok
+  def reset_cadence(%__MODULE__{} = handoff),
+    do: :atomics.put(handoff.cursor, @interval_index, 0)
+
+  @spec offer(t(), EgressAcceptedFrame.t(), playout() | nil) :: :ok | :ignored | {:error, term()}
+  def offer(%__MODULE__{} = handoff, %EgressAcceptedFrame{} = frame, playout \\ nil) do
     with :ok <- check_valid(handoff),
          :ok <- validate(frame, handoff),
          true <- handoff.room_audio? or frame.origin != :room,
-         {:record, revision} <- policy(handoff.gate),
+         {:record, revision} <- permitted_interval(policy(handoff.gate), playout),
          :ok <- reserve(handoff) do
       case check_valid(handoff) do
         :ok ->
-          normalized = normalize(frame, revision, handoff)
+          normalized = normalize(frame, revision, handoff, playout)
           send(handoff.receiver, {:vxpipe_recording_egress, handoff, normalized})
           :ok
 
@@ -117,6 +128,11 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
   @doc false
   @spec id(t()) :: reference()
   def id(%__MODULE__{} = handoff), do: handoff.id
+
+  @doc false
+  @spec count_rejection(t()) :: :ok
+  def count_rejection(%__MODULE__{} = handoff),
+    do: :atomics.add(handoff.counters, @rejected_index, 1)
 
   @doc false
   @spec release(t()) :: :ok
@@ -194,6 +210,10 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
     if rem(encoded, 2) == 1, do: {:record, revision}, else: :ignore
   end
 
+  defp permitted_interval(current, nil), do: current
+  defp permitted_interval(current, {_start_ms, _sent_ms, current}), do: current
+  defp permitted_interval(_current, _playout), do: :ignore
+
   defp check_valid(handoff) do
     if :atomics.get(handoff.valid, 1) == 1, do: :ok, else: {:error, :stale_handoff}
   end
@@ -203,7 +223,7 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
 
     cond do
       pending >= handoff.capacity ->
-        _rejected = :atomics.add_get(handoff.counters, @rejected_index, 1)
+        :ok = count_rejection(handoff)
         {:error, :full}
 
       :atomics.compare_exchange(handoff.counters, @pending_index, pending, pending + 1) == :ok ->
@@ -214,7 +234,9 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
     end
   end
 
-  defp normalize(frame, revision, handoff) do
+  defp normalize(frame, revision, handoff, playout) do
+    {timestamp, window} = timing(handoff, revision, frame.origin, playout)
+
     %NormalizedFrame{
       tenant_id: frame.tenant_id,
       room_id: frame.room_id,
@@ -223,7 +245,8 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
       connection_id: frame.connection_id,
       track_id: @track_id,
       sequence_number: next_sequence(handoff.cursor),
-      timestamp: next_timestamp(handoff),
+      timestamp: timestamp,
+      recording_window: window,
       policy_revision: revision,
       sample_rate: frame.sample_rate,
       channels: frame.channels,
@@ -234,23 +257,38 @@ defmodule Vxpipe.CallEngine.Recording.EgressHandoff do
 
   defp next_sequence(cursor), do: :atomics.add_get(cursor, @sequence_index, 1) - 1
 
-  defp next_timestamp(handoff) do
-    elapsed_ms = max(handoff.clock.() - handoff.clock_origin_ms, 0)
-    elapsed_samples = div(elapsed_ms * handoff.format.sample_rate, 1_000)
-
-    candidate =
-      div(elapsed_samples, handoff.format.frame_samples) * handoff.format.frame_samples
-
-    advance_timestamp(handoff.cursor, candidate, handoff.format.frame_samples)
+  # Paced phone frames carry both the planned start and actual send time.
+  # WebRTC offers immediately and has no separate confirmation timer.
+  defp timing(handoff, _revision, _origin, {scheduled_ms, sent_ms, _interval}) do
+    size = handoff.format.frame_samples
+    start = advance_timestamp(handoff.cursor, samples(handoff, scheduled_ms), size, false)
+    {start, {samples(handoff, sent_ms), start + size}}
   end
 
-  defp advance_timestamp(cursor, candidate, frame_samples) do
+  defp timing(handoff, revision, origin, nil) do
+    size = handoff.format.frame_samples
+    sent = samples(handoff, handoff.clock.())
+    # Zero is the unused cursor. Room and participant audio have independent
+    # timing across an opening even when recording consent stays unchanged.
+    interval = if origin == :room, do: -(revision + 1), else: revision + 1
+    continuous? = :atomics.exchange(handoff.cursor, @interval_index, interval) == interval
+    start = advance_timestamp(handoff.cursor, sent, size, continuous?)
+    {start, {sent, sent + size}}
+  end
+
+  defp samples(handoff, ms),
+    do: div(max(ms - handoff.clock_origin_ms, 0) * handoff.format.sample_rate, 1_000)
+
+  defp advance_timestamp(cursor, candidate, frame_samples, continuous?) do
     previous = :atomics.get(cursor, @timestamp_index)
-    timestamp = max(candidate, previous + frame_samples)
+    next = previous + frame_samples
+
+    timestamp =
+      if continuous? and candidate < next + frame_samples, do: next, else: max(candidate, next)
 
     case :atomics.compare_exchange(cursor, @timestamp_index, previous, timestamp) do
       :ok -> timestamp
-      _changed -> advance_timestamp(cursor, candidate, frame_samples)
+      _changed -> advance_timestamp(cursor, candidate, frame_samples, continuous?)
     end
   end
 

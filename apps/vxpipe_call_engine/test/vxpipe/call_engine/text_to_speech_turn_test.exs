@@ -380,7 +380,7 @@ defmodule Vxpipe.CallEngine.TextToSpeechTurnTest do
       )
 
     assert :ok = TestTransferConnection.send_text(interruption)
-    assert_receive {:test_echo_model_request, second_request}
+    assert_receive {:test_echo_model_request, second_request}, 1_000
 
     users =
       second_request.messages

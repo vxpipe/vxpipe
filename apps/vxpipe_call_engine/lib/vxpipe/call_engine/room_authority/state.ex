@@ -68,6 +68,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.State do
                 speech_to_speech_recovery: nil,
                 source_cutover: nil,
                 speech_to_speech_policy_revision: 0,
+                interrupted_speech: nil,
                 speech_reply: nil,
                 sts_turns: %{},
                 sts_hangup: nil,
@@ -101,6 +102,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.State do
           media_policy_monitor: nil | reference(),
           recording:
             nil | %{clock: (-> integer()), token: reference(), report_failure: (-> :ok) | nil},
+          interrupted_speech: nil | map(),
           agent_turns: map(),
           action_announcement: nil | Vxpipe.CallEngine.RoomAuthority.ActionAnnouncement.t(),
           background_tool_calls: map(),

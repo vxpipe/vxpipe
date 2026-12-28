@@ -563,7 +563,13 @@ defmodule Vxpipe.CallEngine.AgentRuntime.IdleRoomTest do
                       played_ms: 990
                     }}
 
-    invoke_idle(1, speaker_preamble("Okay, I will wait."))
+    # Withhold the split past the history deadline. Inference can then resume
+    # without unconfirmed speech, while the voice still awaits cancellation.
+    refute_receive {:test_agent_runtime_stream, _, _}, 100
+    assert_receive {:test_agent_runtime_stream, provider, request}, 1_000
+    assert latest_correlation(request) == command.correlation_id
+    refute Enum.any?(request.messages, &(&1.role == :assistant))
+    respond_idle(provider, request, 1, speaker_preamble("Okay, I will wait."))
     refute_receive {:test_tts_control, ^voice, _}, 100
 
     TestTextToSpeechTransport.deliver_control(
@@ -794,6 +800,10 @@ defmodule Vxpipe.CallEngine.AgentRuntime.IdleRoomTest do
 
   defp invoke_idle(seconds, text \\ "") do
     assert_receive {:test_agent_runtime_stream, provider, request}
+    respond_idle(provider, request, seconds, text)
+  end
+
+  defp respond_idle(provider, request, seconds, text) do
     assert Enum.map(request.tools, & &1.name) == ["idle"]
 
     {:ok, call} =

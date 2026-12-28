@@ -29,6 +29,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
 
   alias Vxpipe.CallEngine.RoomAuthority.{
     ActionAnnouncement,
+    InterruptedSpeech,
     AgentOutput,
     ParticipantTransfer,
     CallerIdle,
@@ -668,6 +669,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
   def handle_info({:vxpipe_capability_failed, capability, command, reason}, state) do
     state = AgentOutput.failed(capability, command, reason, state)
     {:noreply, CallerIdle.reconcile(state)}
+  end
+
+  def handle_info({:vxpipe_tts_receipt, capability, ref, result}, state) do
+    {:noreply, InterruptedSpeech.resolve(state, capability, ref, result)}
   end
 
   def handle_info(

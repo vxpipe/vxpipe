@@ -23,7 +23,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutput.State do
                 clock: nil,
                 schedule: nil,
                 pace_ref: nil,
-                paced_until: nil,
+                playback_window: nil,
                 playback_control: nil,
                 remote_playback: nil,
                 pending_clear: nil,
@@ -40,6 +40,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutput.State do
                 queue: {[], []},
                 ready_waiters: [],
                 recording_egress: nil,
+                recording_interval: nil,
                 remainder: <<>>
               ]
 

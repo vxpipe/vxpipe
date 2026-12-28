@@ -2,6 +2,46 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
   use ExUnit.Case, async: true
   alias Vxpipe.Providers.AssemblyAI.TTSSocket, as: Socket
 
+  test "boundaries are optional and belong to the completed flush, even after the next generate" do
+    for enabled <- [true, false] do
+      {:ok, state} =
+        frame(Socket.initial_state(self(), 24_000), %{
+          type: "Begin",
+          configuration: %{
+            model: "assemblyai-tts-1",
+            encoding: "pcm_s16le",
+            sample_rate: 24_000,
+            word_boundaries: enabled
+          }
+        })
+
+      state = Socket.handle_sent({:generate, "first"}, state)
+      {:await, _, state} = audio(state, 1)
+      {:ok, state} = frame(state, %{type: "FlushDone", flush_id: 1})
+      state = Socket.handle_sent({:generate, "second"}, state)
+
+      Enum.reduce([2, 1, 1], state, fn id, state ->
+        {:ok, next} =
+          frame(state, %{
+            type: "WordBoundaries",
+            flush_id: id,
+            audio_start_ms: 1500,
+            words: [%{word: "Hi", start: 1520, end: 1650}]
+          })
+
+        next
+      end)
+
+      if enabled,
+        do:
+          assert_received(
+            {:vxpipe_tts_transport, _, {:control, {:timing, "first", {:word, [{"Hi", 20, 150}]}}}}
+          )
+
+      refute_received {:vxpipe_tts_transport, _, {:control, {:timing, _, _}}}
+    end
+  end
+
   test "only the pinned Begin admits audio, cancellation fences the old flush and reads the next id" do
     state = Socket.initial_state(self(), 24_000)
 

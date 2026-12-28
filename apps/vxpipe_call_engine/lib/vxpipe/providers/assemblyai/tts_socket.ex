@@ -19,6 +19,8 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocket do
     do: %{
       owner: owner,
       sample_rate: sample_rate,
+      boundaries?: false,
+      completed: nil,
       ready?: false,
       shutdown_payload: nil,
       context: nil,
@@ -68,15 +70,24 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocket do
   defp received(
          %{
            "type" => "Begin",
-           "configuration" => %{
-             "model" => "assemblyai-tts-1",
-             "sample_rate" => rate,
-             "encoding" => "pcm_s16le"
-           }
+           "configuration" =>
+             %{
+               "model" => "assemblyai-tts-1",
+               "sample_rate" => rate,
+               "encoding" => "pcm_s16le"
+             } = config
          },
          %{ready?: false, sample_rate: rate} = state
        ) do
-    control(%{state | ready?: true, shutdown_payload: ~s({"type":"Terminate"})}, :ready)
+    control(
+      %{
+        state
+        | ready?: true,
+          boundaries?: config["word_boundaries"] == true,
+          shutdown_payload: ~s({"type":"Terminate"})
+      },
+      :ready
+    )
   end
 
   defp received(%{"type" => "Cancelled"}, %{cancelling?: true} = state), do: terminal(state)
@@ -89,6 +100,21 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocket do
       is_nil(state.context) or state.flush not in [nil, id] -> failed(state)
       type == "FlushDone" -> terminal(%{state | flush: id})
       true -> audio(message, %{state | flush: id})
+    end
+  end
+
+  defp received(
+         %{
+           "type" => "WordBoundaries",
+           "flush_id" => id,
+           "audio_start_ms" => origin,
+           "words" => words
+         },
+         %{boundaries?: true, completed: {id, context}} = state
+       ) do
+    case Vxpipe.CallEngine.Speech.TimingSpans.words(words, "start", "end", origin) do
+      nil -> {:ok, state}
+      timing -> control(%{state | completed: nil}, {:timing, context, timing})
     end
   end
 
@@ -116,6 +142,7 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocket do
     next = %{
       state
       | last: max(state.last, state.flush || -1),
+        completed: if(not state.cancelling?, do: {state.flush, state.context}),
         flush: nil,
         context: nil,
         cancelling?: false

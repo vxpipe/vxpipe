@@ -38,6 +38,17 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
   @spec await_ready(pid()) :: :ok | {:error, term()}
   def await_ready(output), do: safe_call(output, :await_ready)
 
+  # A small encoder or timer delay consumes part of this frame's time budget.
+  # After an idle period there is no previous deadline to catch up to.
+  @doc false
+  @type window :: {start_ms :: integer(), sent_ms :: integer(), deadline_ms :: integer()}
+  @spec playback_window(window() | nil, integer()) :: window()
+  def playback_window({_start, _sent, previous_end}, now)
+      when previous_end + @frame_duration_ms > now,
+      do: {previous_end, now, previous_end + @frame_duration_ms}
+
+  def playback_window(_previous, now), do: {now, now, now + @frame_duration_ms}
+
   @spec push(pid(), AudioOutputFrame.t()) :: :ok | {:error, term()}
   def push(output, frame), do: safe_call(output, {:vxpipe_audio_output, frame})
 
@@ -210,18 +221,10 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
       ) do
     now = state.clock.()
 
-    deadline =
-      case state.paced_until do
-        previous when is_integer(previous) and previous + @frame_duration_ms > now ->
-          previous + @frame_duration_ms
-
-        _ ->
-          now + @frame_duration_ms
-      end
-
+    {_start, _sent, deadline} = window = playback_window(state.playback_window, now)
     ref = make_ref()
     _ = state.schedule.(self(), {:vxpipe_audio_output_paced, ref}, deadline - now)
-    {:noreply, %{state | pace_ref: ref, paced_until: deadline}}
+    {:noreply, %{state | pace_ref: ref, playback_window: window}}
   end
 
   def handle_info(
@@ -351,13 +354,16 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
 
   defp acknowledge_playout(state) do
     current = state.current
+    {start_ms, sent_ms, _deadline} = state.playback_window
 
+    # Only confirmed PCM reaches the recorder. A late timer must not move it.
     :ok =
       EgressAcceptance.record(
         state.recording_egress,
         current,
         state.connection_id,
-        state.in_flight.payload
+        state.in_flight.payload,
+        {start_ms, sent_ms, state.recording_interval}
       )
 
     current =
@@ -424,7 +430,13 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
          {:completed, current.played_frames * @frame_duration_ms}}
       )
 
-      clear_turn(state)
+      # The arbiter finishes each mix-minus frame as a separate turn.
+      # Preserve its cadence until a direct turn, clear or real pause.
+      next = clear_turn(state)
+
+      if current.audio_scope == :mixed,
+        do: %{next | playback_window: state.playback_window},
+        else: next
     else
       state
     end
@@ -438,6 +450,8 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
       | current: nil,
         playout: Vxpipe.Gateway.AudioQuality.Playout.reset(state.playout),
         pace_ref: nil,
+        playback_window: nil,
+        recording_interval: nil,
         in_flight: nil,
         pending_finish: nil,
         pending_push: nil,
@@ -451,7 +465,6 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
     |> clear_turn()
     |> Map.put(:next_sequence_number, 0)
     |> Map.put(:delivered_sequence_next, 0)
-    |> Map.put(:paced_until, nil)
   end
 
   defp discard_queued(state) do

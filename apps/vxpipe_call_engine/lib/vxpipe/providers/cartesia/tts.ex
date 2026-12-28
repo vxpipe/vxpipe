@@ -1,4 +1,5 @@
 defmodule Vxpipe.Providers.Cartesia.TTS do
+  alias Vxpipe.CallEngine.Speech.TimingSpans
   @moduledoc false
   alias Vxpipe.CallEngine.Speech.ModelLanguages
 
@@ -111,6 +112,7 @@ defmodule Vxpipe.Providers.Cartesia.TTS do
       JSON.encode!(
         Map.merge(language_field(config), %{
           "model_id" => config.model,
+          "add_timestamps" => true,
           "transcript" => text,
           "voice" => %{"id" => config.voice},
           "output_format" => %{
@@ -151,6 +153,13 @@ defmodule Vxpipe.Providers.Cartesia.TTS do
       {:ok, %{"type" => "done", "done" => true, "context_id" => context}}
       when is_binary(context) ->
         {:ok, {:final, context}}
+
+      {:ok, %{"type" => "timestamps", "context_id" => id, "word_timestamps" => data}}
+      when is_binary(id) and is_map(data) ->
+        case TimingSpans.seconds(:word, data["words"], data["start"], data["end"]) do
+          nil -> {:ok, :ignore}
+          timing -> {:ok, {:timing, id, timing}}
+        end
 
       {:ok, %{"type" => type}} when type in ["timestamps", "phoneme_timestamps", "flush_done"] ->
         {:ok, :ignore}

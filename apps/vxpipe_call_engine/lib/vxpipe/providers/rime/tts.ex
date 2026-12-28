@@ -1,4 +1,5 @@
 defmodule Vxpipe.Providers.Rime.TTS do
+  alias Vxpipe.CallEngine.Speech.TimingSpans
   @moduledoc false
 
   alias Vxpipe.CallEngine.Speech.ModelLanguages
@@ -86,16 +87,19 @@ defmodule Vxpipe.Providers.Rime.TTS do
     }
   end
 
-  def encode_text(text) when is_binary(text) do
+  def encode_text(text), do: encode_text(text, nil)
+
+  def encode_text(text, context) when is_binary(text) do
     if String.valid?(text) and String.trim(text) != "" and
          byte_size(text) <= @maximum_text_bytes and String.length(text) <= 1_000 do
-      {:ok, JSON.encode!(%{"text" => text})}
+      message = if context, do: %{"text" => text, "contextId" => context}, else: %{"text" => text}
+      {:ok, JSON.encode!(message)}
     else
       {:error, :invalid_text}
     end
   end
 
-  def encode_text(_text), do: {:error, :invalid_text}
+  def encode_text(_text, _), do: {:error, :invalid_text}
   def encode_flush, do: JSON.encode!(%{"operation" => "flush"})
   def encode_clear, do: JSON.encode!(%{"operation" => "clear"})
 
@@ -109,6 +113,13 @@ defmodule Vxpipe.Providers.Rime.TTS do
 
       {:ok, %{"type" => "done"}} ->
         :done
+
+      {:ok, %{"type" => "timestamps", "contextId" => context, "word_timestamps" => data}}
+      when is_binary(context) and is_map(data) ->
+        case TimingSpans.seconds(:estimated_word, data["words"], data["start"], data["end"]) do
+          nil -> :ignore
+          timing -> {:timing, context, timing}
+        end
 
       {:ok, %{"type" => "timestamps"}} ->
         :ignore

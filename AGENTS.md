@@ -181,7 +181,9 @@ each checkout.
 
 ## Testing guidelines
 
-- `vxpipe-call-probe` (`call_probe`) uses paid speech models on every live call.
+- For live QA voice checks and debugging on `vxpipe.service`, read the
+  [vxpipe-call-probe skill](.agents/skills/vxpipe-call-probe/SKILL.md).
+  Call Probe (`call_probe`) uses paid speech models on every live call.
   Use it only for a few targeted diagnostic or verification calls, one at a time.
   Never use it for benchmarks, load tests, concurrent calls, or repeated test
   matrices. Use offline audio replay, recorded fixtures, or provider doubles for

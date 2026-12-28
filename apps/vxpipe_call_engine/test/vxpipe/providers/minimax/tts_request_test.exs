@@ -67,6 +67,82 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequestTest do
     assert Task.await(task) == :ok
   end
 
+  @tag :integration
+  test "streaming word updates precede their PCM and survive cancellation while audio drains" do
+    alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, PlaybackText, Session}
+    server = start_supervised!({TestSpeechWireServer, owner: self()})
+    tree = start_supervised!({CapabilityTree, owner: self()})
+    {:ok, config} = TTS.new(api_key: "fixture")
+    config = %{config | endpoint: TestSpeechWireServer.endpoint(server)}
+
+    assert {:ok, session, :starting} =
+             Session.start(CapabilityTree.scope(tree),
+               provider: Vxpipe.Providers.MiniMax.TTSSession,
+               options: TTS.settings(config),
+               private: [config: config]
+             )
+
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :ready} = ready}, 2000
+    :ok = Session.ack(session, ready)
+    text = "Quick brown fox"
+    assert {:ok, %{ref: ref}} = Session.speak(session, text)
+
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :input_submitted} = event},
+                   2000
+
+    :ok = Session.ack(session, event)
+    assert_receive {:speech_wire_connected, wire}, 2000
+    push(wire, %{event: "connected_success"})
+
+    assert %{
+             "event" => "task_start",
+             "subtitle_type" => "word_streaming",
+             "subtitle_enable" => true
+           } = frame(wire)
+
+    push(wire, %{event: "task_started"})
+    assert %{"event" => "task_continue", "text" => ^text} = frame(wire)
+
+    words = [
+      %{word: "Quick", time_begin: 0, time_end: 60},
+      %{word: "brown", time_begin: 80, time_end: 130},
+      %{word: "fox", time_begin: 150, time_end: 200}
+    ]
+
+    pcm = :binary.copy(<<50, 0>>, 1600)
+
+    timing =
+      Enum.reduce([Enum.take(words, 1), words], nil, fn current, acc ->
+        subtitle = %{text_begin: 0, timestamped_words: current}
+
+        push(wire, %{
+          event: "task_continued",
+          data: %{audio: Base.encode16(pcm), subtitle: subtitle},
+          is_final: false
+        })
+
+        assert_receive {:vxpipe_tts_timing, ^session, ^ref, update}, 2000
+
+        assert_receive {:vxpipe_speech_audio,
+                        %Audio{session: ^session, request_ref: ^ref, payload: ^pcm} = audio},
+                       2000
+
+        :ok = Session.ack_audio(session, audio)
+        PlaybackText.add(acc, update)
+      end)
+
+    push(wire, %{event: "task_continued", is_final: true})
+    assert %{"event" => "task_finish"} = frame(wire)
+    push(wire, %{event: "task_finished"})
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :completed} = event}, 2000
+    :ok = Session.ack(session, event)
+    {:ok, ticket} = Session.fence_output(session, ref)
+    assert {:ok, %{request_played_ms: 81}} = Session.cancel(session, ticket, 81)
+    assert {:cut, "Quick", :word} = PlaybackText.cut(timing, text, 80)
+    assert {:cut, "Quick brown", :word} = PlaybackText.cut(timing, text, 81)
+    :ok = Session.close(session)
+  end
+
   test "malformed hex, unaligned PCM and application failures stay value-free" do
     for message <- [
           %{event: "task_continued", data: %{audio: "00xz"}},

@@ -40,6 +40,7 @@ defmodule Vxpipe.Providers.AssemblyAI.WireTest do
     assert {uri.scheme, uri.host, uri.path} == {"wss", "tts.us.assemblyai.com", "/v1/ws"}
 
     assert URI.decode_query(uri.query) == %{
+             "word_boundaries" => "true",
              "voice_id" => "library-voice",
              "language" => "portuguese",
              "model_id" => "assemblyai-tts-1",

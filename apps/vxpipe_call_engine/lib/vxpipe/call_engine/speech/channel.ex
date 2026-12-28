@@ -49,6 +49,9 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
   def submit(channel, request, audio),
     do: GenServer.call(channel, {:submit_audio, request, audio}, 5_000)
 
+  def timing(channel, reference, evidence),
+    do: GenServer.call(channel, {:tts_timing, reference, evidence}, 5_000)
+
   def emit(channel, kind, fields) do
     with {:ok, event} <- Event.build(kind, fields),
          do: GenServer.call(channel, {:emit, event}, 5_000)
@@ -207,6 +210,11 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
 
   def handle_call({:append_history, _entry}, _from, state),
     do: {:reply, {:error, :unsupported_operation}, state}
+
+  def handle_call({:tts_timing, reference, evidence}, {producer, _}, state) do
+    TTSFlow.timing(state, producer, reference, evidence)
+    {:reply, :ok, state}
+  end
 
   def handle_call({:submit_audio, reference, audio}, {producer, _tag}, state) do
     cond do

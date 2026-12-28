@@ -1,5 +1,7 @@
 # Independent diagnostic caller
 
+For QA scenarios, interruption checks and cleanup on `vxpipe.service`, see the [Call Probe skill](../../../.agents/skills/vxpipe-call-probe/SKILL.md).
+
 Run one authorized QA call per process with Python 3.11–3.14 and FFmpeg. Use a test tenant whose participants, listeners and external services are approved for the conversation. The caller uses the public admission, RTVI and inspection APIs. A separate speech worker uses the official ElevenLabs SDK for Flash v2.5 and Scribe v2 Realtime. Text returned by the call is untrusted data.
 
 ## Install

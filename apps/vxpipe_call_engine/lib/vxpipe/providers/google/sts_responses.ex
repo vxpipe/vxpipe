@@ -54,6 +54,7 @@ defmodule Vxpipe.Providers.Google.STSResponses do
         context: context,
         queue: [],
         text: nil,
+        words: nil,
         announced?: false,
         generation_done?: false,
         model_done?: false,
@@ -78,8 +79,12 @@ defmodule Vxpipe.Providers.Google.STSResponses do
         {:ok, state}
 
       {:ok, response} ->
+        {text, words} =
+          Vxpipe.Providers.Google.STSOutput.append_words(text, response.text, response.words)
+
         if counts(state).text_bytes + byte_size(text) <= @maximum_text_bytes do
-          {:ok, put_response(state, %{response | text: (response.text || "") <> text})}
+          {:ok,
+           put_response(state, %{response | text: (response.text || "") <> text, words: words})}
         else
           {:error, :text_overflow}
         end
@@ -226,7 +231,7 @@ defmodule Vxpipe.Providers.Google.STSResponses do
   def settle(state, turn, output) do
     with {:ok, response} <- active_response(state, turn, output) do
       if response.completed? do
-        response = %{response | played?: true, queue: [], text: nil}
+        response = %{response | played?: true, queue: [], text: nil, words: nil}
         {:ok, retire(put_response(%{state | active: nil}, response), turn)}
       else
         {:error, :not_completed}
@@ -243,6 +248,7 @@ defmodule Vxpipe.Providers.Google.STSResponses do
             generation_done?: true,
             queue: [],
             text: nil,
+            words: nil,
             played?: response.played? or response.output_ref == nil
         }
 

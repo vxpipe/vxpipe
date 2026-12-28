@@ -50,7 +50,7 @@ defmodule Vxpipe.Providers.ElevenLabs.TTSTest do
 
     assert TTS.connection_options(config) == %{
              url:
-               "wss://api.elevenlabs.io/v1/text-to-speech/#{@voice}/multi-stream-input?inactivity_timeout=180&model_id=eleven_flash_v2_5&output_format=pcm_24000",
+               "wss://api.elevenlabs.io/v1/text-to-speech/#{@voice}/multi-stream-input?inactivity_timeout=180&model_id=eleven_flash_v2_5&output_format=pcm_24000&sync_alignment=true",
              headers: [{"xi-api-key", "synthetic"}]
            }
 

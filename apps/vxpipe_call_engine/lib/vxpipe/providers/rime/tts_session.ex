@@ -12,6 +12,7 @@ defmodule Vxpipe.Providers.Rime.TTSSession do
   @derive {Inspect, only: [:request, :cancelling?, :pending_done?]}
   defstruct [
     :channel,
+    :context,
     :request,
     :last_terminal_request,
     :request_timer,
@@ -94,7 +95,9 @@ defmodule Vxpipe.Providers.Rime.TTSSession do
 
   @impl true
   def handle_call({:speak, reference, text}, _from, %{request: nil} = state) do
-    with {:ok, payload} <- TTS.encode_text(text),
+    context = Base.encode16(:crypto.strong_rand_bytes(12))
+
+    with {:ok, payload} <- TTS.encode_text(text, context),
          :ok <- state.wire_module.send_control(state.wire, payload),
          :ok <-
            Event.emit(state.channel, :input_submitted,
@@ -105,7 +108,13 @@ defmodule Vxpipe.Providers.Rime.TTSSession do
       timer = Process.send_after(self(), {:request_timeout, reference}, @request_timeout)
 
       {:reply, :ok,
-       %{state | request: reference, request_timer: timer, last_terminal_request: nil}}
+       %{
+         state
+         | context: context,
+           request: reference,
+           request_timer: timer,
+           last_terminal_request: nil
+       }}
     else
       {:error, :invalid_text} -> {:reply, {:error, :invalid_text}, state}
       _failure -> fail_call(state)
@@ -170,6 +179,12 @@ defmodule Vxpipe.Providers.Rime.TTSSession do
 
   def handle_info({:vxpipe_tts_transport, wire, {:control, signal}}, %{wire: wire} = state) do
     case decode_signal(signal) do
+      {:timing, context, timing} ->
+        if context == state.context and is_reference(state.request) and not state.cancelling?,
+          do: Channel.timing(state.channel, state.request, timing)
+
+        {:noreply, state}
+
       :done when state.request != nil ->
         state = %{state | pending_done?: true}
 

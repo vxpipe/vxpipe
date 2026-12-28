@@ -85,6 +85,21 @@ Apply the [shared setup checks](ai-model-integration-checklist.md) and the
   [Common contract](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/speech/provider_contract_test.exs),
   [Configured playback](../../../apps/vxpipe_console/test/integration/mistral_configured_room_test.exs)
 
+## Interrupted speech
+
+- Classify every model in the [cutoff inventory](../../../apps/vxpipe_call_engine/test/support/cutoff_models.ex).
+  Check the selected streaming endpoint, language, timing origin and units.
+  Normalize to request-relative milliseconds. Keep estimates explicit.
+- Match evidence to the current request and original text. Prefer a validated
+  spoken/remaining split, then words, characters and estimated words. A word
+  starts strictly before the confirmed position. A character inside a word
+  can include that whole word. Preserve audio delivery when evidence is
+  missing, invalid, stale or cannot be matched to the text.
+- Exercise cancellation during streaming and while buffered audio drains.
+  Test a second request, a mismatched clock and a missing playback position.
+  Check spoken history separately from generated text. Add a focused
+  [hosted case](testing.md#speech-cutoff-tests) for each supported model.
+
 ## Provider-specific deviations and reusable handling
 
 Reuse the shared picker with the provider’s catalog policy. For composite

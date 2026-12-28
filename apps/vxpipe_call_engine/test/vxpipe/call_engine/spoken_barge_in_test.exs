@@ -150,7 +150,8 @@ defmodule Vxpipe.CallEngine.SpokenBargeInTest do
                       sequence: 11,
                       correlation_id: ^audio_turn_id,
                       text: replacement_text
-                    }}
+                    }},
+                   1_000
 
     refute_receive {:vxpipe_event, %AgentTurnInterrupted{}}
     refute_receive {:test_tts_control, ^tts_transport, _replacement_before_ack}

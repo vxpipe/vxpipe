@@ -122,6 +122,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
       "basis" => "aligned"
     })
 
+    assert_receive {:vxpipe_event, %TextOutput{text: "One", will_be_spoken: false}}, 2000
+    refute_received {:vxpipe_event, %TextOutput{}}
     assert_receive {:test_agent_runtime_stream, next, request}, 2000
 
     assert Enum.any?(
@@ -417,6 +419,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     assert_receive {:test_agent_runtime_stream, next, request}, 2000
 
     if phase == :audible do
+      assert_receive {:vxpipe_event, %TextOutput{text: "Old"}}, 2000
+
       assert Enum.any?(
                request.messages,
                &(&1.role == :assistant and is_binary(&1.content) and

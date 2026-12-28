@@ -20,7 +20,13 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingTail do
     Map.new(subscriptions, fn {id, entry} ->
       frames =
         for frame <- :queue.to_list(entry.queue) ++ Map.fetch!(pending, id),
-            samples = retained_samples(frame.timestamp, elapsed, state.format.frame_samples),
+            samples =
+              retained_samples(
+                frame.timestamp,
+                elapsed,
+                state.format.frame_samples,
+                frame.recording_window
+              ),
             samples > 0 do
           %{frame | payload: binary_part(frame.payload, 0, samples * frame.channels * 2)}
         end
@@ -33,6 +39,13 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingTail do
 
   def elapsed_samples(cutoff, origin, _rate) when cutoff <= origin, do: 0
   def elapsed_samples(cutoff, origin, rate), do: div((cutoff - origin) * rate, 1_000)
+
+  # Pacing may catch up after a late tick. Before the frame has finished,
+  # only samples since its actual send time can be part of a frozen tail.
+  def retained_samples(start, cutoff, count, {sent, finish}) when cutoff < finish,
+    do: retained_samples(max(start, sent), cutoff, count)
+
+  def retained_samples(start, cutoff, count, _window), do: retained_samples(start, cutoff, count)
 
   def retained_samples(start, cutoff, _count) when start >= cutoff, do: 0
   def retained_samples(start, cutoff, count) when cutoff - start < count, do: cutoff - start

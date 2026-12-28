@@ -60,15 +60,15 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
     end
   end
 
-  defp add_text(output, %{output_ref: nil, text: text}),
-    do: {:ok, %{output | pending_text: text}}
+  defp add_text(output, %{output_ref: nil, text: text, word_spans: spans}),
+    do: {:ok, Map.merge(output, %{pending_text: text, word_spans: spans})}
 
   defp add_text(_output, _foreign_output), do: :ignore
 
   def text(%{fragments: [_ | _]} = output, played_ms) do
     output.fragments
     |> Enum.reverse()
-    |> Enum.filter(fn {_start_ms, end_ms, _text} -> end_ms <= played_ms end)
+    |> Enum.take_while(fn {_start_ms, end_ms, _text} -> end_ms <= played_ms end)
     |> Enum.map_join("", fn {_start_ms, _end_ms, text} -> text end)
     |> case do
       "" -> nil
@@ -79,8 +79,52 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
   def text(%{pending_text: ""}, _played_ms), do: nil
   def text(%{pending_text: text}, _played_ms), do: text
 
-  def aligned?(%{fragments: [_ | _]}), do: true
-  def aligned?(_output), do: false
+  def prefix(_, ms, _) when not is_integer(ms) or ms <= 0, do: nil
+
+  def prefix(%{word_spans: [_ | _] = spans, pending_text: text}, ms, :google) do
+    timing = Vxpipe.CallEngine.Speech.PlaybackText.add(nil, {:word, spans})
+
+    case Vxpipe.CallEngine.Speech.PlaybackText.cut(timing, text, ms) do
+      {:cut, text, _} when text != "" -> text
+      _ -> nil
+    end
+  end
+
+  # Duplex Gemini captions are associated to an audio burst locally.
+  def prefix(_, _, :google), do: nil
+
+  def prefix(%{fragments: [_ | _] = reversed}, ms, :openai) do
+    fragments = Enum.reverse(reversed)
+    all = Enum.map_join(fragments, "", &elem(&1, 2))
+    {before, remaining} = Enum.split_while(fragments, fn {_, stop, _} -> stop <= ms end)
+    played = Enum.map_join(before, "", &elem(&1, 2))
+
+    head =
+      case remaining do
+        [{start, _, part} | _] when start < ms ->
+          [first] = Regex.run(~r/^\s*\S*/u, part)
+          played <> first
+
+        _ ->
+          played
+      end
+
+    rounded_fragment(head, all)
+  end
+
+  def prefix(%{fragments: [_ | _]} = output, ms, _), do: text(output, ms)
+  def prefix(_, _, _), do: nil
+
+  defp rounded_fragment("", _), do: nil
+
+  defp rounded_fragment(head, all) do
+    tail = binary_part(all, byte_size(head), byte_size(all) - byte_size(head))
+
+    case Vxpipe.CallEngine.Speech.PlaybackText.round_word(head, tail) do
+      "" -> nil
+      text -> text
+    end
+  end
 
   def acknowledge_generation(state) do
     output = %{state.active_output | generation_done?: true}

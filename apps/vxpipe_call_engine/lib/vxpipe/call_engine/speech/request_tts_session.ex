@@ -143,6 +143,15 @@ defmodule Vxpipe.CallEngine.Speech.RequestTTSSession do
 
   @impl true
   def handle_info(
+        {:request_tts_audio, reference, tag, {:timing, evidence}},
+        %{request: reference, task: task} = state
+      ) do
+    Channel.timing(state.channel, reference, evidence)
+    send(task.pid, {:request_tts_credit, tag})
+    {:noreply, state}
+  end
+
+  def handle_info(
         {:request_tts_audio, reference, tag, audio},
         %{request: reference, awaiting: nil} = state
       ) do

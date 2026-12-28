@@ -51,6 +51,7 @@ defmodule Vxpipe.Providers.Cartesia.TTSTest do
 
     assert JSON.decode!(generation) == %{
              "model_id" => "sonic-3.6",
+             "add_timestamps" => true,
              "transcript" => "Hello",
              "voice" => %{"id" => @voice},
              "output_format" => %{

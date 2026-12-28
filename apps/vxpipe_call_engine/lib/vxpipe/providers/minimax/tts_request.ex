@@ -12,7 +12,11 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequest do
     with {:ok, socket, frames} <- SocketConnection.open(connection, receive_timeout: 10_000) do
       try do
         chunks = text |> String.graphemes() |> Enum.chunk_every(256) |> Enum.map(&Enum.join/1)
-        deliver = fn pcm -> credit(pcm, div(config.sample_rate, 10) * 2, consume) end
+
+        deliver = fn
+          {:timing, _} = event -> consume.(event)
+          pcm -> credit(pcm, div(config.sample_rate, 10) * 2, consume)
+        end
 
         pump(
           socket,
@@ -66,6 +70,10 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequest do
     do: {:send, start, {:starting, chunks}}
 
   defp advance("task_started", {:starting, chunks}, _), do: submit(chunks)
+
+  defp advance({:chunk, audio, final, timing}, {:speaking, _} = phase, consume) do
+    with :ok <- consume.({:timing, timing}), do: advance({:chunk, audio, final}, phase, consume)
+  end
 
   defp advance({:chunk, audio, final}, {:speaking, chunks} = phase, consume) do
     with :ok <- consume.(audio) do
@@ -127,11 +135,26 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequest do
          true <- byte_size(hex) <= 2_097_152 and (hex != "" or final),
          {:ok, pcm} <- Base.decode16(hex, case: :mixed),
          true <- rem(byte_size(pcm), 2) == 0 do
-      {:ok, {:chunk, pcm, final}}
+      case subtitle(message["data"]) do
+        nil -> {:ok, {:chunk, pcm, final}}
+        evidence -> {:ok, {:chunk, pcm, final, evidence}}
+      end
     else
       _ -> {:error, :provider_failure}
     end
   end
 
   defp signal(_, _), do: {:error, :provider_failure}
+
+  defp subtitle(%{"subtitle" => [entry]}), do: subtitle(%{"subtitle" => entry})
+
+  defp subtitle(%{"subtitle" => %{"text_begin" => id, "timestamped_words" => words}})
+       when is_integer(id) and id >= 0 do
+    case Vxpipe.CallEngine.Speech.TimingSpans.words(words, "time_begin", "time_end", 0) do
+      nil -> nil
+      spans -> {:cumulative, id, spans}
+    end
+  end
+
+  defp subtitle(_), do: nil
 end

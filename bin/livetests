@@ -18,6 +18,9 @@ Commands:
   probe-speech              Run the private ElevenLabs call probe worker.
   run [mix test arguments]  Run live provider tests. Without arguments, run
                             every live_providers test in the integration lanes.
+                            Speech cutoff tests are separate. Select one model
+                            with --only live_model_cutoff:sonic-3 or a provider
+                            with --only live_provider_cutoff:cartesia.
                             Telephony selections start this machine's public
                             test endpoint and stop it afterwards.
                             SIP checks include live_sip_registration, live_sip_failover,
@@ -70,7 +73,7 @@ exec 3>&2
 credential_names=(
   OPENAI_API_KEY GEMINI_API_KEY ZENMUX_API_KEY DEEPGRAM_API_KEY
   DEEPSEEK_API_KEY OPENROUTER_API_KEY FIREWORKS_API_KEY MISTRAL_API_KEY
-  FISHAUDIO_API_KEY MINIMAX_API_KEY CARTESIA_API_KEY ELEVENLABS_API_KEY SONIOX_API_KEY SONIOX_REGION INWORLD_API_KEY SARVAM_API_KEY ASSEMBLYAI_API_KEY
+  FISHAUDIO_API_KEY RIME_API_KEY MINIMAX_API_KEY CARTESIA_API_KEY ELEVENLABS_API_KEY SONIOX_API_KEY SONIOX_REGION INWORLD_API_KEY SARVAM_API_KEY ASSEMBLYAI_API_KEY
   TELEPHONY_TEST_PUBLIC_URL
   TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN TWILIO_TEST_FROM TWILIO_TEST_DESTINATION
   TELNYX_API_KEY TELNYX_PUBLIC_KEY TELNYX_APP_ID TELNYX_TEST_FROM

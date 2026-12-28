@@ -3,7 +3,44 @@ defmodule Vxpipe.CallEngine.RecordingTailLawsTest do
   use Lynx.Case
   @moduletag :laws
 
-  alias Vxpipe.CallEngine.RoomMixer.RecordingTail
+  alias Vxpipe.CallEngine.RoomMixer.{OpeningGate, RecordingSelection, RecordingTail}
+
+  # Admission uses the unrounded start. At 16 kHz a room that opens at
+  # 119 ms accepts sample 1,904 and can save the entire frame at 139 ms.
+  def allowed?(origin, start) do
+    gate = %OpeningGate{
+      minimum_timestamp: 1_904,
+      clock: nil,
+      clock_origin_ms: 0,
+      sample_rate: 16_000
+    }
+
+    OpeningGate.admits_recording?(gate, %{origin: origin, timestamp: start})
+  end
+
+  laws "the opening only gates participant audio and clipping uses the exact start" do
+    law(early(), expects: allowed?(:participant, 1_903) == false)
+    law(cue(), expects: allowed?(:room, 1_903) == true)
+    law(first(), expects: allowed?(:participant, 1_904) == true)
+    law(confirmed(), expects: RecordingTail.retained_samples(1_904, 2_224, 320) == 320)
+    law(after_cutoff(), expects: RecordingTail.retained_samples(1_920, 1_904, 320) == 0)
+    law(queued(), expects: RecordingTail.retained_samples(1_920, 2_000, 320, {2_096, 2_240}) == 0)
+
+    law(caught_up(),
+      expects: RecordingTail.retained_samples(1_920, 2_240, 320, {2_096, 2_240}) == 320
+    )
+
+    law(one_ms(), expects: RecordingTail.retained_samples(1_920, 1_936, 320) == 16)
+  end
+
+  # Compare listener starts in samples. Bucket membership alone cannot
+  # identify copies. Runtime checks exercise both arrival orders and ranks.
+  laws "near listener copies can straddle a boundary but adjacent frames stay distinct" do
+    law(across(), expects: RecordingSelection.overlap?(1_904, 1_920, 320) == true)
+    law(reverse(), expects: RecordingSelection.overlap?(1_920, 1_904, 320) == true)
+    law(skew(), expects: RecordingSelection.overlap?(1_920, 2_239, 320) == true)
+    law(next(), expects: RecordingSelection.overlap?(1_920, 2_240, 320) == false)
+  end
 
   # Mixer admission supplies complete PCM frames on the room sample clock.
   # Runtime tests cover the recording policy, queue ownership and handoff.

@@ -30,6 +30,22 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSocket do
   @impl true
   def handle_frame({:text, payload}, %{provider: provider} = state) do
     case provider.decode_frame(payload) do
+      {:ok, {:timing, _, _} = timing} ->
+        send(state.owner, {:vxpipe_tts_transport, self(), {:control, timing}})
+        {:ok, state}
+
+      {:ok, {:timed, {kind, context, audio}, timing}} ->
+        send(state.owner, {:vxpipe_tts_transport, self(), {:control, {:timing, context, timing}}})
+
+        terminal =
+          case kind do
+            :audio -> nil
+            :last_audio -> {:audio_end, context}
+            :audio_final -> {:final, context}
+          end
+
+        forward_audio(state, context, audio, terminal)
+
       {:ok, {:audio, context, audio}} ->
         forward_audio(state, context, audio, nil)
 

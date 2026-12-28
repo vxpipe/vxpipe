@@ -228,6 +228,14 @@ defmodule Vxpipe.CallEngine.Archive.Recorder do
 
   @spec delivered_output(t(), TextToSpeechRequest.t()) :: t()
   def delivered_output(%__MODULE__{} = recorder, %TextToSpeechRequest{} = request) do
+    delivered_output(recorder, request, %{})
+  end
+
+  def interrupted_output(recorder, request, text, basis) do
+    delivered_output(recorder, request, %{"text" => text, "cutoff" => Atom.to_string(basis)})
+  end
+
+  defp delivered_output(recorder, request, extra) do
     emit(recorder, :agent_output_delivered,
       id: Id.generate(:event),
       participant_id: request.participant_id,
@@ -238,7 +246,7 @@ defmodule Vxpipe.CallEngine.Archive.Recorder do
       correlation_id: request.correlation_id,
       occurred_at: DateTime.utc_now(:millisecond),
       source_policy: request.source_policy,
-      payload: %{"output_id" => request.output_id, "text" => request.text}
+      payload: Map.merge(%{"output_id" => request.output_id, "text" => request.text}, extra)
     )
   end
 

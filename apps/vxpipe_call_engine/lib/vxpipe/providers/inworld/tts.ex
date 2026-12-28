@@ -1,4 +1,5 @@
 defmodule Vxpipe.Providers.Inworld.TTS do
+  alias Vxpipe.CallEngine.Speech.TimingSpans
   @moduledoc false
   alias Vxpipe.CallEngine.Speech.ModelLanguages
 
@@ -72,6 +73,8 @@ defmodule Vxpipe.Providers.Inworld.TTS do
     create =
       ModelLanguages.put(
         %{
+          timestampType: "WORD",
+          timestampTransportStrategy: "ASYNC",
           modelId: config.model,
           voiceId: config.voice,
           audioConfig: %{audioEncoding: "PCM", sampleRateHertz: config.sample_rate}
@@ -111,19 +114,44 @@ defmodule Vxpipe.Providers.Inworld.TTS do
 
   def decode_frame(_), do: {:error, :invalid_message}
 
-  defp decode_event(%{"audioChunk" => %{"audioContent" => encoded}}, context)
+  defp decode_event(%{"audioChunk" => %{"audioContent" => "", "timestampInfo" => info}}, context),
+    do: timing_event(info, context)
+
+  defp decode_event(%{"audioChunk" => %{"audioContent" => encoded} = chunk}, context)
        when is_binary(encoded) do
     with {:ok, pcm} <- Base.decode64(encoded), {:audio, pcm} <- validate_audio(pcm) do
-      {:ok, {:audio, context, pcm}}
+      TimingSpans.audio({:audio, context, pcm}, :flush, timing(chunk["timestampInfo"]))
     else
       _ -> {:error, :invalid_message}
     end
   end
 
+  defp decode_event(%{"audioChunk" => %{"timestampInfo" => info}}, context),
+    do: timing_event(info, context)
+
+  defp decode_event(%{"timestampInfo" => info}, context), do: timing_event(info, context)
   defp decode_event(%{"contextClosed" => %{}}, context), do: {:ok, {:final, context}}
   defp decode_event(%{"contextCreated" => %{}}, _), do: {:ok, :ignore}
-  defp decode_event(%{"flushCompleted" => %{}}, _), do: {:ok, :ignore}
+  defp decode_event(%{"flushCompleted" => %{}}, id), do: {:ok, {:timing, id, :flush_completed}}
   defp decode_event(_, _), do: {:error, :invalid_message}
+
+  defp timing_event(info, context) do
+    case timing(info) do
+      nil -> {:ok, :ignore}
+      spans -> {:ok, {:timing, context, {:flush, spans}}}
+    end
+  end
+
+  defp timing(%{"wordAlignment" => %{} = data}),
+    do:
+      TimingSpans.seconds(
+        :word,
+        data["words"],
+        data["wordStartTimeSeconds"],
+        data["wordEndTimeSeconds"]
+      )
+
+  defp timing(_), do: nil
 
   def validate_audio(audio) when is_binary(audio) do
     if byte_size(audio) > 0 and byte_size(audio) <= 1_048_576 and rem(byte_size(audio), 2) == 0,

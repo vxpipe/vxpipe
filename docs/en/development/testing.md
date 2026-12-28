@@ -162,6 +162,27 @@ Telnyx is configured. It then runs the tests tagged `live_providers`. These modu
 and provider tags; they do not use the ordinary integration tag. A broad
 `--include integration` must not unexpectedly contact paid providers.
 
+### Speech cutoff tests
+
+These billable tests run only when explicitly selected. Normal
+`bin/livetests run`, `--only live_providers`, ordinary provider tags and
+the default offline suite all skip them. Choose **one** selector per run.
+Use the model ID to retry a single failure or the provider ID to exercise
+its cutoff cases across TTS and speech-to-speech.
+
+```shell
+bin/livetests run --only live_model_cutoff:sonic-3 apps/vxpipe_call_engine/test/integration
+bin/livetests run --only live_provider_cutoff:cartesia apps/vxpipe_call_engine/test/integration
+bin/livetests run --only live_model_cutoff:gpt-live-1.2 apps/vxpipe_call_engine/test/integration
+```
+
+The [model inventory](../../../apps/vxpipe_call_engine/test/support/cutoff_models.ex)
+lists the exact IDs and fallback profiles. Run the focused offline adapter
+tests first. The live cases use real provider sessions, credited PCM and
+a controlled playback position. They check which words the live metadata
+supports, including cases where the only safe outcome is to leave the
+transcript alone. They cannot measure what a person heard on a phone.
+
 Hosted Guardrails checks use the named connection saved in **Integrations** for OpenAI, Google AI (Gemini), or TypeSafe (Jev). Select an existing QA tenant and a connection that tenant may use. The command loads the installation database and keyring configuration from the checkout, pins the connection identity and owner and starts an isolated call engine. Synthetic caller input, scripted model replies and local speech exercise eleven checks across two compiled calls. Only Decisions requests reach the selected provider.
 
 ```shell

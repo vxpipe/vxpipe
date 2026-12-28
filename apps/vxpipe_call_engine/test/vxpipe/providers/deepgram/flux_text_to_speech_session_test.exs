@@ -157,6 +157,50 @@ defmodule Vxpipe.Providers.Deepgram.FluxTextToSpeechSessionTest do
     assert second_playback.session_played_ms == 60
     assert_interrupt(wire, 60)
     interrupt(session, wire, second, "dg_sp_second", 60)
+    assert_receive {:vxpipe_tts_timing, ^session, ^second, {:receipt, "heard", "remaining"}}
+  end
+
+  test "a duplicate terminal receipt cannot cancel the next active request" do
+    {session, wire} = start_session()
+    ref = speak(session, wire, "first")
+    accept_audio(session, wire, ref, :binary.copy(<<1, 0>>, 1600))
+    assert {:ok, ticket} = Session.fence_output(session, ref)
+    assert {:ok, _} = Session.cancel(session, ticket, 40)
+    assert_interrupt(wire, 40)
+    interrupt(session, wire, ref, "old", 40)
+    next = speak(session, wire, "second")
+
+    TestTextToSpeechTransport.deliver_control(
+      wire,
+      ~s({"type":"SpeechInterrupted","audio_played_ms":40,"text_spoken":"first","text_remaining":"","metadata":{"speech_id":"old"}})
+    )
+
+    accept_audio(session, wire, next, :binary.copy(<<1, 0>>, 1600))
+    assert {:ok, ticket} = Session.fence_output(session, next)
+    assert {:ok, _} = Session.cancel(session, ticket, 20)
+    assert_interrupt(wire, 60)
+
+    TestTextToSpeechTransport.deliver_control(
+      wire,
+      ~s({"type":"SpeechInterrupted","audio_played_ms":40,"text_spoken":"first","text_remaining":"","metadata":{"speech_id":"old"}})
+    )
+
+    interrupt(session, wire, next, "current", 60)
+    assert_receive {:vxpipe_tts_timing, ^session, ^next, {:receipt, "heard", "remaining"}}
+  end
+
+  test "a mismatched interrupt clock prevents trusting another split on that socket" do
+    {session, wire} = start_session()
+
+    for {id, remote} <- [{"first", 30}, {"second", 80}] do
+      ref = speak(session, wire, id)
+      accept_audio(session, wire, ref, :binary.copy(<<1, 0>>, 1600))
+      assert {:ok, ticket} = Session.fence_output(session, ref)
+      assert {:ok, playback} = Session.cancel(session, ticket, 40)
+      assert_interrupt(wire, playback.session_played_ms)
+      interrupt(session, wire, ref, id, remote)
+      refute_received {:vxpipe_tts_timing, ^session, ^ref, {:receipt, _, _}}
+    end
   end
 
   test "completed playback contributes to the next interrupt offset" do

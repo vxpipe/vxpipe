@@ -62,6 +62,8 @@ defmodule Vxpipe.Providers.MiniMax.TTS do
 
   def start_message(config),
     do: %{
+      subtitle_enable: true,
+      subtitle_type: "word_streaming",
       event: "task_start",
       model: config.model,
       language_boost: Map.get(@boost, config.language, "auto"),

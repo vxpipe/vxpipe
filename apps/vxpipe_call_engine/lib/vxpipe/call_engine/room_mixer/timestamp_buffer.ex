@@ -25,12 +25,18 @@ defmodule Vxpipe.CallEngine.RoomMixer.TimestampBuffer do
 
   @spec put(t(), NormalizedFrame.t()) ::
           {:ok, t()} | {:error, :buffer_full | :duplicate_frame | :stale_timestamp}
-  def put(%__MODULE__{} = buffer, %NormalizedFrame{} = frame) do
-    bucket = Map.get(buffer.buckets, frame.timestamp)
+  def put(buffer, %NormalizedFrame{} = frame), do: put(buffer, frame, frame.timestamp)
+
+  # Recording shares a bounded room-clock bucket across listeners. The PCM
+  # keeps its precise start for the writer and the final cutoff.
+  @spec put(t(), NormalizedFrame.t(), non_neg_integer()) ::
+          {:ok, t()} | {:error, :buffer_full | :duplicate_frame | :stale_timestamp}
+  def put(%__MODULE__{} = buffer, %NormalizedFrame{} = frame, timestamp) do
+    bucket = Map.get(buffer.buckets, timestamp)
     source_key = source_key(frame)
 
     cond do
-      frame.timestamp <= buffer.last_flushed_timestamp ->
+      timestamp <= buffer.last_flushed_timestamp ->
         {:error, :stale_timestamp}
 
       is_map(bucket) and Map.has_key?(bucket, source_key) ->
@@ -41,8 +47,20 @@ defmodule Vxpipe.CallEngine.RoomMixer.TimestampBuffer do
 
       true ->
         bucket = Map.put(bucket || %{}, source_key, frame)
-        {:ok, %{buffer | buckets: Map.put(buffer.buckets, frame.timestamp, bucket)}}
+        {:ok, %{buffer | buckets: Map.put(buffer.buckets, timestamp, bucket)}}
     end
+  end
+
+  @spec delete(t(), non_neg_integer(), source_key()) :: t()
+  def delete(%__MODULE__{} = buffer, timestamp, key) do
+    bucket = Map.delete(Map.fetch!(buffer.buckets, timestamp), key)
+
+    buckets =
+      if map_size(bucket) == 0,
+        do: Map.delete(buffer.buckets, timestamp),
+        else: Map.put(buffer.buckets, timestamp, bucket)
+
+    %{buffer | buckets: buckets}
   end
 
   @spec take_through(t(), non_neg_integer()) ::
