@@ -9,6 +9,7 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
     RealtimeOpening,
     RealtimeOutput,
     RealtimeSocket,
+    RealtimeTools,
     RealtimeWatchdog
   }
 
@@ -17,7 +18,7 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
       Descriptor.new(
         kind: :sts,
         settings: public,
-        input_format: Realtime.pcm_format(),
+        input_format: %{Realtime.pcm_format() | sample_rate: public.input_sample_rate},
         format: Realtime.pcm_format(),
         usage_identity: %{
           provider: provider,
@@ -95,6 +96,8 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
          wire: nil,
          bootstrap: nil,
          ready?: false,
+         configuring?: false,
+         audio_tail: <<>>,
          context: nil,
          audio_pending?: false,
          signal_serial: 0,
@@ -108,6 +111,7 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
          queue: [],
          active: nil,
          retired: [],
+         tool_history: MapSet.new(),
          tools: %{},
          index: 0
        }, {:continue, :connect}}
@@ -370,6 +374,14 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
 
   defp wire_event(state, :ignored), do: {:ok, state}
 
+  defp wire_event(%{ready?: false, configuring?: false} = state, :configure) do
+    message = %{"type" => "session.update", "session" => state.codec.session(state.config)}
+    with :ok <- send_wire(state, message), do: {:ok, %{state | configuring?: true}}
+  end
+
+  defp wire_event(%{configuring?: true} = state, {:configured, session}),
+    do: wire_event(%{state | configuring?: false}, {:session, nil, session})
+
   defp wire_event(state, {:session, _model, session}) do
     if state.codec.acknowledged?(state.config, session) do
       if not state.ready?,
@@ -402,9 +414,10 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
     end
   end
 
-  defp wire_event(%{native_origin: nil} = state, {:speech_stopped, id}) do
+  defp wire_event(%{native_origin: origin} = state, {:speech_stopped, id})
+       when is_nil(origin) or is_map_key(origin, :cancelled?) do
     with {:ok, caller} <- Map.fetch(state.callers, id) do
-      origin = %{context: caller.context, turn: caller.turn}
+      origin = RealtimeInput.caller_origin(state, caller)
 
       update_caller(%{state | native_origin: origin}, id, fn caller ->
         %{caller | stopped?: true, stop_serial: state.audio_serial}
@@ -425,6 +438,13 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
     if map_size(state.responses) < 16 do
       token = Realtime.token()
       response = RealtimeOutput.new(context, nil, nil, nil)
+
+      response =
+        case state.native_origin do
+          %{cancelled?: true} -> RealtimeOutput.interrupt(response)
+          %{cancelled?: false, turn: parent} -> %{response | parent_turn: parent}
+          _caller -> response
+        end
 
       state = %{
         put_response(state, token, response)
@@ -489,7 +509,7 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
   defp wire_event(state, {:tool_call, response_id, id, name, arguments}) do
     case response_by_id(state, response_id) do
       {:ok, _token, %{interrupted?: true}} -> {:ok, state}
-      {:ok, token, response} -> accept_tool(state, token, response, id, name, arguments)
+      {:ok, token, response} -> RealtimeTools.accept(state, token, response, id, name, arguments)
       :retired -> {:ok, state}
       _unknown -> {:error, :unknown_response}
     end
@@ -565,7 +585,8 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
        when map_size(callers) == 0 do
     response = Map.fetch!(state.responses, token)
 
-    if not state.audio_pending? or response.continuation? do
+    if (not state.audio_pending? or response.continuation?) and
+         RealtimeInput.explicit_allowed?(state) do
       with :ok <- send_wire(state, Realtime.response(token, response.instructions)) do
         {:ok, %{state | active: token, queue: rest}}
       end
@@ -580,21 +601,41 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
     response = Map.fetch!(state.responses, token)
     pending? = Enum.any?(state.tools, fn {_ref, tool} -> tool.token == token end)
 
-    if response.had_tools? and response.done? and not response.interrupted? and
-         not response.continued? and not pending? do
-      enqueue(
-        put_response(state, token, %{response | continued?: true}),
-        response.result_context,
-        nil,
-        nil,
-        true
-      )
-    else
-      {:ok, state}
+    blocked? = response.interrupted? or response.continued? or not response.had_tools?
+    automatic? = state.codec.automatic_continuation?()
+
+    case RealtimeInput.continuation(automatic?, response.done?, pending?, blocked?) do
+      :none ->
+        {:ok, state}
+
+      :server ->
+        state = put_response(state, token, %{response | continued?: true})
+        RealtimeInput.expect_continuation(state, response)
+
+      :client ->
+        state = put_response(state, token, %{response | continued?: true})
+        enqueue(state, response.result_context, nil, nil, true)
     end
   end
 
   defp interrupt_turn(state, turn) do
+    state = RealtimeInput.cancel_continuation(state, turn)
+
+    with {:ok, state} <- interrupt_response(state, turn) do
+      children =
+        for {_, %{parent_turn: ^turn, announced?: false, turn: child}} <- state.responses,
+            do: child
+
+      Enum.reduce_while(children, {:ok, state}, fn child, {:ok, state} ->
+        case interrupt_response(state, child) do
+          {:ok, _} = updated -> {:cont, updated}
+          error -> {:halt, error}
+        end
+      end)
+    end
+  end
+
+  defp interrupt_response(state, turn) do
     case Enum.find(state.responses, fn {_token, response} -> response.turn == turn end) do
       nil ->
         {:ok, state}
@@ -728,39 +769,6 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
 
       _unknown ->
         {:error, :unknown_response}
-    end
-  end
-
-  defp accept_tool(state, token, response, id, name, arguments) do
-    cond do
-      MapSet.member?(response.tool_ids, id) ->
-        {:ok, state}
-
-      response.done? or not is_nil(response.fixed) ->
-        {:error, :invalid_tool}
-
-      map_size(state.tools) >= 16 or MapSet.size(response.tool_ids) >= 16 ->
-        {:error, :tool_overflow}
-
-      true ->
-        ref = make_ref()
-
-        with :ok <-
-               Event.emit(state.channel, :tool_call,
-                 call_ref: ref,
-                 turn_ref: response.turn,
-                 response_context: response.context,
-                 tool_name: name,
-                 arguments: arguments
-               ) do
-          response = %{response | had_tools?: true, tool_ids: MapSet.put(response.tool_ids, id)}
-
-          {:ok,
-           %{
-             put_response(state, token, response)
-             | tools: Map.put(state.tools, ref, %{id: id, token: token})
-           }}
-        end
     end
   end
 

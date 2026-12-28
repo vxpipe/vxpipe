@@ -137,6 +137,9 @@ defmodule Vxpipe.Providers.ElevenLabs.Realtime do
     }
   end
 
+  def automatic_continuation?, do: false
+  def audio_frame_bytes, do: nil
+
   defdelegate decode(payload), to: Protocol
   defdelegate audio(pcm), to: Protocol
 end

@@ -271,7 +271,9 @@ turn handling, described in [the speech runtime](../../development/speech-runtim
 
 ### Fish Audio
 
-Open **Integrations → AI models → Fish Audio → Connect**, name the connection and enter the Fish API key. Use the same connection name for synthesis and transcription. A tenant connection takes precedence over a platform connection with the same name. Saving the masked key checks its local format. Account access to each model requires separate verification.
+Open **Integrations → AI models → Fish Audio → Connect**, name the connection and enter the Fish API key. You can use the same connection for conversation, synthesis and transcription. A tenant connection takes precedence over a platform connection with the same name. Saving the masked key checks its local format. Account access to each model requires separate verification.
+
+For speech to speech, choose **Realtime1-Mini** (`realtime-1-mini`) and a voice from the Fish Audio library or your workspace. The key needs `realtime:write` access. A voice ID contains 32 lowercase hexadecimal characters. Fish handles listening, replies and speech on one connection. An optional conversation language sets the speaking locale and supplies a language hint for transcripts. If the connection drops, start a new conversation.
 
 Select **S2.1-Pro** for text to speech. The voice picker searches public voices by title and language. Select **Workspace voices** to search voices visible to the connected account. Vxpipe saves the reference ID separately from the synthesis engine. If a saved voice becomes unavailable, select an accessible replacement. Opening audio and agent speech use 24 kHz mono PCM.
 
@@ -279,7 +281,7 @@ Conversation languages select the first supported normalization locale. Mexican 
 
 **Transcribe Stream 1 (preview)** requires preview access. It accepts 16 kHz mono PCM, detects language automatically and revises partial transcripts until the server commits the turn. The upstream recognizer uses silence-based turn detection. No language hint is sent.
 
-[Fish Audio API keys](https://docs.fish.audio/developer-guide/getting-started/api-key) · [Streaming synthesis](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live) · [Preview transcription](https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime)
+[Fish Audio API keys](https://docs.fish.audio/developer-guide/getting-started/api-key) · [Realtime](https://docs.fish.audio/api-reference/endpoint/websocket/realtime) · [Streaming synthesis](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live) · [Preview transcription](https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime)
 
 ### Google Gemini Live
 

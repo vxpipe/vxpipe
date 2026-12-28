@@ -492,19 +492,25 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   def speech_options(
         %CapabilitySelection{
           kind: :speech_to_speech,
-          provider: "elevenlabs",
+          provider: provider,
           model: model,
           options: input
         } = selection
-      ) do
+      )
+      when provider in ["elevenlabs", "fish_audio"] do
+    adapter =
+      if provider == "fish_audio",
+        do: Vxpipe.Providers.FishAudio.RealtimeSession,
+        else: RealtimeSession
+
     language =
-      Vxpipe.Providers.ElevenLabs.Realtime.language_options(
+      Vxpipe.CallEngine.Speech.ModelLanguages.option(
         List.first(CapabilitySelection.languages(selection))
       )
 
     with {:ok, options} <- normalize(input, [:voice, :turn_control]),
          {:ok, descriptor} <-
-           RealtimeSession.configure(language ++ Keyword.put(options, :model, model)) do
+           adapter.configure(language ++ Keyword.put(options, :model, model)) do
       public = descriptor.settings
 
       {:ok,

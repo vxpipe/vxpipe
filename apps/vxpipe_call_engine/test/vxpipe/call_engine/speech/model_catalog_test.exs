@@ -25,6 +25,21 @@ defmodule Vxpipe.CallEngine.Speech.ModelCatalogTest do
     end
   end
 
+  test "speech descriptors distinguish model requirements from provider connections" do
+    assert {:ok, providers} = Vxpipe.CallEngine.ModelCatalog.providers("speech_to_speech")
+    assert Enum.any?(providers, &(&1.id == "fish_audio"))
+
+    for provider <- providers do
+      assert {:ok, models} =
+               Vxpipe.CallEngine.ModelCatalog.models(provider.id, "speech_to_speech")
+
+      for model <- models do
+        assert Map.fetch!(model, :requires_llm) ==
+                 (provider.id == "fish_audio" and model.id == "live-3")
+      end
+    end
+  end
+
   test "recommended models retain onboarding choices, with Flux and its voice separate" do
     for {provider, capability, id} <- [
           {"deepgram", :stt, "flux-general-multi"},
@@ -37,6 +52,7 @@ defmodule Vxpipe.CallEngine.Speech.ModelCatalogTest do
           {"google", :stt, "gemini-3.5-transcribe-live"},
           {"google", :tts, "gemini-3.1-flash-tts-preview"},
           {"google", :sts, "gemini-3.8-live"},
+          {"fish_audio", :sts, "realtime-1-mini"},
           {"openai", :sts, "gpt-live-1.2"},
           {"rime", :tts, "coda"}
         ] do

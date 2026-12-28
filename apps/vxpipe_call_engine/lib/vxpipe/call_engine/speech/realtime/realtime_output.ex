@@ -9,6 +9,7 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.RealtimeOutput do
       tool_ids: MapSet.new(),
       id: nil,
       turn: make_ref(),
+      parent_turn: nil,
       context: context,
       result_context: nil,
       index: index,

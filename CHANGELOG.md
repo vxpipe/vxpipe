@@ -4,6 +4,8 @@
 
 ### Added
 
+- Run a speech-to-speech agent with Fish Audio Realtime1-Mini and a voice
+  from your Fish Audio workspace.
 - Check `requires_llm` in the speech-to-speech model catalog to see whether
   an agent needs a separate language model.
 - Use Gemini Live 1 or Gemini 4 Live with Google AI Studio. Search the

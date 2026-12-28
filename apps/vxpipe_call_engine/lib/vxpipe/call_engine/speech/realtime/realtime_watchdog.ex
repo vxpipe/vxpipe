@@ -11,6 +11,7 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.RealtimeWatchdog do
       |> caller_obligations()
       |> Map.merge(native_obligations(state))
       |> Map.merge(response_obligations(state))
+      |> Map.merge(tool_obligations(state))
 
     Enum.each(state.deadlines, fn {key, deadline} ->
       if Map.get(obligations, key) != deadline.progress,
@@ -42,6 +43,14 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.RealtimeWatchdog do
     ref = make_ref()
     timer = Process.send_after(self(), {:realtime_timeout, key, ref}, @timeout)
     %{ref: ref, timer: timer, progress: progress}
+  end
+
+  defp tool_obligations(state) do
+    if state.codec.automatic_continuation?() do
+      Map.new(state.tools, fn {ref, tool} -> {{:tool, ref}, tool.token} end)
+    else
+      %{}
+    end
   end
 
   defp caller_obligations(state) do

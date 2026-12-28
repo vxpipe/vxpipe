@@ -89,6 +89,9 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
 
   def descriptor(:stt, "fish_audio", "transcribe-stream-1"), do: field(false, "automatic", [])
 
+  def descriptor(:sts, "fish_audio", "realtime-1-mini"),
+    do: descriptor(:tts, "fish_audio", "s2.1-pro")
+
   def descriptor(:tts, "fish_audio", "s2.1-pro"),
     do:
       field(

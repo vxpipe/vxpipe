@@ -134,6 +134,27 @@ defmodule Vxpipe.CallEngine.TelemetryTest do
                     %{capability: :stt, provider: :morse, category: :unavailable}}
   end
 
+  test "attributes conversational speech failures to the selected adapter" do
+    handler_id = {__MODULE__, self(), make_ref()}
+
+    :ok =
+      :telemetry.attach(handler_id, @provider_failure_event, &__MODULE__.handle_event/4, self())
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+
+    for {adapter, label} <- [
+          {Vxpipe.Providers.FishAudio.RealtimeSession, :fish_audio},
+          {Vxpipe.Providers.ElevenLabs.RealtimeSession, :elevenlabs},
+          {Vxpipe.Providers.Google.STSSession, :google},
+          {Vxpipe.Providers.OpenAI.GPTLiveSession, :openai}
+        ] do
+      assert :ok = Telemetry.provider_failure(:sts, adapter, :provider_failed)
+
+      assert_receive {:embedded_telemetry, @provider_failure_event, %{count: 1},
+                      %{capability: :sts, provider: ^label, category: :unavailable}}
+    end
+  end
+
   for {implementation, label} <- [
         {RimeTTS, :rime},
         {CartesiaTTS, :cartesia},

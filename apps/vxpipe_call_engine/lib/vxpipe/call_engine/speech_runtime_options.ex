@@ -288,8 +288,9 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   defp validate_options(GoogleSTSSession, :speech_to_speech, settings),
     do: Keyword.validate(settings, [])
 
-  defp validate_options(RealtimeSession, :speech_to_speech, settings),
-    do: Keyword.validate(settings, [])
+  defp validate_options(adapter, :speech_to_speech, settings)
+       when adapter in [RealtimeSession, Vxpipe.Providers.FishAudio.RealtimeSession],
+       do: Keyword.validate(settings, [])
 
   defp validate_options(_provider, _kind, _settings),
     do: {:error, :invalid_speech_runtime_options}

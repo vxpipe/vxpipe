@@ -6,6 +6,7 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
   alias Vxpipe.Providers.Google.{STS, STSSession}
   alias Vxpipe.Providers.OpenAI.{GPTLive, GPTLiveSession}
   alias Vxpipe.Providers.ElevenLabs.{Realtime, RealtimeSession}
+  alias Vxpipe.Providers.FishAudio
   alias Vxpipe.CallEngine.Speech.Realtime.RealtimeOpening
 
   @derive {Inspect, only: [:call_id, :participant_id, :activation_id, :usage_provider]}
@@ -44,6 +45,10 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
 
   def configure(GPTLiveSession, options) do
     with {:ok, _config} <- GPTLive.new(options), do: {:ok, options}
+  end
+
+  def configure(FishAudio.RealtimeSession, options) do
+    with {:ok, _config} <- FishAudio.Realtime.new(options), do: {:ok, options}
   end
 
   def configure(RealtimeSession, options) do
@@ -129,7 +134,10 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
     _exception -> {:error, :invalid_configuration}
   end
 
-  def provider({RealtimeSession, options}, settings, %SpeechToSpeechActivation{} = activation) do
+  def provider({adapter, options}, settings, %SpeechToSpeechActivation{} = activation)
+      when adapter in [RealtimeSession, FishAudio.RealtimeSession] do
+    codec = if adapter == RealtimeSession, do: Realtime, else: FishAudio.Realtime
+
     tools =
       Enum.map(activation.tools, fn tool ->
         %{
@@ -142,7 +150,7 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
     with true <- Keyword.keyword?(options),
          false <- Keyword.has_key?(options, :system_prompt) or Keyword.has_key?(options, :tools),
          {:ok, config} <-
-           Realtime.new(
+           codec.new(
              options ++
                [
                  system_prompt:
@@ -154,9 +162,9 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
                ]
            ),
          public =
-           Realtime.language_options(config.language) ++
+           codec.language_options(config.language) ++
              [model: config.model, voice: config.voice, turn_control: "provider"],
-         {:ok, selected, []} <- provider({RealtimeSession, public}, settings) do
+         {:ok, selected, []} <- provider({adapter, public}, settings) do
       {:ok, selected, [config: config]}
     else
       _invalid -> {:error, :invalid_configuration}

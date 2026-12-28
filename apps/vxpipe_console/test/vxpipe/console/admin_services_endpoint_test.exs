@@ -598,7 +598,7 @@ defmodule Vxpipe.Console.AdminServicesEndpointTest do
              "assemblyai" => ["credential", "stt", "tts"],
              "minimax" => ["credential", "credential_validation", "tts"],
              "cartesia" => ["credential", "stt", "tts"],
-             "fish_audio" => ["credential", "stt", "tts"],
+             "fish_audio" => ["credential", "sts", "stt", "tts"],
              "elevenlabs" => ["credential", "sts", "stt", "tts"],
              "deepgram" => ["credential", "credential_validation", "stt", "tts"],
              "mistral" => ["credential", "credential_validation", "llm", "stt", "tts"],

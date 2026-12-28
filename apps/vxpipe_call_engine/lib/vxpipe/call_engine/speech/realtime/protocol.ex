@@ -76,40 +76,42 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Protocol do
     _exception -> {:error, :invalid_tool_result}
   end
 
-  def decode(payload) when is_binary(payload) and byte_size(payload) <= 262_144 do
+  def decode(payload), do: decode(payload, &decode_event/2)
+
+  def decode(payload, decoder) when is_binary(payload) and byte_size(payload) <= 262_144 do
     case JSON.decode(payload) do
-      {:ok, %{"type" => type} = message} when is_binary(type) -> decode_event(type, message)
+      {:ok, %{"type" => type} = message} when is_binary(type) -> decoder.(type, message)
       _invalid -> {:error, :invalid_message}
     end
   end
 
-  def decode(_payload), do: {:error, :invalid_message}
+  def decode(_payload, _decoder), do: {:error, :invalid_message}
 
-  defp decode_event("error", _message), do: {:error, :provider_error}
+  def decode_event("error", _message), do: {:error, :provider_error}
 
-  defp decode_event(type, %{"session" => %{"model" => model} = session})
-       when type in ["session.created", "session.updated"],
-       do: {:ok, {:session, model, session}}
+  def decode_event(type, %{"session" => %{"model" => model} = session})
+      when type in ["session.created", "session.updated"],
+      do: {:ok, {:session, model, session}}
 
-  defp decode_event(type, %{"item_id" => id})
-       when type in ["input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped"] and
-              is_binary(id) and byte_size(id) in 1..256 do
+  def decode_event(type, %{"item_id" => id})
+      when type in ["input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped"] and
+             is_binary(id) and byte_size(id) in 1..256 do
     kind =
       if type == "input_audio_buffer.speech_started", do: :speech_started, else: :speech_stopped
 
     {:ok, {kind, id}}
   end
 
-  defp decode_event("conversation.item.input_audio_transcription.completed", %{
-         "item_id" => id,
-         "transcript" => text
-       })
-       when is_binary(id) and byte_size(id) in 1..256 and is_binary(text) and
-              byte_size(text) <= 65_536,
-       do: {:ok, {:input_transcript, id, text}}
+  def decode_event("conversation.item.input_audio_transcription.completed", %{
+        "item_id" => id,
+        "transcript" => text
+      })
+      when is_binary(id) and byte_size(id) in 1..256 and is_binary(text) and
+             byte_size(text) <= 65_536,
+      do: {:ok, {:input_transcript, id, text}}
 
-  defp decode_event("response.created", %{"response" => %{"id" => id} = response})
-       when is_binary(id) and byte_size(id) in 1..256 do
+  def decode_event("response.created", %{"response" => %{"id" => id} = response})
+      when is_binary(id) and byte_size(id) in 1..256 do
     case Map.get(response, "metadata") do
       nil -> {:ok, {:response_created, id, nil}}
       %{} = metadata -> {:ok, {:response_created, id, Map.get(metadata, "vxpipe_response")}}
@@ -117,9 +119,9 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Protocol do
     end
   end
 
-  defp decode_event(type, %{"response_id" => id, "delta" => encoded})
-       when type in ["response.output_audio.delta", "response.audio.delta"] and is_binary(id) and
-              byte_size(id) in 1..256 and is_binary(encoded) do
+  def decode_event(type, %{"response_id" => id, "delta" => encoded})
+      when type in ["response.output_audio.delta", "response.audio.delta"] and is_binary(id) and
+             byte_size(id) in 1..256 and is_binary(encoded) do
     with {:ok, pcm} <- Base.decode64(encoded),
          true <- byte_size(pcm) in 2..131_072 and rem(byte_size(pcm), 2) == 0 do
       {:ok, {:audio, id, pcm}}
@@ -128,52 +130,52 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Protocol do
     end
   end
 
-  defp decode_event(type, %{"response_id" => id, "transcript" => text})
-       when type in ["response.output_audio_transcript.done", "response.audio_transcript.done"] and
-              is_binary(id) and byte_size(id) in 1..256 and is_binary(text) and
-              byte_size(text) <= 65_536,
-       do: {:ok, {:output_transcript, id, text}}
+  def decode_event(type, %{"response_id" => id, "transcript" => text})
+      when type in ["response.output_audio_transcript.done", "response.audio_transcript.done"] and
+             is_binary(id) and byte_size(id) in 1..256 and is_binary(text) and
+             byte_size(text) <= 65_536,
+      do: {:ok, {:output_transcript, id, text}}
 
-  defp decode_event("response.done", %{"response" => %{"id" => id, "status" => status}})
-       when is_binary(id) and byte_size(id) in 1..256 and
-              status in ["completed", "cancelled", "failed", "incomplete"],
-       do: {:ok, {:response_done, id, status}}
+  def decode_event("response.done", %{"response" => %{"id" => id, "status" => status}})
+      when is_binary(id) and byte_size(id) in 1..256 and
+             status in ["completed", "cancelled", "failed", "incomplete"],
+      do: {:ok, {:response_done, id, status}}
 
-  defp decode_event("response.function_call_arguments.done", %{
-         "response_id" => response,
-         "call_id" => id,
-         "name" => name,
-         "arguments" => arguments
-       })
-       when is_binary(response) and byte_size(response) in 1..256 and is_binary(id) and
-              byte_size(id) in 1..256 and
-              is_binary(name) and byte_size(name) in 1..256 and is_binary(arguments) and
-              byte_size(arguments) <= 65_536 do
+  def decode_event("response.function_call_arguments.done", %{
+        "response_id" => response,
+        "call_id" => id,
+        "name" => name,
+        "arguments" => arguments
+      })
+      when is_binary(response) and byte_size(response) in 1..256 and is_binary(id) and
+             byte_size(id) in 1..256 and
+             is_binary(name) and byte_size(name) in 1..256 and is_binary(arguments) and
+             byte_size(arguments) <= 65_536 do
     case JSON.decode(arguments) do
       {:ok, %{} = arguments} -> {:ok, {:tool_call, response, id, name, arguments}}
       _invalid -> {:error, :invalid_message}
     end
   end
 
-  defp decode_event(type, _message)
-       when type in [
-              "session.created",
-              "session.updated",
-              "input_audio_buffer.speech_started",
-              "input_audio_buffer.speech_stopped",
-              "conversation.item.input_audio_transcription.completed",
-              "conversation.item.input_audio_transcription.failed",
-              "response.created",
-              "response.done",
-              "response.output_audio.delta",
-              "response.audio.delta",
-              "response.output_audio_transcript.done",
-              "response.audio_transcript.done",
-              "response.function_call_arguments.done"
-            ],
-       do: {:error, :invalid_message}
+  def decode_event(type, _message)
+      when type in [
+             "session.created",
+             "session.updated",
+             "input_audio_buffer.speech_started",
+             "input_audio_buffer.speech_stopped",
+             "conversation.item.input_audio_transcription.completed",
+             "conversation.item.input_audio_transcription.failed",
+             "response.created",
+             "response.done",
+             "response.output_audio.delta",
+             "response.audio.delta",
+             "response.output_audio_transcript.done",
+             "response.audio_transcript.done",
+             "response.function_call_arguments.done"
+           ],
+      do: {:error, :invalid_message}
 
-  defp decode_event(_type, _message), do: {:ok, :ignored}
+  def decode_event(_type, _message), do: {:ok, :ignored}
 
   def tool(tool) do
     %{

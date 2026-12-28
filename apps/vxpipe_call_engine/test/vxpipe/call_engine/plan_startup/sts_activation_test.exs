@@ -8,6 +8,50 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
   alias Vxpipe.CallEngine.TestTenantCredentialSource
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
 
+  test "Fish Realtime uses only the Fish key with no separate LLM, recognition or synthesis" do
+    selection = %{
+      provider: "fish_audio",
+      credential_name: "speech",
+      model: "realtime-1-mini",
+      options: %{voice: "2321552f1b0d4120b89e59a108bfa9d7"}
+    }
+
+    plan =
+      compile_plan(%{
+        speech_to_speech: selection,
+        llm: %{provider: "openai", model: "gpt-6-luna"}
+      })
+
+    bindings = %{{"tenant-sts", "fish_audio", "speech"} => %{"api_key" => "fish-tenant-marker"}}
+    adapter = Vxpipe.Providers.FishAudio.RealtimeSession
+
+    settings =
+      options()
+      |> Keyword.put(:credential_source, {TestTenantCredentialSource, {self(), bindings}})
+      |> Keyword.put(:speech_to_speech, providers: %{adapter => [enabled: true]})
+
+    assert :ok = PlanStartup.validate(plan, settings)
+    assert {:ok, startup} = PlanStartup.new(plan, settings)
+    assert {^adapter, public} = startup.speech_to_speech.provider
+    assert public[:model] == selection.model and public[:voice] == selection.options.voice
+    assert startup.speech_to_speech.usage_provider.model == selection.model
+    assert is_nil(startup.agent_activation) and is_nil(startup.text_to_speech)
+    assert Enum.all?(startup.speech_to_text_runtimes, fn {_, runtime} -> is_nil(runtime) end)
+    config = Keyword.fetch!(startup.speech_to_speech.provider_private, :config)
+    assert config.api_key == "fish-tenant-marker"
+    assert config.system_prompt =~ "Answer briefly."
+    refute inspect({config, startup, public}) =~ "fish-tenant-marker"
+
+    for opts <- [
+          %{voice: "marin"},
+          %{voice: "9A9CF47702DA476AA4629E2506D4A857"},
+          %{turn_control: "external"},
+          %{llm: "user"}
+        ] do
+      assert {:error, _} = compile_result(%{speech_to_speech: %{selection | options: opts}})
+    end
+  end
+
   for model <- ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"] do
     test "ElevenLabs #{model} starts with native turn detection and no local STT or VAD" do
       model = unquote(model)

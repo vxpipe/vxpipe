@@ -2,7 +2,7 @@
   "$schema": "schema/schema.json",
   "schema_version": 1,
   "name": "Fish Audio",
-  "summary": "Speak with S2.1-Pro and transcribe with Transcribe Stream 1 (preview).",
+  "summary": "Use Realtime1-Mini for voice conversations, S2.1-Pro for speech and Transcribe Stream 1 for transcription.",
   "website_url": "https://fish.audio/",
   "documentation_url": "https://docs.fish.audio/developer-guide/getting-started/api-key",
   "categories": [
