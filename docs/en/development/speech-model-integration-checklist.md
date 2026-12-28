@@ -158,6 +158,17 @@ adapter.
   [saved WebRTC checks](../../../apps/vxpipe_console/test/integration/conversational_speech_test.exs),
   [output credit and settlement](speech-runtime.md#output-credit-and-settlement)
 
+## Interrupted output transcripts
+
+Classify each speech model in the [cutoff inventory](../../../apps/vxpipe_call_engine/test/support/cutoff_models.ex).
+Use output timing only. Match the active turn and output reference and
+require local playback to cover a provider receipt. Test fragments spanning
+word boundaries, receipts ahead of playback and missing offsets. Never
+derive a word position from the fraction of generated audio played.
+Check the next request and transcript permissions after interruption.
+Run a [model-specific live case](testing.md#speech-cutoff-tests) after the
+offline session tests pass.
+
 ## Provider-specific deviations and reusable handling
 
 Reuse the session profile that matches the provider's turn evidence,

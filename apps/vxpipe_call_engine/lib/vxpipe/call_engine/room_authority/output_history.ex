@@ -5,7 +5,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.OutputHistory do
   alias Vxpipe.CallEngine.RoomAuthority.{CallerAnswer, FirstMessage, State, TurnState}
 
   @spec confirm(State.t(), struct(), String.t(), String.t()) :: State.t()
-  def confirm(%State{} = state, command, output_id, text) do
+  def confirm(state, command, output_id, text), do: record(state, command, output_id, text, true)
+
+  def partial(state, command, output_id, text), do: record(state, command, output_id, text, false)
+
+  defp record(%State{} = state, command, output_id, text, complete?) do
     case TurnState.get(state, command) do
       nil ->
         state
@@ -23,7 +27,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.OutputHistory do
               Map.put(turn, :supported_segments, segments ++ [{output_id, text}])
             )
 
-          if TurnState.output_eligible?(state, command),
+          if complete? and TurnState.output_eligible?(state, command),
             do: CallerAnswer.delivered(state, command, text),
             else: state
         end

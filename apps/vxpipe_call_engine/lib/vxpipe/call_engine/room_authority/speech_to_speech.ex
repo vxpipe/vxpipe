@@ -309,6 +309,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
             })
 
           state
+          |> Vxpipe.CallEngine.RoomAuthority.SpeechReplies.remember_output(
+            capability,
+            provider_turn,
+            turn,
+            played_ms,
+            prefix
+          )
           |> retire_output(provider_turn, sequence)
           |> Vxpipe.CallEngine.RoomAuthority.SpeechReplies.interrupted(
             capability,

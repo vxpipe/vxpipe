@@ -22,6 +22,8 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSProvider do
   @callback keepalive_payload(struct(), String.t()) :: String.t() | nil
   @callback decode_frame(binary()) ::
               {:ok, {:audio, String.t(), binary()}}
+              | {:ok, {:timing, String.t(), term()}}
+              | {:ok, {:timed, tuple(), tuple()}}
               | {:ok, {:last_audio, String.t(), binary()}}
               | {:ok, {:terminated | :audio_end, String.t()}}
               | {:ok, {:audio_final, String.t(), binary()}}

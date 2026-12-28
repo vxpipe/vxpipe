@@ -6,16 +6,26 @@ defmodule Vxpipe.Providers.Google.STSOutput do
   @maximum_pending_audio 16
   @maximum_text_bytes 65_536
 
+  # Offsets are optional. Only retain an uninterrupted run of single-word deltas.
+  def append_words({text, _, _} = part, previous, words) do
+    if (is_nil(previous) or is_list(words)) and length(words || []) < 1024,
+      do: {text, [part | words || []]},
+      else: {text, nil}
+  end
+
+  def append_words(text, _, _), do: {text, nil}
+
   def buffer_transcript(
         %{audio_fenced?: false, output: %{interrupted?: true, turn_ref: old}, input_turn: turn} =
           state,
         text
       )
       when is_reference(turn) and turn != old do
+    {text, words} = append_words(text, state.output_text, state.output_words)
     accumulated = (state.output_text || "") <> text
 
     if byte_size(accumulated) <= @maximum_text_bytes,
-      do: {:ok, %{state | output_text: accumulated}},
+      do: {:ok, %{state | output_text: accumulated, output_words: words}},
       else: {:error, :session_failed}
   end
 
@@ -26,10 +36,11 @@ defmodule Vxpipe.Providers.Google.STSOutput do
     do: {:ok, state}
 
   def buffer_transcript(state, text) do
+    {text, words} = append_words(text, state.output_text, state.output_words)
     accumulated = (state.output_text || "") <> text
 
     if byte_size(accumulated) <= @maximum_text_bytes,
-      do: publish_transcript(%{state | output_text: accumulated}),
+      do: publish_transcript(%{state | output_text: accumulated, output_words: words}),
       else: {:error, :session_failed}
   end
 
@@ -39,7 +50,8 @@ defmodule Vxpipe.Providers.Google.STSOutput do
   def publish_transcript(state) do
     case Event.emit(state.channel, :output_transcript,
            turn_ref: state.output.turn_ref,
-           text: state.output_text
+           text: state.output_text,
+           word_spans: state.output_words && Enum.reverse(state.output_words)
          ) do
       result when result in [:ok, :discarded] -> {:ok, state}
       _failure -> {:error, :session_failed}
@@ -101,7 +113,7 @@ defmodule Vxpipe.Providers.Google.STSOutput do
         %{response_start?: false, output: %{turn_ref: turn}, model_turn_complete?: false} = state,
         turn
       ),
-      do: %{state | draining_turn: turn, output_text: nil}
+      do: %{state | draining_turn: turn, output_text: nil, output_words: nil}
 
   def drain_held(state, _turn), do: state
 
@@ -136,6 +148,7 @@ defmodule Vxpipe.Providers.Google.STSOutput do
       state
       | output: nil,
         output_text: nil,
+        output_words: nil,
         input_turn: nil,
         input_text: nil,
         input_ended?: false
@@ -182,4 +195,23 @@ defmodule Vxpipe.Providers.Google.STSOutput do
   end
 
   def drain_output(state), do: {:ok, state}
+  def interrupted_output(%{output: nil}), do: {:ok, nil}
+  def interrupted_output(%{output: %{completed_emitted?: true} = output}), do: {:ok, output}
+
+  def interrupted_output(%{output: %{awaiting: nil} = output} = state) do
+    case Event.emit(state.channel, :output_completed,
+           turn_ref: output.turn_ref,
+           request_ref: output.output_ref
+         ) do
+      :ok ->
+        {:ok,
+         %{output | queue: [], interrupted?: true, completed_emitted?: true, awaiting: :completed}}
+
+      _failure ->
+        {:error, :session_failed}
+    end
+  end
+
+  def interrupted_output(%{output: output}),
+    do: {:ok, %{output | queue: [], interrupted?: true}}
 end

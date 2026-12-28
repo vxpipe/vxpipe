@@ -9,7 +9,7 @@ defmodule Vxpipe.Providers.Rime.TTSSessionTest do
   test "serialized synthesis completes only after credited audio and done" do
     {session, wire} = start_session()
     assert {:ok, %{ref: request} = handle} = Session.speak(session, "Hello")
-    assert_control(wire, %{"text" => "Hello"})
+    context = assert_control(wire, %{"text" => "Hello"})
     assert_control(wire, %{"operation" => "flush"})
     assert %Event{kind: :input_submitted, request_ref: ^request} = next_event(session)
 
@@ -20,6 +20,22 @@ defmodule Vxpipe.Providers.Rime.TTSSessionTest do
                     %Audio{session: ^session, request_ref: ^request, payload: ^pcm} = audio}
 
     assert :ok = Session.validate_audio(session, audio)
+
+    for id <- ["stale", context] do
+      TestTextToSpeechTransport.deliver_control(
+        wire,
+        JSON.encode!(%{
+          type: "timestamps",
+          contextId: id,
+          word_timestamps: %{words: ["Hello"], start: [0.1], end: [0.3]}
+        })
+      )
+    end
+
+    assert_receive {:vxpipe_tts_timing, ^session, ^request,
+                    {:estimated_word, [{"Hello", 100, 300}]}}
+
+    refute_received {:vxpipe_tts_timing, _, _, _}
     TestTextToSpeechTransport.deliver_control(wire, ~s({"type":"done"}))
     refute_receive {:vxpipe_speech, %Event{kind: :completed}}, 20
 
@@ -95,7 +111,10 @@ defmodule Vxpipe.Providers.Rime.TTSSessionTest do
 
   defp assert_control(wire, expected) do
     assert_receive {:test_tts_control, ^wire, payload}, 500
-    assert JSON.decode!(payload) == expected
+    {context, data} = Map.pop(JSON.decode!(payload), "contextId")
+    assert data == expected
+    if Map.has_key?(expected, "text"), do: assert(is_binary(context))
+    context
   end
 
   defp next_event(session) do

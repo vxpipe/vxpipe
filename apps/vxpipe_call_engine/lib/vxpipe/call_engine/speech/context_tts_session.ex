@@ -9,6 +9,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     Event,
     Playback,
     SessionTree,
+    TimingSpans,
     TTSProvider
   }
 
@@ -39,6 +40,9 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     :wire_shutdown,
     :idle_timer,
     :keepalive_id,
+    :last_context,
+    audio_bytes: 0,
+    flush_ms: 0,
     cancelling?: false,
     audio_ended?: false,
     pending_done?: false,
@@ -154,6 +158,9 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
          cancel_idle(state)
          | request: reference,
            context: context,
+           last_context: nil,
+           audio_bytes: 0,
+           flush_ms: 0,
            audio_ended?: false,
            request_timer: timer,
            last_terminal_request: nil,
@@ -249,6 +256,24 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     do: fail(state)
 
   def handle_info(
+        {:vxpipe_tts_transport, wire, {:control, {:timing, id, timing}}},
+        %{wire: wire} = state
+      ) do
+    reference =
+      cond do
+        id == state.context -> state.request
+        id == state.last_context -> state.last_terminal_request
+        true -> nil
+      end
+
+    if is_reference(reference) and is_binary(id) and not state.cancelling? do
+      {:noreply, timing(state, reference, timing)}
+    else
+      {:noreply, state}
+    end
+  end
+
+  def handle_info(
         {:vxpipe_tts_transport, wire, {:audio, wire_ref, {context, audio}}},
         %{wire: wire} = state
       ) do
@@ -263,6 +288,8 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
       true ->
         case state.provider.validate_audio(audio) do
           {:audio, audio} ->
+            state = %{state | audio_bytes: state.audio_bytes + byte_size(audio)}
+
             case submit_frame(state, wire_ref, audio) do
               {:ok, state} -> {:noreply, state}
               _failure -> fail(state)
@@ -381,6 +408,21 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     |> Map.put(:log, [])
   end
 
+  defp timing(state, _, :flush_completed), do: %{state | flush_ms: audio_ms(state)}
+
+  defp timing(state, ref, {:flush, spans}),
+    do: timing(state, ref, TimingSpans.shift(spans, state.flush_ms))
+
+  defp timing(state, ref, {:chunk, spans}),
+    do: timing(state, ref, TimingSpans.shift(spans, audio_ms(state)))
+
+  defp timing(state, ref, evidence) do
+    Channel.timing(state.channel, ref, evidence)
+    state
+  end
+
+  defp audio_ms(state), do: state.audio_bytes * 500 / state.config.sample_rate
+
   defp send_utterance(state, context, text) do
     Enum.reduce_while(state.provider.open_utterance(state.config, context, text), :ok, fn payload,
                                                                                           :ok ->
@@ -408,6 +450,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
        %{
          state
          | request: nil,
+           last_context: state.context,
            context: nil,
            request_timer: nil,
            cancel_timer: nil,

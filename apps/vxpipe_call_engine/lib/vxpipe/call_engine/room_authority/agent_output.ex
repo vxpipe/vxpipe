@@ -25,6 +25,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
     DataPlayback,
     EventPublisher,
     FirstMessage,
+    InterruptedSpeech,
     IdleWait,
     OutputHistory,
     SpeechReplies,
@@ -369,7 +370,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
     with {:ok, speech_requests} <- interrupt_text_to_speech(state, observation),
          {:ok, _commands} <- interrupt_text_generation(state, turn_ids, interrupter),
          {:ok, state} <- interrupt_speech_to_speech(state) do
-      Enum.each(other, &OutputHistory.settle(state, &1.command))
+      state = InterruptedSpeech.capture(state, speech_requests)
+      Enum.each(other, &InterruptedSpeech.settle(state, &1.command))
 
       played_by_turn = played_by_turn(speech_requests)
 
@@ -456,6 +458,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
     with {:ok, turns} <- TurnState.idle_targets(state, context),
          requests = Enum.flat_map(turns, &TurnState.speech_targets(state, &1.command)),
          {:ok, interrupted} <- interrupt_selected_speech(state, requests) do
+      state = InterruptedSpeech.capture(state, interrupted)
       played = played_by_turn(interrupted)
 
       interrupter = %TurnInterrupter{
@@ -468,7 +471,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
 
       state =
         Enum.reduce(turns, state, fn turn, acc ->
-          _ = OutputHistory.settle(acc, turn.command)
+          _ = InterruptedSpeech.settle(acc, turn.command)
           acc = TurnState.delete(acc, turn.command)
 
           emit_turn_interrupted(
@@ -484,7 +487,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
   end
 
   defp played_by_turn(requests) do
-    Enum.reduce(requests, %{}, fn {request, played_ms}, acc ->
+    Enum.reduce(requests, %{}, fn segment, acc ->
+      request = elem(segment, 0)
+      played_ms = elem(segment, 1)
       Map.update(acc, TurnState.key(request), played_ms, &(&1 + played_ms))
     end)
   end

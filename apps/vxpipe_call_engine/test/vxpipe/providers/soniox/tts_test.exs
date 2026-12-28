@@ -18,6 +18,7 @@ defmodule Vxpipe.Providers.Soniox.TTSTest do
              "language" => "fr",
              "voice" => "Adrian",
              "sample_rate" => 16000,
+             "return_timestamps" => true,
              "audio_format" => "pcm_s16le",
              "stream_id" => "id"
            }

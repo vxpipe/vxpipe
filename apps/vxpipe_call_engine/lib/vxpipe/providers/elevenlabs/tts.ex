@@ -1,4 +1,5 @@
 defmodule Vxpipe.Providers.ElevenLabs.TTS do
+  alias Vxpipe.CallEngine.Speech.TimingSpans
   @moduledoc false
   alias Vxpipe.CallEngine.Speech.ModelLanguages
 
@@ -129,9 +130,9 @@ defmodule Vxpipe.Providers.ElevenLabs.TTS do
       when is_binary(encoded) and is_binary(context) ->
         with {:ok, pcm} <- Base.decode64(encoded),
              {:audio, pcm} <- validate_audio(pcm) do
-          if Map.get(frame, "isFinal") == true,
-            do: {:ok, {:audio_final, context, pcm}},
-            else: {:ok, {:audio, context, pcm}}
+          kind = if frame["isFinal"] == true, do: :audio_final, else: :audio
+          alignment = timing(frame["alignment"]) || timing(frame["normalizedAlignment"])
+          TimingSpans.audio({kind, context, pcm}, :chunk, alignment)
         else
           _invalid -> {:error, :invalid_message}
         end
@@ -154,11 +155,22 @@ defmodule Vxpipe.Providers.ElevenLabs.TTS do
 
   def validate_audio(_audio), do: {:error, :invalid_message}
 
+  defp timing(%{} = data) do
+    TimingSpans.characters(
+      data["chars"],
+      data["charStartTimesMs"] || data["char_start_times_ms"],
+      data["charDurationsMs"] || data["char_durations_ms"]
+    )
+  end
+
+  defp timing(_), do: nil
+
   defp query(config) do
     URI.encode_query(
       Map.merge(if(config.language, do: %{"language_code" => config.language}, else: %{}), %{
         "model_id" => config.model,
         "output_format" => "pcm_#{config.sample_rate}",
+        "sync_alignment" => "true",
         "inactivity_timeout" => "180"
       })
     )

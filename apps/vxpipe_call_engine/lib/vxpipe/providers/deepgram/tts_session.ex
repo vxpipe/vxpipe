@@ -17,11 +17,14 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
     :request,
     :request_timer,
     :cancel_timer,
+    :last_interruption,
     :last_terminal_request,
     :pending_terminal,
+    :interrupt_offset,
     :speech_id,
     :wire,
     :wire_module,
+    aligned_clock?: true,
     request_timeout_ms: 60_000,
     cancel_timeout_ms: 5_000,
     ready?: false,
@@ -138,7 +141,7 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
         _from,
         %{request: reference, terminal?: true} = state
       ) do
-    {:reply, :ok, reset_request(state)}
+    {:reply, :ok, reset_request(%{state | aligned_clock?: false})}
   end
 
   def handle_call(
@@ -146,7 +149,7 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
         _from,
         %{request: nil, last_terminal_request: reference} = state
       ) do
-    {:reply, :ok, %{state | last_terminal_request: nil}}
+    {:reply, :ok, %{state | last_terminal_request: nil, aligned_clock?: false}}
   end
 
   def handle_call(
@@ -160,7 +163,7 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
            request_ref: reference,
            provider_request_id: provider_id
          ) do
-      :ok -> {:reply, :ok, reset_request(state)}
+      :ok -> {:reply, :ok, reset_request(%{state | aligned_clock?: false})}
       _failure -> fail_call(state)
     end
   end
@@ -175,13 +178,27 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
     if playback.request_played_ms > 0 do
       case send_control(state, FluxTextToSpeech.encode_interrupt(playback.session_played_ms)) do
         :ok ->
-          {:reply, :ok, cancel_deadline(%{state | pending_terminal: nil, phase: :interrupting})}
+          if state.aligned_clock?, do: Channel.timing(state.channel, reference, :receipt_pending)
+
+          {:reply, :ok,
+           cancel_deadline(%{
+             state
+             | pending_terminal: nil,
+               phase: :interrupting,
+               interrupt_offset: playback.session_played_ms
+           })}
 
         _failure ->
           fail_call(state)
       end
     else
-      {:reply, :ok, cancel_deadline(%{state | pending_terminal: nil, phase: :discarding})}
+      {:reply, :ok,
+       cancel_deadline(%{
+         state
+         | pending_terminal: nil,
+           phase: :discarding,
+           aligned_clock?: false
+       })}
     end
   catch
     :exit, _reason -> fail_call(state)
@@ -321,6 +338,10 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
     stop_session(state)
   end
 
+  @doc false
+  def receipt_clock?(aligned, expected, actual),
+    do: aligned and expected > 0 and expected == actual
+
   defp publish(%Signal{kind: :connected, request_id: request_id}, %{ready?: false} = state) do
     case Event.emit(state.channel, :ready,
            readiness: :provider_acknowledged,
@@ -346,10 +367,39 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
     end
   end
 
+  # The socket is ordered, but a repeated terminal event may follow the
+  # next Speak before that request has received its own SpeechStarted.
+  defp publish(
+         %Signal{kind: :speech_interrupted, provider_speech_id: id},
+         %{last_interruption: id} = state
+       )
+       when is_binary(id), do: {:ok, state}
+
+  defp publish(
+         %Signal{kind: :speech_interrupted, provider_speech_id: id},
+         %{speech_id: current} = state
+       )
+       when is_binary(current) and is_binary(id) and current != id, do: {:ok, state}
+
   defp publish(%Signal{kind: :speech_interrupted} = signal, %{phase: phase} = state)
        when phase in [:discarding, :interrupting] do
     with {:ok, state} <- associate_speech(state, signal.provider_speech_id) do
-      cancelled(state, signal.provider_speech_id)
+      aligned =
+        phase == :interrupting and is_integer(signal.audio_played_ms) and
+          receipt_clock?(state.aligned_clock?, state.interrupt_offset, signal.audio_played_ms)
+
+      if aligned and is_binary(signal.provider_speech_id) do
+        Channel.timing(
+          state.channel,
+          state.request,
+          {:receipt, signal.text_spoken, signal.text_remaining}
+        )
+      end
+
+      cancelled(
+        %{state | aligned_clock?: aligned, last_interruption: signal.provider_speech_id},
+        signal.provider_speech_id
+      )
     end
   end
 
@@ -379,7 +429,7 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
 
   defp terminal(%{phase: phase} = state, provider_id)
        when phase in [:discarding, :interrupting],
-       do: cancelled(state, provider_id)
+       do: cancelled(%{state | aligned_clock?: false}, provider_id)
 
   defp terminal(%{phase: :fenced} = state, provider_id),
     do: fenced_terminal(state, provider_id)
@@ -427,6 +477,7 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
         pending_terminal: nil,
         phase: :idle,
         request: nil,
+        interrupt_offset: nil,
         speech_id: nil,
         terminal?: false
     }

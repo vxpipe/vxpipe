@@ -22,6 +22,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
     :ref,
     :command,
     :id,
+    :interrupted_output,
     :replacement,
     pending: [],
     sequence: 0,
@@ -293,6 +294,19 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
 
   def unplayed(state, _, _), do: state
 
+  def remember_output(
+        %{speech_reply: %{ref: ref, owner: pid} = reply} = state,
+        pid,
+        ref,
+        turn,
+        ms,
+        {:awaiting_receipt, interval}
+      ) do
+    %{state | speech_reply: %{reply | interrupted_output: {turn, ms, interval}}}
+  end
+
+  def remember_output(state, _, _, _, _, _), do: state
+
   def interrupted(%{speech_reply: %{ref: ref, owner: pid} = reply} = state, pid, ref, ms) do
     case LLMReply.interrupt(reply.reducer, ref) do
       {:ok, reducer, _} ->
@@ -324,10 +338,15 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
     do: %{state | speech_reply: %{reply | reducer: reducer}}
 
   defp settle(state, reply, {:ok, reducer, {:settle, _, text}}) do
+    state = publish_receipt(state, reply, text)
     command = reply.command
 
     state =
-      if is_binary(text), do: OutputHistory.confirm(state, command, command.id, text), else: state
+      cond do
+        not is_binary(text) -> state
+        reply.interrupted? -> OutputHistory.partial(state, command, command.id, text)
+        true -> OutputHistory.confirm(state, command, command.id, text)
+      end
 
     _ = OutputHistory.settle(state, command)
 
@@ -339,6 +358,30 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
 
   defp settle(state, _, :ignored), do: state
   defp settle(state, _, _), do: unavailable(state)
+
+  defp publish_receipt(state, %{interrupted_output: {turn, ms, interval}} = reply, text)
+       when is_binary(text) do
+    alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.AgentTranscript
+    # The interrupted slot has already retired. Reuse its original identity and permissions.
+    snapshot = %{state | sts_turns: %{turn.provider_turn => turn}}
+
+    projected =
+      AgentTranscript.publish(
+        snapshot,
+        reply.owner,
+        turn.agent_id,
+        text,
+        reply.ref,
+        ms,
+        interval,
+        turn.source_sequence,
+        false
+      )
+
+    %{projected | sts_turns: state.sts_turns}
+  end
+
+  defp publish_receipt(state, _, _), do: state
 
   defp advance(state, reply, reducer) do
     next = %__MODULE__{owner: reply.owner, generation: reply.generation, reducer: reducer}

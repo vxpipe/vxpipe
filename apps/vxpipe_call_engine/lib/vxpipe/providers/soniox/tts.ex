@@ -1,4 +1,5 @@
 defmodule Vxpipe.Providers.Soniox.TTS do
+  alias Vxpipe.CallEngine.Speech.TimingSpans
   @moduledoc false
   alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
   alias Vxpipe.Providers.Soniox
@@ -72,6 +73,7 @@ defmodule Vxpipe.Providers.Soniox.TTS do
         language: config.language,
         voice: config.voice,
         sample_rate: config.sample_rate,
+        return_timestamps: true,
         audio_format: "pcm_s16le"
       }),
       JSON.encode!(%{stream_id: id, text: text, text_end: true})
@@ -101,7 +103,7 @@ defmodule Vxpipe.Providers.Soniox.TTS do
         with {:ok, pcm} <- Base.decode64(encoded),
              {:audio, pcm} <- validate_audio(pcm) do
           kind = if frame["audio_end"] == true, do: :last_audio, else: :audio
-          {:ok, {kind, id, pcm}}
+          TimingSpans.audio({kind, id, pcm}, :stream, timing(frame["timestamps"]))
         else
           _ -> {:error, :invalid_message}
         end
@@ -112,6 +114,17 @@ defmodule Vxpipe.Providers.Soniox.TTS do
   end
 
   def decode_frame(_), do: {:error, :invalid_message}
+
+  defp timing(%{} = data),
+    do:
+      TimingSpans.seconds(
+        :character,
+        data["characters"],
+        data["character_start_times_seconds"],
+        data["character_end_times_seconds"]
+      )
+
+  defp timing(_), do: nil
 
   defp error_reason("max_audio_duration_reached"), do: :audio_truncated
   defp error_reason("request_timeout"), do: :provider_timeout

@@ -37,7 +37,8 @@ defmodule Vxpipe.CallEngine.Speech.Event do
     :final,
     :output_ref,
     :audio_start_ms,
-    :audio_end_ms
+    :audio_end_ms,
+    :word_spans
   ]
 
   @type t :: %__MODULE__{}
@@ -161,7 +162,8 @@ defmodule Vxpipe.CallEngine.Speech.Event do
       :provider_request_id,
       :output_ref,
       :audio_start_ms,
-      :audio_end_ms
+      :audio_end_ms,
+      :word_spans
     ]
 
   defp allowed_fields(:response_started),
@@ -263,7 +265,8 @@ defmodule Vxpipe.CallEngine.Speech.Event do
        when kind in [:output_transcript],
        do:
          is_reference(reference) and is_binary(text) and
-           (is_nil(event.final) or is_boolean(event.final)) and valid_output_alignment?(event)
+           (is_nil(event.final) or is_boolean(event.final)) and valid_output_alignment?(event) and
+           valid_words?(event.word_spans)
 
   defp valid_kind?(%__MODULE__{
          kind: :tool_call,
@@ -303,6 +306,22 @@ defmodule Vxpipe.CallEngine.Speech.Event do
     do: is_reference(reference) and is_reference(turn)
 
   defp valid_kind?(_event), do: false
+
+  defp valid_words?(nil), do: true
+
+  defp valid_words?(words) when is_list(words) and length(words) <= 1024 do
+    Enum.reduce_while(words, 0, fn
+      {word, start, stop}, bytes
+      when is_binary(word) and is_integer(start) and is_integer(stop) and
+             start >= 0 and stop >= start and byte_size(word) + bytes <= @maximum_text_bytes ->
+        {:cont, bytes + byte_size(word)}
+
+      _, _ ->
+        {:halt, :invalid}
+    end) != :invalid
+  end
+
+  defp valid_words?(_), do: false
 
   defp valid_output_alignment?(%__MODULE__{
          output_ref: nil,

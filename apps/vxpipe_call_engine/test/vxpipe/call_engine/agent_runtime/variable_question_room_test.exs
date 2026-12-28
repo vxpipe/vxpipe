@@ -194,6 +194,18 @@ defmodule Vxpipe.CallEngine.VariableQuestionRoomTest do
 
     assert Enum.any?(
              request.messages,
+             &(&1.role == :assistant and is_binary(&1.content) and
+                 &1.content =~ ~s("message":"Where"))
+           )
+
+    refute Enum.any?(
+             request.messages,
+             &(&1.role == :assistant and &1.tool_calls == [] and is_binary(&1.content) and
+                 &1.content =~ @question)
+           )
+
+    assert Enum.any?(
+             request.messages,
              &(&1.origin == :engine and &1.content =~ "tool_invocation_completion")
            )
 

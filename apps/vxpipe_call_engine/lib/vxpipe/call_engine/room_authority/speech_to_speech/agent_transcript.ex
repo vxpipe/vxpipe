@@ -16,7 +16,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.AgentTranscript do
           binary() | reference(),
           non_neg_integer(),
           non_neg_integer(),
-          pos_integer()
+          pos_integer(),
+          boolean()
         ) :: State.t()
   def publish(
         %State{} = state,
@@ -26,7 +27,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.AgentTranscript do
         provider_turn,
         played_ms,
         interval,
-        sequence
+        sequence,
+        will_be_spoken \\ true
       )
       when is_binary(agent_id) and is_binary(text) and
              (is_binary(provider_turn) or is_reference(provider_turn)) and
@@ -49,7 +51,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.AgentTranscript do
         correlation_id: turn.correlation_id,
         text: text,
         aggregated_by: :sentence,
-        will_be_spoken: true,
+        will_be_spoken: will_be_spoken,
         occurred_at: DateTime.utc_now(:millisecond)
       }
 

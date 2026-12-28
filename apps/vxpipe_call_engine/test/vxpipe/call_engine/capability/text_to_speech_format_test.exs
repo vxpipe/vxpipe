@@ -50,6 +50,39 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeechFormatTest do
     end
   end
 
+  test "two aligned chunks cut against the resampled sink clock while final audio drains" do
+    sink = start_supervised!({TestAudioOutputSink, observer: self()})
+    {capability, wire} = start_capability(24_000, 16_000)
+    first = %{request(sink) | text: "Quick brown fox"}
+    assert :ok = TextToSpeech.synthesize(capability, first)
+    context = assert_open(wire, first.text)
+
+    for chars <- ["Quick ", "brown fox"] do
+      spans =
+        Enum.with_index(String.graphemes(chars), fn char, i -> {char, i * 10, (i + 1) * 10} end)
+
+      TestTextToSpeechTransport.deliver_control(
+        wire,
+        {:timing, context, {:chunk, {:character, spans}}}
+      )
+
+      credit =
+        TestTextToSpeechTransport.deliver_audio_with_result(
+          wire,
+          {context, :binary.copy(<<1, 0>>, 2400)}
+        )
+
+      assert_receive {:test_tts_audio_result, ^credit, :ok}, 1000
+    end
+
+    TestTextToSpeechTransport.deliver_control(wire, {:final, context})
+    assert_receive {:test_audio_output_finish, ^sink, "turn-format"}, 1000
+    assert :ok = TestAudioOutputSink.playback_progress(sink, 120, 200)
+
+    assert {:ok, [{^first, 120, {:cut, "Quick brown", :character}}]} =
+             TextToSpeech.interrupt(capability)
+  end
+
   test "interrupting a padded final frame preserves the session for the next turn" do
     sink = start_supervised!({TestAudioOutputSink, observer: self()})
     {capability, wire} = start_capability(48_000)
@@ -185,12 +218,12 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeechFormatTest do
     end
   end
 
-  defp assert_open(wire) do
+  defp assert_open(wire, text \\ "Hello") do
     assert_receive {:test_tts_control, ^wire, init}, 1_000
     assert %{"text" => " ", "context_id" => context} = JSON.decode!(init)
 
     for expected <- [
-          %{"text" => "Hello", "context_id" => context},
+          %{"text" => text, "context_id" => context},
           %{"context_id" => context, "flush" => true},
           %{"context_id" => context, "close_context" => true}
         ] do

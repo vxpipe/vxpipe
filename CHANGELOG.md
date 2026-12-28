@@ -4,6 +4,9 @@
 
 ### Added
 
+- When a caller interrupts an agent, Call Details can show the spoken part
+  of the reply. Vxpipe uses the model's timing or interruption receipt and
+  the confirmed playback position to keep the next reply in context.
 - Run a speech-to-speech agent with Fish Audio Realtime1-Mini, or pair
   Live 3 with your own language model for replies and tools. Both support
   voices from your Fish Audio workspace.

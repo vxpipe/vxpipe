@@ -319,6 +319,8 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
         :error -> participant_names
       end
 
+    cutoffs = Vxpipe.Console.InterruptedSpeech.index(history.facts)
+
     ordinary =
       history.timeline
       |> Enum.reject(
@@ -330,6 +332,7 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
           names: participant_names,
           plan: plan,
           targets: targets,
+          cutoffs: cutoffs,
           finals: finals,
           offsets: offsets
         })
@@ -383,8 +386,20 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
 
   defp project_message(entry, context) do
     case MessagePayload.project(entry.kind, entry.payload, entry.participant_id) do
-      %{text: text} = content -> message_entity(entry, text, content, context.offsets)
-      nil -> activity_entity(entry, context)
+      %{text: text} = content ->
+        case Vxpipe.Console.InterruptedSpeech.revision(entry, context.cutoffs) do
+          nil ->
+            message_entity(entry, text, content, context.offsets)
+
+          {"", revision} ->
+            Map.put(activity_entity(entry, context), "revision", revision)
+
+          {prefix, revision} ->
+            Map.put(message_entity(entry, prefix, content, context.offsets), "revision", revision)
+        end
+
+      nil ->
+        activity_entity(entry, context)
     end
   end
 

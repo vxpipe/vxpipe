@@ -5,10 +5,10 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
 
   @behaviour Vxpipe.CallEngine.Readiness.Adapter
 
-  alias Vxpipe.CallEngine.Capability.TextToSpeech.{Output, Usage}
+  alias Vxpipe.CallEngine.Capability.TextToSpeech.{Interruption, Output, Usage}
   alias Vxpipe.CallEngine.Media.{AudioOutputFrame, PCMResampler, PlaybackDownsampler, RoomFormat}
   alias Vxpipe.CallEngine.Readiness.{Resource, Watch}
-  alias Vxpipe.CallEngine.Speech.{Audio, Event, Session}
+  alias Vxpipe.CallEngine.Speech.{Audio, Event, PlaybackText, Session}
   alias Vxpipe.CallEngine.Telemetry
   alias Vxpipe.CallEngine.TextToSpeechRequest
 
@@ -44,8 +44,11 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     :exit, _reason -> {:error, :unavailable}
   end
 
+  @type interrupted ::
+          {TextToSpeechRequest.t(), non_neg_integer()}
+          | {TextToSpeechRequest.t(), non_neg_integer(), tuple()}
   @spec interrupt(pid()) ::
-          {:ok, [{TextToSpeechRequest.t(), non_neg_integer()}]} | {:error, :unavailable}
+          {:ok, [interrupted()]} | {:error, :unavailable}
   def interrupt(capability) when is_pid(capability) do
     GenServer.call(capability, :interrupt, @call_timeout)
   catch
@@ -53,7 +56,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
   end
 
   @spec interrupt(pid(), [TextToSpeechRequest.t()]) ::
-          {:ok, [{TextToSpeechRequest.t(), non_neg_integer()}]} | {:error, :unavailable}
+          {:ok, [interrupted()]} | {:error, :unavailable}
   def interrupt(capability, requests) when is_pid(capability) and is_list(requests) do
     GenServer.call(capability, {:interrupt, requests}, @call_timeout)
   catch
@@ -179,12 +182,13 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     current = state.current
 
     with {:ok, ticket} <- Session.fence_output(state.session, current.handle),
-         {:ok, played_ms, state} <- interrupt_output(current, state, observation),
+         {:ok, played_ms, known?} <- interrupt_output(current, state, observation),
          {:ok, request_id} <- Session.request_cancel(state.session, ticket, played_ms) do
       cancellation = %{
         accepted?: false,
         discarded?: false,
         from: from,
+        playback_known?: known?,
         interrupted: [{current.request, played_ms} | pending],
         played_ms: played_ms,
         request_id: request_id,
@@ -225,6 +229,21 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
       when session == state.session do
     handle_event(event, state)
   end
+
+  def handle_info(
+        {:vxpipe_tts_timing, session, ref, evidence},
+        %{session: session, current: %{handle: %{ref: ref}} = current} = state
+      ) do
+    updated =
+      case evidence do
+        :receipt_pending -> %{current | receipt_pending?: true}
+        _ -> %{current | timing: PlaybackText.add(current.timing, evidence)}
+      end
+
+    {:noreply, %{state | current: updated}}
+  end
+
+  def handle_info({:vxpipe_tts_timing, _, _, _}, state), do: {:noreply, state}
 
   def handle_info({:vxpipe_speech_audio, %Audio{session: session} = audio}, state)
       when session == state.session do
@@ -349,7 +368,10 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     case Session.cancellation_response(message, request_id) do
       {:reply, {:ok, _playback}} ->
         if cancellation.from != nil do
-          GenServer.reply(cancellation.from, {:ok, cancellation.interrupted})
+          GenServer.reply(
+            cancellation.from,
+            {:ok, Interruption.segments(state.current, cancellation)}
+          )
         end
 
         maybe_finish_cancellation(%{
@@ -495,6 +517,8 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     case Session.speak(state.session, request.text) do
       {:ok, handle} ->
         current = %{
+          timing: nil,
+          receipt_pending?: false,
           first_audio_observed?: false,
           handle: handle,
           input_samples: 0,
@@ -541,16 +565,16 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     )
 
     case result do
-      {:ok, played_ms, _receipt} -> {:ok, speech_played_ms(state, played_ms), state}
-      {:error, :wrong_turn} -> {:ok, 0, state}
+      {:ok, played_ms, _receipt} -> {:ok, speech_played_ms(state, played_ms), true}
+      {:error, :wrong_turn} -> {:ok, 0, false}
       {:error, _reason} -> {:error, :audio_output_failed, state}
     end
   end
 
   defp interrupt_output(current, state) do
     case Output.interrupt(state.output, current.handle.ref, current.request, self()) do
-      {:ok, played_ms} -> {:ok, speech_played_ms(state, played_ms), state}
-      {:error, :wrong_turn} -> {:ok, 0, state}
+      {:ok, played_ms} -> {:ok, speech_played_ms(state, played_ms), true}
+      {:error, :wrong_turn} -> {:ok, 0, false}
       {:error, _reason} -> {:error, :audio_output_failed, state}
     end
   end
@@ -571,7 +595,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     current = state.current
 
     with {:ok, ticket} <- Session.fence_output(state.session, current.handle),
-         {:ok, played_ms, state} <- interrupt_output(current, state),
+         {:ok, played_ms, _known?} <- interrupt_output(current, state),
          {:ok, request_id} <- Session.request_cancel(state.session, ticket, played_ms) do
       cancellation = %{
         accepted?: false,
@@ -592,6 +616,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
   end
 
   defp finish_cancellation(state) do
+    Interruption.terminal(state)
     _current = Usage.finish(state.current, :cancelled, state.owner)
 
     if state.cancellation.discarded? do

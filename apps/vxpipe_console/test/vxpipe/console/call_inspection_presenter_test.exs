@@ -466,6 +466,99 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
     end
   end
 
+  test "a retained interruption revises one spoken output and hides queued speech without changing the generated facts" do
+    inspection = result()
+    time = ~U[2026-09-16 09:00:00Z]
+
+    event = fn kind, sequence, payload ->
+      fact =
+        fact(kind, sequence, time,
+          participant_id: "assistant-runtime",
+          connection_id: "leg",
+          correlation_id: "turn",
+          payload: payload
+        )
+
+      %{
+        fact
+        | activation_id: "active",
+          command_id: "cmd",
+          source_policy: %{"save_transcripts" => true, "media_policy_revision" => 1}
+      }
+    end
+
+    generated =
+      event.(:agent_output_generated, 1, %{
+        "content_format" => "structured_agent_message_v1",
+        "content" => %{
+          "type" => "participant_message",
+          "participant_id" => "assistant-runtime",
+          "message" => "Quick brown fox",
+          "agent_mode" => "speaker"
+        },
+        "will_be_spoken" => true
+      })
+
+    queued = event.(:agent_output_generated, 2, %{"text" => "Later.", "will_be_spoken" => true})
+
+    delivered =
+      event.(:agent_output_delivered, 3, %{
+        "text" => "Quick brown",
+        "cutoff" => "character",
+        "output_id" => generated.id
+      })
+
+    project = fn last ->
+      history =
+        CallHistory.new([generated, queued, last], %VariableSnapshotHistory{
+          snapshots: [],
+          latest: nil
+        })
+
+      response = CallInspectionPresenter.present(%{inspection | history: history})
+      Enum.filter(response["timeline"], &(&1["kind"] == "message"))
+    end
+
+    assert [
+             %{
+               "id" => "fact-1",
+               "revision" => 3,
+               "source_sequence" => 1,
+               "value" => %{"text" => "Quick brown", "agent_mode" => "speaker"}
+             }
+           ] = project.(delivered)
+
+    changed = %{
+      queued
+      | source_policy: %{"save_transcripts" => true, "media_policy_revision" => 2}
+    }
+
+    history =
+      CallHistory.new([generated, changed, delivered], %VariableSnapshotHistory{
+        snapshots: [],
+        latest: nil
+      })
+
+    response = CallInspectionPresenter.present(%{inspection | history: history})
+    assert Enum.any?(response["timeline"], &(&1["value"]["text"] == "Later."))
+
+    assert [] == project.(%{delivered | payload: Map.put(delivered.payload, "text", "")})
+
+    for other <- [
+          %{delivered | activation_id: "new"},
+          %{delivered | command_id: "another"},
+          %{delivered | source_policy: %{"save_transcripts" => false}},
+          %{
+            delivered
+            | source_policy: %{"save_transcripts" => true, "media_policy_revision" => 2}
+          },
+          %{delivered | payload: Map.put(delivered.payload, "text", "wrong")}
+        ] do
+      assert [%{"value" => %{"text" => "Quick brown fox"}}, %{"value" => %{"text" => "Later."}}] =
+               project.(other)
+    end
+  end
+
   test "projects typed and legacy speech without exposing control JSON or invented attribution" do
     inspection = result()
 

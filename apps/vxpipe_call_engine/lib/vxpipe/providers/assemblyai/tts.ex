@@ -41,6 +41,7 @@ defmodule Vxpipe.Providers.AssemblyAI.TTS do
       model_id: config.model,
       voice_id: config.voice,
       sample_rate: config.sample_rate,
+      word_boundaries: true,
       encoding: "pcm_s16le"
     }
 

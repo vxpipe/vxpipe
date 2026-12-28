@@ -152,25 +152,15 @@ defmodule Vxpipe.Providers.Deepgram.FluxTextToSpeech do
   defp decode_message(%{"type" => "SpeechInterrupted", "metadata" => metadata} = message)
        when is_map(metadata) do
     with {:ok, signal} <-
-           signal(
-             :speech_interrupted,
-             Map.get(message, "request_id"),
-             Map.get(metadata, "speech_id"),
-             nil
-           ),
-         audio_played_ms when is_integer(audio_played_ms) and audio_played_ms >= 0 <-
-           Map.get(message, "audio_played_ms"),
-         text_spoken when is_binary(text_spoken) <- Map.get(message, "text_spoken"),
-         text_remaining when is_binary(text_remaining) <- Map.get(message, "text_remaining") do
-      {:ok,
-       %{
-         signal
-         | audio_played_ms: audio_played_ms,
-           text_spoken: text_spoken,
-           text_remaining: text_remaining
-       }}
-    else
-      _invalid -> {:error, :invalid_message}
+           signal(:speech_interrupted, message["request_id"], metadata["speech_id"], nil) do
+      case message do
+        %{"audio_played_ms" => ms, "text_spoken" => spoken, "text_remaining" => remaining}
+        when is_integer(ms) and ms >= 0 and is_binary(spoken) and is_binary(remaining) ->
+          {:ok, %{signal | audio_played_ms: ms, text_spoken: spoken, text_remaining: remaining}}
+
+        _ ->
+          {:ok, signal}
+      end
     end
   end
 

@@ -162,8 +162,13 @@ defmodule Vxpipe.Providers.Google.STSResponseDelivery do
 
   defp publish_text(state, turn) do
     case STSResponses.fetch(state.responses, turn) do
-      {:ok, %{output_ref: output, text: text}} when is_reference(output) and is_binary(text) ->
-        case Event.emit(state.channel, :output_transcript, turn_ref: turn, text: text) do
+      {:ok, %{output_ref: output, text: text, words: words}}
+      when is_reference(output) and is_binary(text) ->
+        case Event.emit(state.channel, :output_transcript,
+               turn_ref: turn,
+               text: text,
+               word_spans: words && Enum.reverse(words)
+             ) do
           :ok -> {:ok, state}
           _failure -> {:error, :session_failed}
         end

@@ -17,6 +17,14 @@ defmodule Vxpipe.Providers.Inworld.TTSSessionTest do
     assert %Event{kind: :input_submitted, request_ref: ^first} = next_event(session)
 
     complete_utterance(session, wire, first, first_context, <<1, 0, 2, 0>>)
+    TestTextToSpeechTransport.deliver_control(wire, {:timing, first_context, :flush_completed})
+
+    TestTextToSpeechTransport.deliver_control(
+      wire,
+      {:timing, first_context, {:flush, {:word, [{"again", 0, 10}]}}}
+    )
+
+    assert_receive {:vxpipe_tts_timing, ^session, ^first, {:word, [{"again", 0.125, 10.125}]}}
     assert :ok = Session.settle_output(session, handle, 1)
 
     assert {:ok, %{ref: second} = _handle} = Session.speak(session, "Again")
@@ -121,7 +129,7 @@ defmodule Vxpipe.Providers.Inworld.TTSSessionTest do
   test "only context closure finishes a reply" do
     for {event, expected} <- [
           {%{"contextCreated" => %{}}, {:ok, :ignore}},
-          {%{"flushCompleted" => %{}}, {:ok, :ignore}},
+          {%{"flushCompleted" => %{}}, {:ok, {:timing, "one", :flush_completed}}},
           {%{"audioChunk" => %{"audioContent" => "AQA="}}, {:ok, {:audio, "one", <<1, 0>>}}},
           {%{"contextClosed" => %{}}, {:ok, {:final, "one"}}},
           {%{"contextClosed" => %{}, "status" => %{"code" => 8}}, {:error, :provider_failure}}
@@ -173,6 +181,7 @@ defmodule Vxpipe.Providers.Inworld.TTSSessionTest do
 
     assert %{
              "create" => %{
+               "timestampType" => "WORD",
                "modelId" => "inworld-tts-2",
                "voiceId" => @voice,
                "audioConfig" => %{"audioEncoding" => "PCM", "sampleRateHertz" => 16_000}

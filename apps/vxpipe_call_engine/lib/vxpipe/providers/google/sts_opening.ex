@@ -26,6 +26,9 @@ defmodule Vxpipe.Providers.Google.STSOpening do
 
   def prepare(_opening), do: {:error, :invalid_opening}
 
+  def accept(opening, {:output_transcript, {text, _, _}}),
+    do: accept(opening, {:output_transcript, text})
+
   def accept(opening, {:output_transcript, text}) do
     transcript = opening.transcript <> text
     opening = %{opening | transcript: transcript}

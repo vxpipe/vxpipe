@@ -3,6 +3,13 @@ defmodule Vxpipe.CallEngine.Speech.TTSFlow do
 
   alias Vxpipe.CallEngine.Speech.{Allocation, Cancellation, ChannelFailure, Input, OutputState}
 
+  def timing(state, producer, reference, evidence) do
+    if producer == state.producer and state.descriptor.kind == :tts and
+         match?(%{ref: ^reference}, state.output.request) and Allocation.valid?(state.allocation) do
+      send(state.consumer, {:vxpipe_tts_timing, state.allocation, reference, evidence})
+    end
+  end
+
   def fence(state, command, reference) do
     ticket = %Cancellation{
       session: state.allocation,
