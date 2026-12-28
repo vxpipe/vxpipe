@@ -3,7 +3,8 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOpening do
 
   alias Vxpipe.CallEngine.Speech.Duplex.{BurstResponses, OutputSegmenter}
   alias Vxpipe.CallEngine.Speech.Opening
-  alias Vxpipe.Providers.OpenAI.{GPTLive, GPTLiveFixedOpening}
+  alias Vxpipe.CallEngine.Speech.Duplex.FixedOpening
+  alias Vxpipe.Providers.OpenAI.GPTLive
 
   def start(state, _context, _reference, _opening) when state.opening_started?,
     do: {:reply, {:error, :busy}, state}
@@ -23,7 +24,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOpening do
 
       fixed =
         case opening do
-          {:fixed, text} -> GPTLiveFixedOpening.new(state.segmenter, text)
+          {:fixed, text} -> FixedOpening.new(state.segmenter, text)
           :generated -> nil
         end
 
@@ -39,18 +40,6 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOpening do
        }}
     else
       _failure -> {:stop, {:shutdown, :session_failed}, {:error, :session_failed}, state}
-    end
-  end
-
-  def burst_opened(state, reference) do
-    context = Vxpipe.Providers.OpenAI.GPTLivePlatform.origin(state)
-
-    case BurstResponses.burst_opened(state.bursts, reference, context) do
-      {:error, _reason} = error ->
-        {state, error}
-
-      {bursts, actions} ->
-        {%{state | pending_reply_context: nil}, {bursts, actions}}
     end
   end
 

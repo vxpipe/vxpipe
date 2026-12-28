@@ -1,9 +1,8 @@
-defmodule Vxpipe.Providers.OpenAI.GPTLiveOutput do
-  @moduledoc "Admitted, credited GPT-Live audio bursts and aligned spoken text."
+defmodule Vxpipe.CallEngine.Speech.Duplex.Output do
+  @moduledoc "Admitted, credited duplex audio bursts and aligned spoken text."
 
-  alias Vxpipe.CallEngine.Speech.Duplex.{BurstResponses, OutputSegmenter}
+  alias Vxpipe.CallEngine.Speech.Duplex.{BurstResponses, FixedOpening, OutputSegmenter}
   alias Vxpipe.CallEngine.Speech.{Channel, Event}
-  alias Vxpipe.Providers.OpenAI.{GPTLiveFixedOpening, GPTLiveOpening}
 
   @maximum_queued_bytes 96_000
 
@@ -15,7 +14,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOutput do
   end
 
   def push_pcm(%{fixed_opening: opening} = state, pcm) when not is_nil(opening) do
-    case GPTLiveFixedOpening.push_pcm(opening, pcm) do
+    case FixedOpening.push_pcm(opening, pcm) do
       {:ok, opening} ->
         {:ok, %{state | fixed_opening: opening}}
 
@@ -38,7 +37,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOutput do
   end
 
   def fragment(%{fixed_opening: opening} = state, fragment) when not is_nil(opening) do
-    case GPTLiveFixedOpening.fragment(opening, fragment) do
+    case FixedOpening.fragment(opening, fragment) do
       {:ok, opening} -> {:ok, %{state | fixed_opening: opening}}
       {:error, reason} -> {:error, reason, state}
     end
@@ -59,7 +58,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOutput do
 
   def burst?(state), do: OutputSegmenter.burst?(state.segmenter)
 
-  # GPT-Live exposes a continuous stream. A gap confirms a burst, so
+  # A gap in continuous audio confirms a burst, so
   # wait one more configured gap after playout before declaring silence.
   def boundary(state) do
     if state.segments == %{} and not burst?(state) and not state.unanswered?,
@@ -151,6 +150,21 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOutput do
     end
   end
 
+  def origin(state),
+    do: state.pending_reply_context || state.private_origin || state.latest_context
+
+  defp burst_opened(state, reference) do
+    context = origin(state)
+
+    case BurstResponses.burst_opened(state.bursts, reference, context) do
+      {:error, _reason} = error ->
+        {state, error}
+
+      {bursts, actions} ->
+        {%{state | pending_reply_context: nil}, {bursts, actions}}
+    end
+  end
+
   defp apply_events(state, events) do
     Enum.reduce_while(events, {:ok, state}, fn event, {:ok, state} ->
       case apply_event(state, event) do
@@ -161,7 +175,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOutput do
   end
 
   defp apply_event(state, {:open, seg_ref}) do
-    {state, result} = GPTLiveOpening.burst_opened(state, seg_ref)
+    {state, result} = burst_opened(state, seg_ref)
 
     case result do
       {:error, :pending_response_overflow} ->

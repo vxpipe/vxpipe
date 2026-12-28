@@ -6,6 +6,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
 
   alias Vxpipe.CallEngine.Speech.Duplex.{
     BurstResponses,
+    Output,
     OutputSegmenter,
     PublishedHistory,
     TurnInference
@@ -23,7 +24,6 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
   alias Vxpipe.Providers.OpenAI.{
     GPTLive,
     GPTLiveDelegation,
-    GPTLiveOutput,
     GPTLiveOpening,
     GPTLivePlatform,
     GPTLiveRetiredTools,
@@ -289,7 +289,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
     do: {:reply, {:error, :unsupported_operation}, state}
 
   def handle_call(:data_output_boundary, _from, state),
-    do: {:reply, GPTLiveOutput.boundary(state), state}
+    do: {:reply, Output.boundary(state), state}
 
   def handle_call(:input_quiescent?, _from, state),
     do: {:reply, state.ready? and TurnInference.status(state.inference) == :idle, state}
@@ -330,7 +330,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
   end
 
   def handle_call({:interrupt, turn_ref}, _from, state) do
-    case GPTLiveOutput.interrupt(state, turn_ref) do
+    case Output.interrupt(state, turn_ref) do
       {:ok, state} -> {:reply, :ok, state}
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
@@ -375,7 +375,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
         end
 
       {:ok, {:output_fragment, fragment}} ->
-        output_result(GPTLiveOutput.fragment(state, fragment))
+        output_result(Output.fragment(state, fragment))
 
       {:ok, {:output_audio, pcm}} ->
         output_audio(state, pcm)
@@ -386,7 +386,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
                id,
                target,
                response_id,
-               GPTLivePlatform.origin(state)
+               Output.origin(state)
              ) do
           {:ok, delegation} -> {:noreply, %{state | delegation: delegation}}
           {:error, reason} -> {:stop, {:shutdown, reason}, state}
@@ -420,14 +420,14 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
 
   def handle_info({:vxpipe_speech_output, _channel, turn_ref, output_ref}, state)
       when is_reference(turn_ref) and is_reference(output_ref),
-      do: output_result(GPTLiveOutput.admitted(state, turn_ref, output_ref))
+      do: output_result(Output.admitted(state, turn_ref, output_ref))
 
   def handle_info({:vxpipe_speech_response_discard, _channel, turn_ref}, state)
       when is_reference(turn_ref),
-      do: output_result(GPTLiveOutput.discarded(state, turn_ref))
+      do: output_result(Output.discarded(state, turn_ref))
 
   def handle_info({:vxpipe_speech_credit, _channel, output_ref, credit, :ok}, state),
-    do: {:noreply, GPTLiveOutput.credit(state, output_ref, credit)}
+    do: {:noreply, Output.credit(state, output_ref, credit)}
 
   def handle_info({:setup_timeout, wire}, %{wire: wire, ready?: false} = state),
     do: {:stop, {:shutdown, failure_reason(state)}, state}
@@ -452,7 +452,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
   end
 
   def handle_info({:output_idle, generation}, %{output_generation: generation} = state) do
-    output_result(GPTLiveOutput.idle(%{state | output_timer: nil}))
+    output_result(Output.idle(%{state | output_timer: nil}))
   end
 
   def handle_info(
@@ -494,7 +494,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
   defp reply_retired_tool_result(state, call_ref, result, context) do
     case GPTLiveRetiredTools.result(state.retired_tools, call_ref, result, state.ready?) do
       {:ok, retired_tools, commands} ->
-        state = GPTLiveOutput.result_context(%{state | retired_tools: retired_tools}, context)
+        state = Output.result_context(%{state | retired_tools: retired_tools}, context)
 
         case send_controls(state, commands) do
           :ok -> {:reply, :ok, state}
@@ -566,14 +566,14 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
   end
 
   defp output_audio(state, pcm) do
-    case GPTLiveOutput.push_pcm(state, pcm) do
+    case Output.push_pcm(state, pcm) do
       {:ok, next} ->
         next =
           if next.bursts.last_index > state.bursts.last_index,
             do: GPTLivePlatform.answered(next),
             else: next
 
-        {:noreply, GPTLiveOutput.schedule_idle(next)}
+        {:noreply, Output.schedule_idle(next)}
 
       {:error, reason, state} ->
         {:stop, {:shutdown, reason}, state}
@@ -645,7 +645,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
          :ok <- send_control(state, state.wire, command),
          {:ok, state} <-
            apply_delegation_actions(
-             GPTLiveOutput.result_context(%{state | delegation: delegation}, context),
+             Output.result_context(%{state | delegation: delegation}, context),
              continuation
            ) do
       {:ok, state}
@@ -712,7 +712,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
     if state.wire_monitor, do: Process.demonitor(state.wire_monitor, [:flush])
     _ = DynamicSupervisor.terminate_child(state.socket_supervisor, state.wire)
 
-    case GPTLiveOutput.finish(%{state | resume_after_reseed?: resume?}) do
+    case Output.finish(%{state | resume_after_reseed?: resume?}) do
       {:ok, state} -> reseed_after_finish(state)
       {:error, _reason, state} -> {:stop, {:shutdown, :reseed_failed}, state}
     end
