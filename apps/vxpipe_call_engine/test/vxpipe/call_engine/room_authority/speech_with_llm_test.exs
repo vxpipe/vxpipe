@@ -259,9 +259,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
   test "a late tool result cannot speak over an immediate replacement" do
     {wire, sink, execution} = pending_tool()
     replacement = send_typed(true)
-    assert_receive {:vxpipe_event, %CallEngine.Event.AgentTurnInterrupted{} = event}, 2000
-    assert event.interruption_command_id == replacement.id
-    hear(wire, sink, "Please hold while I finish the current request.")
+    # A tool may outlive its silent generation. The replacement always owns the hold.
+    held = hear(wire, sink, "Please hold while I finish the current request.")
+    assert held.command_id == replacement.id
+    assert held.correlation_id == replacement.correlation_id
     send(execution, :release_submitted_host_tool)
 
     assert_receive {:vxpipe_event, %CallEngine.Event.ToolCallCompleted{tool_call_id: "lookup"}},
@@ -507,8 +508,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     :ok = TestAudioOutputSink.playback_progress(sink, 20, 20)
     :ok = TestAudioOutputSink.playback_completed(sink)
     assert_receive {:vxpipe_event, %TextOutput{text: ^text}}, 2000
-    assert_receive {:vxpipe_event, %AgentTurnCompleted{}}, 2000
+    assert_receive {:vxpipe_event, %AgentTurnCompleted{} = completed}, 2000
     refute_received {:vxpipe_event, %AgentTurnCompleted{}}
+    completed
   end
 
   defp start_room(opening, caller_options \\ %{}, fixture \\ :plain) do
