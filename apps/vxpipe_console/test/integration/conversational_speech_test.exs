@@ -65,7 +65,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       "data" => %{
         "function_name" => "get_current_time",
         "cancelled" => false,
-        "result" => %{"timezone" => "UTC"}
+        "result" => %{"timezone" => "UTC", "iso8601" => "2026-01-01T12:00:00Z"}
       }
     }
 
@@ -76,6 +76,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       input: true,
       spoken: false,
       done: false,
+      audible_at: 20,
       loud: 500
     }
 
@@ -85,6 +86,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     refute next.spoken
     refute next.done
     assert next.loud == 0
+    assert is_nil(next.audible_at)
 
     follow =
       %{next | expected: :pong} |> update(start) |> update(reply.("Clock ready")) |> update(stop)
@@ -93,9 +95,32 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
   end
 
   @tag :integration
+  test "a cancelled or foreign inference observation cannot satisfy the Live 3 binding" do
+    binding = %{provider: "openai", model: "gpt-6-luna"}
+
+    usage = %{
+      capability: :model_inference,
+      outcome: :cancelled,
+      provider: %{"name" => binding.provider, "model" => binding.model}
+    }
+
+    refute completed_inference?(usage, binding)
+    refute completed_inference?(%{usage | outcome: :succeeded}, %{binding | provider: "google"})
+    assert completed_inference?(%{usage | outcome: :succeeded}, binding)
+  end
+
+  @tag :integration
   test "failed turns and cancelled clocks cannot pass a live probe" do
     for event <- [
           %{"type" => "error-response"},
+          %{
+            "type" => "llm-function-call-stopped",
+            "data" => %{
+              "function_name" => "get_current_time",
+              "cancelled" => false,
+              "result" => %{}
+            }
+          },
           %{
             "type" => "llm-function-call-stopped",
             "data" => %{"function_name" => "get_current_time", "cancelled" => true}
@@ -109,6 +134,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     {:ok, keyring} = CredentialKeyring.new("test", %{"test" => :crypto.strong_rand_bytes(32)})
 
     credentials = [
+      usage_repository: {Vxpipe.Persistence.UsageStore, Repo},
       provider_credential_repository: {ProviderCredentialStore, [repo: Repo, keyring: keyring]}
     ]
 
@@ -162,15 +188,57 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     encoder = OpusEncoder.create(48_000, 1, 2_048, 64_000, 3_001)
     decoder = OpusDecoder.create(48_000, 1)
     mic = {peer, track, encoder}
-    seq = speak(mic, sample(provider, "greeting"), 0)
-    await_turn(peer, channel, decoder, if(provider == "morse", do: :local, else: :clock))
+    supervisor = start_supervised!({Task.Supervisor, []})
 
-    if provider != "morse" do
-      speak(mic, sample(provider, "ping"), seq)
-      await_turn(peer, channel, decoder, :pong)
+    exchange = fn name, sequence, expected ->
+      pcm = sample(provider, name)
+      start = System.monotonic_time(:millisecond)
+      send_audio = Task.Supervisor.async(supervisor, fn -> speak(mic, pcm, sequence) end)
+      audible_at = await_turn(peer, channel, decoder, expected)
+      assert is_integer(audible_at) and audible_at >= start
+      next = Task.await(send_audio, 10_000)
+      IO.puts("WebRTC #{model} #{expected} microphone to audible reply #{audible_at - start} ms")
+      next
     end
 
+    seq = exchange.("greeting", 0, if(provider == "morse", do: :local, else: :clock))
+    if provider != "morse", do: exchange.("ping", seq, :pong)
+
     Web.finish(c, active)
+    alias Vxpipe.Persistence.Schema.{Call, UsageObservation}
+    stored = Repo.get_by!(Call, public_id: active.call.id)
+    assert stored.state == :ended
+    assert {:error, :not_found} = Vxpipe.Gateway.Session.claim(active.session_id)
+    usage = Repo.all_by(UsageObservation, call_id: stored.id)
+
+    speech =
+      Enum.filter(
+        usage,
+        &(&1.capability == :speech_to_speech and &1.measurement["component"] == "egress_audio")
+      )
+
+    assert speech != []
+    label = if model == "morse", do: "morse_code", else: model
+    assert Enum.uniq(Enum.map(speech, & &1.provider["model"])) == [label]
+
+    audible =
+      for %{outcome: :succeeded, measurement: %{"quantity" => ms}} <- speech,
+          is_integer(ms) and ms > 0,
+          do: ms
+
+    assert length(audible) >= if(provider == "morse", do: 1, else: 2)
+    IO.puts("WebRTC #{model} completed egress #{Enum.sum(audible)} ms")
+
+    if model == "live-3" do
+      assert Enum.any?(usage, &completed_inference?(&1, agent.capabilities.llm))
+
+      refute Enum.any?(usage, &(&1.capability == :text_to_speech))
+    end
+  end
+
+  defp completed_inference?(usage, binding) do
+    usage.capability == :model_inference and usage.outcome == :succeeded and
+      usage.provider["name"] == binding.provider and usage.provider["model"] == binding.model
   end
 
   defp required_keys("morse", _), do: []
@@ -285,14 +353,21 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       input: false,
       spoken: false,
       done: false,
+      audible_at: nil,
       loud: 0
     }
 
     observe(peer, channel, decoder, evidence, System.monotonic_time(:millisecond) + 30_000)
   end
 
-  defp observe(_, _, _, %{tool: true, input: true, spoken: true, done: true, loud: n}, _)
-       when n >= 480, do: :ok
+  defp observe(
+         _,
+         _,
+         _,
+         %{tool: true, input: true, spoken: true, done: true, loud: n, audible_at: at},
+         _
+       )
+       when n >= 480, do: at
 
   defp observe(peer, channel, decoder, evidence, deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
@@ -308,7 +383,11 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
               count -> count + 1
             end
 
-          %{evidence | loud: loud}
+          at =
+            if evidence.started and loud >= 480,
+              do: evidence.audible_at || System.monotonic_time(:millisecond)
+
+          %{evidence | loud: loud, audible_at: at}
 
         {:ex_webrtc, ^peer, {:data, ^channel, raw}} ->
           update(evidence, JSON.decode!(raw))
@@ -331,10 +410,10 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
        }
 
   defp update(%{tool: true} = e, %{"type" => "bot-started-speaking"}),
-    do: %{e | started: true, spoken: false, done: false, loud: 0}
+    do: %{e | started: true, spoken: false, done: false, loud: 0, audible_at: nil}
 
   defp update(e, %{"type" => "bot-interrupted"}),
-    do: %{e | started: false, spoken: false, done: false, loud: 0}
+    do: %{e | started: false, spoken: false, done: false, loud: 0, audible_at: nil}
 
   defp update(e, %{
          "type" => "bot-output",
@@ -358,18 +437,21 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
          "data" => %{
            "function_name" => "get_current_time",
            "cancelled" => false,
-           "result" => result
+           "result" => %{"timezone" => zone, "iso8601" => time} = result
          }
-       }) do
+       })
+       when is_binary(zone) and is_binary(time) do
     refute e.tool
-    refute is_map(result) and Map.has_key?(result, "error")
-    %{e | tool: true, started: false, spoken: false, done: false, loud: 0}
+    refute Map.has_key?(result, "error")
+    assert {:ok, _, _} = DateTime.from_iso8601(time)
+    %{e | tool: true, started: false, spoken: false, done: false, loud: 0, audible_at: nil}
   end
 
   defp update(_, %{
          "type" => "llm-function-call-stopped",
          "data" => %{"function_name" => "get_current_time"}
-       }), do: flunk("clock call cancelled or missing its result")
+       }),
+       do: flunk("clock call cancelled or missing its result")
 
   defp update(e, _), do: e
 end
