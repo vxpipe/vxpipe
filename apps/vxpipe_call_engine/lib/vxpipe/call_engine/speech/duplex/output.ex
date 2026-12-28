@@ -305,7 +305,14 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.Output do
   end
 
   defp apply_action(state, {:drop_segment, seg_ref}) do
-    {segmenter, _events} = OutputSegmenter.finish(state.segmenter)
+    segmenter =
+      if state.segmenter.output_ref == seg_ref do
+        {segmenter, _events} = OutputSegmenter.finish(state.segmenter)
+        segmenter
+      else
+        state.segmenter
+      end
+
     {:ok, %{state | segmenter: segmenter, segments: Map.delete(state.segments, seg_ref)}}
   end
 

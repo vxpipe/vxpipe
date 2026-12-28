@@ -43,6 +43,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     Opening,
     OutputTranscript,
     Policy,
+    ProviderUsage,
     ResponseOrigins,
     ToolEvents,
     Usage
@@ -71,6 +72,12 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     GenServer.call(capability, {:push_audio, source_id, pcm}, @call_timeout)
   catch
     :exit, _reason -> {:error, :unavailable}
+  end
+
+  def finish_usage(capability) do
+    GenServer.call(capability, :finish_usage, 900)
+  catch
+    :exit, _ -> []
   end
 
   def input_format(capability), do: GenServer.call(capability, :input_format, @call_timeout)
@@ -262,6 +269,12 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
   end
 
   @impl true
+  def handle_call(:finish_usage, {owner, _}, %{owner: owner} = state) do
+    {:reply, ProviderUsage.finish(state), state}
+  end
+
+  def handle_call(:finish_usage, _, state), do: {:reply, [], state}
+
   def handle_call({:data_input, activation, id, call}, {owner, _}, state)
       when is_binary(id) or is_nil(id) do
     if is_nil(call) or ToolEvents.current?(state, call),
@@ -745,7 +758,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     case Session.ack(state.session, event) do
       :ok ->
         observations =
-          Vxpipe.CallEngine.Capability.SpeechToSpeech.ProviderUsage.observations(
+          ProviderUsage.observations(
             state.usage_context,
             state.descriptor,
             event.usage

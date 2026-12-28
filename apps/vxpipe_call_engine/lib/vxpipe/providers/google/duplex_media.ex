@@ -1,0 +1,167 @@
+defmodule Vxpipe.Providers.Google.DuplexMedia do
+  @moduledoc false
+  alias Vxpipe.CallEngine.Speech.Duplex.{BurstResponses, FixedOpening, Output, OutputSegmenter}
+  alias Vxpipe.CallEngine.Speech.Event
+  alias Vxpipe.Providers.Google.LiveTranscripts
+
+  @silence :binary.copy(<<0>>, 640)
+  @gap_ms 800
+
+  def new(channel, opening) do
+    {:ok, segmenter} = OutputSegmenter.new(gap_ms: @gap_ms)
+    {:ok, bursts} = BurstResponses.new()
+
+    %{
+      channel: channel,
+      opening: opening,
+      early: [],
+      early_bytes: 0,
+      segmenter: segmenter,
+      retired_segmenter: nil,
+      bursts: bursts,
+      segments: %{},
+      output_gap_ms: @gap_ms,
+      output_generation: nil,
+      output_timer: nil,
+      unanswered?: false,
+      ready?: true,
+      reseed_attempted?: false,
+      fixed_opening: nil,
+      verified_opening_ref: nil,
+      private_origin: nil,
+      pending_reply_context: nil,
+      latest_context: nil,
+      input: <<>>,
+      held?: false,
+      transcripts: LiveTranscripts.new()
+    }
+  end
+
+  def hold(media, held) do
+    %{
+      media
+      | held?: held,
+        input: <<>>,
+        transcripts: LiveTranscripts.discard(media.transcripts, "user")
+    }
+  end
+
+  def idle(media) do
+    if Output.burst?(media),
+      do: accept(media, {:audio, :binary.copy(<<0, 0>>, @gap_ms * 24)}),
+      else: {:ok, media}
+  end
+
+  def input(%{opening: opening} = media, _, _) when not is_nil(opening), do: {:ok, media}
+  def input(%{held?: true} = media, _, _), do: {:ok, media}
+
+  def input(media, context, pcm) when is_binary(pcm) and rem(byte_size(pcm), 2) == 0 do
+    if byte_size(media.input) + byte_size(pcm) <= 32_000 do
+      {:ok, Output.result_context(%{media | input: media.input <> pcm}, context)}
+    else
+      {:error, :busy}
+    end
+  end
+
+  def next(%{input: <<pcm::binary-size(640), rest::binary>>} = media),
+    do: {pcm, %{media | input: rest}}
+
+  def next(media) do
+    pcm = media.input <> binary_part(@silence, 0, 640 - byte_size(media.input))
+    {pcm, %{media | input: <<>>}}
+  end
+
+  def opening(%{opening: opening} = media, context, opening) when not is_nil(opening) do
+    fixed =
+      case opening do
+        {:fixed, text} -> FixedOpening.new(media.segmenter, text)
+        :generated -> nil
+      end
+
+    pending = Enum.reverse(media.early)
+
+    media =
+      Output.result_context(
+        %{
+          media
+          | opening: nil,
+            early: [],
+            early_bytes: 0,
+            fixed_opening: fixed,
+            pending_reply_context: context
+        },
+        context
+      )
+
+    Enum.reduce_while(pending, {:ok, media}, fn item, {:ok, acc} ->
+      case accept(acc, item) do
+        {:ok, next} -> {:cont, {:ok, next}}
+        _ -> {:halt, {:error, :failed_opening}}
+      end
+    end)
+  end
+
+  def opening(_, _, _), do: {:error, :unsupported_operation}
+
+  def accept(%{opening: opening} = media, item) when not is_nil(opening) do
+    size = media.early_bytes + :erlang.external_size(item)
+
+    if size <= 524_288 and length(media.early) < 512,
+      do: {:ok, %{media | early: [item | media.early], early_bytes: size}},
+      else: {:error, :opening_timeout}
+  end
+
+  def accept(media, {:audio, pcm}) do
+    with {:ok, next} <- Output.push_pcm(media, pcm) do
+      {:ok, Output.schedule_idle(retire_transcripts(media, next))}
+    end
+  end
+
+  def accept(media, {:transcript, event}) do
+    with {:ok, tracks, result} <-
+           LiveTranscripts.update(media.transcripts, event, segmenter(media).produced_ms) do
+      publish(%{media | transcripts: tracks}, result)
+    end
+  end
+
+  defp segmenter(%{fixed_opening: nil} = media), do: media.segmenter
+  defp segmenter(media), do: media.fixed_opening.segmenter
+
+  def discarded(media, turn) do
+    with {:ok, next} <- Output.discarded(media, turn), do: {:ok, retire_transcripts(media, next)}
+  end
+
+  defp retire_transcripts(before, next) do
+    if segmenter(before).closed_bursts != segmenter(next).closed_bursts do
+      %{next | transcripts: LiveTranscripts.discard(before.transcripts, "model")}
+    else
+      next
+    end
+  end
+
+  defp publish(media, :pending), do: {:ok, media}
+
+  defp publish(%{fixed_opening: fixed}, {:user, _, _, _}) when not is_nil(fixed),
+    do: {:error, :opening_interrupted}
+
+  defp publish(%{held?: true} = media, {:user, _, _, _}), do: {:ok, media}
+
+  defp publish(media, {:user, text, _, _}) do
+    ref = make_ref()
+
+    with :ok <- Event.emit(media.channel, :speech_started, turn_ref: ref),
+         :ok <-
+           Event.emit(media.channel, :input_transcript, turn_ref: ref, text: text, final: true),
+         :ok <-
+           Event.emit(media.channel, :turn_ended,
+             turn_ref: ref,
+             text: text,
+             endpointing: :provider_semantic
+           ),
+         do: {:ok, media}
+  end
+
+  defp publish(media, {:model, text, _, _}) do
+    Output.fragment(media, %{text: text, timing: :burst})
+  end
+end

@@ -9,6 +9,9 @@ defmodule Vxpipe.Providers.Google.Duplex do
   @enforce_keys [:headers, :voice, :language, :tools, :system_prompt, :opening]
   defstruct @enforce_keys ++ [url: @url, model: @model]
 
+  @doc false
+  def reattach?(requested, clean), do: requested and clean
+
   def models, do: [Model.new(@model, "Gemini Live Duplex 1", false, Model.free_voice("Fola"))]
 
   def public_options(options) do

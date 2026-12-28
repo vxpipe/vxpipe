@@ -4,21 +4,37 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ProviderUsage do
   alias Vxpipe.CallEngine.Id
   alias Vxpipe.CallEngine.Usage.{Attribution, Measurement, Observation, ProviderContext}
 
+  def finish(state) do
+    with true <- function_exported?(state.provider, :finish_usage, 1),
+         pid when is_pid(pid) <- Vxpipe.CallEngine.Speech.Session.provider(state.session),
+         %{} = report <- state.provider.finish_usage(pid) do
+      observations(state.usage_context, state.descriptor, report)
+    else
+      _ -> []
+    end
+  end
+
   def observations(nil, _descriptor, _usage), do: []
 
   def observations(context, descriptor, %{kind: :voice, milliseconds: ms}) do
-    build(context, descriptor.usage_identity.model, :speech_to_speech, [
-      {"voice_audio", :milliseconds, ms}
-    ])
+    build(
+      context,
+      descriptor.usage_identity.provider,
+      descriptor.usage_identity.model,
+      :speech_to_speech,
+      [
+        {"voice_audio", :milliseconds, ms}
+      ]
+    )
   end
 
-  def observations(context, _descriptor, %{
+  def observations(context, descriptor, %{
         kind: :backend,
         model: model,
         input_tokens: input,
         output_tokens: output
       }) do
-    build(context, model, :model_inference, [
+    build(context, descriptor.usage_identity.provider, model, :model_inference, [
       {"input_tokens", :tokens, input},
       {"output_tokens", :tokens, output}
     ])
@@ -26,8 +42,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ProviderUsage do
 
   def observations(_context, _descriptor, _usage), do: []
 
-  defp build(context, model, capability, components) do
-    with {:ok, provider} <- ProviderContext.new(name: "openai", model: model),
+  defp build(context, provider_name, model, capability, components) do
+    with {:ok, provider} <- ProviderContext.new(name: to_string(provider_name), model: model),
          {:ok, attribution} <-
            Attribution.new(
              room_id: Map.get(context, :room_id),

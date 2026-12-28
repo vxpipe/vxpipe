@@ -541,6 +541,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
     }
   end
 
+  def finish_usage(%State{speech_to_speech_capability: %{pid: pid}} = state) do
+    observations = Capability.finish_usage(pid)
+    Vxpipe.CallEngine.RoomAuthority.UsageObservations.record(state, pid, observations)
+  end
+
+  def finish_usage(state), do: state
+
   @spec stop(State.t()) :: State.t()
   def stop(%State{speech_to_speech_capability: nil} = state),
     do: %{state | speech_to_speech_recovery: nil}
@@ -548,6 +555,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
   def stop(%State{} = state) do
     ToolStartup.cancel_timer(state)
     state = Tools.cancel_pending(state)
+    state = finish_usage(state)
     retire_sts_enforcer(state)
 
     if state.speech_to_speech_monitor,

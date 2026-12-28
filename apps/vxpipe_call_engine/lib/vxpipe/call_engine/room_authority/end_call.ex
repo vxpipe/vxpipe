@@ -17,8 +17,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.EndCall do
   alias Vxpipe.CallEngine.Tool.Context
 
   def complete(state, reason) do
+    state = state |> finish_recording() |> SpeechToSpeech.finish_usage()
     Vxpipe.CallEngine.Archive.Recorder.ended(state.archive_recorder, reason)
-    ParticipantTransfer.room_failed(:call_ended, finish_recording(state))
+    ParticipantTransfer.room_failed(:call_ended, state)
   end
 
   # Freeze the cutoff at the decision to stop, before waiting for either

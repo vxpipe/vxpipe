@@ -48,7 +48,7 @@ defmodule Vxpipe.CallEngine.Integration.SpeechSocketPeerCloseTest do
   test "Google does not retry an unrelated policy rejection", context do
     {socket, monitor} = start_socket(context, STSSocket)
     :ok = GenServer.call(context.peer, {:send, [{:close, 1_008, @reason}]})
-    assert_receive {:vxpipe_sts_transport, ^socket, {:closed, :connection_lost}}
+    assert_receive {:vxpipe_sts_transport, ^socket, {:closed, {:peer_closed, 1_008}}}
     assert_receive {:DOWN, ^monitor, :process, ^socket, :normal}
     refute_received {:vxpipe_sts_transport, ^socket, {:closed, :session_active}}
   end

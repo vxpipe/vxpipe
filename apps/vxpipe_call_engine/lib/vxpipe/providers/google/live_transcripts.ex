@@ -9,6 +9,16 @@ defmodule Vxpipe.Providers.Google.LiveTranscripts do
   def accept?(false, true), do: true
   def accept?(_, _), do: false
 
+  def discard(state, source) do
+    open =
+      Map.new(state.open, fn
+        {id, %{source: ^source} = entry} -> {id, Map.merge(entry, %{discarded: true, text: ""})}
+        pair -> pair
+      end)
+
+    %{state | open: open}
+  end
+
   def update(
         state,
         %{"transcript_id" => id, "event_type" => "output.transcript." <> action} = packet,
@@ -31,6 +41,8 @@ defmodule Vxpipe.Providers.Google.LiveTranscripts do
     entry = %{source: source, text: "", start: now}
     {:ok, %{state | open: Map.put(state.open, id, entry)}, :pending}
   end
+
+  defp apply_event(state, %{discarded: true}, "delta", _, _, _), do: {:ok, state, :pending}
 
   defp apply_event(state, %{}, "delta", _, %{"transcription_type" => "interim"}, _),
     do: {:ok, state, :pending}
