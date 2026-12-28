@@ -137,6 +137,50 @@ defmodule Vxpipe.Providers.Google.DuplexSessionTest do
     refute_received {:test_google_sts_started, _, _}
   end
 
+  for opening <- [:generated, {:fixed, "Welcome"}] do
+    test "caller tracks queued before #{inspect(opening)} stay suppressed after authorization" do
+      opening = unquote(Macro.escape(opening))
+      {session, wire, context} = ready(opening)
+      output(wire, @tone)
+      transcript(wire, "model", "greeting", "Welcome")
+      output(wire, :binary.copy(<<0, 0>>, 19_200))
+      start_transcript(wire, "user", "early", "Private")
+      assert :ok = Session.begin_opening(session, opening, response_context: context)
+      assert %Event{response_context: ^context} = event(session, :response_started)
+      deliver(wire, "output.transcript.stop", %{"transcript_id" => "early"})
+      transcript(wire, "user", "fresh", "New")
+      event(session, :speech_started)
+      assert event(session, :input_transcript).text == "New"
+    end
+  end
+
+  test "a fixed greeting sends only silence until verified" do
+    {session, wire, context} = ready({:fixed, "Welcome"})
+    assert :ok = Session.begin_opening(session, {:fixed, "Welcome"}, response_context: context)
+    assert :ok = Session.push_audio(session, @tone, response_context: context)
+    assert Base.decode64!(control(wire, "input.audio.append")["data"]) == @keepalive
+    assert Base.decode64!(control(wire, "input.audio.append")["data"]) == @keepalive
+  end
+
+  test "a caller track on protected silence cannot interrupt the greeting or leak after it" do
+    {session, wire, context} = ready({:fixed, "Welcome"})
+    assert :ok = Session.begin_opening(session, {:fixed, "Welcome"}, response_context: context)
+    start_transcript(wire, "user", "early", "Welcome")
+    start_transcript(wire, "user", "late", "Private")
+    start_transcript(wire, "model", "greeting", "Welcome")
+    deliver(wire, "output.transcript.stop", %{"transcript_id" => "early"})
+    output(wire, @tone)
+    deliver(wire, "output.transcript.stop", %{"transcript_id" => "greeting"})
+    output(wire, :binary.copy(<<0, 0>>, 19_200))
+    assert %Event{response_context: ^context} = event(session, :response_started)
+    deliver(wire, "output.transcript.stop", %{"transcript_id" => "late"})
+    transcript(wire, "user", "fresh", "New")
+    event(session, :speech_started)
+    assert event(session, :input_transcript).text == "New"
+    _ = :sys.get_state(Session.provider(session))
+    refute_received {:vxpipe_speech, %Event{kind: :speech_started}}
+  end
+
   test "a protected fixed opening buffers until its exact spoken words have been verified" do
     {session, wire, context} = ready({:fixed, "Welcome"})
     assert :ok = Session.begin_opening(session, {:fixed, "Welcome"}, response_context: context)

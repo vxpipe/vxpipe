@@ -57,14 +57,18 @@ defmodule Vxpipe.Providers.Google.DuplexMedia do
       else: {:ok, media}
   end
 
-  def input(%{opening: opening} = media, _, _) when not is_nil(opening), do: {:ok, media}
-  def input(%{held?: true} = media, _, _), do: {:ok, media}
+  def caller_input?(opening, fixed, held?), do: is_nil(opening) and is_nil(fixed) and not held?
 
   def input(media, context, pcm) when is_binary(pcm) and rem(byte_size(pcm), 2) == 0 do
-    if byte_size(media.input) + byte_size(pcm) <= 32_000 do
-      {:ok, Output.result_context(%{media | input: media.input <> pcm}, context)}
-    else
-      {:error, :busy}
+    cond do
+      not caller_input?(media.opening, media.fixed_opening, media.held?) ->
+        {:ok, media}
+
+      byte_size(media.input) + byte_size(pcm) <= 32_000 ->
+        {:ok, Output.result_context(%{media | input: media.input <> pcm}, context)}
+
+      true ->
+        {:error, :busy}
     end
   end
 
@@ -103,7 +107,8 @@ defmodule Vxpipe.Providers.Google.DuplexMedia do
       )
 
     Enum.reduce_while(pending, {:ok, media}, fn item, {:ok, acc} ->
-      case accept(acc, item) do
+      # All queued packets arrived while caller input was suppressed.
+      case consume(acc, item, false) do
         {:ok, next} -> {:cont, {:ok, next}}
         _ -> {:halt, {:error, :failed_opening}}
       end
@@ -120,14 +125,20 @@ defmodule Vxpipe.Providers.Google.DuplexMedia do
       else: {:error, :opening_timeout}
   end
 
-  def accept(media, {:audio, pcm}) do
+  def accept(media, item) do
+    consume(media, item, caller_input?(media.opening, media.fixed_opening, media.held?))
+  end
+
+  defp consume(media, {:audio, pcm}, _) do
     with {:ok, next} <- push_audio(media, pcm), do: {:ok, Output.schedule_idle(next)}
   end
 
-  def accept(media, {:transcript, event}) do
+  defp consume(media, {:transcript, event}, caller?) do
     with {:ok, tracks, result} <-
            LiveTranscripts.update(media.transcripts, event, segmenter(media).produced_ms),
          :ok <- verify_stop(media, tracks, result),
+         # A caller track can start on provider silence and stop after the greeting.
+         tracks = if(caller?, do: tracks, else: LiveTranscripts.discard(tracks, "user")),
          {:ok, next} <- publish(%{media | transcripts: tracks}, result) do
       attach_model(next)
     end
@@ -195,11 +206,6 @@ defmodule Vxpipe.Providers.Google.DuplexMedia do
   end
 
   defp publish(media, :pending), do: {:ok, media}
-
-  defp publish(%{fixed_opening: fixed}, {:user, _, _, _}) when not is_nil(fixed),
-    do: {:error, :opening_interrupted}
-
-  defp publish(%{held?: true} = media, {:user, _, _, _}), do: {:ok, media}
 
   defp publish(media, {:user, text, _, _}) do
     ref = make_ref()
