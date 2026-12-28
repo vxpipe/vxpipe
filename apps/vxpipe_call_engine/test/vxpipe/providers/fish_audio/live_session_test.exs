@@ -90,6 +90,47 @@ defmodule Vxpipe.Providers.FishAudio.LiveSessionTest do
     refute id == other
   end
 
+  test "an unaligned completion before cancellation requires even the queued audio to play" do
+    {session, wire, context} = start_live()
+    reply = make_ref()
+    assert :ok = Session.reply(session, {:speak, reply, "Pong"}, response_context: context)
+    assert_receive {:live_sent, ^wire, %{"type" => "reply.text", "reply_id" => id}}
+    assert :ok = Session.reply(session, {:finish, reply}, response_context: context)
+    deliver(session, wire, %{"type" => "reply.started", "reply_id" => id, "at_ms" => 500})
+    event(session, :response_started)
+    assert {:ok, _output} = Session.admit_output(session, reply)
+
+    deliver(session, wire, %{
+      "type" => "audio",
+      "data" => Msgpax.Bin.new(:binary.copy(<<1, 0>>, 480))
+    })
+
+    assert_receive {:vxpipe_speech_audio, audio}
+
+    deliver(session, wire, %{
+      "type" => "audio",
+      "data" => Msgpax.Bin.new(:binary.copy(<<1, 0>>, 480))
+    })
+
+    deliver(session, wire, %{
+      "type" => "reply.done",
+      "status" => "completed",
+      "reply_id" => id,
+      "heard_text" => "Pong",
+      "basis" => "estimated",
+      "audio_end_ms" => 520
+    })
+
+    transcript = event(session, :output_transcript)
+    assert transcript.text == "Pong"
+    assert transcript.audio_end_ms == 40
+    assert :ok = Session.reply(session, {:cancel, reply}, response_context: context)
+    refute_received {:vxpipe_speech, %Event{kind: :output_completed}}
+    assert :ok = Session.ack_audio(session, audio)
+    assert event(session, :output_completed).turn_ref == reply
+    refute_received {:vxpipe_speech_audio, _}
+  end
+
   test "two interruption phases fence late text and audio, then settle a single receipt" do
     {session, wire, context} = start_live()
     reply = make_ref()

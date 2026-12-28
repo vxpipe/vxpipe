@@ -18,6 +18,7 @@ defmodule Vxpipe.Providers.FishAudio.LiveOutput do
         credit: nil,
         chunks: :queue.new(),
         bytes: 0,
+        received_bytes: 0,
         start: nil,
         deadline: :start,
         receipt: nil,
@@ -155,6 +156,10 @@ defmodule Vxpipe.Providers.FishAudio.LiveOutput do
     end
   end
 
+  @doc false
+  def confirmed?(aligned, complete, whole, cancelled),
+    do: aligned or (complete and whole and not cancelled)
+
   defp receipt(state, %{receipt: receipt}, _) when not is_nil(receipt), do: {:ok, state}
 
   defp receipt(state, reply, %{"status" => status, "heard_text" => text} = packet)
@@ -176,10 +181,18 @@ defmodule Vxpipe.Providers.FishAudio.LiveOutput do
         {:error, :missing_start}
 
       true ->
+        aligned = packet["basis"] == "aligned"
+
         evidence =
-          if is_integer(final) and final > reply.start and packet["basis"] == "aligned",
-            do: {text, final - reply.start},
-            else: {"", 0}
+          if is_integer(final) and final > reply.start and
+               confirmed?(
+                 aligned,
+                 status == "completed",
+                 text == reply.text,
+                 reply.cancelled?
+               ),
+             do: {text, playback_boundary(aligned, final - reply.start, reply.received_bytes)},
+             else: {"", 0}
 
         with {:ok, state} <- fence_terminal(state, status) do
           {:ok, %{state | reply: deadline(%{state.reply | receipt: evidence}, :settling, 15_000)}}
@@ -189,6 +202,11 @@ defmodule Vxpipe.Providers.FishAudio.LiveOutput do
 
   defp receipt(_, _, _), do: {:error, :invalid_receipt}
 
+  # An estimated end cannot certify a partial playout. Output is mono 24 kHz s16le.
+  @doc false
+  def playback_boundary(true, interval, _bytes), do: interval
+  def playback_boundary(false, interval, bytes), do: max(interval, div(bytes + 47, 48))
+
   defp fence_terminal(state, "completed"), do: {:ok, state}
   defp fence_terminal(state, _), do: interrupted(state, state.reply)
 
@@ -197,7 +215,16 @@ defmodule Vxpipe.Providers.FishAudio.LiveOutput do
     bytes = reply.bytes + byte_size(pcm)
 
     if bytes <= 192_000 do
-      {:ok, %{state | reply: %{reply | chunks: :queue.in(pcm, reply.chunks), bytes: bytes}}}
+      {:ok,
+       %{
+         state
+         | reply: %{
+             reply
+             | chunks: :queue.in(pcm, reply.chunks),
+               bytes: bytes,
+               received_bytes: reply.received_bytes + byte_size(pcm)
+           }
+       }}
     else
       {:error, :audio_overflow}
     end
