@@ -19,9 +19,11 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
 
   for {provider, model, label} <- [
         {"google", "gemini-3.5-flash-lite", "Google AI Studio"},
-        {"openai", "gpt-6-luna", "OpenAI"}
+        {"openai", "gpt-6-luna", "OpenAI"},
+        {"fish_audio", "live-3", "Fish Audio"},
+        {"fish_audio", "realtime-1-mini", "Fish Audio"}
       ] do
-    test "configured #{provider} saves and publishes through rendered editor" do
+    test "configured #{model} saves and publishes through rendered editor" do
       if is_nil(Process.whereis(Repo)), do: start_supervised!(Repo)
       sandbox = Ecto.Adapters.SQL.Sandbox.start_owner!(Repo, shared: true)
       on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(sandbox) end)
@@ -47,26 +49,34 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
       provider = unquote(provider)
       model = unquote(model)
 
-      assert {:ok, _credential} =
-               ProviderCredentials.provision(
-                 tenant.key,
-                 provider,
-                 "browser",
-                 "api_key",
-                 %{"api_key" => "synthetic-browser-only"},
-                 options
-               )
+      providers =
+        case model do
+          "live-3" -> [provider, "openai", "google"]
+          "gpt-6-luna" -> [provider, "google"]
+          _ -> [provider]
+        end
+
+      for name <- providers do
+        assert {:ok, _credential} =
+                 ProviderCredentials.provision(
+                   tenant.key,
+                   name,
+                   "browser",
+                   "api_key",
+                   %{"api_key" => "synthetic-browser-only"},
+                   options
+                 )
+      end
 
       source = source(provider, model)
 
       bootstrap = %{
         tenant: tenant.key,
         source: source,
-        catalog: %{
-          llm: %{provider => [%{id: model, name: model, default: true, voices: nil}]}
-        },
+        theme: if(model in ["live-3", "gpt-6-luna"], do: "light", else: "dark"),
+        catalog: Vxpipe.CallEngine.ModelCatalog.catalog(),
         lookups: %{
-          credentialNames: %{provider => ["browser"]},
+          credentialNames: Map.new(providers, &{&1, ["browser"]}),
           telephonyServices: [],
           mcpIntegrations: [],
           toolCatalog: %{tools: [], mcpAvailable: false}
@@ -97,11 +107,21 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
         )
 
       {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-      evidence = UniversalEditorDriver.run("http://127.0.0.1:#{port}", unquote(label))
+      evidence = UniversalEditorDriver.run("http://127.0.0.1:#{port}", unquote(label), model)
       assert evidence["revision"] == 1
       assert evidence["publishedRevision"] == 1
       assert {:ok, stored} = Calls.fetch_flow(tenant.key, evidence["flowId"], 1, options)
-      assert stored.source == JSON.decode!(JSON.encode!(source))
+
+      expected =
+        if provider == "fish_audio" do
+          put_in(source, [:defaults, :capabilities, :speech_to_speech, :options], %{
+            voice: "11111111111111111111111111111111"
+          })
+        else
+          source
+        end
+
+      assert stored.source == JSON.decode!(JSON.encode!(expected))
       assert stored.compiled_metadata["agent_protocol"]["version"] == "mode_message_v1"
 
       assert {:ok, published} =
@@ -115,6 +135,22 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
         "UNIVERSAL_EDITOR_EVIDENCE " <> JSON.encode!(Map.put(evidence, "provider", provider))
       )
     end
+  end
+
+  defp source("fish_audio", model) do
+    original = source("openai", "gpt-6-luna")
+    speech = %{provider: "fish_audio", model: model, credential_name: "browser"}
+
+    capabilities =
+      if model == "live-3", do: Map.take(original.defaults.capabilities, [:llm]), else: %{}
+
+    %{
+      original
+      | defaults: %{
+          model_type: "speech_to_speech",
+          capabilities: Map.put(capabilities, :speech_to_speech, speech)
+        }
+    }
   end
 
   defp source(provider, model) do
