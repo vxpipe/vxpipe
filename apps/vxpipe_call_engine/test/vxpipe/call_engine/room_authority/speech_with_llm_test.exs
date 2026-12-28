@@ -219,23 +219,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
   end
 
   test "a slow blocking tool runs once and only its continuation may speak" do
-    Application.put_env(:vxpipe_call_engine, :submitted_host_tool_observer, self())
-    on_exit(fn -> Application.delete_env(:vxpipe_call_engine, :submitted_host_tool_observer) end)
-    {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, :tool)
-    caller(wire, "one", "Can you check?")
-    assert_receive {:test_agent_runtime_stream, model, input}, 2000
-    assert Enum.any?(input.tools, &(&1.name == "submitted_host_tool"))
-
-    {:ok, operation} =
-      Vxpipe.AgentRuntime.ToolCall.new(
-        id: "lookup",
-        name: "submitted_host_tool",
-        arguments: %{"value" => "verified"}
-      )
-
-    {:ok, response} = ModelResponse.new(text: "", tool_calls: [operation])
-    send(model, {:test_agent_runtime_response, {:ok, response}})
-    assert_receive {:submitted_host_tool_started, execution, "verified"}, 2000
+    {wire, sink, execution} = pending_tool()
 
     Wire.deliver(wire, %{
       "type" => "turn.committed",
@@ -272,6 +256,52 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     refute_received {:test_agent_runtime_stream, _, _}
   end
 
+  test "a late tool result cannot speak over an immediate replacement" do
+    {wire, sink, execution} = pending_tool()
+    replacement = send_typed(true)
+    assert_receive {:vxpipe_event, %CallEngine.Event.AgentTurnInterrupted{} = event}, 2000
+    assert event.interruption_command_id == replacement.id
+    hear(wire, sink, "Please hold while I finish the current request.")
+    send(execution, :release_submitted_host_tool)
+
+    assert_receive {:vxpipe_event, %CallEngine.Event.ToolCallCompleted{tool_call_id: "lookup"}},
+                   2000
+
+    assert_receive {:test_agent_runtime_stream, next, request}, 2000
+    assert List.last(request.messages).content =~ "Typed"
+    answer(next, "Replacement.")
+    hear(wire, sink, "Replacement.")
+    caller(wire, "two", "Next question")
+    assert_receive {:test_agent_runtime_stream, final, followup}, 2000
+    assert List.last(followup.messages).content =~ "Next question"
+    answer(final, "Go ahead.")
+    hear(wire, sink, "Go ahead.")
+    refute_received {:submitted_host_tool_started, _, _}
+    refute_received {:live_sent, ^wire, %{"type" => "reply.text"}}
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  defp pending_tool do
+    Application.put_env(:vxpipe_call_engine, :submitted_host_tool_observer, self())
+    on_exit(fn -> Application.delete_env(:vxpipe_call_engine, :submitted_host_tool_observer) end)
+    {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, :tool)
+    caller(wire, "one", "Can you check?")
+    assert_receive {:test_agent_runtime_stream, model, input}, 2000
+    assert Enum.any?(input.tools, &(&1.name == "submitted_host_tool"))
+
+    {:ok, operation} =
+      Vxpipe.AgentRuntime.ToolCall.new(
+        id: "lookup",
+        name: "submitted_host_tool",
+        arguments: %{"value" => "verified"}
+      )
+
+    {:ok, response} = ModelResponse.new(text: "", tool_calls: [operation])
+    send(model, {:test_agent_runtime_response, {:ok, response}})
+    assert_receive {:submitted_host_tool_started, execution, "verified"}, 2000
+    {wire, sink, execution}
+  end
+
   test "a data request sees the caller message exactly once" do
     {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, :data)
     assert_receive {:authority, authority}
@@ -281,6 +311,32 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     hear(wire, sink, "Sure.")
     [log] = Map.values(:sys.get_state(authority).data_messages)
     assert ["Look this up"] = CallEngine.RoomAuthority.CallerMessages.messages(log)
+  end
+
+  test "a private data update reaches the participant LLM and only its answer is spoken" do
+    alias Vxpipe.CallEngine.TestDataRequestVoice, as: Voice
+    {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, :data)
+    assert_receive {:data_context, context}
+    lookup = Voice.request(context)
+    assert {:ok, %{event_id: event}} = Voice.respond(lookup)
+    assert_receive {:test_agent_runtime_stream, model, input}, 2000
+    latest = List.last(input.messages)
+    assert latest.origin == :engine
+
+    assert %{"event" => "call_variables_updated", "data" => %{"event_id" => ^event}} =
+             JSON.decode!(latest.content)
+
+    assert {:ok, %{event_id: ^event}} = Voice.respond(lookup)
+    refute_received {:live_sent, ^wire, %{"type" => "reply.text"}}
+    answer(model, "Found it.")
+    hear(wire, sink, "Found it.")
+    caller(wire, "next", "What next?")
+    assert_receive {:test_agent_runtime_stream, next, request}, 2000
+    assert List.last(request.messages).content =~ "What next?"
+    answer(next, "Go ahead.")
+    hear(wire, sink, "Go ahead.")
+    refute_received {:live_sent, ^wire, %{"type" => "reply.text"}}
+    refute_received {:test_agent_runtime_stream, _, _}
   end
 
   test "a text-only turn never writes a speech reply" do
@@ -565,6 +621,19 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     Wire.ready(wire)
 
     TestCallStartup.await_ready(plan.room_id, sink)
+
+    if fixture == :data do
+      ctx =
+        CallEngine.TestDataRequestVoice.context(
+          plan,
+          room,
+          plan.participants[plan.entry_caller],
+          "speech-caller"
+        )
+
+      send(self(), {:data_context, ctx})
+    end
+
     {wire, sink}
   end
 end
