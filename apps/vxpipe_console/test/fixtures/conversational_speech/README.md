@@ -10,5 +10,5 @@ Recreate with FFmpeg using the Flite filter from this directory.
 ffmpeg -f lavfi -i "flite=text='Please check the current time using the clock tool.':voice=slt" -ar 24000 -ac 1 -f s16le clock_24k_mono_s16le.pcm
 ffmpeg -f lavfi -i "flite=text='This is a sound check. Can you hear me?':voice=slt" -ar 24000 -ac 1 -f s16le sound_24k_mono_s16le.pcm
 ffmpeg -f lavfi -i "flite=text='Please count out loud very slowly from one to thirty.':voice=slt" -ar 24000 -ac 1 -f s16le count_24k_mono_s16le.pcm
-ffmpeg -f lavfi -i "flite=text='Stop counting now. This is a sound check. Can you hear me?':voice=slt" -ar 24000 -ac 1 -f s16le stop_24k_mono_s16le.pcm
+ffmpeg -f lavfi -i "flite=text='Stop counting and give me the sound check response right now.':voice=slt" -ar 24000 -ac 1 -f s16le stop_24k_mono_s16le.pcm
 ```

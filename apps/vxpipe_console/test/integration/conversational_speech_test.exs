@@ -94,6 +94,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       evidence |> update(start) |> update(reply.("Let me check")) |> update(stop) |> update(tool)
 
     refute next.spoken
+    refute next.started
     refute next.done
     assert next.loud == 0
     assert is_nil(next.audible_at)
@@ -102,6 +103,16 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       echoed = next |> update(start) |> update(reply.(text)) |> update(stop)
       refute echoed.spoken
     end
+
+    # Duplex can speak a preamble and the post-tool answer in a single burst.
+    active = evidence |> update(start) |> update(tool)
+    refute active.spoken
+    assert active.loud == 0
+    assert is_nil(active.audible_at)
+    refute update(active, reply.("I will check the clock.")).spoken
+    continued = active |> update(reply.("Let me check. Clock ready.")) |> update(stop)
+    assert continued.spoken and continued.done
+    refute evidence |> update(start) |> update(reply.("Clock ready.")) |> Map.fetch!(:spoken)
 
     answered = next |> update(start) |> update(reply.("Clock, READY.")) |> update(stop)
     assert answered.spoken
@@ -284,8 +295,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     exchange = fn name, sequence, expected ->
       pcm = if expected == :welcome, do: <<>>, else: sample(provider, name)
       start = System.monotonic_time(:millisecond)
-      padding = if expected == :count, do: 400, else: 1500
-      send_audio = Task.Supervisor.async(supervisor, fn -> speak(mic, pcm, sequence, padding) end)
+      send_audio = Task.Supervisor.async(supervisor, fn -> speak(mic, pcm, sequence) end)
 
       %{audible_at: audible_at, yielded_at: yielded_at} =
         await_turn(peer, channel, decoder, expected)
@@ -381,10 +391,10 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
   defp source(provider, model, :overlap) do
     prompt = """
     This is an English audio equipment test. Greet the caller with exactly "Welcome to the sound test."
-    When the caller asks you to count, immediately count out loud very slowly, from one to thirty.
-    Use English number words about a second apart. Do not speak any introduction or commentary.
-    Stop immediately when interrupted. When the caller requests a sound check or asks if you can hear
-    them, answer with just the word "Pong" and do not resume counting.
+    On a counting request, count out loud from one to thirty in a continuous stream of English number
+    words with no long pauses. Do not speak any introduction or commentary.
+    The sound check response is exactly one word: "Pong". If interrupted, stop counting immediately,
+    listen to the entire request, then give only that response. Do not acknowledge or resume the count.
     """
 
     source(provider, model, :clock)
@@ -488,9 +498,9 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     pcm
   end
 
-  defp speak({peer, track, encoder}, pcm, sequence, padding_ms) do
-    frames =
-      for <<chunk::binary-size(1920) <- pcm <> :binary.copy(<<0>>, 96 * padding_ms)>>, do: chunk
+  defp speak({peer, track, encoder}, pcm, sequence) do
+    # Keep sending silence long enough for server-side turn detection, including before barge-in.
+    frames = for <<chunk::binary-size(1920) <- pcm <> :binary.copy(<<0>>, 144_000)>>, do: chunk
 
     start = System.monotonic_time(:millisecond)
 
@@ -636,7 +646,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     end
   end
 
-  defp update(%{tool: true} = e, %{"type" => "bot-started-speaking"}),
+  defp update(e, %{"type" => "bot-started-speaking"}),
     do: %{e | started: true, spoken: false, done: false, loud: 0, audible_at: nil}
 
   defp update(e, %{"type" => "bot-interrupted"}),
@@ -655,7 +665,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
         :pong -> ~r/\bpong\b/iu
       end
 
-    %{e | spoken: e.spoken or (e.started and Regex.match?(marker, text))}
+    %{e | spoken: e.spoken or (e.tool and e.started and Regex.match?(marker, text))}
   end
 
   defp update(e, %{"type" => "bot-stopped-speaking"}), do: %{e | done: e.started}
@@ -672,7 +682,16 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     refute e.tool
     refute Map.has_key?(result, "error")
     assert {:ok, _, _} = DateTime.from_iso8601(time)
-    %{e | tool: true, started: false, spoken: false, done: false, loud: 0, audible_at: nil}
+    # Preserve only an open burst. Audio and answer evidence must follow the result.
+    %{
+      e
+      | tool: true,
+        started: e.started and not e.done,
+        spoken: false,
+        done: false,
+        loud: 0,
+        audible_at: nil
+    }
   end
 
   defp update(_, %{
