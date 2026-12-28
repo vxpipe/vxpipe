@@ -120,50 +120,55 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
     end
   end
 
-  test "Gemini Live starts from the saved Google key with validated public speech options" do
-    plan =
-      compile_plan(%{
-        speech_to_speech: %{
-          provider: "google",
-          model: "gemini-3.8-live",
-          options: %{voice: "Kore", turn_control: "provider"}
-        }
-      })
+  for id <- ~w(gemini-3.8-live gemini-4-live gemini-live-1) do
+    test "#{id} starts from the saved Google key with validated public speech options" do
+      model = unquote(id)
 
-    provider = Vxpipe.Providers.Google.STSSession
-    bindings = %{{"tenant-sts", "google", "default"} => %{"api_key" => "google-tenant-marker"}}
+      plan =
+        compile_plan(%{
+          speech_to_speech: %{
+            provider: "google",
+            model: model,
+            options: %{voice: "Kore", turn_control: "provider"}
+          }
+        })
 
-    settings =
-      options()
-      |> Keyword.put(:credential_source, {TestTenantCredentialSource, {self(), bindings}})
-      |> Keyword.put(:speech_to_speech, providers: %{provider => [enabled: true]})
+      provider = Vxpipe.Providers.Google.STSSession
+      bindings = %{{"tenant-sts", "google", "default"} => %{"api_key" => "google-tenant-marker"}}
 
-    assert :ok = PlanStartup.validate(plan, settings)
-    assert {:ok, startup} = PlanStartup.new(plan, settings)
-    assert {^provider, public} = startup.speech_to_speech.provider
+      settings =
+        options()
+        |> Keyword.put(:credential_source, {TestTenantCredentialSource, {self(), bindings}})
+        |> Keyword.put(:speech_to_speech, providers: %{provider => [enabled: true]})
 
-    assert public == [
-             model: "gemini-3.8-live",
-             voice: "Kore",
-             turn_control: "provider",
-             response_start?: true
-           ]
+      assert :ok = PlanStartup.validate(plan, settings)
+      assert {:ok, startup} = PlanStartup.new(plan, settings)
+      assert {^provider, public} = startup.speech_to_speech.provider
 
-    assert {:ok, descriptor} = provider.configure(public)
-    assert descriptor.input_format.sample_rate == 16_000
-    assert descriptor.format.sample_rate == 24_000
-    assert descriptor.barge_in == :room
-    assert startup.agent_activation == nil
-    config = Keyword.fetch!(startup.speech_to_speech.provider_private, :config)
-    assert config.api_key == "google-tenant-marker"
-    assert {:ok, shared} = Vxpipe.AgentRuntime.Prompt.load(:shared)
-    assert config.system_prompt == shared.text <> "\n\nAnswer briefly."
-    refute inspect(startup) =~ "tenant-marker"
+      assert public == [
+               model: model,
+               voice: "Kore",
+               turn_control: "provider",
+               response_start?: true
+             ]
 
-    disabled =
-      Keyword.put(settings, :speech_to_speech, providers: %{provider => [enabled: false]})
+      assert {:ok, descriptor} = provider.configure(public)
+      assert descriptor.input_format.sample_rate == 16_000
+      assert descriptor.format.sample_rate == 24_000
+      assert descriptor.barge_in == :room
+      assert startup.agent_activation == nil
+      config = Keyword.fetch!(startup.speech_to_speech.provider_private, :config)
+      assert config.model == model
+      assert config.api_key == "google-tenant-marker"
+      assert {:ok, shared} = Vxpipe.AgentRuntime.Prompt.load(:shared)
+      assert config.system_prompt == shared.text <> "\n\nAnswer briefly."
+      refute inspect(startup) =~ "tenant-marker"
 
-    assert :ok = PlanStartup.validate(plan, disabled)
+      disabled =
+        Keyword.put(settings, :speech_to_speech, providers: %{provider => [enabled: false]})
+
+      assert :ok = PlanStartup.validate(plan, disabled)
+    end
   end
 
   test "configured Gemini rejects unknown models and private or unsupported speech options" do

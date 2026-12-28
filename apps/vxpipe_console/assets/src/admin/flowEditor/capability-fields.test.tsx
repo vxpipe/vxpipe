@@ -147,6 +147,22 @@ test("matching the default GPT-Live revision retains the agent's own connection 
   expect(onChange).toHaveBeenCalledWith({ ...value, model: inherited.model });
 });
 
+test("Gemini upgrades preserve the voice and turn policy", async () => {
+  const value = { provider: "google", model: "gemini-3.8-live", options: { voice: "Puck", turn_control: "external" } };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} onChange={onChange} />);
+  await choose("Model", "Gemini Live 1");
+  expect(onChange).toHaveBeenCalledWith({ ...value, model: "gemini-live-1" });
+});
+
+test("switching back to 3.8 chooses its supported voice without losing turn settings", async () => {
+  const value = { provider: "google", model: "gemini-live-1", credential_name: "studio", options: { voice: "Fola", turn_control: "external" } };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} onChange={onChange} />);
+  await choose("Model", "Gemini 3.8 Live");
+  expect(onChange).toHaveBeenCalledWith({ ...value, model: "gemini-3.8-live", options: { voice: "Kore", turn_control: "external" } });
+});
+
 test("new provider selections bind to the configured connection while model changes keep it", async () => {
   render(<CredentialNamesContext value={{ deepgram: ["office"] }}><Harness /></CredentialNamesContext>);
   await choose("Provider", "Deepgram");

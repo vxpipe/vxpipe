@@ -281,6 +281,19 @@ Conversation languages select the first supported normalization locale. Mexican 
 
 [Fish Audio API keys](https://docs.fish.audio/developer-guide/getting-started/api-key) · [Streaming synthesis](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live) · [Preview transcription](https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime)
 
+### Google Gemini Live
+
+For turn-based speech, select `gemini-live-1` or `gemini-4-live` with a
+Google AI Studio connection. The picker searches
+[Google’s prebuilt voices](https://aistudio.google.com/api-reference/voices/list-voices).
+Choose a preset such as `Kore` or `Puck`. The first supported conversation
+language sets the preferred voice locale. If none matches, Google defaults to
+`en-US` voice conditioning. Both models support provider or external turn detection.
+Keep provider detection for transfer destinations.
+
+Existing `gemini-3.8-live` selections keep their voice list and settings.
+To upgrade, select a new model, test it and publish the Flow.
+
 ### Inworld
 
 Connect Inworld in Console with an API key from Inworld Portal. Testing the credential checks access to the workspace voice catalog. Voice discovery and previews use the workspace associated with the selected service binding.

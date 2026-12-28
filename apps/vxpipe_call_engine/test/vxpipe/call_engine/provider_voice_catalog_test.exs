@@ -6,6 +6,57 @@ defmodule Vxpipe.CallEngine.ProviderVoiceCatalogTest do
   @payload %{"api_key" => "synthetic-account-key"}
   @plug [plug: {Req.Test, __MODULE__}]
 
+  test "expanded Google Live presets use scoped paged discovery, locale and prebuilt detail" do
+    Req.Test.stub(__MODULE__, fn conn ->
+      assert conn.host == "generativelanguage.googleapis.com"
+      assert Plug.Conn.get_req_header(conn, "x-goog-api-key") == [@payload["api_key"]]
+      preset = %{"id" => "Fola", "display_name" => "Fola", "type" => "prebuilt"}
+
+      assert conn.request_path == "/v1beta/voices"
+      params = Plug.Conn.fetch_query_params(conn).query_params
+      assert params["type"] == "prebuilt"
+
+      case {params["search"], params["page_token"]} do
+        {"Fol", "second"} ->
+          assert params["language_code"] == "en-GB" and params["page_size"] == "50"
+
+          Req.Test.json(conn, %{
+            "voices" => [preset, %{"type" => "prompted", "id" => "private"}],
+            "next_page_token" => "third"
+          })
+
+        {"Fola", nil} ->
+          Req.Test.json(conn, %{
+            "voices" => [%{preset | "id" => "Folara"}],
+            "next_page_token" => "next"
+          })
+
+        {"Fola", "next"} ->
+          Req.Test.json(conn, %{"voices" => [preset]})
+
+        {"private", nil} ->
+          Req.Test.json(conn, %{"voices" => [%{"id" => "private", "type" => "replicated"}]})
+
+        {"loop", _} ->
+          Req.Test.json(conn, %{"voices" => [], "next_page_token" => "same"})
+      end
+    end)
+
+    for model <- ~w(gemini-live-1 gemini-4-live) do
+      selected = scope("google", model, "speech_to_speech")
+      query = %{"cursor" => "second", "search" => "Fol", "filters" => %{"language" => "en-GB"}}
+
+      assert {:ok, %{voices: [%{id: "Fola"} = voice], nextCursor: "third"}} =
+               VoiceCatalog.list(selected, query, @payload, @plug)
+
+      assert {:ok, ^voice} = VoiceCatalog.get(selected, "Fola", @payload, @plug)
+      assert {:ok, nil} = VoiceCatalog.get(selected, "private", @payload, @plug)
+
+      assert {:error, :invalid_voice_catalog_response} =
+               VoiceCatalog.get(selected, "loop", @payload, @plug)
+    end
+  end
+
   test "MiniMax voice discovery rejects malformed account credentials" do
     assert {:error, :voice_catalog_credentials_rejected} =
              VoiceCatalog.list(scope("minimax", "speech-2.8-turbo"), %{}, %{}, @plug)

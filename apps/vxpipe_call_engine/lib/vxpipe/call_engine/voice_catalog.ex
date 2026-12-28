@@ -101,6 +101,12 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   defp adapter("fish_audio", "text_to_speech", _), do: {:ok, Vxpipe.Providers.FishAudio.Voices}
   defp adapter("rime", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Rime.Voices}
 
+  defp adapter("google", "speech_to_speech", %{id: model}) do
+    if Vxpipe.Providers.Google.STS.extended_voices?(model),
+      do: {:ok, Vxpipe.Providers.Google.Voices},
+      else: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
+  end
+
   defp adapter(provider, _, _) when provider in ["google", "zenmux", "openai", "deepgram"],
     do: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
 
@@ -113,13 +119,17 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   defp filters(:finite, _scope), do: []
   defp filters(adapter, scope), do: Enum.map(adapter.filters(), &language_filter(&1, scope))
 
-  # Language filters offer the model's documented languages as base codes.
+  defp language_codes(%{provider: "google"}, values), do: values
+
+  defp language_codes(_, values),
+    do: values |> Enum.map(&(&1 |> String.split("-", parts: 2) |> hd())) |> Enum.uniq()
+
   defp language_filter(%{type: "language"} = filter, scope) do
     kind = if scope.capability == "speech_to_speech", do: :sts, else: :tts
 
     case Vxpipe.CallEngine.Speech.CatalogLanguages.descriptor(kind, scope.provider, scope.model) do
       %{values: [_ | _] = values} ->
-        codes = values |> Enum.map(&(&1 |> String.split("-", parts: 2) |> hd())) |> Enum.uniq()
+        codes = language_codes(scope, values)
         Map.put(filter, :options, Enum.map(codes, &%{value: &1, label: &1}))
 
       _ ->

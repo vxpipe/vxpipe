@@ -512,16 +512,24 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     end
   end
 
-  def speech_options(%CapabilitySelection{
-        kind: :speech_to_speech,
-        provider: "google",
-        model: "gemini-3.8-live",
-        options: input
-      }) do
+  def speech_options(
+        %CapabilitySelection{
+          kind: :speech_to_speech,
+          provider: "google",
+          model: model,
+          options: input
+        } = selection
+      ) do
+    language =
+      Vxpipe.CallEngine.Speech.ModelLanguages.option(
+        List.first(CapabilitySelection.languages(selection))
+      )
+
     with {:ok, options} <- normalize(input, [:voice, :turn_control]),
          {:ok, public} <-
-           GoogleSTS.public_options(Keyword.put(options, :model, "gemini-3.8-live")) do
-      {:ok, [model: public.model, voice: public.voice, turn_control: public.turn_control]}
+           GoogleSTS.public_options(language ++ Keyword.put(options, :model, model)) do
+      {:ok,
+       language ++ [model: public.model, voice: public.voice, turn_control: public.turn_control]}
     end
   end
 

@@ -1702,6 +1702,19 @@ defmodule Vxpipe.Providers.Google.STSSessionTest do
     refute_received {:DOWN, ^monitor, :process, _, _}
   end
 
+  for model <- ~w(gemini-live-1 gemini-4-live) do
+    test "#{model} sends the negotiated selection before readiness and reports its own usage identity" do
+      model = unquote(model)
+      {session, wire} = start_session(model: model, language: "en-GB")
+      assert_receive {:test_google_sts_control, ^wire, setup}
+      setup = JSON.decode!(setup)["setup"]
+      assert setup["model"] == "models/" <> model
+      assert setup["generationConfig"]["speechConfig"]["languageCode"] == "en-GB"
+      assert {:ok, descriptor} = Session.describe(session)
+      assert descriptor.usage_identity.model == model
+    end
+  end
+
   test "Google STS is declared and accepts the configured Gemini selection" do
     assert {:ok, STSSession} = Vxpipe.Providers.Registry.fetch_capability("google", :sts)
 
@@ -1726,7 +1739,8 @@ defmodule Vxpipe.Providers.Google.STSSessionTest do
     {:ok, base_config} =
       STS.new(
         api_key: "synthetic-google-sts-key",
-        model: "gemini-3.8-live",
+        model: Keyword.get(opts, :model, "gemini-3.8-live"),
+        language: Keyword.get(opts, :language),
         voice: "Kore",
         turn_control: turn_control
       )
@@ -1736,7 +1750,12 @@ defmodule Vxpipe.Providers.Google.STSSessionTest do
         {:ok, activation} ->
           {:ok, {STSSession, _public}, private} =
             Vxpipe.CallEngine.SpeechToSpeechRuntime.provider(
-              {STSSession, [api_key: "synthetic-google-sts-key", turn_control: turn_control]},
+              {STSSession,
+               [
+                 api_key: "synthetic-google-sts-key",
+                 model: base_config.model,
+                 turn_control: turn_control
+               ]},
               [],
               activation
             )
@@ -1758,7 +1777,8 @@ defmodule Vxpipe.Providers.Google.STSSessionTest do
       Session.start(CapabilityTree.scope(scope),
         provider: STSSession,
         options:
-          [model: "gemini-3.8-live", voice: "Kore", turn_control: turn_control] ++
+          [model: config.model, voice: "Kore", turn_control: turn_control] ++
+            Keyword.take(opts, [:language]) ++
             Keyword.take(opts, [:response_start?]),
         private: private,
         owner: self()

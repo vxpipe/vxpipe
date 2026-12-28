@@ -5,21 +5,26 @@ defmodule Vxpipe.CallEngine.Integration.GeminiLiveHostedTest do
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
   alias Vxpipe.Providers.Google.{STS, STSSession}
   alias Vxpipe.CallEngine.TestDeepgramAudioConfirmation
-  alias Vxpipe.Providers.LiveModels
 
   @moduletag :live_providers
   @moduletag :live_gemini
   @moduletag timeout: 120_000
   @moduletag capture_log: true
 
-  test "real microphone PCM produces credited speech and a subsequent typed turn" do
+  for id <- ~w(gemini-4-live gemini-live-1) do
+    test "#{id} real microphone PCM produces credited speech and a subsequent typed turn" do
+      check_turns(unquote(id))
+    end
+  end
+
+  defp check_turns(model) do
     deadline = System.monotonic_time(:millisecond) + 110_000
     scope = start_supervised!({CapabilityTree, owner: self()})
 
     assert {:ok, config} =
              STS.new(
                api_key: System.fetch_env!("GEMINI_API_KEY"),
-               model: LiveModels.speech("google", :sts),
+               model: model,
                voice: "Kore",
                system_prompt: "Speak briefly in English. Respond to greetings with Hello."
              )

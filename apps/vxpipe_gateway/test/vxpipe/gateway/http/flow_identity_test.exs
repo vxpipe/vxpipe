@@ -81,7 +81,9 @@ defmodule Vxpipe.Gateway.HTTP.FlowIdentityTest do
 
   for {provider, original, upgrades, options} <- [
         {"openai", "gpt-live-1", ~w(gpt-live-1.1 gpt-live-1.2),
-         %{"voice" => "cedar", "backend_model" => "gpt-6-luna"}}
+         %{"voice" => "cedar", "backend_model" => "gpt-6-luna"}},
+        {"google", "gemini-3.8-live", ~w(gemini-4-live gemini-live-1),
+         %{"voice" => "Puck", "turn_control" => "provider"}}
       ] do
     test "#{provider} speech upgrades publish explicitly and keep earlier revisions pinned",
          ctx do

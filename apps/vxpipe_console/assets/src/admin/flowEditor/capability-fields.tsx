@@ -217,11 +217,14 @@ function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: m
   function onModel(id: string) {
     const selected = models.find((model) => model.id === id);
     if (selected && value && id !== value.model) {
-      const upgrade = kind === "speech_to_speech" && value.provider === "openai";
+      const gemini = ["gemini-3.8-live", "gemini-4-live", "gemini-live-1"];
+      const upgrade = kind === "speech_to_speech" && (value.provider === "openai" ||
+        (value.provider === "google" && gemini.includes(value.model) && gemini.includes(id)));
+      const option = value.provider === "openai" ? "backend_model" : "turn_control";
       if (kind !== "text_to_speech" && value.provider === inherited?.provider && id === inherited.model) {
         const overrides = upgrade && (value.credential_name !== inherited.credential_name ||
           value.options?.voice !== inherited.options?.voice ||
-          value.options?.backend_model !== inherited.options?.backend_model);
+          value.options?.[option] !== inherited.options?.[option]);
         if (!overrides) { onChange(undefined); return; }
       }
       const next = { ...value };
@@ -229,11 +232,12 @@ function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: m
       delete next.languages;
       const replacement = selectionForModel(value.provider, selected, kind);
       if (upgrade && value.options) {
-        const { voice, backend_model } = value.options;
+        const { voice } = value.options;
+        const setting = value.options[option];
         replacement.options = {
           ...replacement.options,
-          ...(typeof voice === "string" && { voice }),
-          ...(typeof backend_model === "string" && { backend_model }),
+          ...(id !== "gemini-3.8-live" && typeof voice === "string" && { voice }),
+          ...(typeof setting === "string" && { [option]: setting }),
         };
       }
       onChange({ ...next, ...replacement });

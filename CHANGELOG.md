@@ -4,6 +4,8 @@
 
 ### Added
 
+- Use Gemini Live 1 or Gemini 4 Live with Google AI Studio. Search the
+  expanded voice library and keep your turn settings when upgrading.
 - Choose OpenAI GPT-Live 1.1 or 1.2 for speech-to-speech agents. You can
   keep the same connection and choose the voice and delegated model separately.
 

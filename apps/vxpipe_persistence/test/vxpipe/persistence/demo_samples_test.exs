@@ -233,6 +233,8 @@ defmodule Vxpipe.Persistence.DemoSamplesTest do
            "speech_to_text" => "mistral",
            "text_to_speech" => "mistral"
          }},
+        {["google"],
+         %{"llm" => "google", "speech_to_text" => "google", "text_to_speech" => "google"}},
         {["openai"], %{"speech_to_speech" => "openai"}}
       ] do
     @services services

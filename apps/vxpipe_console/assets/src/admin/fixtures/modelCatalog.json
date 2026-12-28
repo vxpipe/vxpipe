@@ -121,6 +121,26 @@
     ],
     "google": [
       {
+        "default": false,
+        "id": "gemini-live-1",
+        "name": "Gemini Live 1",
+        "voices": {
+          "default": "Kore",
+          "type": "free_text",
+          "parameter": "voice"
+        }
+      },
+      {
+        "default": false,
+        "id": "gemini-4-live",
+        "name": "Gemini 4 Live",
+        "voices": {
+          "default": "Kore",
+          "type": "free_text",
+          "parameter": "voice"
+        }
+      },
+      {
         "default": true,
         "id": "gemini-3.8-live",
         "name": "Gemini 3.8 Live",

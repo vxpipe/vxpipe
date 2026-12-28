@@ -33,7 +33,7 @@ defmodule Vxpipe.Providers.LiveModels do
       tts: "s2.1-pro",
       tts_voice: "9a9cf47702da476aa4629e2506d4a857"
     },
-    "google" => %{sts: "gemini-3.8-live"},
+    "google" => %{sts: "gemini-live-1"},
     "elevenlabs" => %{
       stt: "scribe_v2_realtime",
       sts_backend: "gemini-3.5-flash-lite",

@@ -171,7 +171,7 @@ defmodule Vxpipe.Console.ConfiguredTelephonyTransferFixtureTest do
 
       assert model.capabilities.speech_to_speech == %{
                provider: "google",
-               model: "gemini-3.8-live",
+               model: "gemini-live-1",
                credential_name: "live-telephony",
                options: %{voice: "Kore", turn_control: "provider"}
              }

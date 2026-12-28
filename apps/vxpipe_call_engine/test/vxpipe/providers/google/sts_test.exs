@@ -298,6 +298,37 @@ defmodule Vxpipe.Providers.Google.STSTest do
     assert Enum.map(chunks, &byte_size/1) == [131_072, 4]
   end
 
+  test "turn-based revisions carry the selected voice, locale, audio and activity policy" do
+    for model <- ~w(gemini-live-1 gemini-4-live), control <- ~w(provider external) do
+      assert {:ok, config} =
+               STS.new(
+                 api_key: "fixture",
+                 model: model,
+                 voice: "Puck",
+                 language: "en-GB",
+                 turn_control: control
+               )
+
+      setup = STS.setup(config)["setup"]
+      assert setup["model"] == "models/" <> model
+
+      assert setup["generationConfig"]["speechConfig"] == %{
+               "voiceConfig" => %{"prebuiltVoiceConfig" => %{"voiceName" => "Puck"}},
+               "languageCode" => "en-GB"
+             }
+
+      assert setup["realtimeInputConfig"]["automaticActivityDetection"]["disabled"] ==
+               (control == "external")
+
+      assert {:ok, options} = STS.public_options(model: model)
+      assert {options.input_sample_rate, options.output_sample_rate} == {16_000, 24_000}
+      assert {:error, :invalid_configuration} = STS.public_options(model: model, language: "xx")
+
+      assert {:error, :invalid_configuration} =
+               STS.public_options(model: model, voice: "voice_private")
+    end
+  end
+
   test "public options pin the live model with 16k input and 24k output" do
     assert {:ok, public} = STS.public_options(model: "gemini-3.8-live", voice: "Kore")
     assert public.model == "gemini-3.8-live"

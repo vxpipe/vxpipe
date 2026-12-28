@@ -18,10 +18,11 @@ defmodule Vxpipe.Console.AgentModelFieldsTest do
 
   # The editor may carry an explicit voice and backend only within compatible revisions.
   def retain_options?(capability, provider),
-    do: capability == :speech_to_speech and provider == :openai
+    do: capability == :speech_to_speech and (provider == :openai or provider == :google_bidi)
 
-  laws "GPT-Live upgrades keep explicit voice and delegation" do
+  laws "upgrades keep compatible speech settings" do
     law(upgrade(), expects: retain_options?(:speech_to_speech, :openai))
+    law(gemini(), expects: retain_options?(:speech_to_speech, :google_bidi))
     law(other_kind(), expects: not retain_options?(:text_to_speech, :openai))
     law(other_protocol(), expects: not retain_options?(:speech_to_speech, :fish_audio))
   end
