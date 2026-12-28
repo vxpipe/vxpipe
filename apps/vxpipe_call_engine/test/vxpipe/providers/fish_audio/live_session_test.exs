@@ -360,6 +360,19 @@ defmodule Vxpipe.Providers.FishAudio.LiveSessionTest do
     assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 1000
   end
 
+  test "a silent inbound socket expires even while microphone padding is sent" do
+    {session, _wire, _} = start_live()
+    pid = Session.provider(session)
+    monitor = Process.monitor(pid)
+
+    :sys.replace_state(pid, fn state ->
+      %{state | last_packet: System.monotonic_time(:millisecond) - 30_001}
+    end)
+
+    assert_receive {:DOWN, ^monitor, :process, ^pid, {:shutdown, :session_failed}}, 1000
+    refute_received {:live_wire, _}
+  end
+
   test "an ending warning closes an idle session without starting a replacement" do
     {session, wire, _} = start_live()
     pid = Session.provider(session)

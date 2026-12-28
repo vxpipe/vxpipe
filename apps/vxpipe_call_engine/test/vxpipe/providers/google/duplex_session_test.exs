@@ -36,6 +36,59 @@ defmodule Vxpipe.Providers.Google.DuplexSessionTest do
     refute_received {:test_google_sts_started, _, _}
   end
 
+  test "caller evidence can overlap a model burst without ending or relabeling it" do
+    {session, wire, context} = ready()
+    :ok = Session.push_audio(session, @tone, response_context: context)
+    output(wire, @tone)
+    start_transcript(wire, "model", "voice", "Hello")
+    reply = event(session, :response_started).turn_ref
+    assert {:ok, _} = Session.admit_output(session, reply)
+    assert_receive {:vxpipe_speech_audio, audio}, 1000
+    :ok = Session.ack_audio(session, audio)
+
+    callers =
+      for {word, frames} <- [{"Uh-huh", 1}, {"Tell me more about it", 50}] do
+        start_transcript(wire, "user", word, word)
+
+        for _ <- 1..frames do
+          output(wire, @tone)
+          assert_receive {:vxpipe_speech_audio, next}, 1000
+          :ok = Session.ack_audio(session, next)
+        end
+
+        deliver(wire, "output.transcript.stop", %{"transcript_id" => word})
+        caller = event(session, :speech_started).turn_ref
+        assert caller != reply
+        assert %Event{turn_ref: ^caller, text: ^word} = event(session, :input_transcript)
+        assert event(session, :turn_ended).turn_ref == caller
+        caller
+      end
+
+    assert length(Enum.uniq(callers)) == 2
+    refute_received {:vxpipe_speech, %Event{kind: :interrupted}}
+    deliver(wire, "output.transcript.stop", %{"transcript_id" => "voice"})
+    output(wire, :binary.copy(<<0, 0>>, 19_200))
+    assert %Event{turn_ref: ^reply, text: "Hello"} = event(session, :output_transcript)
+    refute_received {:vxpipe_speech, %Event{kind: :response_started}}
+  end
+
+  test "a blocked audio sink exhausts bounded output credit and closes without replay" do
+    {session, wire, context} = ready()
+    pid = Session.provider(session)
+    monitor = Process.monitor(pid)
+    :ok = Session.push_audio(session, @tone, response_context: context)
+    output(wire, @tone)
+    reply = event(session, :response_started).turn_ref
+    assert {:ok, _} = Session.admit_output(session, reply)
+    assert_receive {:vxpipe_speech_audio, _}, 1000
+    for _ <- 1..10, do: output(wire, :binary.copy(@tone, 10))
+    _ = :sys.get_state(pid)
+    refute_received {:vxpipe_speech_audio, _}
+    output(wire, @tone)
+    assert_receive {:DOWN, ^monitor, :process, ^pid, {:shutdown, :session_failed}}, 1000
+    refute_received {:test_google_sts_started, _, _}
+  end
+
   test "one tool call continues the audio clock until the result is returned exactly once" do
     {session, wire, context} = ready()
     :ok = Session.push_audio(session, <<0, 0>>, response_context: context)
