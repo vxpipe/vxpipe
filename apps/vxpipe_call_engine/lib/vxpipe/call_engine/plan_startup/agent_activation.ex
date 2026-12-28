@@ -19,7 +19,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.AgentActivation do
   def new(%ResolvedCallPlan{} = plan, %ResolvedCallPlan.Participant{} = receiver, options)
       when is_list(options) do
     with %CapabilitySelection{} = model_selection <-
-           receiver.capabilities.model_inference,
+           receiver.capabilities.llm,
          owner when is_pid(owner) <- Keyword.get(options, :owner),
          settings when is_list(settings) <- Keyword.get(options, :agent_runtime),
          {:ok, model} <- AgentModel.resolve(model_selection, plan.tenant_id, options),
@@ -74,7 +74,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.AgentActivation do
            runtime: :agent_runtime,
            model_provider: model.provider,
            model: model.configuration,
-           provider: receiver.capabilities.model_inference.provider,
+           provider: receiver.capabilities.llm.provider,
            usage_provider: usage_provider,
            protected_tools: Vxpipe.CallEngine.DataRequest.Access.protected_tools(plan),
            tools: receiver.tools
@@ -233,7 +233,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.AgentActivation do
   end
 
   defp model_usage_provider(plan, receiver) do
-    selection = receiver.capabilities.model_inference
+    selection = receiver.capabilities.llm
 
     ProviderContext.new(
       name: selection.provider,
@@ -244,7 +244,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.AgentActivation do
 
   defp unsupported_model(receiver) do
     unsupported(
-      ["participants", receiver.flow_key, "capabilities", "model_inference"],
+      ["participants", receiver.flow_key, "capabilities", "llm"],
       "must select a supported inline model with available tenant credentials"
     )
   end

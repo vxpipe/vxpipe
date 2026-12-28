@@ -39,7 +39,7 @@ defmodule Vxpipe.CallEngine.Flow.STSExampleTest do
     assert {:ok, plan} = FlowCompiler.compile(flow, invocation, %{host_tools: %{}})
     assistant = plan.participants["assistant"]
     assert assistant.capabilities.speech_to_speech.provider == "morse"
-    assert assistant.capabilities.model_inference == nil
+    assert assistant.capabilities.llm == nil
     assert assistant.capabilities.text_to_speech == nil
 
     assert File.exists?(

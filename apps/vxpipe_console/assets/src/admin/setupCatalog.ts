@@ -58,7 +58,7 @@ export function capabilityProviderName(id: string): string {
 }
 
 const catalogCapability: Record<VoiceCapability, CatalogCapability> = {
-  stt: "speech_to_text", llm: "model_inference", tts: "text_to_speech", s2s: "speech_to_speech",
+  stt: "speech_to_text", llm: "llm", tts: "text_to_speech", s2s: "speech_to_speech",
 };
 export type ProviderCapabilities = Record<string, string[]>;
 

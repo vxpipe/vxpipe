@@ -28,7 +28,7 @@ variable.source.participants.specialist = { ...phone.source.participants.special
 variable.source.participants.intake = { type: "agent", prompt: "Help the caller.", transfers: ["specialist"], variable_permissions: { routing: ["read"] } };
 const overrides = structuredClone(phone);
 overrides.source.defaults = { model_type: "llm", capabilities: {
-  model_inference: { provider: "fixture", model: "test" },
+  llm: { provider: "fixture", model: "test" },
   text_to_speech: { provider: "morse", model: "morse" },
   speech_to_text: { provider: "deepgram", model: "flux-general-multi", options: { encoding: "linear16", sample_rate: 48000 } },
 } };

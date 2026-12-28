@@ -11,7 +11,7 @@ function base(): FlowSource {
   return {
     schema_version: "20261128.01",
     incoming_call: { caller: "caller", handled_by: "assistant" },
-    defaults: { model_type: "llm", capabilities: { model_inference: llm, text_to_speech: tts, speech_to_text: stt } },
+    defaults: { model_type: "llm", capabilities: { llm: llm, text_to_speech: tts, speech_to_text: stt } },
     participants: {
       caller: { type: "human", connection: { service: "web", mode: "receive", admission: "start_call" } },
       assistant: {
@@ -44,7 +44,7 @@ test("initial caller and outgoing callee get no briefing voice summary", () => {
   const outgoing: FlowSource = {
     schema_version: "20261128.01",
     outgoing_call: { callee: "callee", handled_by: "assistant" },
-    defaults: { model_type: "llm", capabilities: { model_inference: llm, text_to_speech: tts } },
+    defaults: { model_type: "llm", capabilities: { llm: llm, text_to_speech: tts } },
     participants: {
       callee: { type: "human", connection: { service: "phone", mode: "dial", admission: "start_call", number: "+15550001000" } },
       assistant: {
@@ -58,7 +58,7 @@ test("initial caller and outgoing callee get no briefing voice summary", () => {
 
 test("missing briefing voice is a draft issue naming the participant and both fixes", () => {
   const source = base();
-  source.defaults = { model_type: "llm", capabilities: { model_inference: llm, speech_to_text: stt } };
+  source.defaults = { model_type: "llm", capabilities: { llm: llm, speech_to_text: stt } };
   const issues = validateSource(source);
   expect(issues).toContainEqual(expect.objectContaining({
     code: "missing_model_selection",

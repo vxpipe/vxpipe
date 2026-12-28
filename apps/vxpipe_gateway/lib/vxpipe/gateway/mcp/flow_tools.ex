@@ -20,7 +20,7 @@ defmodule Vxpipe.Gateway.MCP.FlowTools do
   @catalog Map.merge(@tenant, @paging)
            |> Map.put(:capability, %{
              type: "string",
-             enum: ~w(speech_to_text text_to_speech speech_to_speech model_inference decisions)
+             enum: ~w(speech_to_text text_to_speech speech_to_speech llm decisions)
            })
   @write_names ~w(create_flow update_flow publish_flow_revision)
   @services put_in(
@@ -292,6 +292,10 @@ defmodule Vxpipe.Gateway.MCP.FlowTools do
 
   @doc false
   def valid_target?(id?, base?), do: (id? and base?) or (not id? and not base?)
+
+  defp validate(name, %{"capability" => "model_inference"} = arguments)
+       when name in ["list_services", "list_provider_models"],
+       do: validate(name, %{arguments | "capability" => "llm"})
 
   defp validate(name, arguments) when is_map(arguments) do
     with %{inputSchema: schema} <- Enum.find(@tools, &(&1.name == name)),

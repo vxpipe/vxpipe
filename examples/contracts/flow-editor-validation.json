@@ -2,7 +2,7 @@
   "bases": {
     "keypad": {
       "schema_version": "20261128.01",
-      "defaults": {"model_type": "llm", "capabilities": {"model_inference": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse", "model": "morse"}, "speech_to_text": {"provider": "morse", "model": "morse"}}},
+      "defaults": {"model_type": "llm", "capabilities": {"llm": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse", "model": "morse"}, "speech_to_text": {"provider": "morse", "model": "morse"}}},
       "incoming_call": {
         "caller": "caller",
         "handled_by": "assistant"
@@ -72,7 +72,7 @@
     },
     "incoming": {
       "schema_version": "20261128.01",
-      "defaults": {"model_type": "llm", "capabilities": {"model_inference": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse", "model": "morse"}, "speech_to_text": {"provider": "morse", "model": "morse"}}},
+      "defaults": {"model_type": "llm", "capabilities": {"llm": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse", "model": "morse"}, "speech_to_text": {"provider": "morse", "model": "morse"}}},
       "incoming_call": {
         "caller": "caller",
         "handled_by": "assistant"
@@ -102,7 +102,7 @@
     },
     "outgoing": {
       "schema_version": "20261128.01",
-      "defaults": {"model_type": "llm", "capabilities": {"model_inference": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse", "model": "morse"}, "speech_to_text": {"provider": "morse", "model": "morse"}}},
+      "defaults": {"model_type": "llm", "capabilities": {"llm": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse", "model": "morse"}, "speech_to_text": {"provider": "morse", "model": "morse"}}},
       "participants": {
         "caller": {
           "type": "human",
@@ -1500,7 +1500,7 @@
           "value": {
             "model_type": "llm",
             "capabilities": {
-              "model_inference": {
+              "llm": {
                 "provider": "google"
               }
             }
@@ -1510,7 +1510,7 @@
       "expected_path": [
         "defaults",
         "capabilities",
-        "model_inference",
+        "llm",
         "model"
       ]
     },
@@ -1525,7 +1525,7 @@
           "value": {
             "model_type": "llm",
             "capabilities": {
-              "model_inference": {
+              "llm": {
                 "provider": "google",
                 "model": "gemini-2.5-flash",
                 "options": {
@@ -1539,7 +1539,7 @@
       "expected_path": [
         "defaults",
         "capabilities",
-        "model_inference",
+        "llm",
         "options"
       ]
     },

@@ -419,7 +419,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
     assert {:ok, original} = CallEngine.RoomAuthority.readiness_binding(authority)
 
     initial_models = %{
-      reception.participant_id => original.participants[reception.participant_id].model_inference
+      reception.participant_id => original.participants[reception.participant_id].llm
     }
 
     {_client, _listener, attempts, _models, _last_player} =
@@ -500,7 +500,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
                    original.connections[client.connection_id]
 
           participant = Map.fetch!(plan.participants, destination)
-          coordinator = after_transfer.participants[participant.participant_id].model_inference
+          coordinator = after_transfer.participants[participant.participant_id].llm
           assert is_pid(coordinator)
           refute coordinator == Map.get(models, participant.participant_id)
 
@@ -1090,7 +1090,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
     assert_receive {:test_agent_runtime_model_preparing, model}, 2_000
 
     assert_receive {:native_startup, [:vxpipe, :call_engine, :startup, :progress], _,
-                    %{blockers: [:model_inference]}},
+                    %{blockers: [:llm]}},
                    1_000
 
     send(model, :release_test_agent_runtime_model)
@@ -3464,7 +3464,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
     assert {:ok, prepared_room} =
              Vxpipe.CallEngine.Readiness.Preparation.run(room_authority, candidate)
 
-    assert Enum.any?(prepared_room.resources, &(&1.kind == :model_inference))
+    assert Enum.any?(prepared_room.resources, &(&1.kind == :llm))
     assert Enum.any?(prepared_room.resources, &(&1.kind == :text_to_speech))
     assert Enum.any?(prepared_room.resources, &(&1.kind == :recording_output))
     caller_id = caller.participant_id
@@ -4484,7 +4484,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
                              mode: "wait_for_input"
                            }),
                          capabilities: %{
-                           model_inference: %{
+                           llm: %{
                              provider: "fixture",
                              model: Keyword.get(options, :reception_model, "test:scripted")
                            },
@@ -4504,7 +4504,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
                          transfer_history:
                            Keyword.get(options, :billing_history, %{mode: "fresh"}),
                          capabilities: %{
-                           model_inference: %{
+                           llm: %{
                              provider: "fixture",
                              model: Keyword.get(options, :billing_model, "test:scripted")
                            },

@@ -430,7 +430,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
 
   defp room(model) do
     morse_room(%{
-      model_inference: %{provider: "fixture", model: model},
+      llm: %{provider: "fixture", model: model},
       text_to_speech: %{provider: "morse", model: "morse"}
     })
   end
@@ -440,7 +440,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     speech = %{provider: "morse", model: "morse-duplex", options: %{}}
 
     caller_models =
-      if Map.has_key?(destination_capabilities, :model_inference),
+      if Map.has_key?(destination_capabilities, :llm),
         do: %{speech_to_text: %{provider: "morse", model: "morse"}},
         else: %{}
 
@@ -636,7 +636,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
           first_message: %{mode: "wait_for_input"},
           model_type: "llm",
           capabilities: %{
-            model_inference: %{provider: "fixture", model: destination_model},
+            llm: %{provider: "fixture", model: destination_model},
             text_to_speech: %{provider: "morse", model: "morse"}
           }
         }

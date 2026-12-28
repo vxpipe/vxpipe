@@ -15,7 +15,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
       incoming_call: %{caller: "caller", handled_by: "agent"},
       defaults: %{
         model_type: "llm",
-        capabilities: %{model_inference: %{provider: "google", model: "gemini-2.5-flash"}}
+        capabilities: %{llm: %{provider: "google", model: "gemini-2.5-flash"}}
       },
       participants: %{
         "caller" => %{
@@ -32,7 +32,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
     assert {:error, %{code: :provider_credential_unavailable, details: details} = error} =
              Vxpipe.Calls.FlowCredentials.check(flow, "tenant", [])
 
-    assert details["path"] == ["defaults", "capabilities", "model_inference"]
+    assert details["path"] == ["defaults", "capabilities", "llm"]
 
     assert Enum.uniq_by(details["consumers"], & &1["owner"]) |> Enum.map(& &1["owner"]) == [
              "agent",
@@ -71,7 +71,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
     }
 
     caps = %{
-      "model_inference" => %{"provider" => "fixture", "model" => "test"},
+      "llm" => %{"provider" => "fixture", "model" => "test"},
       "text_to_speech" => %{"provider" => "morse", "model" => "morse"},
       "speech_to_text" => %{"provider" => "morse", "model" => "morse"},
       "speech_to_speech" => %{"provider" => "morse", "model" => "morse"}
@@ -194,7 +194,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "test"},
+          llm: %{provider: "fixture", model: "test"},
           speech_to_text: %{provider: "morse", model: "morse"}
         }
       },
@@ -266,7 +266,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "test"},
+          llm: %{provider: "fixture", model: "test"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }
       },

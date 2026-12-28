@@ -14,7 +14,7 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguagesTest do
           {:speech_to_text, "elevenlabs", "scribe_v2_realtime", ["en", "zz"]},
           {:speech_to_text, "elevenlabs", "scribe_v3_live", "en"},
           {:text_to_speech, "elevenlabs", "eleven_multilingual_v2", ["en"]},
-          {:model_inference, "fixture", "test", []}
+          {:llm, "fixture", "test", []}
         ] do
       input = %{provider: provider, model: model, languages: codes}
 

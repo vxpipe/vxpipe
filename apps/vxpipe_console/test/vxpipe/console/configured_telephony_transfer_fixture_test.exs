@@ -66,7 +66,7 @@ defmodule Vxpipe.Console.ConfiguredTelephonyTransferFixtureTest do
              options: %{backend_model: "gpt-6-luna"}
            }
 
-    refute Map.has_key?(assistant.capabilities, :model_inference)
+    refute Map.has_key?(assistant.capabilities, :llm)
     refute Map.has_key?(assistant.capabilities, :text_to_speech)
     assert assistant.first_message == %{mode: "fixed", text: "Alpha."}
     assert assistant.prompt =~ "Charlie"
@@ -176,7 +176,7 @@ defmodule Vxpipe.Console.ConfiguredTelephonyTransferFixtureTest do
                options: %{voice: "Kore", turn_control: "provider"}
              }
 
-      refute Map.has_key?(model.capabilities, :model_inference)
+      refute Map.has_key?(model.capabilities, :llm)
       refute Map.has_key?(model.capabilities, :text_to_speech)
 
       case scenario do
@@ -236,7 +236,7 @@ defmodule Vxpipe.Console.ConfiguredTelephonyTransferFixtureTest do
       assert source.media_policy == %{save_transcripts: true, record_audio: false}
       assert source.limits.max_duration_ms == 90_000
 
-      assert source.participants["assistant"].capabilities.model_inference == %{
+      assert source.participants["assistant"].capabilities.llm == %{
                provider: "fixture",
                model: "test:telephony-#{name}"
              }

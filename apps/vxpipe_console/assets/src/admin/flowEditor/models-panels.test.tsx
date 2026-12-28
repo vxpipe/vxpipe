@@ -28,7 +28,7 @@ function fishAgent() {
     model_type: "speech_to_speech",
     capabilities: {
       speech_to_speech: { provider: "fish_audio", model: "live-3" },
-      model_inference: { provider: "google", model: "gemini-2.5-flash" },
+      llm: { provider: "google", model: "gemini-2.5-flash" },
     },
   };
   return initial;
@@ -47,7 +47,7 @@ test("call settings explain the LLM requirement without adding a second selector
 
 test("call settings point to the missing LLM when Live 3 has no default", () => {
   const initial = fishAgent();
-  delete initial.source.defaults!.capabilities!.model_inference;
+  delete initial.source.defaults!.capabilities!.llm;
   render(<DefaultsHarness initial={initial} catalog={fishSpeechCatalog} />);
   const speech = within(screen.getByRole("region", { name: "Speech-to-Speech (STS)" }));
   expect(speech.getByText(/Choose an LLM above/)).toBeVisible();
@@ -74,7 +74,7 @@ test("a Live 3 agent keeps its language model override across a switch to Mini a
   initial.source.defaults!.capabilities!.speech_to_speech!.model = "realtime-1-mini";
   initial.source.participants.intake!.capabilities = {
     speech_to_speech: { provider: "fish_audio", model: "live-3" },
-    model_inference: { provider: "openai", model: "gpt-5", credential_name: "office", provider_options: { temperature: 0.3 } },
+    llm: { provider: "openai", model: "gpt-5", credential_name: "office", provider_options: { temperature: 0.3 } },
     text_to_speech: { provider: "deepgram", model: "flux" },
   };
   render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
@@ -89,18 +89,18 @@ test("a Live 3 agent keeps its language model override across a switch to Mini a
   fireEvent.click(speech.getByRole("combobox", { name: "Model" }));
   fireEvent.click(await screen.findByRole("option", { name: /Live 3/ }));
   expect(screen.getAllByText("Inactive")).toHaveLength(1);
-  expect(saved().participants.intake.capabilities.model_inference).toEqual(initial.source.participants.intake!.capabilities!.model_inference);
+  expect(saved().participants.intake.capabilities.llm).toEqual(initial.source.participants.intake!.capabilities!.llm);
   const restored = within(screen.getByRole("region", { name: "Language model" }));
   expect(restored.getByText(/Set for this agent/)).toBeVisible();
   fireEvent.keyDown(restored.getByRole("combobox", { name: "Provider" }), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: /Google/ }));
-  expect(saved().participants.intake.capabilities).not.toHaveProperty("model_inference");
+  expect(saved().participants.intake.capabilities).not.toHaveProperty("llm");
   expect(restored.getByText(/Inherited from call settings/)).toBeVisible();
 });
 
 test("a missing language model has instructions beside the required control", () => {
   const initial = fishAgent();
-  delete initial.source.defaults!.capabilities!.model_inference;
+  delete initial.source.defaults!.capabilities!.llm;
   render(<AgentHarness initial={initial} catalog={fishSpeechCatalog} />);
   const llm = screen.getByRole("region", { name: "Language model" });
   expect(llm).toHaveAccessibleDescription(/Required for replies. Choose a provider and model/);
@@ -144,7 +144,7 @@ test("Call settings type switch preserves every stored selection and fills only 
   initial.source.defaults = {
     model_type: "llm",
     capabilities: {
-      model_inference: { provider: "google", model: "saved-llm" },
+      llm: { provider: "google", model: "saved-llm" },
       text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "kept" }, credential_name: "office" },
       speech_to_text: { provider: "morse", model: "morse" },
     },
@@ -154,7 +154,7 @@ test("Call settings type switch preserves every stored selection and fills only 
   fireEvent.click(await screen.findByRole("option", { name: "Speech-to-Speech" }));
   const next = saved();
   expect(next.defaults.model_type).toBe("speech_to_speech");
-  expect(next.defaults.capabilities.model_inference).toEqual(initial.source.defaults?.capabilities?.model_inference);
+  expect(next.defaults.capabilities.llm).toEqual(initial.source.defaults?.capabilities?.llm);
   expect(next.defaults.capabilities.text_to_speech).toEqual(initial.source.defaults?.capabilities?.text_to_speech);
   expect(next.defaults.capabilities.speech_to_text).toEqual(initial.source.defaults?.capabilities?.speech_to_text);
   expect(next.defaults.capabilities.speech_to_speech).toMatchObject({ provider: expect.any(String) });
@@ -168,7 +168,7 @@ test("Agent Models shows inherited values editable and keeps an inactive overrid
   initial.source.defaults = {
     model_type: "llm",
     capabilities: {
-      model_inference: { provider: "google", model: "gemini-2.5-flash" },
+      llm: { provider: "google", model: "gemini-2.5-flash" },
       text_to_speech: { provider: "deepgram", model: "flux" },
       speech_to_text: { provider: "morse", model: "morse" },
     },
@@ -198,7 +198,7 @@ test("Participant type switch writes only the type with incomplete defaults and 
   const initial = structuredClone(editorFixture);
   initial.source.defaults = {
     model_type: "llm",
-    capabilities: { model_inference: { provider: "google", model: "gemini-2.5-flash" } },
+    capabilities: { llm: { provider: "google", model: "gemini-2.5-flash" } },
   };
   const intake = initial.source.participants.intake;
   if (intake?.type !== "agent") throw new Error("expected agent");

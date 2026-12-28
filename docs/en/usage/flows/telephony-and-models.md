@@ -156,6 +156,10 @@ You can also select a type just for that agent. Within the selected path, an
 agent uses each call selection unless it has its own override. An override
 replaces the full selection, including its provider, model, credential and voice.
 
+In a Flow definition, set `defaults.capabilities.llm` to choose the language
+model for the call. Set `participants.<agent>.capabilities.llm` to choose a
+different provider, model, credential or options for one agent.
+
 Switching either type, including switching back to **Inherit**, preserves the
 saved models for both paths. For example, an agent can keep a named STS voice
 while using the call’s LLM and TTS. Switching the agent back to STS restores

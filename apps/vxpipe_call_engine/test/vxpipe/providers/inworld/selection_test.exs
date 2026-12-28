@@ -8,8 +8,8 @@ defmodule Vxpipe.Providers.Inworld.SelectionTest do
     assert {:error, error} =
              CapabilitySelection.new(
                %{provider: "inworld", model: "openai/gpt-5"},
-               :model_inference,
-               ["model_inference"]
+               :llm,
+               ["llm"]
              )
 
     assert error.details["reason"] ==

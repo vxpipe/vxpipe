@@ -60,7 +60,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
     assert {:ok, call, token} =
              Calls.prepare_call(ctx.principal, route.key, %{}, ctx.options)
 
-    assert call.plan.participants["assistant"].capabilities.model_inference.provider == "google"
+    assert call.plan.participants["assistant"].capabilities.llm.provider == "google"
     assert call.plan.participants["caller"].capabilities.speech_to_text.provider == "deepgram"
     refute :erlang.term_to_binary(call) =~ "inline-private-marker"
     refute JSON.encode!(draft.source) =~ "inline-private-marker"
@@ -136,7 +136,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
       modern =
         source()
         |> Map.put(:name, "Modern tenant voice " <> provider)
-        |> put_in([:defaults, :capabilities, :model_inference], %{
+        |> put_in([:defaults, :capabilities, :llm], %{
           provider: provider,
           model: unquote(model),
           credential_name: "modern"
@@ -157,7 +157,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
       [route] = published.routes
       assert {:ok, call, _token} = Calls.prepare_call(ctx.principal, route.key, %{}, options)
       assert call.plan.agent_protocol == draft.compiled_metadata["agent_protocol"]
-      selection = call.plan.participants["assistant"].capabilities.model_inference
+      selection = call.plan.participants["assistant"].capabilities.llm
       assert selection.provider == provider
       assert selection.model == unquote(model)
       refute :erlang.term_to_binary(call) =~ "synthetic-modern-private-marker"
@@ -166,12 +166,12 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
       update_options = Keyword.put(options, :flow_id, draft.flow_id)
 
       for invalid <- [
-            put_in(modern, [:defaults, :capabilities, :model_inference, :options], %{
+            put_in(modern, [:defaults, :capabilities, :llm, :options], %{
               max_tokens: "invalid"
             }),
             put_in(
               modern,
-              [:defaults, :capabilities, :model_inference, :credential_name],
+              [:defaults, :capabilities, :llm, :credential_name],
               "missing"
             )
           ] do
@@ -199,7 +199,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
       }
     }
 
-    source = put_in(source(), [:defaults, :capabilities, :model_inference], selection)
+    source = put_in(source(), [:defaults, :capabilities, :llm], selection)
     before = row_counts()
 
     assert {:error, %{code: :provider_credential_unavailable}} =
@@ -241,7 +241,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
                ctx.options
              )
 
-    restored = claim.call.plan.participants["assistant"].capabilities.model_inference
+    restored = claim.call.plan.participants["assistant"].capabilities.llm
     assert restored.provider == "zenmux"
     assert restored.model == "openai/gpt-5"
     assert restored.credential_name == "router"
@@ -284,7 +284,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
 
     assert error.details["path"] in [
              ["defaults", "capabilities", "speech_to_text"],
-             ["defaults", "capabilities", "model_inference"],
+             ["defaults", "capabilities", "llm"],
              ["defaults", "capabilities", "text_to_speech"]
            ]
 
@@ -456,7 +456,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
     assert prepared.plan.credential_bindings[{"google", "default"}]["scope"] == "platform"
     refute :erlang.term_to_binary(prepared) =~ "private-marker"
 
-    selection = prepared.plan.participants["assistant"].capabilities.model_inference
+    selection = prepared.plan.participants["assistant"].capabilities.llm
 
     runtime = [
       credential_source: {Vxpipe.Calls.ProviderCredentialSource, ctx.options},
@@ -496,7 +496,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
   end
 
   for {kind, provider} <- [
-        model_inference: "google",
+        llm: "google",
         text_to_speech: "deepgram",
         speech_to_text: "deepgram"
       ],
@@ -553,9 +553,9 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
   test "saves a whole-selection override without requiring the unused default binding", ctx do
     input =
       source()
-      |> put_in([:defaults, :capabilities, :model_inference, :credential_name], "unused")
+      |> put_in([:defaults, :capabilities, :llm, :credential_name], "unused")
       |> put_in([:participants, "assistant", :capabilities], %{
-        model_inference: %{provider: "fixture", model: "local"}
+        llm: %{provider: "fixture", model: "local"}
       })
 
     assert {:ok, draft} = Calls.save_flow(ctx.tenant.key, input, ctx.options)
@@ -618,7 +618,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
     {ProviderCredentialStore, context} =
       Keyword.fetch!(ctx.options, :provider_credential_repository)
 
-    requirements = [%{provider: "google", name: "default", path: ["model_inference"]}]
+    requirements = [%{provider: "google", name: "default", path: ["llm"]}]
     before = Repo.aggregate(Vxpipe.Persistence.Schema.Tenant, :count)
 
     result =
@@ -676,7 +676,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
     {:ok, flow} =
       Vxpipe.CallEngine.Flow.new(source(), resource_id: "source-test", revision: 1)
 
-    selection = flow.default_capabilities.model_inference
+    selection = flow.default_capabilities.llm
     options = [credential_source: {Vxpipe.Calls.ProviderCredentialSource, ctx.options}]
 
     assert {:ok, credential} =
@@ -971,7 +971,7 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
             model: "flux-general-en",
             options: %{encoding: "opus", sample_rate: 48_000}
           },
-          model_inference: %{provider: "google", model: "gemini-3.5-flash-lite"},
+          llm: %{provider: "google", model: "gemini-3.5-flash-lite"},
           text_to_speech: %{
             provider: "deepgram",
             model: "flux-haley-en",

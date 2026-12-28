@@ -72,7 +72,7 @@ defmodule Vxpipe.CallEngine.DataRequest.Plan do
          kind: :agent,
          model_type: type,
          capabilities: %{
-           model_inference: model,
+           llm: model,
            text_to_speech: voice,
            speech_to_speech: native
          }

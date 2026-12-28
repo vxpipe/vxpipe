@@ -30,10 +30,10 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
 
       if mode == "speech_to_speech" do
         assert caps.speech_to_speech.model == "morse-duplex"
-        assert is_nil(caps.text_to_speech) and is_nil(caps.model_inference)
+        assert is_nil(caps.text_to_speech) and is_nil(caps.llm)
       else
         assert caps.text_to_speech.model == "morse"
-        assert caps.model_inference.model == "test"
+        assert caps.llm.model == "test"
         assert is_nil(caps.speech_to_speech)
       end
     end
@@ -158,7 +158,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
              %{owner: "agent", status: :shared, purpose: :caller_idle} = use <- uses,
              do: {use.kind, use.path}
            ) == [
-             {:model_inference, ["defaults", "capabilities", "model_inference"]},
+             {:llm, ["defaults", "capabilities", "llm"]},
              {:text_to_speech, ["defaults", "capabilities", "text_to_speech"]}
            ]
   end
@@ -329,7 +329,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
           text_to_speech: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "test"},
+          llm: %{provider: "fixture", model: "test"},
           speech_to_speech: %{provider: "morse", model: "morse"}
         }
       },

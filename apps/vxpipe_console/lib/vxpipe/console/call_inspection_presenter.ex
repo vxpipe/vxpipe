@@ -281,7 +281,7 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
   defp capabilities(participant) do
     [
       participant.capabilities.speech_to_text,
-      participant.capabilities.model_inference,
+      participant.capabilities.llm,
       participant.capabilities.text_to_speech,
       participant.capabilities.speech_to_speech
     ]
@@ -700,6 +700,7 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
   end
 
   defp capability_name(:decisions), do: "Decisions"
+  defp capability_name(:llm), do: "LLM"
   defp capability_name(:model_inference), do: "LLM"
   defp capability_name(:speech_to_text), do: "STT"
   defp capability_name(:text_to_speech), do: "TTS"

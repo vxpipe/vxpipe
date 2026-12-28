@@ -3433,7 +3433,7 @@ defmodule Vxpipe.Console.Integration.ConfiguredLatencyDiagnosticsTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "echo"},
+          llm: %{provider: "fixture", model: "echo"},
           speech_to_text: %{
             provider: "elevenlabs",
             model: "scribe_v2_realtime",
@@ -3470,7 +3470,7 @@ defmodule Vxpipe.Console.Integration.ConfiguredLatencyDiagnosticsTest do
     source =
       if input_only? do
         source
-        |> update_in([:defaults, :capabilities], &Map.delete(&1, :model_inference))
+        |> update_in([:defaults, :capabilities], &Map.delete(&1, :llm))
         |> put_in([:participants, "assistant"], %{
           type: "human",
           connection: %{service: "web", mode: "receive", admission: "start_call"}
@@ -3540,7 +3540,7 @@ defmodule Vxpipe.Console.Integration.ConfiguredLatencyDiagnosticsTest do
           source
           |> put_in([:defaults, :model_type], "speech_to_speech")
           |> Map.put(:wait_sounds, %{call_setup: nil})
-          |> update_in([:defaults, :capabilities], &Map.delete(&1, :model_inference))
+          |> update_in([:defaults, :capabilities], &Map.delete(&1, :llm))
           |> put_in([:participants, "assistant", :capabilities], %{
             speech_to_speech: %{
               provider: "morse",

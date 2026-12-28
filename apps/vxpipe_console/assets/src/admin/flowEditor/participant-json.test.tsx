@@ -11,6 +11,20 @@ import { serializeSource } from "./source";
 import type { SourceDocument } from "./types";
 
 afterEach(cleanup);
+
+test("pasted flow and agent selections use one editable language model field", () => {
+  const selection = { provider: "fixture", model: "test", provider_options: { model_inference: "keep" } };
+  const capabilities = { model_inference: selection };
+  const agent = { ...editorFixture.source.participants.intake, capabilities, prompt: "model_inference".repeat(10) };
+  const input = { ...editorFixture.source, defaults: { ...editorFixture.source.defaults, capabilities }, participants: { ...editorFixture.source.participants, intake: agent } };
+  const flow = applyJson(editorFixture, JSON.stringify(input));
+  expect(flow.source.defaults?.capabilities).toEqual({ llm: selection });
+  for (const edited of [flow, applyJson(editorFixture, JSON.stringify(agent), "intake")]) {
+    expect(edited.source.participants.intake).toMatchObject({ capabilities: { llm: selection }, prompt: agent.prompt });
+  }
+  const ambiguous = { ...agent, capabilities: { ...capabilities, llm: selection } };
+  expect(() => applyJson(editorFixture, JSON.stringify(ambiguous), "intake")).toThrow(/duplicated/);
+});
 function Harness({ kind = "agent", initial = editorFixture }: { kind?: "agent" | "human"; initial?: SourceDocument }) {
   const [document, onChange] = useState(() => structuredClone(initial));
   const props = { document, onChange, catalog: modelCatalogFixture, lookups: { telephonyServices: [], credentialNames: {}, mcpIntegrations: [] } };
@@ -22,11 +36,11 @@ const source = () => parseSourceJson(screen.getByTestId("source").textContent!) 
 
 test("participant JSON edits only that participant and preserves exact option integers", () => {
   render(<Harness />); click("Agent JSON");
-  const participant = { ...editorFixture.source.participants.intake, prompt: "Updated prompt: Help callers schedule appointments. Ask one clear question at a time, confirm their preferred date, and explain what happens next.", capabilities: { model_inference: { provider: "google", model: "gemini-2.5-flash", options: { limit: "EXACT" }, provider_options: { nested: [true, null] } } } };
+  const participant = { ...editorFixture.source.participants.intake, prompt: "Updated prompt: Help callers schedule appointments. Ask one clear question at a time, confirm their preferred date, and explain what happens next.", capabilities: { llm: { provider: "google", model: "gemini-2.5-flash", options: { limit: "EXACT" }, provider_options: { nested: [true, null] } } } };
   fill(JSON.stringify(participant).replace('"EXACT"', '9007199254740993'));
   expect(source()).toEqual(editorFixture.source);
   click("Apply JSON");
-  expect(source()).toEqual({ ...editorFixture.source, participants: { ...editorFixture.source.participants, intake: { ...participant, capabilities: { ...participant.capabilities, model_inference: { ...participant.capabilities.model_inference, options: { limit: 9007199254740993n } } } } } });
+  expect(source()).toEqual({ ...editorFixture.source, participants: { ...editorFixture.source.participants, intake: { ...participant, capabilities: { ...participant.capabilities, llm: { ...participant.capabilities.llm, options: { limit: 9007199254740993n } } } } } });
   click("Agent JSON");
   expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveValue("Updated prompt: Help callers schedule appointments. Ask one clear question at a time, confirm their preferred date, and explain what happens next.");
 });

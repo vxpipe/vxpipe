@@ -105,6 +105,22 @@ defmodule Vxpipe.Persistence.DemoSamplesTest do
     assert Enum.all?(installed, &(&1.status == :installed and &1.revision == 1))
   end
 
+  test "reinstalling an unchanged saved sample reuses the publication", context do
+    provision(context.tenant.key, ["deepgram", "openai"], context.options)
+    assert {:ok, first} = DemoSamples.install(context.actor, context.tenant.key, context.options)
+    row = Repo.one!(Vxpipe.Persistence.Schema.FlowRevision)
+
+    source =
+      update_in(row.source, ["defaults", "capabilities"], fn fields ->
+        {selection, rest} = Map.pop!(fields, "llm")
+        Map.put(rest, "model_inference", selection)
+      end)
+
+    digest = :crypto.hash(:sha256, JSON.encode!(source)) |> Base.encode16(case: :lower)
+    Repo.update!(Ecto.Changeset.change(row, source: source, source_digest: digest))
+    assert {:ok, ^first} = DemoSamples.install(context.actor, context.tenant.key, context.options)
+  end
+
   test "installs and resumes under actual write-only actor beyond the directory page", context do
     provision(context.tenant.key, ["deepgram", "openai"], context.options)
     assert {:ok, first} = DemoSamples.install(context.actor, context.tenant.key, context.options)
@@ -150,13 +166,13 @@ defmodule Vxpipe.Persistence.DemoSamplesTest do
   for {services, expected} <- [
         {["deepseek", "soniox", "rime"],
          %{
-           "model_inference" => "deepseek",
+           "llm" => "deepseek",
            "speech_to_text" => "soniox",
            "text_to_speech" => "rime"
          }},
         {["mistral"],
          %{
-           "model_inference" => "mistral",
+           "llm" => "mistral",
            "speech_to_text" => "mistral",
            "text_to_speech" => "mistral"
          }},
@@ -206,7 +222,7 @@ defmodule Vxpipe.Persistence.DemoSamplesTest do
                  1
                )
 
-      assert source.source["defaults"]["capabilities"]["model_inference"]["provider"] == @provider
+      assert source.source["defaults"]["capabilities"]["llm"]["provider"] == @provider
     end
   end
 

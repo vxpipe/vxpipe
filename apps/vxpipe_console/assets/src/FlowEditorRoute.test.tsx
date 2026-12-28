@@ -245,7 +245,7 @@ test.each([
   const initial = structuredClone(source);
   if (sts) {
     initial.defaults!.model_type = "speech_to_speech";
-    delete initial.defaults!.capabilities!.model_inference;
+    delete initial.defaults!.capabilities!.llm;
     delete initial.defaults!.capabilities!.text_to_speech;
     initial.defaults!.capabilities!.speech_to_speech = selection;
   } else initial.defaults!.capabilities!.text_to_speech = selection;

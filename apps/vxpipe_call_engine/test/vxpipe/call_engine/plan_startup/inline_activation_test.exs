@@ -595,13 +595,13 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
   test "current schema does not admit a decoded selection containing legacy or private fields" do
     plan = plan()
     assistant = plan.participants["assistant"]
-    selection = assistant.capabilities.model_inference
+    selection = assistant.capabilities.llm
 
     for injected <- [
           Map.put(selection, :profile, "old-model"),
           %{selection | provider_options: %{"api_key" => "private-marker"}}
         ] do
-      capabilities = %{assistant.capabilities | model_inference: injected}
+      capabilities = %{assistant.capabilities | llm: injected}
 
       changed = %{
         plan
@@ -854,7 +854,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: stt_selection,
-          model_inference: %{
+          llm: %{
             provider: "google",
             model: "gemini-2.5-flash",
             options: %{temperature: 0.2}

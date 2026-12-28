@@ -5,7 +5,7 @@ import type { AgentParticipant, CapabilitySelection, FlowSource, SourceDocument 
 
 export type AgentModelMode = "llm" | "speech_to_speech";
 export const agentModelKinds: Record<AgentModelMode, CatalogCapability[]> = {
-  llm: ["model_inference", "text_to_speech"],
+  llm: ["llm", "text_to_speech"],
   speech_to_speech: ["speech_to_speech"],
 };
 

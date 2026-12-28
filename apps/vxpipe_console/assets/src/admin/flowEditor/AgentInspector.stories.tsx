@@ -23,7 +23,7 @@ function AgentInspectorStory({ theme, initial, initialTab, toolCatalog = toolCat
 }
 const initial = structuredClone(editorFixture);
 initial.source.defaults = { model_type: "llm", capabilities: {
-  model_inference: { provider: "google", model: "gemini-2.5-flash" },
+  llm: { provider: "google", model: "gemini-2.5-flash" },
   text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "hannah" } },
   speech_to_text: { provider: "morse", model: "morse" },
 } };

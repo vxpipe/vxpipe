@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Configure the language model with `defaults.capabilities.llm` or override it
+  for one agent with `participants.<agent>.capabilities.llm`. Provider discovery
+  and validation use the same `llm` key.
+
 ## 0.8.3 - 2026-12-27
 
 ### Fixed

@@ -148,7 +148,7 @@ defmodule Vxpipe.CallEngine.Readiness.Inventory do
       selected = participant.capabilities
 
       capabilities = [
-        model_inference: selected.model_inference != nil,
+        llm: selected.llm != nil,
         speech_to_speech: selected.speech_to_speech != nil,
         text_to_speech: selected.text_to_speech != nil and audio_source?(id, policy, recorded)
       ]

@@ -7,7 +7,7 @@ function baseSource(): FlowSource {
   return {
     schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
-      model_inference: { provider: "fixture", model: "test" },
+      llm: { provider: "fixture", model: "test" },
       text_to_speech: { provider: "morse", model: "morse" },
       speech_to_text: { provider: "morse", model: "morse" },
     } },
@@ -142,7 +142,7 @@ test("platform idle exclusion follows the explicit effective type with harmless 
   expect(promptToolOptions(source, "intake", catalog).some((o) => o.ref === "pause")).toBe(false);
 
   source.defaults = { model_type: "llm", capabilities: {
-    model_inference: { provider: "fixture", model: "test" },
+    llm: { provider: "fixture", model: "test" },
     text_to_speech: { provider: "morse", model: "morse" },
     speech_to_text: { provider: "morse", model: "morse" },
     speech_to_speech: { provider: "test", model: "test" },

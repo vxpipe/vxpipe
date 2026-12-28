@@ -6,7 +6,7 @@ defmodule Vxpipe.CallEngine.Flow.Capabilities do
 
   @kinds [
     :speech_to_text,
-    :model_inference,
+    :llm,
     :text_to_speech,
     :speech_to_speech
   ]
@@ -14,14 +14,14 @@ defmodule Vxpipe.CallEngine.Flow.Capabilities do
   @decisions_kind [:decisions]
 
   defstruct speech_to_text: nil,
-            model_inference: nil,
+            llm: nil,
             text_to_speech: nil,
             speech_to_speech: nil,
             decisions: nil
 
   @type t :: %__MODULE__{
           speech_to_text: nil | CapabilitySelection.t(),
-          model_inference: nil | CapabilitySelection.t(),
+          llm: nil | CapabilitySelection.t(),
           text_to_speech: nil | CapabilitySelection.t(),
           speech_to_speech: nil | CapabilitySelection.t(),
           decisions: nil | CapabilitySelection.t()
@@ -34,16 +34,17 @@ defmodule Vxpipe.CallEngine.Flow.Capabilities do
 
     allowed = if decisions?, do: @kinds ++ @decisions_kind, else: @kinds
 
-    with {:ok, input} <- FlowValidation.normalize_map(value, allowed, code, message, path),
+    with {:ok, value} <- canonical(value, path),
+         {:ok, input} <- FlowValidation.normalize_map(value, allowed, code, message, path),
          {:ok, speech_to_text} <- optional_selection(input, :speech_to_text, path),
-         {:ok, model_inference} <- optional_selection(input, :model_inference, path),
+         {:ok, llm} <- optional_selection(input, :llm, path),
          {:ok, text_to_speech} <- optional_selection(input, :text_to_speech, path),
          {:ok, speech_to_speech} <- optional_selection(input, :speech_to_speech, path),
          {:ok, decisions} <- decisions_selection(input, path, decisions?) do
       {:ok,
        %__MODULE__{
          speech_to_text: speech_to_text,
-         model_inference: model_inference,
+         llm: llm,
          text_to_speech: text_to_speech,
          speech_to_speech: speech_to_speech,
          decisions: decisions
@@ -51,10 +52,34 @@ defmodule Vxpipe.CallEngine.Flow.Capabilities do
     end
   end
 
+  @doc false
+  def canonical(value, path) when is_map(value) do
+    case Map.keys(Map.take(value, [:llm, "llm", :model_inference, "model_inference"])) do
+      [] ->
+        {:ok, value}
+
+      ["llm"] ->
+        {:ok, value}
+
+      [key] ->
+        {:ok, value |> Map.delete(key) |> Map.put("llm", Map.fetch!(value, key))}
+
+      _ ->
+        FlowValidation.invalid(
+          :invalid_flow,
+          "The flow is invalid.",
+          path ++ ["llm"],
+          "is duplicated"
+        )
+    end
+  end
+
+  def canonical(value, _path), do: {:ok, value}
+
   def ref(%__MODULE__{decisions: ref}, :decisions), do: ref
 
   def ref(%__MODULE__{speech_to_text: ref}, :speech_to_text), do: ref
-  def ref(%__MODULE__{model_inference: ref}, :model_inference), do: ref
+  def ref(%__MODULE__{llm: ref}, :llm), do: ref
   def ref(%__MODULE__{text_to_speech: ref}, :text_to_speech), do: ref
   def ref(%__MODULE__{speech_to_speech: ref}, :speech_to_speech), do: ref
 

@@ -4,6 +4,36 @@ defmodule Vxpipe.Calls.FlowsTest do
   alias Vxpipe.Calls.{Administration, FlowAuthoring, Flows, InstallationOperator}
   alias Vxpipe.Calls.TestMemoryRepository
 
+  test "save and fetch expose a single llm field and leave user data alone", %{
+    tenant: tenant,
+    options: options
+  } do
+    binding = %{provider: "fixture", model: "selected"}
+
+    input =
+      flow_input()
+      |> put_in([:participants, "assistant", :prompt], "model_inference")
+      |> put_in([:participants, "assistant", :capabilities], %{"model_inference" => binding})
+
+    assert {:ok, saved} = Flows.save(tenant.key, input, options)
+    assert {:ok, stored} = Flows.fetch(tenant.key, saved.flow_id, saved.revision, options)
+
+    for record <- [saved, stored] do
+      assert record.source["defaults"]["capabilities"]["llm"]["model"] == "test"
+      agent = record.source["participants"]["assistant"]
+      assert agent["prompt"] == "model_inference"
+      assert Map.keys(agent["capabilities"]) == ["llm"]
+      assert agent["capabilities"]["llm"]["model"] == "selected"
+    end
+
+    for keys <- [[:llm, "llm"], [:llm, "model_inference"]] do
+      ambiguous =
+        put_in(input, [:participants, "assistant", :capabilities], Map.new(keys, &{&1, binding}))
+
+      assert {:error, _} = Flows.save(tenant.key, ambiguous, options)
+    end
+  end
+
   test "incoming phone settings survive reopening and publication", %{
     tenant: tenant,
     options: options
@@ -255,11 +285,11 @@ defmodule Vxpipe.Calls.FlowsTest do
     for {model_type, capabilities, complete} <- [
           {"llm",
            %{
-             model_inference: %{provider: "fixture", model: "test"},
+             llm: %{provider: "fixture", model: "test"},
              speech_to_text: %{provider: "morse", model: "morse"}
            },
            %{
-             model_inference: %{provider: "fixture", model: "test"},
+             llm: %{provider: "fixture", model: "test"},
              text_to_speech: %{provider: "morse", model: "morse"},
              speech_to_text: %{provider: "morse", model: "morse"}
            }},
@@ -713,7 +743,7 @@ defmodule Vxpipe.Calls.FlowsTest do
     options: options
   } do
     unsupported =
-      put_in(flow_input(), [:defaults, :capabilities, :model_inference], "missing-model")
+      put_in(flow_input(), [:defaults, :capabilities, :llm], "missing-model")
 
     assert {:error, %Vxpipe.CallEngine.Error{code: :invalid_flow}} =
              Flows.save(tenant.key, unsupported, options)
@@ -1315,7 +1345,7 @@ defmodule Vxpipe.Calls.FlowsTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "test"},
+          llm: %{provider: "fixture", model: "test"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }
       },
@@ -1376,7 +1406,7 @@ defmodule Vxpipe.Calls.FlowsTest do
 
     for {source, kind} <- [
           {data_source(), :text_to_speech},
-          {data_source(), :model_inference},
+          {data_source(), :llm},
           {native, :speech_to_speech}
         ] do
       missing = update_in(source, [:defaults, :capabilities], &Map.delete(&1, kind))

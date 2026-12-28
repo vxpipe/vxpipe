@@ -9,7 +9,7 @@ selected by Agent Runtime.
 
 - **Register the inference route.** Declare the ReqLLM adapter under `:llm`
   and the credential handler in the registered provider manifest. Add the public
-  ID to both Call Engine `model_inference` clauses (validation and adapter
+  ID to both Call Engine `llm` clauses (validation and adapter
   lookup) and to plan startup, which resolves the credential and selected model
   before initializing ReqLLM.
   [Manifest](../../../apps/vxpipe_providers/lib/vxpipe/providers/fireworks.ex),

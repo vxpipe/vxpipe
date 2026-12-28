@@ -71,7 +71,7 @@ defmodule Vxpipe.Persistence.TelephonyAdmissionCredentialsTest do
     {:ok, model} = provision(data.tenant.key, "google", "model", data.options)
 
     input =
-      put_in(source(), [:defaults, :capabilities, :model_inference], %{
+      put_in(source(), [:defaults, :capabilities, :llm], %{
         provider: "google",
         model: "gemini-2.5-flash",
         credential_name: "model"

@@ -5,7 +5,7 @@ import { validateSource } from "./validation";
 function sourceWithMentions() {
   return parseSource(JSON.stringify({ schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
-      model_inference: { provider: "fixture", model: "test" },
+      llm: { provider: "fixture", model: "test" },
       text_to_speech: { provider: "morse", model: "morse" },
       speech_to_text: { provider: "morse", model: "morse" },
     } },
@@ -101,7 +101,7 @@ test("participant labels reject bad spelling and outgoing callee", () => {
   }
   const outgoing = parseSource(JSON.stringify({ schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
-      model_inference: { provider: "fixture", model: "test" },
+      llm: { provider: "fixture", model: "test" },
       text_to_speech: { provider: "morse", model: "morse" },
       speech_to_text: { provider: "morse", model: "morse" },
     } },
@@ -151,7 +151,7 @@ test("dot notation beyond 128 chars must use bracket canonical form", () => {
   const build = (text: string) => {
     const document = parseSource(JSON.stringify({ schema_version: "20261128.01",
       defaults: { model_type: "llm", capabilities: {
-        model_inference: { provider: "fixture", model: "test" },
+        llm: { provider: "fixture", model: "test" },
         text_to_speech: { provider: "morse", model: "morse" },
         speech_to_text: { provider: "morse", model: "morse" },
       } },

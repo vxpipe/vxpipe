@@ -348,11 +348,11 @@ defmodule Vxpipe.CallEngine.Flow.CompilerTest do
     assert receiver.capabilities.speech_to_text == nil
 
     assert %CapabilitySelection{
-             kind: :model_inference,
+             kind: :llm,
              provider: "fixture",
              model: "careful",
              options: %{}
-           } = receiver.capabilities.model_inference
+           } = receiver.capabilities.llm
 
     assert %ToolBinding{
              name: "get_current_time",
@@ -363,12 +363,12 @@ defmodule Vxpipe.CallEngine.Flow.CompilerTest do
     changed =
       put_in(
         flow_input(),
-        [:participants, "reception", :capabilities, :model_inference, :model],
+        [:participants, "reception", :capabilities, :llm, :model],
         "changed"
       )
 
-    assert changed.participants["reception"].capabilities.model_inference.model == "changed"
-    assert receiver.capabilities.model_inference.model == "careful"
+    assert changed.participants["reception"].capabilities.llm.model == "changed"
+    assert receiver.capabilities.llm.model == "careful"
   end
 
   test "resolves and pins flow, tenant, application, and platform duration precedence" do
@@ -560,7 +560,7 @@ defmodule Vxpipe.CallEngine.Flow.CompilerTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "default"},
+          llm: %{provider: "fixture", model: "default"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }
       },
@@ -579,7 +579,7 @@ defmodule Vxpipe.CallEngine.Flow.CompilerTest do
           description: "The receiving agent",
           prompt: "Answer clearly.",
           first_message: %{mode: "wait_for_input"},
-          capabilities: %{model_inference: %{provider: "fixture", model: "careful"}},
+          capabilities: %{llm: %{provider: "fixture", model: "careful"}},
           tools: %{
             "get_current_time" => %{type: "host", tool: "get_current_time"}
           },

@@ -202,8 +202,8 @@ defmodule Vxpipe.CallEngine.Tool.IdleTest do
 
     capabilities = %{
       agent.capabilities
-      | model_inference: nil,
-        speech_to_speech: agent.capabilities.model_inference
+      | llm: nil,
+        speech_to_speech: agent.capabilities.llm
     }
 
     sts = %{

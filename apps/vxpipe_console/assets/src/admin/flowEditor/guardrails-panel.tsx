@@ -15,7 +15,7 @@ export function GuardrailsPanel({ document, onChange, participantKey }: Inspecto
   const source = document.source;
   const participant = agent(source, participantKey);
   const defaults = source.defaults?.capabilities;
-  const hasLlm = participant.capabilities?.model_inference ?? defaults?.model_inference;
+  const hasLlm = participant.capabilities?.llm ?? defaults?.llm;
   const hasTts = participant.capabilities?.text_to_speech ?? defaults?.text_to_speech;
   const turnSupport = agentModelMode(source, participantKey) === "speech_to_speech"
     ? "speech_to_speech" as const : hasLlm && hasTts ? "supported" as const : "missing_capability" as const;

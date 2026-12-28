@@ -3,7 +3,7 @@ defmodule Vxpipe.Calls.DemoSampleCapabilities do
 
   alias Vxpipe.CallEngine.ModelCatalog
 
-  @pipeline [:speech_to_text, :model_inference, :text_to_speech]
+  @pipeline [:speech_to_text, :llm, :text_to_speech]
 
   def resolve(bindings, allow_platform?) do
     connected =
@@ -79,7 +79,7 @@ defmodule Vxpipe.Calls.DemoSampleCapabilities do
     base = %{provider: binding.provider, model: model.id, credential_name: binding.name}
     options = Map.get(model, :options, %{}) |> Map.merge(voice_option(Map.get(model, :voices)))
 
-    if kind == :model_inference or options == %{},
+    if kind == :llm or options == %{},
       do: base,
       else: Map.put(base, :options, options)
   end

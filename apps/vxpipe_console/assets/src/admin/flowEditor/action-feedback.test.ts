@@ -79,7 +79,7 @@ test("a rejected publish keeps the aggregate in the toast but not in field fallb
 
 test("independent backend errors survive edits that leave their field value unchanged", () => {
   const failed = applyActionResult(emptyActionFeedback(), source, "save",
-    { status: 422, error: { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "model_inference"], reason: "No usable google credential" } });
+    { status: 422, error: { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "llm"], reason: "No usable google credential" } });
   const next = structuredClone(source); next.name = "Renamed";
   expect(feedbackAfterEdit(failed, source, next).backend).toEqual(failed.backend);
 });

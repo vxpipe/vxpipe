@@ -138,7 +138,7 @@ test("new provider selections bind to the configured connection while model chan
   expect(saved()).toEqual({ provider: "deepgram", model: "flux", credential_name: "office", options: { voice: "haley" } });
 });
 
-test.each(["model_inference", "text_to_speech", "speech_to_text"] as const)("%s uses integration names and only the authorized catalog", async (kind) => {
+test.each(["llm", "text_to_speech", "speech_to_text"] as const)("%s uses integration names and only the authorized catalog", async (kind) => {
   const models = [{ id: "test", name: "Test", default: true, voices: null }];
   render(<CapabilityFields kind={kind} path={[kind]} catalog={{ [kind]: { google: models, elevenlabs: models, morse: models } }} onChange={vi.fn()} />);
   fireEvent.keyDown(screen.getByRole("combobox", { name: "Provider" }), { key: "ArrowDown" });
@@ -148,7 +148,7 @@ test.each(["model_inference", "text_to_speech", "speech_to_text"] as const)("%s 
 test("saved unavailable integrations retain their name and binding without appearing in new fields", async () => {
   const onChange = vi.fn();
   const value = { provider: "google", model: "saved-model", credential_name: "platform-google" };
-  const props = { kind: "model_inference" as const, path: ["model"], catalog: {}, onChange };
+  const props = { kind: "llm" as const, path: ["model"], catalog: {}, onChange };
   const view = render(<CapabilityFields {...props} value={value} />);
   expect(screen.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Google AI Studio (saved)");
   expect(onChange).not.toHaveBeenCalled();

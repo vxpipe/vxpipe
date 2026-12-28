@@ -8,7 +8,7 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
     "speech_to_text" => :stt,
     "text_to_speech" => :tts,
     "speech_to_speech" => :sts,
-    "model_inference" => :llm,
+    "llm" => :llm,
     "decisions" => :decisions
   }
   @names %{
@@ -106,6 +106,8 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
   defp decisions_model_name("jev", "jev-1.14.0"), do: "Jev 1.14.0"
   defp decisions_model_name("jev", "jev-latest"), do: "Jev Latest"
   defp decisions_model_name(_provider, id), do: id
+
+  defp kind("model_inference"), do: {:ok, :llm}
 
   defp kind(capability) do
     case Map.fetch(@capabilities, capability) do

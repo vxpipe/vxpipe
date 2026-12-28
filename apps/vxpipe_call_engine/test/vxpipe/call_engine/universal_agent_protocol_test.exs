@@ -27,7 +27,7 @@ defmodule Vxpipe.CallEngine.UniversalAgentProtocolTest do
       source =
         put_in(
           TestTurnCall.flow(),
-          [:participants, "receiver", :capabilities, :model_inference],
+          [:participants, "receiver", :capabilities, :llm],
           %{provider: provider, model: model.id}
         )
 

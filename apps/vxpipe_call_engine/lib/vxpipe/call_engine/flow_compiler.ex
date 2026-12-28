@@ -455,7 +455,7 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
     end)
   end
 
-  defp resolve_capability(nil, :model_inference, _path, :agent), do: {:ok, nil}
+  defp resolve_capability(nil, :llm, _path, :agent), do: {:ok, nil}
 
   defp resolve_capability(nil, _kind, _path, _participant_kind), do: {:ok, nil}
 
@@ -476,8 +476,8 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
   defp put_capability(capabilities, :speech_to_text, selection),
     do: %{capabilities | speech_to_text: selection}
 
-  defp put_capability(capabilities, :model_inference, selection),
-    do: %{capabilities | model_inference: selection}
+  defp put_capability(capabilities, :llm, selection),
+    do: %{capabilities | llm: selection}
 
   defp put_capability(capabilities, :text_to_speech, selection),
     do: %{capabilities | text_to_speech: selection}

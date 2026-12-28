@@ -7,7 +7,7 @@ const document = structuredClone(editorFixture);
 document.source.defaults = {
   model_type: "llm",
   capabilities: {
-    model_inference: { provider: "google", model: "gemini-2.5-flash" },
+    llm: { provider: "google", model: "gemini-2.5-flash" },
     text_to_speech: { provider: "morse", model: "morse" },
     speech_to_text: { provider: "morse", model: "morse" },
   },
@@ -168,7 +168,7 @@ test.each([
 test("unrelated edits clear stale drafts but retain independent backend errors", () => {
   const ttsPath = ["defaults", "capabilities", "text_to_speech"];
   const draft = { code: "missing_model_selection", path: ttsPath, reason: "intake requires text_to_speech." };
-  const service = { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "model_inference"], reason: "No usable google credential" };
+  const service = { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "llm"], reason: "No usable google credential" };
   const opened = createEditorState({ document: structuredClone(document),
     saved: { flowId: "appointments", revision: 3, publishedRevision: null },
     validationErrors: [draft, service] });

@@ -85,6 +85,52 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
     assert is_nil(marker.(pin))
   end
 
+  test "reopening the same saved model preserves the live version and routes", %{
+    tenant: tenant,
+    options: options
+  } do
+    assert {:ok, first} = Flows.save(tenant.key, flow_input(), options)
+    assert {:ok, live} = Flows.publish(tenant.key, first.flow_id, first.revision, options)
+    row = Repo.one!(FlowRevision)
+
+    source =
+      update_in(row.source, ["defaults", "capabilities"], fn fields ->
+        {llm, fields} = Map.pop!(fields, "llm")
+        Map.put(fields, "model_inference", llm)
+      end)
+
+    Repo.update!(Ecto.Changeset.change(row, source: source))
+    assert {:ok, reopened} = Flows.fetch(tenant.key, first.flow_id, first.revision, options)
+    assert reopened.source == first.source
+    edit = Keyword.put(options, :flow_id, first.flow_id)
+    assert {:ok, draft} = Flows.save(tenant.key, reopened.source, edit)
+    refute draft.publication.unpublished_changes
+
+    assert {:ok, {_, [listed], _}} =
+             Vxpipe.Persistence.AdminStore.list_flows(Repo, tenant.key, 25, 0)
+
+    refute listed.unpublished_changes
+    assert {:ok, republished} = Flows.publish(tenant.key, draft.flow_id, draft.revision, options)
+    assert republished.publication.version == live.publication.version
+    assert republished.publication.revision == live.publication.revision
+  end
+
+  test "reopening and publishing a saved error refers to the editable LLM field", %{
+    tenant: tenant,
+    options: options
+  } do
+    input = update_in(flow_input(), [:defaults, :capabilities], &Map.delete(&1, :llm))
+    assert {:ok, draft} = Flows.save(tenant.key, input, options)
+    [issue] = draft.validation_errors
+    saved = issue |> JSON.encode!() |> String.replace("llm", "model_inference") |> JSON.decode!()
+    Repo.update!(Ecto.Changeset.change(Repo.one!(FlowRevision), validation_errors: [saved]))
+    assert {:ok, reopened} = Flows.fetch(tenant.key, draft.flow_id, draft.revision, options)
+    assert reopened.validation_errors == [issue]
+
+    assert {:error, {:flow_not_publishable, [^issue]}} =
+             Flows.publish(tenant.key, draft.flow_id, draft.revision, options)
+  end
+
   test "draft saves do not advance publication versions and unchanged publication preserves live routes",
        %{tenant: tenant, options: options} do
     assert {:ok, first} = Flows.save(tenant.key, flow_input(), options)
@@ -467,7 +513,7 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
           caller_id: %{type: "incoming_number"}
         }
       })
-      |> update_in([:defaults, :capabilities], &Map.delete(&1, :model_inference))
+      |> update_in([:defaults, :capabilities], &Map.delete(&1, :llm))
 
     absent =
       Keyword.put(c.options, :number_reader, fn _, _ -> {:ok, %{numbers: [], next_page: nil}} end)
@@ -618,7 +664,7 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "test"},
+          llm: %{provider: "fixture", model: "test"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }
       },

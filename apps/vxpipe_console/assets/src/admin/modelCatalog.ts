@@ -1,6 +1,6 @@
 export const catalogCapabilities = [
   "speech_to_text", "text_to_speech",
-  "speech_to_speech", "model_inference", "decisions",
+  "speech_to_speech", "llm", "decisions",
 ] as const;
 export type CatalogCapability = (typeof catalogCapabilities)[number];
 export type ModelVoice = { id: string; name: string; default: boolean };
@@ -70,7 +70,7 @@ export function parseModelCatalog(value: unknown): ModelCatalog {
   if (!record(value) || !Object.entries(value).every(([capability, providers]) =>
     catalogCapabilities.some((known) => known === capability) && record(providers) &&
     Object.keys(providers).length <= 32 && Object.values(providers).every((models) =>
-      Array.isArray(models) && models.length <= 10000 && models.every(model) && (capability === "model_inference"
+      Array.isArray(models) && models.length <= 10000 && models.every(model) && (capability === "llm"
         ? models.filter(item => item.default).length <= 1 && new Set(models.map(item => item.id)).size === models.length
         : oneDefault(models))),
   )) throw new Error("Model catalog could not be loaded. Retry to load the available models.");

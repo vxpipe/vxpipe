@@ -168,14 +168,14 @@ test("new drafts fetch only the seeded provider models", async () => {
   const client = { providers: async () => [{ id: "openai" }, { id: "google" }], models } as unknown as ModelCatalogClient;
   const draft = await loadIncomingDraft(client, new AbortController().signal);
   expect(models).toHaveBeenCalledTimes(3);
-  expect(Object.keys(draft.source.defaults!.capabilities!).sort()).toEqual(["model_inference", "speech_to_text", "text_to_speech"]);
+  expect(Object.keys(draft.source.defaults!.capabilities!).sort()).toEqual(["llm", "speech_to_text", "text_to_speech"]);
 });
 
 test("a new draft uses the next runnable provider when Google's model list is empty", async () => {
   const client = testClient(["google", "openai", "zenmux"], async provider =>
     provider === "google" ? [] : [{id: "usable", name: "Usable", default: false, voices: null}]);
   const draft = await loadIncomingDraft(client, new AbortController().signal);
-  expect(draft.source.defaults?.capabilities?.model_inference).toEqual({provider: "openai", model: "usable"});
+  expect(draft.source.defaults?.capabilities?.llm).toEqual({provider: "openai", model: "usable"});
   expect(draft.source.defaults?.capabilities?.text_to_speech).toBeUndefined();
 });
 

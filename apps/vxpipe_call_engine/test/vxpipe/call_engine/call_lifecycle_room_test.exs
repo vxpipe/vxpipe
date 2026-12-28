@@ -118,8 +118,7 @@ defmodule Vxpipe.CallEngine.CallLifecycleRoomTest do
       assert {:ok, _} = CallEngine.TestTransferConnection.attach(command, nil)
       assert_receive {:test_agent_runtime_model_preparing, preparer}, 1_000
 
-      assert_receive {:startup_diagnostic, ^lifecycle, @startup_progress, _,
-                      %{blockers: [:model_inference]}},
+      assert_receive {:startup_diagnostic, ^lifecycle, @startup_progress, _, %{blockers: [:llm]}},
                      1_000
 
       case unquote(outcome) do
@@ -144,7 +143,7 @@ defmodule Vxpipe.CallEngine.CallLifecycleRoomTest do
                       %{count: 1, duration: duration}, metadata},
                      1_000
 
-      blockers = if unquote(outcome) == :ready, do: [], else: [:model_inference]
+      blockers = if unquote(outcome) == :ready, do: [], else: [:llm]
       assert metadata == %{outcome: unquote(outcome), blockers: blockers}
       assert duration >= 0
       refute_receive {:startup_diagnostic, ^lifecycle, @startup_stop, _, _}
@@ -639,7 +638,7 @@ defmodule Vxpipe.CallEngine.CallLifecycleRoomTest do
           prompt: "Wait for the caller.",
           first_message: Keyword.get(options, :first_message, %{mode: "wait_for_input"}),
           capabilities: %{
-            model_inference: %{
+            llm: %{
               provider: "fixture",
               model: Keyword.get(options, :model, "test:scripted")
             }

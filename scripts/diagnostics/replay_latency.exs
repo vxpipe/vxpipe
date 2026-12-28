@@ -244,7 +244,7 @@ defmodule Vxpipe.Tools.LatencyReplay do
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
           text_to_speech: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "test"}
+          llm: %{provider: "fixture", model: "test"}
         }
       },
       participants: %{

@@ -78,7 +78,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguagesRimeCodaTest do
   defp plan_with_tts(options) do
     capabilities = %ResolvedCallPlan.Capabilities{
       speech_to_text: nil,
-      model_inference: nil,
+      llm: nil,
       text_to_speech: rime_selection(options),
       speech_to_speech: nil
     }

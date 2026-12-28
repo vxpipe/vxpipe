@@ -11,7 +11,7 @@ defmodule Vxpipe.CallEngine.Readiness.ResourceQuery do
     live_inspection: Vxpipe.CallEngine.LiveInspection.Buffer,
     archive: Vxpipe.CallEngine.Archive.Subscriber,
     recording: Vxpipe.CallEngine.RoomRecording,
-    model_inference: Vxpipe.CallEngine.AgentRuntime.Coordinator,
+    llm: Vxpipe.CallEngine.AgentRuntime.Coordinator,
     speech_to_speech: Vxpipe.CallEngine.Capability.SpeechToSpeech,
     text_to_speech: Vxpipe.CallEngine.Capability.TextToSpeech
   }

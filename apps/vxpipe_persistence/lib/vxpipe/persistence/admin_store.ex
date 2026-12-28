@@ -6,6 +6,7 @@ defmodule Vxpipe.Persistence.AdminStore do
   import Ecto.Query
 
   alias Vxpipe.Persistence.FlowId
+  require Vxpipe.Persistence.FlowPublications
   alias Vxpipe.Calls.{CallDirectorySummary, FlowFilter, FlowSummary}
   alias Vxpipe.Calls.ProviderCredential, as: DomainProviderCredential
   alias Vxpipe.Calls.TelephonyService, as: DomainTelephonyService
@@ -90,7 +91,8 @@ defmodule Vxpipe.Persistence.AdminStore do
           latest_revision: latest.revision,
           published_revision: published.revision,
           published_version: flow.published_version,
-          unpublished_changes: fragment("? IS DISTINCT FROM ?", latest.source, published.source),
+          unpublished_changes:
+            Vxpipe.Persistence.FlowPublications.comparison(latest.source, published.source),
           call_count: coalesce(calls.value, 0),
           updated_at: latest.inserted_at
         }
@@ -362,7 +364,7 @@ defmodule Vxpipe.Persistence.AdminStore do
           latest_revision: latest_revision,
           published_revision: published_revision,
           published_version: published_version,
-          unpublished_changes: unpublished_changes,
+          unpublished_changes: Vxpipe.Persistence.FlowPublications.changed?(unpublished_changes),
           call_count: call_count,
           updated_at: updated_at
         }

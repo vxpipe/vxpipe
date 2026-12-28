@@ -16,7 +16,7 @@ const locations = [
   [["participants", "support", "connection", "number"], "support", "connection", "Human agent support › Connection"],
   [["participants", "caller", "connection", "number"], "$settings", "connection", "Call settings › Connection"],
   [["incoming_call", "handled_by"], "$settings", "connection", "Call settings › Handled by"],
-  [["defaults", "capabilities", "model_inference", "provider"], "$settings", "defaults", "Call settings › Model inference"],
+  [["defaults", "capabilities", "llm", "provider"], "$settings", "defaults", "Call settings › Language model"],
   [["call_variables", "sections", "contact", "schema", "properties", "phone", "type"], "$settings", "variables", "Call settings › Variables"],
   [["wait_sounds", "call_setup"], "$settings", "media", "Call settings › Wait sounds"],
   [["media_policy", "record_audio"], "$settings", "media", "Call settings › Media"],
@@ -73,7 +73,7 @@ for (const [status, code, message, action] of failures) test(`action outcome: ${
 
 test("provider failures identify the selection without leaking option values", () => {
   const selected = structuredClone(source);
-  selected.defaults = { model_type: "llm", capabilities: { model_inference: { provider: "fixture", model: "test" }, text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "hannah", api_key: "never-show-this" } }, speech_to_text: { provider: "morse", model: "morse" } } };
+  selected.defaults = { model_type: "llm", capabilities: { llm: { provider: "fixture", model: "test" }, text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "hannah", api_key: "never-show-this" } }, speech_to_text: { provider: "morse", model: "morse" } } };
   const result = actionOutcome(selected, "save", { status: 422, error: { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "text_to_speech"] } });
   expect(result.message).toBe("No usable deepgram credential for this tenant");
   expect(result.location?.tab).toBe("defaults");

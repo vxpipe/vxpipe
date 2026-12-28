@@ -94,7 +94,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
   defp supported_model(%{kind: :human}), do: :ok
 
   defp supported_model(%{
-         capabilities: %{model_inference: %CapabilitySelection{provider: provider}}
+         capabilities: %{llm: %CapabilitySelection{provider: provider}}
        })
        when provider in @model_providers,
        do: :ok
@@ -102,7 +102,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
   defp supported_model(%{capabilities: %{speech_to_speech: %CapabilitySelection{}}}), do: :ok
 
   defp supported_model(participant),
-    do: unsupported_speech_configuration(participant, :model_inference)
+    do: unsupported_speech_configuration(participant, :llm)
 
   defp supported_speech(participant, kind, options) do
     selection = Map.fetch!(participant.capabilities, kind)
@@ -433,7 +433,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
          %ResolvedCallPlan{},
          %ResolvedCallPlan.Participant{
            kind: :agent,
-           capabilities: %{model_inference: nil, speech_to_speech: %CapabilitySelection{}}
+           capabilities: %{llm: nil, speech_to_speech: %CapabilitySelection{}}
          },
          options
        )
@@ -698,7 +698,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
     mode = CapabilityRequirements.planned_model_type(agent)
     kinds = CapabilityRequirements.response_kinds(mode)
     missing = Enum.find(kinds, &is_nil(Map.fetch!(agent.capabilities, &1)))
-    inactive = [:model_inference, :text_to_speech, :speech_to_speech] -- kinds
+    inactive = [:llm, :text_to_speech, :speech_to_speech] -- kinds
     unexpected = Enum.find(inactive, &Map.fetch!(agent.capabilities, &1))
     event = CapabilityRequirements.unsupported_guardrail_event(agent, mode)
 
@@ -734,7 +734,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
       Enum.flat_map(ResolvedCallPlan.room_participants(plan), fn {ref, participant} ->
         for kind <- [
               :speech_to_text,
-              :model_inference,
+              :llm,
               :text_to_speech,
               :speech_to_speech
             ] do

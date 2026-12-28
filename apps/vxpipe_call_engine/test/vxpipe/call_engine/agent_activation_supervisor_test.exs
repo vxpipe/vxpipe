@@ -113,7 +113,7 @@ defmodule Vxpipe.CallEngine.AgentActivationSupervisorTest do
     registry = Map.fetch!(children, :invocation_registry)
 
     assert {:ok, model, :ready} = Coordinator.readiness(coordinator)
-    assert model.kind == :model_inference
+    assert model.kind == :llm
     assert model.scope == {:participant, "agent-test"}
     assert model.binding == activation_id
     assert model.instance == coordinator

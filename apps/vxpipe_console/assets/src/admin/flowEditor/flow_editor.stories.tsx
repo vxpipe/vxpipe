@@ -49,7 +49,7 @@ function FlowEditorStory({ dataDestinations, manyNumbers, initialDocument, theme
     source.defaults ??= { model_type: "llm", capabilities: {} };
     source.defaults.model_type ??= "llm";
     source.defaults.capabilities ??= {};
-    source.defaults.capabilities.model_inference ??= { provider: "google", model: "gemini-2.5-flash" };
+    source.defaults.capabilities.llm ??= { provider: "google", model: "gemini-2.5-flash" };
     source.defaults.capabilities.text_to_speech ??= { provider: "deepgram", model: "flux", options: { voice: "hannah" } };
     source.defaults.capabilities.speech_to_text ??= { provider: "morse", model: "morse" };
     source.defaults.capabilities.decisions ??= { provider: "openai", model: "gpt-6-luna" };
@@ -180,11 +180,11 @@ export const Published: Story = actionStory({ status: 200, revision: 3 }, "Publi
 export const BackendFieldError: Story = actionStory({ status: 422, error: { code: "invalid_flow", path: ["participants", "intake", "prompt"], reason: "is required" } }, "Couldn't save: Agent intake › Prompt is required");
 export const BackendUnmappedError: Story = actionStory({ status: 422, error: { code: "invalid_flow", path: ["future_field"], reason: "This field is not supported." } }, "Couldn't save: This field is not supported.");
 export const NotPublishable: Story = actionStory({ status: 409, error: { code: "flow_not_publishable", path: ["participants", "intake", "prompt"], reason: "requires a supported configuration" } }, "Couldn't publish: Agent intake › Prompt requires a supported configuration", "Publish");
-export const MissingCredential: Story = actionStory({ status: 422, error: { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "model_inference"] } }, "No usable google credential for this tenant");
-export const ProviderForbidden: Story = actionStory({ status: 403, error: { code: "provider_service_forbidden", path: ["defaults", "capabilities", "model_inference"] } }, "This tenant can't use google");
+export const MissingCredential: Story = actionStory({ status: 422, error: { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "llm"] } }, "No usable google credential for this tenant");
+export const ProviderForbidden: Story = actionStory({ status: 403, error: { code: "provider_service_forbidden", path: ["defaults", "capabilities", "llm"] } }, "This tenant can't use google");
 export const MissingCallerId: Story = actionStory({ status: 422, error: { code: "telephony_caller_id_missing", path: ["participants", "caller", "connection"] } }, "office-phone has no outbound caller ID number", "Save as draft", "outgoing");
 export const InvalidPhoneRoute: Story = actionStory({ status: 422, error: { code: "invalid_telephony_route", path: ["participants", "caller", "connection"] } }, "The phone number isn't routable through office-phone", "Save as draft", "outgoing");
-export const PrivateMaterial: Story = actionStory({ status: 422, error: { code: "private_flow_material", path: ["defaults", "capabilities", "model_inference", "provider_options"] } }, "Remove credentials or secrets from Call settings › Model inference");
+export const PrivateMaterial: Story = actionStory({ status: 422, error: { code: "private_flow_material", path: ["defaults", "capabilities", "llm", "provider_options"] } }, "Remove credentials or secrets from Call settings › Language model");
 export const RevisionConflict: Story = actionStory({ status: 409, error: { code: "revision_conflict" } }, "This flow changed while saving. Reload to see the latest revision");
 export const NotFound: Story = actionStory({ status: 404, error: { code: "flow_not_found" } }, "This flow no longer exists");
 export const AuthoringForbidden: Story = actionStory({ status: 403, error: { code: "authoring_forbidden" } }, "You don't have permission to change flows");
@@ -235,9 +235,9 @@ export const IssuesList: Story = { args: { scenario: "invalid" }, play: async ({
 } };
 
 export const InvalidAgentReplyConfiguration: Story = actionStory({ status: 422, error: {
-  code: "unsupported_call_plan", path: ["participants", "intake", "capabilities", "model_inference", "model"],
+  code: "unsupported_call_plan", path: ["participants", "intake", "capabilities", "llm", "model"],
   reason: "The agent reply configuration could not be validated. Review the highlighted settings.",
-} }, "Couldn't save: Agent intake › Model inference The agent reply configuration could not be validated. Review the highlighted settings.");
+} }, "Couldn't save: Agent intake › Language model The agent reply configuration could not be validated. Review the highlighted settings.");
 
 import { libraryPhones } from "./library-phones-fixture";
 

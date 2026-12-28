@@ -420,7 +420,7 @@ defmodule Vxpipe.CallEngine.Diagnostics.InputAttachmentTest do
         kind: :agent,
         participant_id: "agent",
         capabilities: %Capabilities{
-          model_inference: struct(CapabilitySelection, kind: :model_inference)
+          llm: struct(CapabilitySelection, kind: :llm)
         }
       )
 

@@ -84,10 +84,10 @@ test("changing default AI type preserves every stored model and only fills the n
   const llm = { provider: "google", model: "custom-llm" };
   const tts = { provider: "cartesia", model: "custom-tts" };
   initial.source.defaults = { model_type: "llm", capabilities: {
-    model_inference: llm,
+    llm: llm,
     text_to_speech: tts, speech_to_text: stt,
   } };
-  initial.source.participants.intake!.capabilities = { model_inference: { provider: "google", model: "override" } };
+  initial.source.participants.intake!.capabilities = { llm: { provider: "google", model: "override" } };
   initial.source.participants.reviewer = { type: "agent", prompt: "Review", capabilities: { speech_to_speech: sts } };
   render(<Harness initial={initial} catalog={catalog} />);
   await chooseMode("Speech-to-Speech");
@@ -95,7 +95,7 @@ test("changing default AI type preserves every stored model and only fills the n
   expect(screen.getByRole("region", { name: "LLM" })).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Text-to-Speech (TTS)" })).toBeInTheDocument();
   expect(saved().defaults.model_type).toBe("speech_to_speech");
-  expect(saved().defaults.capabilities.model_inference).toEqual(llm);
+  expect(saved().defaults.capabilities.llm).toEqual(llm);
   expect(saved().defaults.capabilities.text_to_speech).toEqual(tts);
   expect(saved().defaults.capabilities.speech_to_text).toEqual(stt);
   expect(saved().defaults.capabilities.speech_to_speech).toEqual(recommendedSelection(catalog, "speech_to_speech", "google"));
@@ -107,7 +107,7 @@ test("changing default AI type preserves every stored model and only fills the n
   await chooseMode("LLM + Text-to-Speech");
   expect(saved().defaults.model_type).toBe("llm");
   expect(saved().defaults.capabilities.speech_to_speech).toEqual(recommendedSelection(catalog, "speech_to_speech", "google"));
-  expect(saved().defaults.capabilities.model_inference).toEqual(llm);
+  expect(saved().defaults.capabilities.llm).toEqual(llm);
   expect(saved().defaults.capabilities.text_to_speech).toEqual(tts);
   expect(saved().participants.reviewer.capabilities.speech_to_speech).toEqual(sts);
   expect(screen.getByRole("region", { name: "Speech-to-Speech (STS)" })).toBeInTheDocument();

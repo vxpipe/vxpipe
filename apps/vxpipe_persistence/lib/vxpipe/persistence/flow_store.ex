@@ -268,7 +268,9 @@ defmodule Vxpipe.Persistence.FlowStore do
           if flow.published_revision_id,
             do: repo.get!(StoredRevision, flow.published_revision_id)
 
-        {:ok, is_nil(live) or live.source != revision.source}
+        {:ok,
+         is_nil(live) or
+           Vxpipe.Persistence.FlowPublications.changed?([revision.source, live.source])}
       end)
       |> Multi.merge(fn %{changed?: changed?, selection: selection} ->
         if changed?, do: publication_changes(selection, published_at), else: Multi.new()
@@ -672,10 +674,10 @@ defmodule Vxpipe.Persistence.FlowStore do
       flow_id: Integer.to_string(flow.id),
       revision: revision.revision,
       schema_version: revision.schema_version,
-      source: revision.source,
+      source: Vxpipe.Calls.FlowModelFields.project(revision.source),
       source_digest: revision.source_digest,
       compiled_metadata: revision.compiled_metadata,
-      validation_errors: revision.validation_errors,
+      validation_errors: Vxpipe.Calls.FlowModelFields.errors(revision.validation_errors),
       validation_warnings: revision.validation_warnings || [],
       routes:
         routes

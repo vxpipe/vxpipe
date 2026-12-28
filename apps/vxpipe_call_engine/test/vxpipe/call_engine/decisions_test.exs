@@ -79,7 +79,7 @@ defmodule Vxpipe.CallEngine.DecisionsTest do
     end
 
     assert {:error, :unsupported_capability} =
-             Decisions.bind("tenant", %{selection | kind: :model_inference}, options)
+             Decisions.bind("tenant", %{selection | kind: :llm}, options)
   end
 
   defp selection(provider, model) do

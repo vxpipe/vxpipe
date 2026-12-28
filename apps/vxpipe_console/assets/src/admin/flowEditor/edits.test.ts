@@ -5,7 +5,7 @@ import { setCapability, setFirstMessage, setMediaPolicy, setTools, setWaitSounds
 function document() {
   return parseSource(JSON.stringify({ schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
-      model_inference: { provider: "google", model: "original" },
+      llm: { provider: "google", model: "original" },
       text_to_speech: { provider: "morse", model: "morse" },
       speech_to_text: { provider: "morse", model: "morse" },
     } },
@@ -25,8 +25,8 @@ test("capability overrides can be set and cleared without changing inherited sel
   expect(edited.source.participants.assistant?.capabilities?.text_to_speech?.options?.voice).toBe("hannah");
   expect(edited.source.defaults).toEqual(original.source.defaults);
   expect(setCapability(edited, "assistant", "text_to_speech", undefined)).toEqual(original);
-  const clearedInference = setCapability(original, null, "model_inference", undefined);
-  expect(clearedInference.source.defaults?.capabilities).not.toHaveProperty("model_inference");
+  const clearedInference = setCapability(original, null, "llm", undefined);
+  expect(clearedInference.source.defaults?.capabilities).not.toHaveProperty("llm");
   expect(clearedInference.source.defaults?.capabilities).toMatchObject({
     text_to_speech: { provider: "morse", model: "morse" },
     speech_to_text: { provider: "morse", model: "morse" },

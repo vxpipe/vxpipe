@@ -263,14 +263,14 @@ defmodule Vxpipe.CallEngine.Flow.Participant do
   end
 
   defp validate_entry_capabilities(:entry, capabilities, code, message, path) do
-    if is_nil(capabilities.speech_to_text) and is_nil(capabilities.model_inference) and
+    if is_nil(capabilities.speech_to_text) and is_nil(capabilities.llm) and
          is_nil(capabilities.speech_to_speech) and is_nil(capabilities.decisions) do
       :ok
     else
       offending =
         cond do
           not is_nil(capabilities.speech_to_text) -> "speech_to_text"
-          not is_nil(capabilities.model_inference) -> "model_inference"
+          not is_nil(capabilities.llm) -> "llm"
           not is_nil(capabilities.speech_to_speech) -> "speech_to_speech"
           true -> "decisions"
         end

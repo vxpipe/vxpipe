@@ -51,7 +51,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  def validate(%CapabilitySelection{kind: :model_inference, provider: provider} = selection)
+  def validate(%CapabilitySelection{kind: :llm, provider: provider} = selection)
       when provider in [
              "google",
              "zenmux",
@@ -73,7 +73,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   end
 
   def validate(%CapabilitySelection{
-        kind: :model_inference,
+        kind: :llm,
         provider: "fixture",
         credential_name: nil,
         options: options,
@@ -90,7 +90,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   def validate(_selection), do: {:error, :unsupported_capability}
 
-  def adapter(%CapabilitySelection{kind: :model_inference, provider: provider})
+  def adapter(%CapabilitySelection{kind: :llm, provider: provider})
       when provider in [
              "google",
              "zenmux",

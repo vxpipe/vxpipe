@@ -61,6 +61,6 @@ export const BackendError: Story = { args: { result: promptResult, reveal: true 
 export const UnmappedBackendError: Story = { args: { result: { status: 422, error: { code: "invalid_flow", path: ["future_policy"], reason: "A new server policy requires review." } } } };
 export const ToolFieldError: Story = { args: { result: toolResult, reveal: true } };
 export const SourceJson: Story = { args: { sourceOpen: true } };
-export const ServicesRecovery: Story = { args: { result: { status: 422, error: { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "model_inference"] } } } };
+export const ServicesRecovery: Story = { args: { result: { status: 422, error: { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "llm"] } } } };
 export const ReloadRecovery: Story = { args: { result: { status: 409, error: { code: "revision_conflict" } } } };
 export const RetryRecovery: Story = { args: { result: { status: 503, error: { code: "flow_authoring_unavailable" } } } };

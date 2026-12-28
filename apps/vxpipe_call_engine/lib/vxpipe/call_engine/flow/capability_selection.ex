@@ -8,7 +8,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
 
   @type kind ::
           :speech_to_text
-          | :model_inference
+          | :llm
           | :text_to_speech
           | :speech_to_speech
           | :decisions
@@ -31,7 +31,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
   def new(input, kind, path) do
     fields = if kind == :speech_to_text, do: @fields ++ [:vad], else: @fields
 
-    fields = if kind in [:model_inference, :decisions], do: fields, else: [:languages | fields]
+    fields = if kind in [:llm, :decisions], do: fields, else: [:languages | fields]
 
     with {:ok, input} <- FlowValidation.normalize_map(input, fields, @code, @message, path),
          {:ok, provider} <- required_string(input, :provider, path),
@@ -57,7 +57,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
     end
   end
 
-  def validate(%__MODULE__{kind: :model_inference, provider: "inworld"}, path) do
+  def validate(%__MODULE__{kind: :llm, provider: "inworld"}, path) do
     invalid(path, "Inworld supports speech only. Choose another model provider.")
   end
 
@@ -85,7 +85,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
       valid_vad?(selection) and
       selection.kind in [
         :speech_to_text,
-        :model_inference,
+        :llm,
         :text_to_speech,
         :speech_to_speech,
         :decisions

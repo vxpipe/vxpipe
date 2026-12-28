@@ -4,7 +4,7 @@ import { CapabilityFields } from "./capability-fields";
 import { participant, setCapability } from "./edits";
 import type { InspectorProps } from "./inspectorTypes";
 
-const labels: Record<CatalogCapability, string> = { speech_to_text: "Speech to text", text_to_speech: "Text to speech", speech_to_speech: "Speech to speech", model_inference: "Language model", decisions: "Decisions" };
+const labels: Record<CatalogCapability, string> = { speech_to_text: "Speech to text", text_to_speech: "Text to speech", speech_to_speech: "Speech to speech", llm: "Language model", decisions: "Decisions" };
 export function ParticipantCapabilities({ document, onChange, issues, participantKey, catalog, kinds = ["speech_to_text"], llmHint, required = false, disabled = false }: InspectorProps & { participantKey: string; catalog: ModelCatalog; kinds?: CatalogCapability[]; llmHint?: string; required?: boolean; disabled?: boolean }) {
   const target = participant(document.source, participantKey);
   const fields = kinds.map(kind => {
@@ -15,7 +15,7 @@ export function ParticipantCapabilities({ document, onChange, issues, participan
         modelHint={kind === "speech_to_speech" && llmHint ? "This speech model needs a language model too" : undefined}
         onChange={(selection) => onChange(setCapability(document, participantKey, kind, selection))} />
     );
-    return { kind, field, hint: kind === "model_inference" ? llmHint : undefined };
+    return { kind, field, hint: kind === "llm" ? llmHint : undefined };
   });
   return <ParticipantCapabilitiesView human={target.type === "human"} fields={fields} />;
 }

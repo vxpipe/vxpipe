@@ -548,7 +548,7 @@ defmodule Vxpipe.Console.Test.ConfiguredTelephonyFixture do
 
     Map.new(%{caller: caller, reception: reception, destination: destination}, fn {key, spec} ->
       spec =
-        put_in(spec, [:participants, "assistant", :capabilities, :model_inference], %{
+        put_in(spec, [:participants, "assistant", :capabilities, :llm], %{
           provider: "fixture",
           model: "test:telephony-#{key}"
         })
@@ -711,7 +711,7 @@ defmodule Vxpipe.Console.Test.ConfiguredTelephonyFixture do
           tools: %{},
           transfers: [],
           capabilities: %{
-            model_inference: %{
+            llm: %{
               provider: "google",
               model: "gemini-3.5-flash-lite",
               credential_name: "live-telephony",

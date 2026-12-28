@@ -71,7 +71,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.AgentModel do
     lifecycle =
       runtime_options |> Keyword.fetch!(:agent_runtime) |> Keyword.get(:startup_lifecycle)
 
-    _ = Vxpipe.CallEngine.CallLifecycle.startup_progress(lifecycle, self(), [:model_inference])
+    _ = Vxpipe.CallEngine.CallLifecycle.startup_progress(lifecycle, self(), [:llm])
     result = provider.new(options)
 
     if match?({:ok, _}, result),

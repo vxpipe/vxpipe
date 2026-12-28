@@ -45,7 +45,7 @@ test("a new draft opens after retrying an empty model catalog", async () => {
   const fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "https://console.test");
     if (url.pathname.endsWith("/providers")) return reply({ providers: configured ? [{ id: "google", credential_available: true }] : [] });
-    if (url.pathname.endsWith("/models")) return reply({ models: modelCatalogFixture.model_inference?.google });
+    if (url.pathname.endsWith("/models")) return reply({ models: modelCatalogFixture.llm?.google });
     return fallback(input, init);
   };
   render(<App csrfToken="csrf" fetchImpl={fetch} />);
@@ -70,10 +70,10 @@ test("the saved editor loads each provider list and only the selected models bef
   await screen.findByRole("button", {name: "Edit flow name"});
   const urls = () => fetch.mock.calls.map(([url]) => String(url));
   await waitFor(() => expect(urls().filter(url => url.includes("/models?"))).toEqual([
-    expect.stringContaining("/providers/google/models?capability=model_inference"),
+    expect.stringContaining("/providers/google/models?capability=llm"),
   ]));
   expect(urls().filter(url => url.includes("/providers?")).map(url => url.split("=")[1]).sort())
-    .toEqual(["decisions", "model_inference", "speech_to_speech", "speech_to_text", "text_to_speech"]);
+    .toEqual(["decisions", "llm", "speech_to_speech", "speech_to_text", "text_to_speech"]);
 });
 
 test("a tenant with phones and no language model can start a staff-only draft", async () => {

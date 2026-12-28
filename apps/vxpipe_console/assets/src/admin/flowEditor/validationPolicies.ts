@@ -39,7 +39,7 @@ export function capabilities(fields: Fields, value: unknown, path: string[], all
 
 function capability(fields: Fields, value: unknown, path: string[]): void {
   const isHumanSTT = path.at(-1) === "speech_to_text";
-  const selection = fields.object(value, path, ["provider", "model", "credential_name", "options", "provider_options", ...(path.at(-1) === "model_inference" ? [] : ["languages"]), ...(isHumanSTT ? ["vad"] : [])]);
+  const selection = fields.object(value, path, ["provider", "model", "credential_name", "options", "provider_options", ...(path.at(-1) === "llm" ? [] : ["languages"]), ...(isHumanSTT ? ["vad"] : [])]);
   const legacyHints = selection.languages;
   if (legacyHints !== undefined && (!Array.isArray(legacyHints) || !legacyHints.every(code => typeof code === "string" && /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(code)) || new Set(legacyHints).size !== legacyHints.length)) {
     fields.issue([...path, "languages"], "must list distinct language tags");
@@ -132,7 +132,7 @@ function missingModels(fields: Fields, source: ObjectValue, participants: Object
     if (!record(value) || value.type !== "agent") continue;
     const mode = effectiveModelType(value, source);
     if (!mode) continue;
-    const kinds = mode === "llm" ? ["model_inference", "text_to_speech"] : ["speech_to_speech"];
+    const kinds = mode === "llm" ? ["llm", "text_to_speech"] : ["speech_to_speech"];
     for (const kind of kinds) {
       const selection = effectiveSelection(value, source, kind);
       // A defined but malformed selection stays fatal via syntax validation; only absence is a draft.

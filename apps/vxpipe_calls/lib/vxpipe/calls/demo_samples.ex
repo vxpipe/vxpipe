@@ -119,7 +119,7 @@ defmodule Vxpipe.Calls.DemoSamples do
     with {:ok, next} <- Repositories.call(repository, :next_revision, [tenant_key, id]),
          {:ok, latest} <- Flows.fetch(tenant_key, id, next - 1, options),
          true <- latest.tenant_key == tenant_key and latest.flow_id == id,
-         true <- latest.source_digest == source_digest(entry.source),
+         true <- latest.source == entry.source |> JSON.encode!() |> JSON.decode!(),
          {:ok, published} <- publish_if_needed(actor, tenant_key, latest, repository, options) do
       installed(entry, published)
     else
@@ -220,7 +220,7 @@ defmodule Vxpipe.Calls.DemoSamples do
         credential_name: "deepgram",
         options: %{encoding: "opus", sample_rate: 48_000}
       },
-      model_inference: %{
+      llm: %{
         provider: model_provider,
         model: model_name(model_provider),
         credential_name: model_provider
@@ -241,13 +241,4 @@ defmodule Vxpipe.Calls.DemoSamples do
   defp model_name("openrouter"), do: "google/gemini-3.5-flash-lite"
   defp model_name("mistral"), do: "mistral-small-latest"
   defp model_name("fireworks"), do: "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
-
-  defp source_digest(source) do
-    source
-    |> JSON.encode!()
-    |> JSON.decode!()
-    |> JSON.encode!()
-    |> then(&:crypto.hash(:sha256, &1))
-    |> Base.encode16(case: :lower)
-  end
 end

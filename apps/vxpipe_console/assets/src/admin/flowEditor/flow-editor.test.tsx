@@ -20,7 +20,7 @@ const snapshot: EditorSnapshot = { document: structuredClone(editorFixture), sav
 snapshot.document.source.defaults = {
   model_type: "llm",
   capabilities: {
-    model_inference: { provider: "google", model: "gemini-2.5-flash" },
+    llm: { provider: "google", model: "gemini-2.5-flash" },
     text_to_speech: { provider: "morse", model: "morse" },
     speech_to_text: { provider: "morse", model: "morse" },
   },
@@ -256,7 +256,7 @@ test("adding a participant on a phone opens its inspector", () => {
 });
 
 test("Open services uses the same unsaved-change guard", async () => {
-  const props = properties(); props.execute.mockResolvedValue({ status: 422, error: { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "model_inference"] } });
+  const props = properties(); props.execute.mockResolvedValue({ status: 422, error: { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "llm"] } });
   render(<FlowEditor {...props} />); rename("Keep draft"); saveDraft();
   await screen.findAllByText("No usable google credential for this tenant"); click("Open services");
   expect(props.onNavigate).not.toHaveBeenCalled(); click("Leave page");
@@ -394,11 +394,11 @@ test("retrying a failed save waits for unapplied JSON edits", async () => {
 test("an invalid reply configuration error opens the participant Models tab, not tool visibility", async () => {
   const props = properties();
   const reason = "The agent reply configuration could not be validated. Review the highlighted settings.";
-  props.execute.mockResolvedValue({ status: 422, error: { code: "unsupported_call_plan", path: ["participants", "intake", "capabilities", "model_inference", "model"], reason } });
+  props.execute.mockResolvedValue({ status: 422, error: { code: "unsupported_call_plan", path: ["participants", "intake", "capabilities", "llm", "model"], reason } });
   render(<FlowEditor {...props} />);
   rename("Changed before rejection");
   saveDraft();
-  await screen.findByText(`Couldn't save: Agent intake › Model inference ${reason}`);
+  await screen.findByText(`Couldn't save: Agent intake › Language model ${reason}`);
   click("Show");
   expect(screen.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByText(reason)).toBeVisible();

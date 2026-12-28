@@ -27,7 +27,7 @@ defmodule Vxpipe.CallEngine.ProductionSpeechConfigurationTest do
 
     source =
       source
-      |> put_in([:defaults, :capabilities, :model_inference], %{
+      |> put_in([:defaults, :capabilities, :llm], %{
         provider: "fixture",
         model: "test"
       })
@@ -87,7 +87,7 @@ defmodule Vxpipe.CallEngine.ProductionSpeechConfigurationTest do
             model: "scribe_v2_realtime",
             credential_name: "elevenlabs"
           },
-          model_inference: %{
+          llm: %{
             provider: "google",
             model: "gemini-2.5-flash",
             credential_name: "google"

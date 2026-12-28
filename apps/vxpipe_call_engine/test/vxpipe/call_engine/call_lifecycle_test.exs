@@ -37,21 +37,21 @@ defmodule Vxpipe.CallEngine.CallLifecycleTest do
 
       assert_receive {:test_call_lifecycle_timer_scheduled, _, 60_000}
       assert_receive {:test_call_lifecycle_timer_scheduled, readiness_timer, 30_000}
-      assert :ok = CallLifecycle.startup_progress(lifecycle, :configuration, [:model_inference])
+      assert :ok = CallLifecycle.startup_progress(lifecycle, :configuration, [:llm])
 
       assert_receive {:startup_telemetry, @startup_progress, %{count: 1, duration: duration},
-                      %{blockers: [:model_inference]}}
+                      %{blockers: [:llm]}}
 
       assert duration >= 0
 
       assert :ok =
                CallLifecycle.startup_progress(lifecycle, :resources, [
                  :speech_to_text,
-                 :model_inference
+                 :llm
                ])
 
       assert_receive {:startup_telemetry, @startup_progress, _,
-                      %{blockers: [:model_inference, :speech_to_text]}}
+                      %{blockers: [:llm, :speech_to_text]}}
 
       assert :ok = CallLifecycle.startup_progress(lifecycle, :configuration, [])
       refute_receive {:startup_telemetry, @startup_progress, _, _}

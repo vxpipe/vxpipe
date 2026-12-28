@@ -18,7 +18,7 @@ const stsSelection = { provider: "google", model: "custom-sts", options: { voice
 const sttSelection = { provider: "morse", model: "morse" };
 
 test("defaultAgentModelMode reads defaults.model_type, not the stored capabilities", () => {
-  const speechDefaults: FlowSource = { schema_version: "20261128.01", participants: {}, defaults: { model_type: "speech_to_speech", capabilities: { model_inference: llmSelection } } };
+  const speechDefaults: FlowSource = { schema_version: "20261128.01", participants: {}, defaults: { model_type: "speech_to_speech", capabilities: { llm: llmSelection } } };
   const llmDefaults: FlowSource = { schema_version: "20261128.01", participants: {}, defaults: { model_type: "llm", capabilities: { speech_to_speech: stsSelection } } };
   expect(defaultAgentModelMode(speechDefaults)).toBe("speech_to_speech");
   expect(defaultAgentModelMode(llmDefaults)).toBe("llm");
@@ -26,14 +26,14 @@ test("defaultAgentModelMode reads defaults.model_type, not the stored capabiliti
 
 test("selectedAgentModelMode returns inherit when no explicit participant type, even with stored capabilities", () => {
   expect(selectedAgentModelMode({ type: "agent", prompt: "x", capabilities: { speech_to_speech: stsSelection } })).toBe("inherit");
-  expect(selectedAgentModelMode({ type: "agent", prompt: "x", capabilities: { model_inference: llmSelection } })).toBe("inherit");
+  expect(selectedAgentModelMode({ type: "agent", prompt: "x", capabilities: { llm: llmSelection } })).toBe("inherit");
   expect(selectedAgentModelMode({ type: "agent", prompt: "x", model_type: "llm", capabilities: { speech_to_speech: stsSelection } })).toBe("llm");
 });
 
 test("agentModelMode inherits defaults.model_type, not defaults capabilities", () => {
   const source: FlowSource = {
     schema_version: "20261128.01",
-    defaults: { model_type: "speech_to_speech", capabilities: { model_inference: llmSelection } },
+    defaults: { model_type: "speech_to_speech", capabilities: { llm: llmSelection } },
     participants: { intake: { type: "agent", prompt: "x" } },
   };
   expect(agentModelMode(source, "intake")).toBe("speech_to_speech");
@@ -50,7 +50,7 @@ test("setDefaultAgentModelMode preserves every stored selection and only fills t
     schema_version: "20261128.01",
     defaults: {
       model_type: "llm",
-      capabilities: { model_inference: llmSelection, text_to_speech: ttsSelection, speech_to_text: sttSelection },
+      capabilities: { llm: llmSelection, text_to_speech: ttsSelection, speech_to_text: sttSelection },
     },
     participants: {
       intake: { type: "agent", prompt: "x" },
@@ -60,7 +60,7 @@ test("setDefaultAgentModelMode preserves every stored selection and only fills t
   const next = setDefaultAgentModelMode(documentFor(source), "speech_to_speech", modelCatalogFixture).source;
   expect(next.defaults?.model_type).toBe("speech_to_speech");
   // Every prior default survives the switch.
-  expect(next.defaults?.capabilities?.model_inference).toEqual(llmSelection);
+  expect(next.defaults?.capabilities?.llm).toEqual(llmSelection);
   expect(next.defaults?.capabilities?.text_to_speech).toEqual(ttsSelection);
   expect(next.defaults?.capabilities?.speech_to_text).toEqual(sttSelection);
   // The new path is filled when absent.
@@ -73,25 +73,25 @@ test("setDefaultAgentModelMode preserves every stored selection and only fills t
 test("setDefaultAgentModelMode keeps an existing new-path selection and never deletes", () => {
   const source: FlowSource = {
     schema_version: "20261128.01",
-    defaults: { model_type: "speech_to_speech", capabilities: { speech_to_speech: stsSelection, model_inference: llmSelection } },
+    defaults: { model_type: "speech_to_speech", capabilities: { speech_to_speech: stsSelection, llm: llmSelection } },
     participants: { intake: { type: "agent", prompt: "x" } },
   };
   const next = setDefaultAgentModelMode(documentFor(source), "llm", modelCatalogFixture).source;
   expect(next.defaults?.capabilities?.speech_to_speech).toEqual(stsSelection);
-  expect(next.defaults?.capabilities?.model_inference).toEqual(llmSelection);
+  expect(next.defaults?.capabilities?.llm).toEqual(llmSelection);
   expect(next.defaults?.capabilities?.text_to_speech).toMatchObject({ provider: expect.any(String) });
 });
 
 test("setAgentModelMode keeps every stored selection when switching type, including Inherit", () => {
   const source: FlowSource = {
     schema_version: "20261128.01",
-    defaults: { model_type: "llm", capabilities: { model_inference: llmSelection, text_to_speech: ttsSelection, speech_to_text: sttSelection } },
+    defaults: { model_type: "llm", capabilities: { llm: llmSelection, text_to_speech: ttsSelection, speech_to_text: sttSelection } },
     participants: {
       intake: {
         type: "agent",
         prompt: "x",
         capabilities: {
-          model_inference: { provider: "google", model: "override-llm" },
+          llm: { provider: "google", model: "override-llm" },
           text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "distinct" }, credential_name: "distinct" },
           speech_to_speech: stsSelection,
           speech_to_text: sttSelection,
@@ -121,7 +121,7 @@ test("setAgentModelMode writes only the type without catalog access on an incomp
   const source: FlowSource = {
     schema_version: "20261128.01",
     incoming_call: { caller: "caller", handled_by: "assistant" },
-    defaults: { model_type: "llm", capabilities: { model_inference: llmSelection } },
+    defaults: { model_type: "llm", capabilities: { llm: llmSelection } },
     participants: {
       caller: { type: "human", connection: { service: "web", mode: "receive", admission: "start_call" } },
       assistant: {
@@ -163,7 +163,7 @@ test("switching call and participant types twice round-trips every stored select
     defaults: {
       model_type: "llm",
       capabilities: {
-        model_inference: llmSelection,
+        llm: llmSelection,
         text_to_speech: ttsSelection,
         speech_to_text: sttSelection,
         speech_to_speech: stsSelection,
@@ -258,7 +258,7 @@ test("switching call and participant types twice round-trips every stored select
 test("voice summaries resolve only the effective path while dormant overrides stay editable", () => {
   const source: FlowSource = {
     schema_version: "20261128.01",
-    defaults: { model_type: "llm", capabilities: { model_inference: llmSelection, text_to_speech: ttsSelection } },
+    defaults: { model_type: "llm", capabilities: { llm: llmSelection, text_to_speech: ttsSelection } },
     participants: {
       intake: { type: "agent", prompt: "x", model_type: "llm", capabilities: { speech_to_speech: stsSelection } },
     },
@@ -282,7 +282,7 @@ test("voice summaries resolve only the effective path while dormant overrides st
   // An inheriting agent follows the call type: dormant kinds have no effective summary.
   const inherited: FlowSource = {
     schema_version: "20261128.01",
-    defaults: { model_type: "llm", capabilities: { model_inference: llmSelection, text_to_speech: ttsSelection } },
+    defaults: { model_type: "llm", capabilities: { llm: llmSelection, text_to_speech: ttsSelection } },
     participants: {
       intake: { type: "agent", prompt: "x", capabilities: { speech_to_speech: stsSelection } },
     },
