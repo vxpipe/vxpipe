@@ -20,6 +20,11 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
   for {provider, model, label} <- [
         {"google", "gemini-3.5-flash-lite", "Google AI Studio"},
         {"openai", "gpt-6-luna", "OpenAI"},
+        {"openai", "gpt-live-1.1", "OpenAI"},
+        {"openai", "gpt-live-1.2", "OpenAI"},
+        {"google", "gemini-4-live", "Google AI Studio"},
+        {"google", "gemini-live-1", "Google AI Studio"},
+        {"google", "gemini-live-duplex-1", "Google AI Studio"},
         {"fish_audio", "live-3", "Fish Audio"},
         {"fish_audio", "realtime-1-mini", "Fish Audio"}
       ] do
@@ -73,7 +78,11 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
       bootstrap = %{
         tenant: tenant.key,
         source: source,
-        theme: if(model in ["live-3", "gpt-6-luna"], do: "light", else: "dark"),
+        theme:
+          if(model in ["live-3", "gpt-6-luna", "gpt-live-1.2", "gemini-live-1"],
+            do: "light",
+            else: "dark"
+          ),
         catalog: Vxpipe.CallEngine.ModelCatalog.catalog(),
         lookups: %{
           credentialNames: Map.new(providers, &{&1, ["browser"]}),
@@ -113,12 +122,22 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
       assert {:ok, stored} = Calls.fetch_flow(tenant.key, evidence["flowId"], 1, options)
 
       expected =
-        if provider == "fish_audio" do
-          put_in(source, [:defaults, :capabilities, :speech_to_speech, :options], %{
-            voice: "11111111111111111111111111111111"
-          })
-        else
-          source
+        case source.defaults.model_type do
+          "llm" ->
+            source
+
+          "speech_to_speech" ->
+            voice =
+              case {provider, model} do
+                {"fish_audio", _} -> "11111111111111111111111111111111"
+                {"openai", _} -> "marin"
+                {"google", "gemini-live-duplex-1"} -> "Fola"
+                {"google", _} -> "Kore"
+              end
+
+            update_in(source.defaults.capabilities.speech_to_speech, fn selection ->
+              Map.merge(selection, %{model: model, options: %{voice: voice}})
+            end)
         end
 
       assert stored.source == JSON.decode!(JSON.encode!(expected))
@@ -132,14 +151,23 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
       assert_receive {:universal_editor_write, _published}
 
       IO.puts(
-        "UNIVERSAL_EDITOR_EVIDENCE " <> JSON.encode!(Map.put(evidence, "provider", provider))
+        "UNIVERSAL_EDITOR_EVIDENCE " <>
+          JSON.encode!(Map.merge(evidence, %{"provider" => provider, "model" => model}))
       )
     end
   end
 
-  defp source("fish_audio", model) do
+  defp source(provider, model) when model not in ["gemini-3.5-flash-lite", "gpt-6-luna"] do
     original = source("openai", "gpt-6-luna")
-    speech = %{provider: "fish_audio", model: model, credential_name: "browser"}
+
+    initial =
+      case provider do
+        "openai" -> "gpt-live-1"
+        "google" -> "gemini-3.8-live"
+        "fish_audio" -> model
+      end
+
+    speech = %{provider: provider, model: initial, credential_name: "browser"}
 
     capabilities =
       if model == "live-3", do: Map.take(original.defaults.capabilities, [:llm]), else: %{}

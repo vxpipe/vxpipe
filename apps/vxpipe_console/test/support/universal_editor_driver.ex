@@ -18,6 +18,14 @@ defmodule Vxpipe.Console.Test.UniversalEditorDriver do
     end
   end
 
+  @upgrades %{
+    "gpt-live-1.1" => {"GPT-Live 1", "GPT-Live 1.1"},
+    "gpt-live-1.2" => {"GPT-Live 1", "GPT-Live 1.2"},
+    "gemini-4-live" => {"Gemini 3.8 Live", "Gemini 4 Live"},
+    "gemini-live-1" => {"Gemini 3.8 Live", "Gemini Live 1"},
+    "gemini-live-duplex-1" => {"Gemini 3.8 Live", "Gemini Live Duplex 1"}
+  }
+
   def run(url, provider_label, model) do
     session = "universal-editor-" <> Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)
     command = &command(session, &1)
@@ -27,6 +35,8 @@ defmodule Vxpipe.Console.Test.UniversalEditorDriver do
       command.(["set", "viewport", "1360", "900"])
       command.(["find", "role", "tab", "click", "--name", "Models", "--exact"])
       command.(["wait", "--text", provider_label])
+
+      if upgrade = Map.get(@upgrades, model), do: upgrade_speech(command, upgrade)
 
       if provider_label == "Fish Audio" do
         command.(["find", "role", "button", "click", "--name", "Voice:"])
@@ -98,6 +108,26 @@ defmodule Vxpipe.Console.Test.UniversalEditorDriver do
     end
   end
 
+  defp upgrade_speech(command, {current, target}) do
+    selector = ~s|[aria-label="Speech-to-Speech (STS)"] [aria-label="Model"]|
+
+    command.([
+      "wait",
+      "--fn",
+      "document.querySelector(#{JSON.encode!(selector)})?.innerText.trim() === #{JSON.encode!(current)}"
+    ])
+
+    command.(["click", selector])
+    command.(["find", "role", "option", "click", "--name", target, "--exact"])
+    command.(["wait", "--fn", "!document.querySelector('[role=listbox]')"])
+
+    command.([
+      "wait",
+      "--fn",
+      "document.querySelector(#{JSON.encode!(selector)})?.innerText.trim() === #{JSON.encode!(target)}"
+    ])
+  end
+
   defp change_llm(command, provider) do
     selector = ~s|[aria-label="Language model"] [data-field-path]:first-child [role=combobox]|
     command.(["click", selector])
@@ -121,6 +151,12 @@ defmodule Vxpipe.Console.Test.UniversalEditorDriver do
       "--fn",
       "document.querySelectorAll('[aria-label=\"Language model\"]').length === #{expected}"
     ])
+  end
+
+  defp check_selection(command, model) when is_map_key(@upgrades, model) do
+    {_, target} = Map.fetch!(@upgrades, model)
+    command.(["wait", "--text", target])
+    command.(["wait", "--fn", ~s|!document.querySelector('[aria-label="Language model"]')|])
   end
 
   defp check_selection(_, _), do: :ok
