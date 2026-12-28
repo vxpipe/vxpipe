@@ -35,26 +35,7 @@ defmodule Vxpipe.Persistence.FlowSaveTaskTest do
   test "the ID flag references an existing spec and cannot set the ID of a new one", ctx do
     path = Path.join(ctx.tmp_dir, "source.json")
 
-    source = %{
-      "schema_version" => "20261128.01",
-      "incoming_call" => %{"caller" => "caller", "handled_by" => "assistant"},
-      "defaults" => %{
-        "model_type" => "llm",
-        "capabilities" => %{
-          "speech_to_text" => %{"provider" => "morse", "model" => "morse"},
-          "model_inference" => %{"provider" => "fixture", "model" => "test"},
-          "text_to_speech" => %{"provider" => "morse", "model" => "morse"}
-        }
-      },
-      "participants" => %{
-        "caller" => %{
-          "type" => "human",
-          "connection" => %{"service" => "web", "mode" => "receive", "admission" => "start_call"}
-        },
-        "assistant" => %{"type" => "agent", "prompt" => "Help."}
-      }
-    }
-
+    source = source()
     File.write!(path, JSON.encode!(source))
     args = ["--tenant", ctx.tenant.key, "--file", path]
     assert_raise Mix.Error, ~r/not_found/, fn -> Save.run(args ++ ["--flow-id", "new"]) end
@@ -68,5 +49,107 @@ defmodule Vxpipe.Persistence.FlowSaveTaskTest do
     assert_receive {:mix_shell, :info, [updated]}
     assert JSON.decode!(updated)["flow_id"] == id
     assert JSON.decode!(updated)["revision"] == 2
+  end
+
+  @tag :tmp_dir
+  test "save, publish and read back conversational models with distinct active credentials",
+       ctx do
+    tenant = ctx.tenant.key
+    alias Vxpipe.Persistence.{CredentialKeyring, ProviderCredentialStore}
+    {:ok, keyring} = CredentialKeyring.new("cli", %{"cli" => :crypto.strong_rand_bytes(32)})
+
+    options =
+      Application.fetch_env!(:vxpipe_calls, Calls)
+      |> Keyword.put(
+        :provider_credential_repository,
+        {ProviderCredentialStore, [repo: Repo, keyring: keyring]}
+      )
+
+    Application.put_env(:vxpipe_calls, Calls, options)
+
+    for {provider, name} <- [
+          {"openai", "replies"},
+          {"fish_audio", "voice"},
+          {"google", "voice"},
+          {"openai", "voice"}
+        ] do
+      assert {:ok, _} =
+               Calls.ProviderCredentials.provision(
+                 tenant,
+                 provider,
+                 name,
+                 "api_key",
+                 %{"api_key" => "synthetic"},
+                 options
+               )
+    end
+
+    path = Path.join(ctx.tmp_dir, "speech.json")
+
+    speech = %{
+      "provider" => "fish_audio",
+      "model" => "realtime-1-mini",
+      "credential_name" => "voice"
+    }
+
+    mini =
+      Map.put(source(), "defaults", %{
+        "model_type" => "speech_to_speech",
+        "capabilities" => %{"speech_to_speech" => speech}
+      })
+
+    live =
+      mini
+      |> put_in(["defaults", "capabilities", "speech_to_speech", "model"], "live-3")
+      |> put_in(["defaults", "capabilities", "llm"], %{
+        "provider" => "openai",
+        "model" => "gpt-6-luna",
+        "credential_name" => "replies"
+      })
+
+    args = ["--tenant", tenant]
+
+    native =
+      for {provider, model, _} <- Vxpipe.Providers.LiveModels.conversational_speech(),
+          provider != "fish_audio" do
+        selection = %{"provider" => provider, "model" => model, "credential_name" => "voice"}
+        put_in(mini, ["defaults", "capabilities", "speech_to_speech"], selection)
+      end
+
+    for definition <- [mini, live | native] do
+      File.write!(path, JSON.encode!(definition))
+      Save.run(args ++ ["--file", path])
+      assert_receive {:mix_shell, :info, [saved]}
+      assert %{"flow_id" => id, "validation_errors" => []} = JSON.decode!(saved)
+      read = args ++ ["--flow-id", id, "--revision", "1"]
+      Mix.Tasks.Vxpipe.Flow.Publish.run(read)
+      assert_receive {:mix_shell, :info, [published]}
+      assert JSON.decode!(published)["published"]
+      Mix.Tasks.Vxpipe.Flow.Show.run(read)
+      assert_receive {:mix_shell, :info, [shown]}
+      assert JSON.decode!(shown)["flow_definition"] == definition
+    end
+  end
+
+  defp source do
+    %{
+      "schema_version" => "20261128.01",
+      "incoming_call" => %{"caller" => "caller", "handled_by" => "assistant"},
+      "defaults" => %{
+        "model_type" => "llm",
+        "capabilities" => %{
+          "speech_to_text" => %{"provider" => "morse", "model" => "morse"},
+          "llm" => %{"provider" => "fixture", "model" => "test"},
+          "text_to_speech" => %{"provider" => "morse", "model" => "morse"}
+        }
+      },
+      "participants" => %{
+        "caller" => %{
+          "type" => "human",
+          "connection" => %{"service" => "web", "mode" => "receive", "admission" => "start_call"}
+        },
+        "assistant" => %{"type" => "agent", "prompt" => String.duplicate("Help. ", 20)}
+      }
+    }
   end
 end

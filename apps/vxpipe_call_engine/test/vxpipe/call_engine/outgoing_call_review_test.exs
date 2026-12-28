@@ -103,7 +103,7 @@ defmodule Vxpipe.CallEngine.OutgoingCallReviewTest do
           prompt: "Introduce yourself.",
           tools: %{},
           transfers: [],
-          capabilities: %{model_inference: %{provider: "fixture", model: "test:scripted"}}
+          capabilities: %{llm: %{provider: "fixture", model: "test:scripted"}}
         }
       },
       limits: %{max_duration_ms: 60_000}

@@ -1,4 +1,4 @@
-defmodule Vxpipe.Providers.ElevenLabs.RealtimeOutput do
+defmodule Vxpipe.CallEngine.Speech.Realtime.RealtimeOutput do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Speech.{Channel, Event}
@@ -9,6 +9,7 @@ defmodule Vxpipe.Providers.ElevenLabs.RealtimeOutput do
       tool_ids: MapSet.new(),
       id: nil,
       turn: make_ref(),
+      parent_turn: nil,
       context: context,
       result_context: nil,
       index: index,

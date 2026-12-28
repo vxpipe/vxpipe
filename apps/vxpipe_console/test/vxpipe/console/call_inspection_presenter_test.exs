@@ -1173,9 +1173,9 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
             :agent,
             nil,
             %Capabilities{
-              model_inference:
+              llm:
                 selection(
-                  :model_inference,
+                  :llm,
                   "google",
                   "gemini-2.5-flash",
                   "private-credential-selector"

@@ -135,7 +135,7 @@ defmodule Vxpipe.Gateway.TelephonyCallScenario do
               prompt: "Route callers safely.",
               first_message: %{mode: "wait_for_input"},
               capabilities: %{
-                model_inference: %{
+                llm: %{
                   provider: "fixture",
                   model: Keyword.get(options, :model, "test:scripted")
                 },

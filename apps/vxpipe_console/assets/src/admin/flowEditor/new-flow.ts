@@ -8,8 +8,8 @@ import { currentSchemaVersion } from "./validation";
 type Phones = Pick<EditorLookups, "asteriskAccounts" | "telephonyServices">;
 
 export async function loadIncomingDraft(client: ModelCatalogClient, signal: AbortSignal, phones?: Phones) {
-  const model_inference = await findProviderModels(client, "model_inference", models => models.length > 0, signal, "google");
-  if (!Object.keys(model_inference).length && phones) {
+  const llm = await findProviderModels(client, "llm", models => models.length > 0, signal, "google");
+  if (!Object.keys(llm).length && phones) {
     const draft = staffDraft(phones);
     if (draft) return draft;
   }
@@ -17,7 +17,7 @@ export async function loadIncomingDraft(client: ModelCatalogClient, signal: Abor
     findProviderModels(client, "text_to_speech", models => models.some(model => model.default), signal),
     findProviderModels(client, "speech_to_text", models => models.some(model => model.default), signal),
   ]);
-  return newFlow({ model_inference, text_to_speech, speech_to_text }, { direction: "incoming" });
+  return newFlow({ llm, text_to_speech, speech_to_text }, { direction: "incoming" });
 }
 
 function staffDraft(phones: Phones): SourceDocument | undefined {

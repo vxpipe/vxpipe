@@ -283,6 +283,12 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
     end
 
     tools = call.("list_flow_tools", %{})
+
+    for {tool, args} <- [{"list_services", %{}}, {"list_provider_models", %{provider: "openai"}}] do
+      expected = call.(tool, Map.put(args, :capability, "llm"))
+      assert call.(tool, Map.put(args, :capability, "model_inference")) == expected
+    end
+
     hangup = Enum.find(tools["items"], &(&1["tool"] == "hangup"))
     assert hangup["type"] == "platform"
 
@@ -1109,7 +1115,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
         "model_type" => "llm",
         "capabilities" => %{
           "speech_to_text" => %{"provider" => "morse", "model" => "morse"},
-          "model_inference" => %{"provider" => "fixture", "model" => "test"},
+          "llm" => %{"provider" => "fixture", "model" => "test"},
           "text_to_speech" => %{"provider" => "morse", "model" => "morse"}
         }
       },

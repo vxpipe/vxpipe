@@ -746,7 +746,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSMCPRoomTest do
             model ->
               {"llm",
                %{
-                 model_inference: %{provider: "fixture", model: model},
+                 llm: %{provider: "fixture", model: model},
                  text_to_speech: %{provider: "morse", model: "morse"}
                }, []}
           end

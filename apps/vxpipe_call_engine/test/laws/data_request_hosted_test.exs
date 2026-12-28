@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.DataRequest.HostedLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
-  alias Vxpipe.Providers.ElevenLabs.Realtime
+  alias Vxpipe.CallEngine.Speech.Realtime.Protocol, as: Realtime
   alias Vxpipe.CallEngine.Speech.InputSignal
   alias Vxpipe.Providers.Google.STSResumption
   @moduletag :laws

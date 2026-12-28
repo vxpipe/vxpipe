@@ -22,7 +22,7 @@ export type ActionFeedback = {
 };
 const capabilityNames: Record<string, string> = {
   speech_to_text: "Speech to text",
-  text_to_speech: "Text to speech", speech_to_speech: "Speech to speech", model_inference: "Model inference",
+  text_to_speech: "Text to speech", speech_to_speech: "Speech to speech", llm: "Language model",
   decisions: "Decisions",
 };
 const participantFields: Record<string, [string, string]> = {

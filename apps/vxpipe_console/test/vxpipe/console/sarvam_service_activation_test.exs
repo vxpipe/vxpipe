@@ -184,7 +184,7 @@ defmodule Vxpipe.Console.SarvamServiceActivationTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "echo"},
+          llm: %{provider: "fixture", model: "echo"},
           speech_to_text: %{
             provider: "sarvam",
             model: "saaras:v4",

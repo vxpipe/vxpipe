@@ -93,6 +93,7 @@ defmodule Vxpipe.Calls.Flows do
            Repositories.call(credential_repository, :fetch_tenant, [tenant_key]),
          {:ok, flow_repository} <-
            Repositories.fetch(options, :flow_repository),
+         {:ok, source} <- Vxpipe.Calls.FlowModelFields.canonical(source),
          {:ok, source} <- json_safe(source),
          :ok <- validate_voice_requirements(source, options) do
       {:ok, flow_repository, source}
@@ -107,8 +108,9 @@ defmodule Vxpipe.Calls.Flows do
   def fetch(tenant_key, flow_id, revision, options \\ []) do
     with {:ok, repository} <- Repositories.fetch(options, :flow_repository),
          {:ok, stored} <-
-           Repositories.call(repository, :fetch_revision, [tenant_key, flow_id, revision]) do
-      {:ok, with_current_warnings(stored, options)}
+           Repositories.call(repository, :fetch_revision, [tenant_key, flow_id, revision]),
+         {:ok, source} <- Vxpipe.Calls.FlowModelFields.canonical(stored.source) do
+      {:ok, with_current_warnings(%{stored | source: source}, options)}
     end
   end
 

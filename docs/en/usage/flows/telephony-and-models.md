@@ -156,6 +156,10 @@ You can also select a type just for that agent. Within the selected path, an
 agent uses each call selection unless it has its own override. An override
 replaces the full selection, including its provider, model, credential and voice.
 
+In a Flow definition, set `defaults.capabilities.llm` to choose the language
+model for the call. Set `participants.<agent>.capabilities.llm` to choose a
+different provider, model, credential or options for one agent.
+
 Switching either type, including switching back to **Inherit**, preserves the
 saved models for both paths. For example, an agent can keep a named STS voice
 while using the call’s LLM and TTS. Switching the agent back to STS restores
@@ -267,7 +271,29 @@ turn handling, described in [the speech runtime](../../development/speech-runtim
 
 ### Fish Audio
 
-Open **Integrations → AI models → Fish Audio → Connect**, name the connection and enter the Fish API key. Use the same connection name for synthesis and transcription. A tenant connection takes precedence over a platform connection with the same name. Saving the masked key checks its local format. Account access to each model requires separate verification.
+Open **Integrations → AI models → Fish Audio → Connect**, name the connection and enter the Fish API key. You can use the same connection for conversation, synthesis and transcription. A tenant connection takes precedence over a platform connection with the same name. Saving the masked key checks its local format. Account access to each model requires separate verification.
+
+Both speech-to-speech models use `realtime:write`. To browse the Fish Audio library and your workspace voices, also grant `models:read`. A voice ID contains 32 lowercase hexadecimal characters. If the connection drops, start a new conversation.
+
+**Realtime1-Mini** (`realtime-1-mini`) handles listening, replies and speech on one connection. An optional conversation language sets the speaking locale and supplies a language hint for transcripts.
+
+**Live 3** (`live-3`) handles caller speech and speaks replies from your agent’s language model. On the agent’s **Models** tab, choose **Speech-to-Speech**, **Fish Audio** and **Live 3**. The language model selector appears below the speech selection. Set the default `llm` under **Call settings → LLM** or override it on the agent. Connect both providers before publishing. The language model handles tools. Live 3 needs no separate synthesis or transcription selection for these replies. For example, use the following Flow defaults with the default Fish Audio and OpenAI connections.
+
+```json
+{
+  "model_type": "speech_to_speech",
+  "capabilities": {
+    "speech_to_speech": {
+      "provider": "fish_audio",
+      "model": "live-3",
+      "options": { "voice": "1c8ce946e6c847e6a3b32a88cce2a1e4" }
+    },
+    "llm": { "provider": "openai", "model": "gpt-6-luna" }
+  }
+}
+```
+
+You can save a draft with the language model unset. Publishing that draft reports which agent needs the selection. Switching the agent to Realtime1-Mini keeps the saved language model available if you switch back.
 
 Select **S2.1-Pro** for text to speech. The voice picker searches public voices by title and language. Select **Workspace voices** to search voices visible to the connected account. Vxpipe saves the reference ID separately from the synthesis engine. If a saved voice becomes unavailable, select an accessible replacement. Opening audio and agent speech use 24 kHz mono PCM.
 
@@ -275,7 +301,31 @@ Conversation languages select the first supported normalization locale. Mexican 
 
 **Transcribe Stream 1 (preview)** requires preview access. It accepts 16 kHz mono PCM, detects language automatically and revises partial transcripts until the server commits the turn. The upstream recognizer uses silence-based turn detection. No language hint is sent.
 
-[Fish Audio API keys](https://docs.fish.audio/developer-guide/getting-started/api-key) · [Streaming synthesis](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live) · [Preview transcription](https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime)
+[Fish Audio key scopes](https://docs.fish.audio/developer-guide/getting-started/api-keys-and-scopes) · [Duplex Converse](https://docs.fish.audio/features/duplex-api) · [Realtime](https://docs.fish.audio/api-reference/endpoint/websocket/realtime) · [Streaming synthesis](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live) · [Preview transcription](https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime)
+
+### Google Gemini Live
+
+For turn-based speech, connect Google AI Studio. New Google speech selections
+recommend `gemini-live-1`. You can also choose `gemini-4-live`. The picker searches
+[Google’s prebuilt voices](https://aistudio.google.com/api-reference/voices/list-voices).
+Choose a preset such as `Kore` or `Puck`. The first supported conversation
+language sets the preferred voice locale. If none matches, Google defaults to
+`en-US` voice conditioning. Both models support provider or external turn detection.
+Keep provider detection for transfer destinations.
+
+For continuous audio, choose [Gemini Live Duplex 1](https://aistudio.google.com/docs/live-api/duplex)
+(`gemini-live-duplex-1`). Google controls when to speak and when to yield.
+Choose a preset such as `Fola` and keep turn detection set to `provider`.
+For a configured greeting, Vxpipe asks the model to speak first even if the caller
+is silent. For a fixed greeting, Vxpipe verifies the words before playback
+and ends the session if verification fails or takes longer than 30 seconds.
+The model accepts audio and tool results during the call. For typed turns
+or the private notices required by
+`data_request`, choose a turn-based model. A draft can keep that combination
+while you edit, and publication identifies the affected agent.
+
+Existing `gemini-3.8-live` selections keep their voice list and settings.
+To upgrade, select a new model, test it and publish the Flow.
 
 ### Inworld
 
@@ -317,6 +367,20 @@ operator [enables it](../operations.md#morsecode-api-provider).
 
 Select `morse_stt_v1` for recognition and `morse_v1` with the Morse voice for
 synthesis. The service exchanges Morse tones, not human speech.
+
+### OpenAI GPT-Live
+
+Connect an OpenAI API key with access to Live sessions and Responses. For
+speech-to-speech agents, choose `gpt-live-1.2` or `gpt-live-1.1`. Both default
+to the `marin` voice and delegate reasoning and tools to `gpt-6-luna`.
+Set `options.voice` and `options.backend_model` on the speech selection
+to change them independently. Both use the same OpenAI connection.
+
+Saved `gpt-live-1` selections retain their original settings, including the
+`gpt-5` default. [OpenAI schedules retirement for June 1, 2027](https://developers.openai.com/api/docs/deprecations).
+Select the new speech model, check access to the delegated model, test a call
+and publish the updated Flow. If OpenAI refuses the model or acknowledges
+a different model, startup stops. Check the IDs and account permissions.
 
 ### Sarvam
 

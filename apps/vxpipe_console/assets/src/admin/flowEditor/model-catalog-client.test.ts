@@ -24,8 +24,8 @@ test("an empty model response can be retried", async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({models: []}))
     .mockResolvedValueOnce(Response.json({models: descriptors("available")}));
   const client = createModelCatalogClient("tenant", fetch);
-  expect(await client.models("google", "model_inference")).toEqual([]);
-  expect(await client.models("google", "model_inference")).toEqual(descriptors("available"));
+  expect(await client.models("google", "llm")).toEqual([]);
+  expect(await client.models("google", "llm")).toEqual(descriptors("available"));
 });
 
 test("speech recognition shares one provider and model request", async () => {
@@ -54,13 +54,13 @@ test("provider and model lists are memoized for the editor session", async () =>
   });
   const client = createModelCatalogClient("tenant", fetch);
   const signal = new AbortController().signal;
-  const first = client.providers("model_inference", signal);
-  const second = client.providers("model_inference", signal);
+  const first = client.providers("llm", signal);
+  const second = client.providers("llm", signal);
   expect(first).toBe(second);
   await first;
-  await client.providers("model_inference", signal);
-  const modelsFirst = client.models("google", "model_inference", signal);
-  const modelsSecond = client.models("google", "model_inference", signal);
+  await client.providers("llm", signal);
+  const modelsFirst = client.models("google", "llm", signal);
+  const modelsSecond = client.models("google", "llm", signal);
   expect(modelsFirst).toBe(modelsSecond);
   await modelsFirst;
   expect(fetch.mock.calls.filter(([url]) => String(url).includes("/providers?"))).toHaveLength(1);

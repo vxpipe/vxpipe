@@ -1,6 +1,6 @@
 defmodule Vxpipe.Providers.Google.STS do
   @moduledoc """
-  Pure configuration and wire codec for the Gemini 3.8 Live speech-to-speech
+  Pure configuration and wire codec for the turn-based Gemini Live speech-to-speech
   adapter.
 
   The message shapes below are this adapter's wire assumption, derived from the
@@ -23,14 +23,30 @@ defmodule Vxpipe.Providers.Google.STS do
 
   @enforce_keys [:api_key, :model, :voice, :turn_control]
   @derive {Inspect, only: [:model, :voice, :turn_control]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, system_prompt: "", tools: []]
+  defstruct @enforce_keys ++ [endpoint: @endpoint, language: nil, system_prompt: "", tools: []]
 
-  alias Vxpipe.CallEngine.Speech.Model
+  alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
+
+  def extended_voices?(model), do: model in ~w(gemini-live-1 gemini-4-live gemini-live-duplex-1)
+
+  def preset?(id) when is_binary(id) do
+    byte_size(id) in 1..64 and Regex.match?(@voice_pattern, id) and
+      not String.starts_with?(id, ["voice_", "voicekey_"])
+  end
+
+  def preset?(_), do: false
+
+  @doc false
+  def recommended?(id), do: id == "gemini-live-1"
 
   def models do
-    [
-      Model.new("gemini-3.8-live", "Gemini 3.8 Live", true, Model.free_voice("Kore"))
-    ]
+    for {id, label} <- [
+          {"gemini-live-1", "Gemini Live 1"},
+          {"gemini-4-live", "Gemini 4 Live"},
+          {@model, "Gemini 3.8 Live"}
+        ] do
+      Model.new(id, label, recommended?(id), Model.free_voice("Kore"))
+    end
   end
 
   def new(options) when is_list(options) do
@@ -69,21 +85,32 @@ defmodule Vxpipe.Providers.Google.STS do
 
   def public_options(options) when is_list(options) do
     with {:ok, options} <-
-           Keyword.validate(options, model: @model, voice: "Kore", turn_control: "provider"),
+           Keyword.validate(options,
+             model: @model,
+             language: nil,
+             voice: "Kore",
+             turn_control: "provider"
+           ),
          model <- Keyword.fetch!(options, :model),
          true <- Model.supported?(models(), model),
          voice when is_binary(voice) <- Keyword.fetch!(options, :voice),
-         true <- byte_size(voice) in 1..64 and Regex.match?(@voice_pattern, voice),
+         true <- preset?(voice),
+         language = Keyword.get(options, :language),
+         true <- is_nil(language) or ModelLanguages.valid?(:sts, "google", model, [language]),
          turn_control when is_binary(turn_control) <- Keyword.fetch!(options, :turn_control),
          true <- turn_control in @turn_controls do
       {:ok,
-       %{
-         model: model,
-         voice: voice,
-         turn_control: turn_control,
-         input_sample_rate: 16_000,
-         output_sample_rate: 24_000
-       }}
+       ModelLanguages.put(
+         %{
+           model: model,
+           voice: voice,
+           turn_control: turn_control,
+           input_sample_rate: 16_000,
+           output_sample_rate: 24_000
+         },
+         :language,
+         language
+       )}
     else
       _invalid -> {:error, :invalid_configuration}
     end
@@ -112,9 +139,14 @@ defmodule Vxpipe.Providers.Google.STS do
         "model" => "models/" <> config.model,
         "generationConfig" => %{
           "responseModalities" => ["AUDIO"],
-          "speechConfig" => %{
-            "voiceConfig" => %{"prebuiltVoiceConfig" => %{"voiceName" => config.voice}}
-          }
+          "speechConfig" =>
+            ModelLanguages.put(
+              %{
+                "voiceConfig" => %{"prebuiltVoiceConfig" => %{"voiceName" => config.voice}}
+              },
+              "languageCode",
+              config.language
+            )
         },
         "inputAudioTranscription" => %{},
         "outputAudioTranscription" => %{},

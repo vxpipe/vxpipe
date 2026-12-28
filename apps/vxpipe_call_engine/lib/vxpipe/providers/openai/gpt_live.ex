@@ -2,7 +2,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLive do
   @moduledoc "Pure GPT-Live configuration and bounded WebSocket event codec."
 
   @endpoint "wss://api.openai.com/v1/live/sessions"
-  @model "gpt-live-1"
+  @model "gpt-live-1.2"
   @voice_pattern ~r/\A[A-Za-z][A-Za-z0-9_-]*\z/
   @backend_pattern ~r/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/
   @maximum_message_bytes 262_144
@@ -22,9 +22,14 @@ defmodule Vxpipe.Providers.OpenAI.GPTLive do
 
   alias Vxpipe.CallEngine.Speech.Model
 
+  def default_backend("gpt-live-1"), do: "gpt-5"
+  def default_backend(_model), do: "gpt-6-luna"
+
   def models do
     [
-      Model.new("gpt-live-1", "GPT-Live 1", true, Model.free_voice("marin"))
+      Model.new(@model, "GPT-Live 1.2", true, Model.free_voice("marin")),
+      Model.new("gpt-live-1.1", "GPT-Live 1.1", false, Model.free_voice("marin")),
+      Model.new("gpt-live-1", "GPT-Live 1", false, Model.free_voice("marin"))
     ]
   end
 
@@ -35,7 +40,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLive do
            Keyword.validate(options,
              model: @model,
              voice: "marin",
-             backend_model: "gpt-5",
+             backend_model: default_backend(Keyword.get(options, :model, @model)),
              input_sample_rate: 24_000,
              output_sample_rate: 24_000
            ),
@@ -241,9 +246,26 @@ defmodule Vxpipe.Providers.OpenAI.GPTLive do
 
   defp context_append(_type, _text), do: {:error, :invalid_text}
 
-  defp decode_message("session.started", %{"session" => %{"id" => id}})
+  def matches_session?(%__MODULE__{} = config, session) do
+    matches_echo?(session, ["model"], config.model) and
+      matches_echo?(session, ["audio", "output", "voice"], config.voice) and
+      matches_echo?(session, ["delegation", "responses", "model"], config.backend_model)
+  end
+
+  defp matches_echo?(value, [], expected), do: value == expected
+
+  defp matches_echo?(map, [key | rest], expected) when is_map(map) do
+    case Map.fetch(map, key) do
+      :error -> true
+      {:ok, value} -> matches_echo?(value, rest, expected)
+    end
+  end
+
+  defp matches_echo?(_, _, _), do: false
+
+  defp decode_message("session.started", %{"session" => %{"id" => id} = session})
        when is_binary(id) and byte_size(id) in 1..256,
-       do: {:ok, {:started, id}}
+       do: {:ok, {:started, id, Map.take(session, ["model", "audio", "delegation"])}}
 
   defp decode_message(type, %{"delta" => text, "start_ms" => start_ms, "end_ms" => end_ms})
        when type in ["session.input_transcript.delta", "session.output_transcript.delta"] and
@@ -295,7 +317,19 @@ defmodule Vxpipe.Providers.OpenAI.GPTLive do
             ],
        do: {:ok, {:closed, reason, Map.get(message, "usage")}}
 
-  defp decode_message("error", %{"error" => %{} = error}), do: {:ok, {:error, error}}
+  defp decode_message("error", %{"error" => %{"code" => code}})
+       when code in ["model_not_found", "model_deprecated"],
+       do: {:ok, {:fatal, :model_unavailable}}
+
+  defp decode_message("error", %{"error" => %{"code" => code}})
+       when code in ["invalid_request_error", "authentication_error", "permission_denied"],
+       do: {:ok, {:fatal, :provider_failure}}
+
+  defp decode_message("error", %{"error" => %{"type" => type}})
+       when type in ["invalid_request_error", "authentication_error"],
+       do: {:ok, {:fatal, :provider_failure}}
+
+  defp decode_message("error", %{"error" => %{}}), do: {:ok, :ignored}
 
   defp decode_message(type, message)
        when type in [

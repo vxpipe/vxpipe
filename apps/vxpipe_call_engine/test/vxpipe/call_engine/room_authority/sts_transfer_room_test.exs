@@ -8,12 +8,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
   alias Vxpipe.CallEngine.Speech.Session
   alias Vxpipe.CallEngine.TestAudioOutputSink
   alias Vxpipe.CallEngine.TestCallStartup
+  alias Vxpipe.CallEngine.TestFishLiveWire, as: Wire
   alias Vxpipe.CallEngine.TestGPTLiveTransport
   alias Vxpipe.CallEngine.TestTenantCredentialSource
   alias Vxpipe.CallEngine.TestTransferConnection
   alias Vxpipe.CallEngine.Tool.Context, as: ToolContext
   alias Vxpipe.CallEngine.Tool.ParticipantTransfer.Request
-  alias Vxpipe.Providers.MorseCode.DuplexSTSSession
+  import Vxpipe.CallEngine.TestMorseTransferRoom, only: [morse_room: 1, morse_room: 2]
   alias Vxpipe.Providers.OpenAI.GPTLiveSession
 
   @tenant "tenant-sts-transfer"
@@ -116,6 +117,96 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
                    2_000
 
     assert generation > 0
+  end
+
+  test "Live 3 activates the destination language model only after committing its speech input" do
+    {context, task, wire} = transfer_to_live()
+    assert :sys.get_state(context.authority).speech_to_speech_capability.pid == context.capability
+    refute_received {:test_agent_runtime_stream, _, _}
+
+    Wire.ready(wire)
+
+    assert {:ok, %{"destination" => "billing"}} = Task.await(task, 5000)
+    state = :sys.get_state(context.authority)
+    assert state.text_capability.participant_id == context.destination.participant_id
+    assert state.speech_to_speech_capability.participant_id == context.destination.participant_id
+    assert is_nil(state.text_to_speech_capability)
+
+    Wire.deliver(wire, %{"type" => "turn.speech_started", "turn_id" => "one"})
+
+    Wire.deliver(wire, %{
+      "type" => "turn.committed",
+      "turn_id" => "one",
+      "kind" => "turn",
+      "text" => "Billing please"
+    })
+
+    assert_receive {:test_agent_runtime_stream, model, request}, 2000
+    assert List.last(request.messages).content =~ "Billing please"
+
+    text =
+      JSON.encode!(%{
+        type: "participant_message",
+        participant_id: "billing",
+        agent_mode: "speaker",
+        message: "Ready."
+      })
+
+    {:ok, reply} = Vxpipe.AgentRuntime.ModelResponse.new(text: text, tool_calls: [])
+    send(model, {:test_agent_runtime_response, {:ok, reply}})
+    assert_receive {:live_sent, ^wire, %{"type" => "reply.text", "text" => "Ready."}}, 2000
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  test "failed Live 3 preparation retires both candidate owners and resumes the source" do
+    {context, task, wire} = transfer_to_live()
+
+    capability =
+      ParticipantCapabilitySupervisor.whereis_speech_to_speech(
+        context.plan.tenant_id,
+        context.plan.room_id,
+        context.destination.participant_id
+      )
+
+    assert is_pid(capability)
+    speech = Process.monitor(capability)
+    socket = Process.monitor(wire)
+    id = context.destination.activation_id
+    coordinator = CallEngine.AgentActivationSupervisor.whereis_child(id, :coordinator)
+    assert is_pid(coordinator)
+    llm = Process.monitor(coordinator)
+    Wire.deliver(wire, %{"type" => "error", "code" => "invalid_voice"})
+    assert {:error, :unavailable} = Task.await(task, 5000)
+    assert_receive {:DOWN, ^speech, :process, ^capability, _}, 2000
+    assert_receive {:DOWN, ^socket, :process, ^wire, _}, 2000
+    assert_receive {:DOWN, ^llm, :process, ^coordinator, _}, 2000
+    refute_received {:test_agent_runtime_stream, _, _}
+    assert_source_resumed(context)
+    assert_receive {:test_audio_output, _, %{audio_scope: :conversation}}, 2000
+  end
+
+  defp transfer_to_live do
+    bindings = %{{@tenant, "fish_audio", "default"} => %{"api_key" => "test-only"}}
+
+    context =
+      morse_room(
+        %{
+          speech_to_speech: %{provider: "fish_audio", model: "live-3"},
+          llm: %{provider: "fixture", model: "test:scripted"}
+        },
+        credential_source: {TestTenantCredentialSource, {:await, self(), bindings}}
+      )
+
+    task = transfer(context)
+
+    TestCallStartup.install_sts_fixture(context.authority,
+      wire_module: Wire,
+      wire_options: [observer: self()]
+    )
+
+    assert_receive {:live_wire, wire}, 2000
+    assert_receive {:live_sent, ^wire, %{"type" => "session.start"}}, 2000
+    {context, task, wire}
   end
 
   test "a fixed destination opening waits for caller input to be armed" do
@@ -430,121 +521,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
 
   defp room(model) do
     morse_room(%{
-      model_inference: %{provider: "fixture", model: model},
+      llm: %{provider: "fixture", model: model},
       text_to_speech: %{provider: "morse", model: "morse"}
     })
-  end
-
-  defp morse_room(destination_capabilities, options \\ []) do
-    configure_provider()
-    speech = %{provider: "morse", model: "morse-duplex", options: %{}}
-
-    caller_models =
-      if Map.has_key?(destination_capabilities, :model_inference),
-        do: %{speech_to_text: %{provider: "morse", model: "morse"}},
-        else: %{}
-
-    source = %{
-      schema_version: Flow.schema_version(),
-      wait_sounds: %{call_setup: nil},
-      incoming_call: %{caller: "caller", handled_by: "assistant"},
-      defaults: %{model_type: "speech_to_speech", capabilities: caller_models},
-      participants: %{
-        "caller" => %{
-          type: "human",
-          connection: %{service: "web", mode: "receive", admission: "start_call"}
-        },
-        "assistant" => %{
-          type: "agent",
-          prompt: "Answer the caller.",
-          tools: %{},
-          keypad_actions: %{"caller" => %{"6" => %{type: "transfer", participant: "billing"}}},
-          transfers: ["billing"],
-          first_message: %{mode: "wait_for_input"},
-          capabilities: %{speech_to_speech: speech}
-        },
-        "billing" => %{
-          type: "agent",
-          prompt: "Handle billing.",
-          tools: %{},
-          transfers: [],
-          first_message: Keyword.get(options, :first_message, %{mode: "wait_for_input"}),
-          while_present: Keyword.get(options, :destination_policy, %{}),
-          model_type:
-            if(Map.has_key?(destination_capabilities, :speech_to_speech),
-              do: "speech_to_speech",
-              else: "llm"
-            ),
-          capabilities: destination_capabilities
-        }
-      }
-    }
-
-    assert {:ok, spec} = Flow.new(source, resource_id: "sts-transfer", revision: 1)
-
-    assert {:ok, invocation} =
-             CallInvocation.new(
-               %{flow: %{id: "sts-transfer", revision: 1}, transport: %{type: "web"}},
-               tenant_id: @tenant,
-               actor_id: "actor-sts-transfer"
-             )
-
-    assert {:ok, plan} = FlowCompiler.compile(spec, invocation, %{host_tools: %{}})
-    caller = Map.fetch!(plan.participants, "caller")
-    agent = Map.fetch!(plan.participants, "assistant")
-    destination = Map.fetch!(plan.participants, "billing")
-    sink = start_supervised!({TestAudioOutputSink, observer: self()})
-    assert {:ok, opened} = TestCallStartup.start_call(plan)
-
-    assert {:ok, command} =
-             AttachConnection.new(
-               tenant_id: plan.tenant_id,
-               actor_id: plan.actor_id,
-               room_id: plan.room_id,
-               incarnation_id: opened.incarnation_id,
-               participant_id: caller.participant_id,
-               connection_id: "source-#{System.unique_integer([:positive])}",
-               deadline: DateTime.add(DateTime.utc_now(), 5, :second)
-             )
-
-    track = %{
-      track_id: "microphone",
-      codec: :linear16,
-      sample_rate: 16_000,
-      channels: 1
-    }
-
-    assert {:ok, _attachment} =
-             TestTransferConnection.attach(
-               command,
-               sink,
-               [input_track: track] ++ Keyword.take(options, [:source_control?])
-             )
-
-    TestCallStartup.await_ready(plan.room_id)
-
-    [{authority, _}] = Registry.lookup(CallEngine.RoomRegistry, {plan.tenant_id, plan.room_id})
-
-    capability =
-      ParticipantCapabilitySupervisor.whereis_speech_to_speech(
-        plan.tenant_id,
-        plan.room_id,
-        agent.participant_id
-      )
-
-    assert is_pid(capability)
-
-    %{
-      plan: plan,
-      opened: opened,
-      command: command,
-      authority: authority,
-      caller: caller,
-      agent: agent,
-      destination: destination,
-      capability: capability,
-      provider: Session.provider(:sys.get_state(capability).session)
-    }
   end
 
   defp transfer(context) do
@@ -582,17 +561,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
       correlation_id: "sts-transfer-turn",
       tool_call_id: "sts-transfer-tool"
     }
-  end
-
-  defp configure_provider do
-    settings = Application.fetch_env!(:vxpipe_call_engine, CallEngine.Application)
-    speech = [providers: %{DuplexSTSSession => [enabled: true]}]
-
-    Application.put_env(
-      :vxpipe_call_engine,
-      CallEngine.Application,
-      Keyword.put(settings, :speech_to_speech, speech)
-    )
   end
 
   defp assert_source_resumed(context) do
@@ -636,7 +604,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
           first_message: %{mode: "wait_for_input"},
           model_type: "llm",
           capabilities: %{
-            model_inference: %{provider: "fixture", model: destination_model},
+            llm: %{provider: "fixture", model: destination_model},
             text_to_speech: %{provider: "morse", model: "morse"}
           }
         }

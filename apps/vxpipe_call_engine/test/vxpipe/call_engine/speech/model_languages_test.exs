@@ -6,6 +6,32 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguagesTest do
   alias Vxpipe.Providers.ElevenLabs.Realtime
   alias Vxpipe.Providers.Google.STT
 
+  test "new Gemini Bidi models select one supported language in call order" do
+    alias Vxpipe.CallEngine.Speech.ConversationLanguages
+
+    for model <- ~w(gemini-4-live gemini-live-1) do
+      assert %{default: "en-US"} =
+               Vxpipe.CallEngine.Speech.CatalogLanguages.descriptor(:sts, "google", model)
+
+      assert ConversationLanguages.resolve(["xx", "en-GB", "fr"], :sts, "google", model) == [
+               "en-GB"
+             ]
+
+      assert ConversationLanguages.resolve(["fr-CA"], :sts, "google", model) == ["fr"]
+      assert ConversationLanguages.resolve(["xx"], :sts, "google", model) == []
+
+      assert {:ok, selection} =
+               CapabilitySelection.new(
+                 %{provider: "google", model: model, languages: ["en-GB"]},
+                 :speech_to_speech,
+                 []
+               )
+
+      assert {:ok, options} = CapabilityCatalog.speech_options(selection)
+      assert options[:language] == "en-GB"
+    end
+  end
+
   test "language errors identify the field and reject incompatible selections" do
     for {kind, provider, model, codes} <- [
           {:speech_to_text, "deepgram", "flux", ["es", "es"]},
@@ -14,7 +40,7 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguagesTest do
           {:speech_to_text, "elevenlabs", "scribe_v2_realtime", ["en", "zz"]},
           {:speech_to_text, "elevenlabs", "scribe_v3_live", "en"},
           {:text_to_speech, "elevenlabs", "eleven_multilingual_v2", ["en"]},
-          {:model_inference, "fixture", "test", []}
+          {:llm, "fixture", "test", []}
         ] do
       input = %{provider: provider, model: model, languages: codes}
 

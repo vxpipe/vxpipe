@@ -486,7 +486,7 @@ defmodule Vxpipe.Console.Test.SavedMCPRuntimeCase do
           type: "agent",
           prompt: "Use the records tool.",
           first_message: %{mode: "wait_for_input"},
-          capabilities: %{model_inference: %{provider: "fixture", model: "test"}},
+          capabilities: %{llm: %{provider: "fixture", model: "test"}},
           tools: %{
             "records__lookup_customer" => %{type: "mcp", integration: id, tool: "lookup_customer"}
           },

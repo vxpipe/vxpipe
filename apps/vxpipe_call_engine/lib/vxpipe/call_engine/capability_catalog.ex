@@ -12,7 +12,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.FishAudio.STTSession, as: FishAudioSTTSession
   alias Vxpipe.Providers.FishAudio.TTSSession, as: FishAudioTTSSession
-  alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
+  alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.Google.STTSession, as: GoogleSTTSession
   alias Vxpipe.Providers.Google.TTSSession, as: GoogleTTSSession
   alias Vxpipe.Providers.Zenmux.TTSSession, as: ZenmuxTTSSession
@@ -51,7 +51,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  def validate(%CapabilitySelection{kind: :model_inference, provider: provider} = selection)
+  def validate(%CapabilitySelection{kind: :llm, provider: provider} = selection)
       when provider in [
              "google",
              "zenmux",
@@ -73,7 +73,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   end
 
   def validate(%CapabilitySelection{
-        kind: :model_inference,
+        kind: :llm,
         provider: "fixture",
         credential_name: nil,
         options: options,
@@ -90,7 +90,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   def validate(_selection), do: {:error, :unsupported_capability}
 
-  def adapter(%CapabilitySelection{kind: :model_inference, provider: provider})
+  def adapter(%CapabilitySelection{kind: :llm, provider: provider})
       when provider in [
              "google",
              "zenmux",
@@ -175,8 +175,11 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "morse"}),
     do: Registry.resolve_capability("morse", :stt)
 
-  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "google"}),
-    do: Registry.resolve_capability("google", :sts)
+  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model})
+      when provider in ["google", "fish_audio"] do
+    with {:ok, catalog} <- Registry.resolve_capability(provider, :sts),
+         do: {:ok, catalog.session(model)}
+  end
 
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "elevenlabs"}),
     do: Registry.resolve_capability("elevenlabs", :sts)
@@ -316,7 +319,10 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   end
 
   defp validate_speech(%{provider: "google", kind: :speech_to_speech}, options),
-    do: validate_provider(GoogleSTSSession, options)
+    do: validate_provider(GoogleSpeech, options)
+
+  defp validate_speech(%{provider: "fish_audio", kind: :speech_to_speech}, options),
+    do: validate_provider(Vxpipe.Providers.FishAudio.STS, options)
 
   defp validate_speech(%{provider: "elevenlabs", kind: :speech_to_speech}, options),
     do: validate_provider(RealtimeSession, options)

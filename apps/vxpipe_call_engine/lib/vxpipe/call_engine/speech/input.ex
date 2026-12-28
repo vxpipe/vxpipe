@@ -63,6 +63,7 @@ defmodule Vxpipe.CallEngine.Speech.Input do
         {:platform_event, _, _} = event -> event
         {:begin_opening, reference, opening} -> {:opening, reference, opening}
         {:input_activity, boundary} -> {:activity, boundary}
+        {:llm_reply, _} = command -> command
         {:tool_result, call, result} -> {:tool_result, call, result}
         nil -> {:audio, payload}
       end

@@ -8,6 +8,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
   """
 
   use GenServer
+  require Vxpipe.CallEngine.Speech.ChannelFailure
 
   @behaviour Vxpipe.CallEngine.Readiness.Adapter
 
@@ -42,6 +43,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     Opening,
     OutputTranscript,
     Policy,
+    ProviderUsage,
     ResponseOrigins,
     ToolEvents,
     Usage
@@ -72,6 +74,12 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     :exit, _reason -> {:error, :unavailable}
   end
 
+  def finish_usage(capability) do
+    GenServer.call(capability, :finish_usage, 900)
+  catch
+    :exit, _ -> []
+  end
+
   def input_format(capability), do: GenServer.call(capability, :input_format, @call_timeout)
 
   def bind_input(capability, ingress),
@@ -94,6 +102,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
   catch
     :exit, _reason -> {:error, :unavailable}
   end
+
+  @spec reply(pid(), Vxpipe.CallEngine.Speech.LLMReply.command()) :: :ok | {:error, term()}
+  def reply(capability, action),
+    do: GenServer.call(capability, {:llm_reply, action}, @call_timeout)
 
   @spec begin_opening(pid(), Vxpipe.CallEngine.Speech.Opening.t()) :: :ok | {:error, term()}
   def begin_opening(capability, opening) do
@@ -257,6 +269,12 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
   end
 
   @impl true
+  def handle_call(:finish_usage, {owner, _}, %{owner: owner} = state) do
+    {:reply, ProviderUsage.finish(state), state}
+  end
+
+  def handle_call(:finish_usage, _, state), do: {:reply, [], state}
+
   def handle_call({:data_input, activation, id, call}, {owner, _}, state)
       when is_binary(id) or is_nil(id) do
     if is_nil(call) or ToolEvents.current?(state, call),
@@ -293,6 +311,23 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
         {:reply, result, state}
     end
   end
+
+  def handle_call(
+        {:llm_reply, action},
+        {owner, _},
+        %{owner: owner, descriptor: %{llm_reply?: true}, held?: false} = state
+      ) do
+    {result, state} =
+      Vxpipe.CallEngine.Capability.SpeechToSpeech.ResponseOrigins.submit(
+        state,
+        {:llm_reply, action}
+      )
+
+    {:reply, result, state}
+  end
+
+  def handle_call({:llm_reply, _}, _, state),
+    do: {:reply, {:error, :unsupported_operation}, state}
 
   def handle_call({:begin_opening, opening}, {caller, _tag}, state),
     do: Opening.start(opening, caller, state)
@@ -494,9 +529,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
 
   def handle_info(
         {:vxpipe_speech_closed, session, reason},
-        %{session: session, descriptor: %{continuity: :history_reseed}} = state
+        %{session: session} = state
       )
-      when reason in [:reseed_failed, :moderation] do
+      when Vxpipe.CallEngine.Speech.ChannelFailure.is_sts_shutdown(reason) do
     Failure.report(:session_closed, reason)
     stop_unavailable(reason, state)
   end
@@ -557,6 +592,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
               :input_unavailable,
               :invalid_provider_message,
               :missing_output_transcript,
+              :model_mismatch,
+              :model_unavailable,
               :moderation,
               :output_text_overflow,
               :output_transcript_missing,
@@ -654,6 +691,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
 
   defp handle_event(%Event{kind: :output_transcript} = event, state) do
     with :ok <- Session.ack(state.session, event) do
+      if state.descriptor.llm_reply? and event.final and is_integer(event.audio_end_ms) do
+        send(
+          state.owner,
+          {:vxpipe_sts_llm_receipt, self(), event.turn_ref, event.text, event.audio_end_ms}
+        )
+      end
+
       OutputTranscript.accept(event, state)
     else
       _failure -> stop_unavailable(:provider_failed, state)
@@ -714,7 +758,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     case Session.ack(state.session, event) do
       :ok ->
         observations =
-          Vxpipe.CallEngine.Capability.SpeechToSpeech.ProviderUsage.observations(
+          ProviderUsage.observations(
             state.usage_context,
             state.descriptor,
             event.usage

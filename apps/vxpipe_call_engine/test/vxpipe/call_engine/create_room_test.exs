@@ -21,7 +21,7 @@ defmodule Vxpipe.CallEngine.CreateRoomTest do
              CreateRoom.new(
                tenant_id: "tenant-raw",
                actor_id: "actor-raw",
-               agent: :model_inference,
+               agent: :llm,
                deadline: DateTime.add(DateTime.utc_now(), 5, :second)
              )
   end
@@ -66,7 +66,7 @@ defmodule Vxpipe.CallEngine.CreateRoomTest do
              )
 
     assert {:error, %Error{code: :room_start_failed}} =
-             CallEngine.create_room(%{command | agent: :model_inference})
+             CallEngine.create_room(%{command | agent: :llm})
   end
 
   test "a raw connection cannot start configured recognition without an inline plan" do

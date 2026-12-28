@@ -54,6 +54,19 @@ defmodule Vxpipe.CallEngine.TestSpeechUpgradeServer do
   end
 
   @impl true
+  def handle_call(:receive_client_json, _from, socket) do
+    :ok = :inet.setopts(socket, packet: 0)
+
+    with {:ok, <<0x81, 1::1, len::7>>} <- :gen_tcp.recv(socket, 2, 1000),
+         {:ok, size} <- client_size(socket, len),
+         {:ok, <<mask::binary-size(4), data::binary>>} <- :gen_tcp.recv(socket, size + 4, 1000) do
+      key = binary_part(:binary.copy(mask, div(size, 4) + 1), 0, size)
+      {:reply, JSON.decode!(:crypto.exor(data, key)), socket}
+    else
+      error -> {:reply, error, socket}
+    end
+  end
+
   def handle_call(:receive_client_frame, _from, socket) do
     :ok = :inet.setopts(socket, packet: 0)
     {:ok, frame} = :gen_tcp.recv(socket, 0, 1_000)
@@ -70,6 +83,12 @@ defmodule Vxpipe.CallEngine.TestSpeechUpgradeServer do
     :ok = :gen_tcp.close(socket)
     {:stop, :normal, :ok, socket}
   end
+
+  defp client_size(socket, 126) do
+    with {:ok, <<size::16>>} <- :gen_tcp.recv(socket, 2, 1000), do: {:ok, size}
+  end
+
+  defp client_size(_, len) when len < 126, do: {:ok, len}
 
   defp frame({:text, text}), do: frame(0x81, text)
   defp frame({:binary, data}), do: frame(0x82, data)

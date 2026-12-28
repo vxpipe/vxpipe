@@ -106,7 +106,7 @@ defmodule Vxpipe.Gateway.HTTP.OutgoingCallsReviewTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "test:scripted"},
+          llm: %{provider: "fixture", model: "test:scripted"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }
       },

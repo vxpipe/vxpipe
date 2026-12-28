@@ -13,6 +13,7 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
                 speech_start?: false,
                 speech_start_evidence: nil,
                 response_start?: false,
+                llm_reply?: false,
                 eager_end?: false,
                 resume?: false,
                 cache_identity: nil,
@@ -40,6 +41,7 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
               :speech_start?,
               :speech_start_evidence,
               :response_start?,
+              :llm_reply?,
               :eager_end?,
               :resume?,
               :cache_identity,
@@ -74,6 +76,7 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
           speech_start?: boolean(),
           speech_start_evidence: nil | :transcript | :local_acoustic,
           response_start?: boolean(),
+          llm_reply?: boolean(),
           eager_end?: boolean(),
           resume?: boolean(),
           cache_identity: binary() | nil,
@@ -119,8 +122,7 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
          valid_endpointing?(descriptor) and
          valid_start_evidence?(descriptor) and
          is_boolean(descriptor.speech_start?) and is_boolean(descriptor.eager_end?) and
-         is_boolean(descriptor.response_start?) and
-         (not descriptor.response_start? or descriptor.kind == :sts) and
+         valid_reply_capabilities?(descriptor) and
          is_boolean(descriptor.resume?) and
          valid_input_capabilities?(descriptor) and
          valid_turn_finalize?(descriptor) and
@@ -134,6 +136,12 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
   end
 
   def validate(_descriptor), do: {:error, :invalid_descriptor}
+
+  defp valid_reply_capabilities?(descriptor) do
+    is_boolean(descriptor.llm_reply?) and is_boolean(descriptor.response_start?) and
+      (not descriptor.llm_reply? or descriptor.response_start?) and
+      (not descriptor.response_start? or descriptor.kind == :sts)
+  end
 
   @doc "Validate an STT descriptor for a conversation that requires end-of-turn authority."
   def validate_conversational_stt(%__MODULE__{} = descriptor) do

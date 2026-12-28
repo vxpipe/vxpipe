@@ -80,7 +80,7 @@ test("outgoing entry offers request or fixed number, never variable or web, and 
 });
 test("Entry opening inherits the call voice and supports text, file and removal", async () => {
   const initial = structuredClone(editorFixture);
-  initial.source.defaults = { model_type: "llm", capabilities: { model_inference: { provider: "fixture", model: "test" }, text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "hannah" } }, speech_to_text: { provider: "morse", model: "morse" } } };
+  initial.source.defaults = { model_type: "llm", capabilities: { llm: { provider: "fixture", model: "test" }, text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "hannah" } }, speech_to_text: { provider: "morse", model: "morse" } } };
   render(<Harness entry initial={initial} />);
   await choose("Opening", "Text");
   fireEvent.change(screen.getByRole("textbox", { name: "Opening message" }), { target: { value: "Welcome to reception." } });
@@ -147,7 +147,7 @@ test("deleting a human destination confirms removal and cleans transfer referenc
 });
 test("human Models show briefing voice and speech recognition and edit only the selected participant", async () => {
   const initial = structuredClone(editorFixture);
-  initial.source.defaults = { model_type: "llm", capabilities: { model_inference: { provider: "fixture", model: "test" }, text_to_speech: { provider: "morse", model: "morse" }, speech_to_text: { provider: "deepgram", model: "flux-general-multi" } } };
+  initial.source.defaults = { model_type: "llm", capabilities: { llm: { provider: "fixture", model: "test" }, text_to_speech: { provider: "morse", model: "morse" }, speech_to_text: { provider: "deepgram", model: "flux-general-multi" } } };
   render(<Harness initial={initial} />);
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Models" }), { button: 0 });
   expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Text to speech", "Speech to text"]);
@@ -215,7 +215,7 @@ test("opening a saved document preserves nullable fields, omitted admission and 
 
 test("an inherited provider absent from the catalog stays visible without changing saved source", () => {
   const initial = structuredClone(editorFixture);
-  initial.source.defaults = { model_type: "llm", capabilities: { model_inference: { provider: "fixture", model: "test" }, text_to_speech: { provider: "morse", model: "morse" }, speech_to_text: { provider: "__proto__", model: "saved" } } };
+  initial.source.defaults = { model_type: "llm", capabilities: { llm: { provider: "fixture", model: "test" }, text_to_speech: { provider: "morse", model: "morse" }, speech_to_text: { provider: "__proto__", model: "saved" } } };
   render(<Harness initial={initial} />);
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Models" }), { button: 0 });
   const stt = within(screen.getByRole("region", { name: "Speech to text" }));

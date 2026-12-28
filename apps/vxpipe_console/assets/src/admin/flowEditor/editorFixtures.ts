@@ -9,7 +9,7 @@ export const editorFixture: SourceDocument = {
     defaults: {
       model_type: "llm",
       capabilities: {
-        model_inference: { provider: "fixture", model: "test" },
+        llm: { provider: "fixture", model: "test" },
         text_to_speech: { provider: "morse", model: "morse" },
         speech_to_text: { provider: "morse", model: "morse" },
       },
@@ -26,8 +26,23 @@ export const editorFixture: SourceDocument = {
 /** Storybook uses installed built-ins; host test doubles stay in unit-test fixtures. */
 export const editorStoryFixture = structuredClone(editorFixture);
 if (editorStoryFixture.source.defaults?.capabilities) {
-  editorStoryFixture.source.defaults.capabilities.model_inference = { provider: "google", model: "gemini-2.5-flash" };
+  editorStoryFixture.source.defaults.capabilities.llm = { provider: "google", model: "gemini-2.5-flash" };
 }
 if (editorStoryFixture.source.participants.intake?.type === "agent") {
   editorStoryFixture.source.participants.intake.tools = { get_current_time: { type: "platform", tool: "get_current_time" } };
+}
+
+export function fishSpeechFixture(model: "live-3" | "realtime-1-mini", llm: "inherited" | "override" | "missing" = "inherited") {
+  const document = structuredClone(editorStoryFixture);
+  document.source.defaults = {
+    model_type: "speech_to_speech",
+    capabilities: {
+      speech_to_speech: { provider: "fish_audio", model },
+      ...(llm === "missing" ? {} : { llm: { provider: "google", model: "gemini-2.5-flash" } }),
+    },
+  };
+  if (llm === "override") {
+    document.source.participants.intake!.capabilities = { llm: { provider: "openai", model: "gpt-5" } };
+  }
+  return document;
 }

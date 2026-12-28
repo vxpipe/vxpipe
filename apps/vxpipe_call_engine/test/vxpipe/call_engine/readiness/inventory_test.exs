@@ -199,8 +199,8 @@ defmodule Vxpipe.CallEngine.Readiness.InventoryTest do
              build(%{context | plan: plan}, archive?: true, live_inspection?: true)
 
     assert inventory.participant_capabilities == %{
-             context.ids["two"] => MapSet.new([:model_inference, :text_to_speech]),
-             context.ids["joining"] => MapSet.new([:model_inference, :text_to_speech])
+             context.ids["two"] => MapSet.new([:llm, :text_to_speech]),
+             context.ids["joining"] => MapSet.new([:llm, :text_to_speech])
            }
 
     assert MapSet.subset?(MapSet.new([:archive, :live_inspection]), inventory.room)
@@ -832,7 +832,7 @@ defmodule Vxpipe.CallEngine.Readiness.InventoryTest do
     participant = Map.fetch!(plan.participants, key)
 
     capabilities = %Capabilities{
-      model_inference: selection(:model_inference),
+      llm: selection(:llm),
       text_to_speech: selection(:text_to_speech)
     }
 
@@ -851,7 +851,7 @@ defmodule Vxpipe.CallEngine.Readiness.InventoryTest do
     participant = Map.fetch!(plan.participants, key)
 
     capabilities = %Capabilities{
-      model_inference: selection(:model_inference),
+      llm: selection(:llm),
       speech_to_speech: selection(:speech_to_speech)
     }
 
@@ -910,8 +910,8 @@ defmodule Vxpipe.CallEngine.Readiness.InventoryTest do
   defp selection(kind) do
     %CapabilitySelection{
       kind: kind,
-      provider: if(kind == :model_inference, do: "fixture", else: "morse"),
-      model: if(kind == :model_inference, do: "selected-model", else: "morse"),
+      provider: if(kind == :llm, do: "fixture", else: "morse"),
+      model: if(kind == :llm, do: "selected-model", else: "morse"),
       credential_name: nil,
       options: %{},
       provider_options: %{}

@@ -165,6 +165,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
            ) do
         :ok ->
           state = publish_agent_transcript(output, played_ms, state)
+
+          if state.descriptor.llm_reply? do
+            send(state.owner, {:vxpipe_sts_llm_played, self(), output.provider_turn, played_ms})
+          end
+
           _ = emit_turn_usage(state, output.provider_turn, :succeeded, played_ms)
 
           state =

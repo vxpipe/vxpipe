@@ -1,3 +1,4 @@
+import { speechRequiresLlm } from "./agent-models";
 import type { ModelCatalog } from "../modelCatalog";
 import type { FlowSource, CapabilitySelection, SourceIssue } from "./types";
 
@@ -18,6 +19,13 @@ export function voiceSelectionIssues(source: FlowSource, catalog: ModelCatalog):
   check(source.defaults?.capabilities?.text_to_speech, ["defaults", "capabilities", "text_to_speech"]);
   for (const [key, participant] of Object.entries(source.participants ?? {})) {
     check(participant?.capabilities?.text_to_speech, ["participants", key, "capabilities", "text_to_speech"]);
+    if (participant?.type !== "agent" || (participant.model_type ?? source.defaults?.model_type) !== "speech_to_speech") continue;
+    const defaults = source.defaults?.capabilities;
+    const speech = participant.capabilities?.speech_to_speech ?? defaults?.speech_to_speech;
+    if (speechRequiresLlm(catalog, speech) && !(participant.capabilities?.llm ?? defaults?.llm)) {
+      issues.push({ code: "missing_model_selection", path: ["defaults", "capabilities", "llm"],
+        reason: `${key} requires llm for agent replies.` });
+    }
   }
   return issues;
 }

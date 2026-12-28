@@ -235,8 +235,8 @@ defmodule Vxpipe.CallEngine.Flow.AgentTransferCompilerTest do
     assert {:ok, spec} = Flow.new(input, resource_id: "support", revision: 7)
     assert {:ok, plan} = FlowCompiler.compile(spec, invocation(), registries())
     assert plan.participants["billing"].capabilities.speech_to_speech.provider == "morse"
-    assert plan.participants["billing"].capabilities.model_inference == nil
-    assert plan.participants["reception"].capabilities.model_inference.provider == "fixture"
+    assert plan.participants["billing"].capabilities.llm == nil
+    assert plan.participants["reception"].capabilities.llm.provider == "fixture"
   end
 
   test "a speech-to-speech call default applies only to agents following that path" do
@@ -257,7 +257,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTransferCompilerTest do
     assert {:ok, plan} = FlowCompiler.compile(spec, invocation(), registries())
     assert plan.participants["reception"].capabilities.speech_to_speech.provider == "morse"
     assert plan.participants["billing"].capabilities.speech_to_speech == nil
-    assert plan.participants["billing"].capabilities.model_inference.provider == "fixture"
+    assert plan.participants["billing"].capabilities.llm.provider == "fixture"
   end
 
   test "an empty transfer list exposes no generated tool" do
@@ -572,7 +572,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTransferCompilerTest do
       transfer_flow()
       |> put_in([:defaults, :capabilities], %{
         speech_to_text: %{provider: "morse", model: "morse"},
-        model_inference: %{provider: "fixture", model: "default"},
+        llm: %{provider: "fixture", model: "default"},
         text_to_speech: %{provider: "morse", model: "morse"}
       })
       |> Map.put(:transfer_policy, %{attempt_timeout_ms: 120_000})
@@ -647,7 +647,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTransferCompilerTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "default"},
+          llm: %{provider: "fixture", model: "default"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }
       },

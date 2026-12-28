@@ -130,7 +130,7 @@ defmodule Vxpipe.CallEngine.Tool.TenantTimezoneTest do
           type: "agent",
           prompt: "Clock.",
           first_message: %{mode: "wait_for_input"},
-          capabilities: %{model_inference: %{provider: "fixture", model: "test:scripted"}},
+          capabilities: %{llm: %{provider: "fixture", model: "test:scripted"}},
           tools: %{
             "clock" => %{type: "platform", tool: "get_datetime"}
           },

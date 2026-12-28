@@ -160,7 +160,7 @@ defmodule Vxpipe.Console.CartesiaServiceActivationTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "echo"},
+          llm: %{provider: "fixture", model: "echo"},
           speech_to_text: %{provider: "cartesia", model: "ink-2", credential_name: "voice"},
           text_to_speech: %{
             provider: "cartesia",

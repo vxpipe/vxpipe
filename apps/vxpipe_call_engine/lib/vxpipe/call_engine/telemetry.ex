@@ -247,6 +247,12 @@ defmodule Vxpipe.CallEngine.Telemetry do
   defp provider(Vxpipe.Providers.Sarvam.STTSession), do: :sarvam
   defp provider(Vxpipe.Providers.Sarvam.TTSSession), do: :sarvam
   defp provider(AssemblyAITextToSpeech), do: :assemblyai
+  defp provider(Vxpipe.Providers.FishAudio.LiveSession), do: :fish_audio
+  defp provider(Vxpipe.Providers.FishAudio.RealtimeSession), do: :fish_audio
+  defp provider(Vxpipe.Providers.ElevenLabs.RealtimeSession), do: :elevenlabs
+  defp provider(Vxpipe.Providers.Google.STSSession), do: :google
+  defp provider(Vxpipe.Providers.Google.DuplexSession), do: :google
+  defp provider(Vxpipe.Providers.OpenAI.GPTLiveSession), do: :openai
   defp provider(Vxpipe.Providers.FishAudio.TTSSession), do: :fish_audio
   defp provider(Vxpipe.Providers.FishAudio.STTSession), do: :fish_audio
   defp provider(CartesiaTextToSpeech), do: :cartesia

@@ -30,14 +30,14 @@ defmodule Vxpipe.CallEngine.Flow.STSSelectionTest do
 
     assert {:ok, native} =
              compile_with_agent_caps(%{
-               model_inference: llm,
+               llm: llm,
                text_to_speech: speech,
                speech_to_speech: speech
              })
 
     native_caps = native.participants["assistant"].capabilities
     assert native_caps.speech_to_speech.provider == "morse"
-    assert is_nil(native_caps.model_inference) and is_nil(native_caps.text_to_speech)
+    assert is_nil(native_caps.llm) and is_nil(native_caps.text_to_speech)
   end
 
   test "turn-control selection is independent of transcript sources" do
@@ -84,14 +84,14 @@ defmodule Vxpipe.CallEngine.Flow.STSSelectionTest do
     assert {:ok, plan} =
              compile_with_agent_caps(
                %{
-                 model_inference: %{provider: "fixture", model: "echo", options: %{}},
+                 llm: %{provider: "fixture", model: "echo", options: %{}},
                  text_to_speech: %{provider: "morse", model: "morse"}
                },
                %{speech_to_text: %{provider: "morse", model: "morse"}}
              )
 
     caps = plan.participants["assistant"].capabilities
-    assert caps.model_inference.provider == "fixture"
+    assert caps.llm.provider == "fixture"
     assert caps.speech_to_speech == nil
   end
 

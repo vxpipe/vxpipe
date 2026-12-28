@@ -26,7 +26,7 @@ defmodule Vxpipe.CallEngine.CallLoad.Room do
     agent =
       case mode do
         :llm_tts ->
-          %{model_inference: %{provider: "fixture", model: "test:load"}, text_to_speech: speech}
+          %{llm: %{provider: "fixture", model: "test:load"}, text_to_speech: speech}
 
         :sts_provider ->
           %{speech_to_speech: speech}

@@ -9,7 +9,23 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation do
 
   @derive {Inspect, only: []}
   @enforce_keys [:system_prompt, :tools]
-  defstruct @enforce_keys ++ [fixed_opening: nil]
+  defstruct @enforce_keys ++ [opening: nil]
+
+  def prepare(plan, participant, options) do
+    case Vxpipe.CallEngine.Speech.ResponsePath.resolve(
+           :speech_to_speech,
+           participant.capabilities.speech_to_speech
+         ) do
+      :speech_with_llm ->
+        {:ok, :speech_with_llm, nil, nil}
+
+      :native_speech ->
+        with {:ok, integrations} <- AgentActivation.mcp_integrations(participant, options),
+             {:ok, activation, registry} <- resolve(plan, participant, options) do
+          {:ok, activation, registry, remote_mcp(participant, integrations, options)}
+        end
+    end
+  end
 
   def resolve(plan, participant, options) do
     with :ok <- native_tools_supported(participant.tools),
@@ -33,7 +49,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation do
          %__MODULE__{
            system_prompt: prompt,
            tools: tools,
-           fixed_opening: fixed_opening(participant)
+           opening: opening(participant)
          }, registry}
       else
         {:error, :invalid_configuration}
@@ -64,8 +80,9 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation do
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
   end
 
-  defp fixed_opening(%{first_message: :fixed, first_message_text: text}), do: text
-  defp fixed_opening(_participant), do: nil
+  defp opening(%{first_message: :generated}), do: :generated
+  defp opening(%{first_message: :fixed, first_message_text: text}), do: {:fixed, text}
+  defp opening(_), do: nil
 
   defp native_tools_supported(tools) do
     if Enum.any?(tools, fn

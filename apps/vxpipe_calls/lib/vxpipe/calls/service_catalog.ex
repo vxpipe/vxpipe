@@ -18,10 +18,13 @@ defmodule Vxpipe.Calls.ServiceCatalog do
     "speech_to_text" => :stt,
     "text_to_speech" => :tts,
     "speech_to_speech" => :sts,
-    "model_inference" => :llm,
+    "llm" => :llm,
     "decisions" => :decisions,
     "telephony" => :telephony
   }
+
+  def list(authority, tenant, "model_inference", options),
+    do: list(authority, tenant, "llm", options)
 
   def list(authority, tenant, capability, options) do
     with :ok <- FlowAuthorization.authorize(authority, :read, tenant),

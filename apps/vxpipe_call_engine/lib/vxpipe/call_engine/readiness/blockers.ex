@@ -9,7 +9,7 @@ defmodule Vxpipe.CallEngine.Readiness.Blockers do
        when kind in [
               :speech_to_text,
               :text_to_speech,
-              :model_inference,
+              :llm,
               :opening_audio,
               :tools,
               :recording,

@@ -182,7 +182,7 @@ defmodule Vxpipe.Console.SonioxServiceActivationTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "echo"},
+          llm: %{provider: "fixture", model: "echo"},
           speech_to_text: %{provider: "soniox", model: "stt-rt-v6", credential_name: "voice"},
           text_to_speech: %{
             provider: "soniox",

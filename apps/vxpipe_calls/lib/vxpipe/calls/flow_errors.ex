@@ -157,7 +157,7 @@ defmodule Vxpipe.Calls.FlowErrors do
       end
 
     details =
-      if is_map(details) and is_list(path) and List.last(path) == "model_inference",
+      if is_map(details) and is_list(path) and List.last(path) == "llm",
         do: Map.put(details, "path", path ++ ["model"]),
         else: details
 

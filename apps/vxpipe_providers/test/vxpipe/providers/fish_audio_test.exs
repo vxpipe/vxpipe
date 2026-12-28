@@ -3,12 +3,13 @@ defmodule Vxpipe.Providers.FishAudioTest do
 
   alias Vxpipe.Providers.{APIKeyCredential, FishAudio, Registry}
 
-  test "Fish Audio exposes a masked API key binding and two independent speech capabilities" do
+  test "Fish Audio exposes a masked API key binding and three independent speech capabilities" do
     assert {:ok, FishAudio} = Registry.fetch("fish_audio")
     assert FishAudio.id() == "fish_audio"
 
     assert FishAudio.capabilities() == %{
              credential: APIKeyCredential,
+             sts: FishAudio.STS,
              stt: FishAudio.STTSession,
              tts: FishAudio.TTSSession
            }

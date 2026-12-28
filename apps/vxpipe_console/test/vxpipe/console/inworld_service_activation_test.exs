@@ -170,7 +170,7 @@ defmodule Vxpipe.Console.InworldServiceActivationTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "openai", model: "gpt-5", credential_name: "voice"},
+          llm: %{provider: "openai", model: "gpt-5", credential_name: "voice"},
           speech_to_text: %{
             provider: "inworld",
             model: "inworld/inworld-stt-1",

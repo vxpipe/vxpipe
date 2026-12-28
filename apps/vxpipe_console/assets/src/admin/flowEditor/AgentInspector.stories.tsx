@@ -6,23 +6,24 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
 import { EditorTheme } from "./EditorTheme";
 import type { AgentInspectorTab } from "./agent-inspector";
-import { editorStoryFixture as editorFixture } from "./editorFixtures";
+import { editorStoryFixture as editorFixture, fishSpeechFixture } from "./editorFixtures";
 import { modelCatalogFixture } from "../modelCatalogFixtures";
+import type { ModelCatalog } from "../modelCatalog";
 import type { ToolCatalog } from "./inspectorTypes";
 import type { SourceDocument } from "./types";
 import { recommendedSelection } from "./seed";
 import "../admin.css";
 
-type Props = { theme: "light" | "dark"; initial: SourceDocument; initialTab: AgentInspectorTab; toolCatalog?: ToolCatalog };
-function AgentInspectorStory({ theme, initial, initialTab, toolCatalog = toolCatalogFixture }: Props) {
+type Props = { theme: "light" | "dark"; initial: SourceDocument; initialTab: AgentInspectorTab; toolCatalog?: ToolCatalog; catalog?: ModelCatalog };
+function AgentInspectorStory({ theme, initial, initialTab, toolCatalog = toolCatalogFixture, catalog = modelCatalogFixture }: Props) {
   const props = useInspectorFixture(initial, "intake", initialTab);
   return <EditorTheme theme={theme}><main className="min-h-screen bg-muted p-0 sm:p-6"><div className="mx-auto h-dvh min-h-[32rem] w-full max-w-[34rem] overflow-hidden border border-border bg-background sm:h-[calc(100dvh-3rem)] sm:rounded-md">
-    <Inspector {...props} lookups={{ asteriskAccounts: [], telephonyServices: [], credentialNames: { deepgram: ["production"] }, mcpIntegrations: ["calendar", "support"], toolCatalog }} />
+    <Inspector {...props} catalog={catalog} lookups={{ asteriskAccounts: [], telephonyServices: [], credentialNames: { deepgram: ["production"] }, mcpIntegrations: ["calendar", "support"], toolCatalog }} />
   </div></main></EditorTheme>;
 }
 const initial = structuredClone(editorFixture);
 initial.source.defaults = { model_type: "llm", capabilities: {
-  model_inference: { provider: "google", model: "gemini-2.5-flash" },
+  llm: { provider: "google", model: "gemini-2.5-flash" },
   text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "hannah" } },
   speech_to_text: { provider: "morse", model: "morse" },
 } };
@@ -81,6 +82,57 @@ export const AgentTransfers: Story = { args: { initialTab: "transfers" }, play: 
 export const InvalidLegacyTransfer: Story = { args: { initialTab: "transfers", initial: invalidLegacyTransfer } };
 export const VoiceAndModel: Story = { name: "Models", args: { initialTab: "voice", initial: voice } };
 export const SpeechToSpeech: Story = { args: { initialTab: "voice", initial: speechToSpeech } };
+const fishModels = { initialTab: "voice", theme: "light" } as const;
+export const FishLive3: Story = {
+  args: { ...fishModels, initial: fishSpeechFixture("live-3") },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const llm = within(await canvas.findByRole("region", { name: "Language model" }));
+    await expect(llm.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Google");
+    await expect(canvas.queryByRole("region", { name: "Text to speech" })).not.toBeInTheDocument();
+  },
+};
+export const FishLive3Override: Story = {
+  args: { ...fishModels, initial: fishSpeechFixture("live-3", "override") },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const llm = within(await canvas.findByRole("region", { name: "Language model" }));
+    await expect(llm.getByRole("combobox", { name: "Provider" })).toHaveTextContent("OpenAI");
+    await expect(canvas.queryByText("Inactive")).not.toBeInTheDocument();
+  },
+};
+export const FishLive3MissingLlm: Story = {
+  args: { ...fishModels, initial: fishSpeechFixture("live-3", "missing") },
+  play: async ({ canvasElement }) => {
+    const llm = within(await within(canvasElement).findByRole("region", { name: "Language model" }));
+    await expect(llm.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Choose provider");
+    await expect(llm.getByRole("combobox", { name: "Model" })).toBeDisabled();
+  },
+};
+export const FishLive3ReadOnly: Story = {
+  args: { ...fishModels, initial: { ...fishSpeechFixture("live-3"), readOnly: true } },
+  play: async ({ canvasElement }) => {
+    const llm = within(await within(canvasElement).findByRole("region", { name: "Language model" }));
+    await expect(llm.getByRole("combobox", { name: "Provider" })).toBeDisabled();
+    await expect(llm.getByRole("combobox", { name: "Model" })).toBeDisabled();
+  },
+};
+export const FishRealtimeMini: Story = {
+  name: "Fish Realtime1-Mini",
+  args: { ...fishModels, initial: fishSpeechFixture("realtime-1-mini") },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    const speech = within(await canvas.findByRole("region", { name: "Speech to speech" }));
+    const model = speech.getByRole("combobox", { name: "Model" });
+    await userEvent.click(model);
+    await userEvent.click(await page.findByRole("option", { name: /Live 3.*Requires LLM/ }));
+    await expect(await canvas.findByRole("region", { name: "Language model" })).toBeVisible();
+    await userEvent.click(model);
+    await userEvent.click(await page.findByRole("option", { name: "Realtime1-Mini" }));
+    await expect(canvas.queryByRole("region", { name: "Language model" })).not.toBeInTheDocument();
+  },
+};
 const inactiveOverride = structuredClone(initial);
 if (inactiveOverride.source.participants.intake?.type === "agent") {
   inactiveOverride.source.participants.intake.model_type = "llm";

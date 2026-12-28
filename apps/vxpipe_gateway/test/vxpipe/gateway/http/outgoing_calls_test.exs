@@ -493,7 +493,7 @@ defmodule Vxpipe.Gateway.HTTP.OutgoingCallsTest do
 
   test "outgoing submission precedes preparation of the agent handler", c do
     source =
-      put_in(source(), [:defaults, :capabilities, :model_inference, :model], "test:blocked")
+      put_in(source(), [:defaults, :capabilities, :llm, :model], "test:blocked")
 
     assert {:ok, draft} = Calls.save_flow(c.tenant.key, source, c.options)
     assert {:ok, _} = Calls.publish_flow(c.tenant.key, draft.flow_id, 1, c.options)
@@ -733,7 +733,7 @@ defmodule Vxpipe.Gateway.HTTP.OutgoingCallsTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "test:scripted"},
+          llm: %{provider: "fixture", model: "test:scripted"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }
       },

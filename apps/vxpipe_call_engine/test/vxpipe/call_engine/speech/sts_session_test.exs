@@ -20,6 +20,21 @@ defmodule Vxpipe.CallEngine.Speech.STSSessionTest do
     assert_receive {:DOWN, ^monitor, :process, ^tree, _reason}
   end
 
+  test "native speech rejects host-authored reply commands" do
+    session = start_session(provider: MorseSTS, owner: self())
+    assert_receive {:vxpipe_speech, %Event{kind: :ready} = ready}
+    assert :ok = Session.ack(session, ready)
+    reply = make_ref()
+
+    for action <- [{:speak, reply, "Hello."}, {:finish, reply}, {:cancel, reply}] do
+      assert {:error, :unsupported_operation} = Session.reply(session, action, [])
+    end
+
+    assert {:error, :invalid_reply} = Session.reply(session, {:speak, reply, ""}, [])
+    assert {:error, :invalid_reply} = Session.reply(session, {:finish, "external"}, [])
+    assert :ok = Session.push_audio(session, <<0, 0>>)
+  end
+
   test "STS text input is admitted with its own submission evidence" do
     session = start_session(provider: MorseSTS, owner: self())
     assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :ready} = ready}

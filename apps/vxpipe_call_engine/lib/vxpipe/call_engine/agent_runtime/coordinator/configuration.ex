@@ -14,7 +14,7 @@ defmodule Vxpipe.CallEngine.AgentRuntime.Coordinator.Configuration do
          {:ok, values} <- validate_values(options) do
       resource =
         Resource.new(
-          :model_inference,
+          :llm,
           {:participant, values.agent_participant_id},
           Coordinator,
           options,

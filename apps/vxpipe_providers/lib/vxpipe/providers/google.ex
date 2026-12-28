@@ -12,7 +12,7 @@ defmodule Vxpipe.Providers.Google do
       credential: Vxpipe.Providers.Google.Credential,
       credential_validation: Vxpipe.Providers.Google.CredentialValidation,
       stt: Vxpipe.Providers.Google.STTSession,
-      sts: Vxpipe.Providers.Google.STSSession,
+      sts: Vxpipe.Providers.Google.Speech,
       tts: Vxpipe.Providers.Google.TTSSession,
       decisions: Vxpipe.Providers.Google.Decisions
     }

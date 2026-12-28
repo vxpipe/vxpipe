@@ -1,9 +1,9 @@
 defmodule Vxpipe.Providers.Google.STSSession do
   @moduledoc """
-  Gemini 3.8 Live speech-to-speech adapter behind the credentialed boundary.
+  Turn-based Gemini Live speech-to-speech adapter behind the credentialed boundary.
 
   Ordinary tests use fixture payloads and fake sockets; no network account is
-  needed. Configured agents select `gemini-3.8-live` through the Google manifest
+  needed. Configured agents select a Live model through the Google manifest
   and resolve the saved Google credential privately. Real-provider acceptance
   belongs to the tagged hosted and phone lanes; fixtures alone do not establish
   hosted continuity or interrupted-history reconciliation.
@@ -205,6 +205,7 @@ defmodule Vxpipe.Providers.Google.STSSession do
            configure(
              model: config.model,
              voice: config.voice,
+             language: config.language,
              turn_control: config.turn_control,
              response_start?: descriptor.response_start?
            ),

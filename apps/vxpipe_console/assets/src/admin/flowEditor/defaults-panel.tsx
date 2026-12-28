@@ -3,7 +3,7 @@ import { CredentialNamesContext } from "./credential-names";
 import { ModelCatalogClientContext } from "./model-catalog-context";
 import type { ModelCatalog } from "../modelCatalog";
 import { CapabilityFields } from "./capability-fields";
-import { agentModelKinds, type AgentModelMode } from "./agent-models";
+import { agentModelKinds, type AgentModelMode, speechRequiresLlm } from "./agent-models";
 import { defaultAgentModelMode, setDefaultAgentModelMode } from "./default-agent-models";
 import { firstProviderModels } from "./model-catalog-client";
 import { ModelTypeField } from "./model-type-field";
@@ -11,14 +11,14 @@ import { DecisionsCallField } from "./decisions-field";
 import { setCapability } from "./edits";
 import type { InspectorProps } from "./inspectorTypes";
 
-type DefaultModelKind = "speech_to_text" | "text_to_speech" | "speech_to_speech" | "model_inference";
+type DefaultModelKind = "speech_to_text" | "text_to_speech" | "speech_to_speech" | "llm";
 type DefaultsPanelProps = InspectorProps & { catalog: ModelCatalog };
 
 const labels: Record<DefaultModelKind, string> = {
   speech_to_text: "Speech-to-Text (STT)",
   text_to_speech: "Text-to-Speech (TTS)",
   speech_to_speech: "Speech-to-Speech (STS)",
-  model_inference: "LLM",
+  llm: "LLM",
 };
 export function DefaultsPanel(props: DefaultsPanelProps) {
   const { document, catalog, issues, onChange } = props;
@@ -81,19 +81,25 @@ export function DefaultsPanel(props: DefaultsPanelProps) {
     );
   }
 
+  const defaults = document.source.defaults?.capabilities;
+  const speechHint = defaults?.llm
+    ? "This model uses the LLM above for replies unless an agent overrides it."
+    : "Choose an LLM above for replies or set one for each agent.";
   return <DefaultsPanelView {...{ mode, loading, error, issues }} readOnly={document.readOnly}
+    speechHint={speechRequiresLlm(catalog, defaults?.speech_to_speech) ? speechHint : undefined}
     onSelect={selectCallMode}
     fields={{
       text_to_speech: field("text_to_speech"),
-      model_inference: field("model_inference"),
+      llm: field("llm"),
       speech_to_speech: field("speech_to_speech"),
       speech_to_text: field("speech_to_text"),
     }}
     decisions={<DecisionsCallField {...props} catalog={catalog} />} />;
 }
 
-export function DefaultsPanelView({ mode, loading, error, issues, readOnly, onSelect, fields, decisions }: {
+export function DefaultsPanelView({ mode, loading, error, issues, readOnly, speechHint, onSelect, fields, decisions }: {
   mode: AgentModelMode;
+  speechHint?: string;
   loading: boolean;
   error: boolean;
   issues?: InspectorProps["issues"];
@@ -110,9 +116,10 @@ export function DefaultsPanelView({ mode, loading, error, issues, readOnly, onSe
       {error && <p role="alert" className="text-xs text-destructive">No recommended model is available. Select the model type again or <button type="button" className="underline underline-offset-4" onClick={() => { void onSelect(mode); }}>retry loading models</button>.</p>}
       <p className="text-xs text-muted-foreground">Agents inherit these models unless they choose their own provider and model.</p>
     </div>
-    {(["text_to_speech", "model_inference", "speech_to_speech", "speech_to_text"] as const).map(kind =>
+    {(["text_to_speech", "llm", "speech_to_speech", "speech_to_text"] as const).map(kind =>
       <section key={kind} aria-label={labels[kind]} className="space-y-3 rounded-md border p-4">
         <h4 className="text-sm font-medium">{labels[kind]}</h4>
+        {kind === "speech_to_speech" && speechHint && <p className="text-xs text-muted-foreground">{speechHint}</p>}
         {kind === "speech_to_text" && <p className="text-xs text-muted-foreground">Recognizes caller and staff speech. Media settings control who receives live transcripts and whether transcripts are saved.</p>}
         {fields[kind]}
       </section>)}

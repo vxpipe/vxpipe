@@ -1,4 +1,4 @@
-defmodule Vxpipe.Providers.OpenAI.GPTLiveFixedOpening do
+defmodule Vxpipe.CallEngine.Speech.Duplex.FixedOpening do
   @moduledoc "Private, bounded verification of a fixed greeting's acoustic burst."
 
   alias Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter

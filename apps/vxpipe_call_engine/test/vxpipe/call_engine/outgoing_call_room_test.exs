@@ -625,7 +625,7 @@ defmodule Vxpipe.CallEngine.OutgoingCallRoomTest do
   defp plan(options \\ []) do
     handler_capabilities =
       Keyword.get(options, :capabilities, %{
-        model_inference: %{
+        llm: %{
           provider: "fixture",
           model: Keyword.get(options, :model, "test:scripted")
         }

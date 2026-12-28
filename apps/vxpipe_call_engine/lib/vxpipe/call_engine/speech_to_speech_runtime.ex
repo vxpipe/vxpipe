@@ -3,9 +3,11 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
 
   alias Vxpipe.CallEngine.Usage.ProviderContext
   alias Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation
-  alias Vxpipe.Providers.Google.{STS, STSSession}
+  alias Vxpipe.Providers.Google.{Duplex, DuplexSession, STS, STSSession}
   alias Vxpipe.Providers.OpenAI.{GPTLive, GPTLiveSession}
-  alias Vxpipe.Providers.ElevenLabs.{Realtime, RealtimeOpening, RealtimeSession}
+  alias Vxpipe.Providers.ElevenLabs.{Realtime, RealtimeSession}
+  alias Vxpipe.Providers.FishAudio
+  alias Vxpipe.CallEngine.Speech.Realtime.RealtimeOpening
 
   @derive {Inspect, only: [:call_id, :participant_id, :activation_id, :usage_provider]}
   @enforce_keys [
@@ -18,6 +20,7 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
   ]
   defstruct @enforce_keys ++
               [
+                reply_source: :provider,
                 guardrails: nil,
                 tool_registry: nil,
                 tool_invocation_options: nil,
@@ -30,6 +33,7 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
           call_id: String.t(),
           participant_id: String.t(),
           activation_id: String.t() | nil,
+          reply_source: :provider | :agent,
           guardrails: nil | keyword(),
           tool_registry: nil | Vxpipe.AgentRuntime.ToolRegistry.t(),
           tool_invocation_options: nil | keyword(),
@@ -37,12 +41,24 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
           usage_provider: ProviderContext.t()
         }
 
+  def configure(DuplexSession, options) do
+    with {:ok, _config} <- Duplex.new(options), do: {:ok, options}
+  end
+
   def configure(STSSession, options) do
     with {:ok, _config} <- STS.new(options), do: {:ok, options}
   end
 
   def configure(GPTLiveSession, options) do
     with {:ok, _config} <- GPTLive.new(options), do: {:ok, options}
+  end
+
+  def configure(FishAudio.LiveSession, options) do
+    with {:ok, _config} <- FishAudio.Live.new(options), do: {:ok, options}
+  end
+
+  def configure(FishAudio.RealtimeSession, options) do
+    with {:ok, _config} <- FishAudio.Realtime.new(options), do: {:ok, options}
   end
 
   def configure(RealtimeSession, options) do
@@ -67,7 +83,21 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
     end
   end
 
-  def provider({STSSession, options}, settings, %SpeechToSpeechActivation{} = activation) do
+  def provider({FishAudio.LiveSession, options}, settings, :speech_with_llm) do
+    with {:ok, config} <- FishAudio.Live.new(options),
+         public = [
+           model: config.model,
+           voice: config.voice,
+           language: config.language,
+           turn_control: "provider"
+         ],
+         {:ok, selected, []} <- provider({FishAudio.LiveSession, public}, settings) do
+      {:ok, selected, [config: config]}
+    end
+  end
+
+  def provider({adapter, options}, settings, %SpeechToSpeechActivation{} = activation)
+      when adapter in [STSSession, DuplexSession] do
     tools =
       Enum.map(activation.tools, fn tool ->
         %{
@@ -78,16 +108,14 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
       end)
 
     with true <- Keyword.keyword?(options),
-         false <- Keyword.has_key?(options, :system_prompt) or Keyword.has_key?(options, :tools),
-         {:ok, config} <-
-           STS.new(options ++ [system_prompt: activation.system_prompt, tools: tools]),
-         public = [
-           model: config.model,
-           voice: config.voice,
-           turn_control: config.turn_control,
-           response_start?: true
-         ],
-         {:ok, selected, []} <- provider({STSSession, public}, settings) do
+         [] <- Keyword.take(options, [:tools, :system_prompt, :opening]),
+         {:ok, config, public} <-
+           google_session(
+             adapter,
+             options ++ [system_prompt: activation.system_prompt, tools: tools],
+             activation.opening
+           ),
+         {:ok, selected, []} <- provider({adapter, public}, settings) do
       {:ok, selected, [config: config]}
     else
       _invalid -> {:error, :invalid_configuration}
@@ -126,7 +154,10 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
     _exception -> {:error, :invalid_configuration}
   end
 
-  def provider({RealtimeSession, options}, settings, %SpeechToSpeechActivation{} = activation) do
+  def provider({adapter, options}, settings, %SpeechToSpeechActivation{} = activation)
+      when adapter in [RealtimeSession, FishAudio.RealtimeSession] do
+    codec = if adapter == RealtimeSession, do: Realtime, else: FishAudio.Realtime
+
     tools =
       Enum.map(activation.tools, fn tool ->
         %{
@@ -139,21 +170,21 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
     with true <- Keyword.keyword?(options),
          false <- Keyword.has_key?(options, :system_prompt) or Keyword.has_key?(options, :tools),
          {:ok, config} <-
-           Realtime.new(
+           codec.new(
              options ++
                [
                  system_prompt:
                    RealtimeOpening.session_instructions(
                      activation.system_prompt,
-                     activation.fixed_opening
+                     fixed_opening(activation.opening)
                    ),
                  tools: tools
                ]
            ),
          public =
-           Realtime.language_options(config.language) ++
+           codec.language_options(config.language) ++
              [model: config.model, voice: config.voice, turn_control: "provider"],
-         {:ok, selected, []} <- provider({RealtimeSession, public}, settings) do
+         {:ok, selected, []} <- provider({adapter, public}, settings) do
       {:ok, selected, [config: config]}
     else
       _invalid -> {:error, :invalid_configuration}
@@ -165,6 +196,36 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
   def provider(selected, settings, %SpeechToSpeechActivation{} = activation) do
     with {:ok, selected, private} <- provider(selected, settings) do
       {:ok, selected, Keyword.put(private, :activation, activation)}
+    end
+  end
+
+  defp fixed_opening({:fixed, text}), do: text
+  defp fixed_opening(_), do: nil
+
+  defp google_session(STSSession, options, _) do
+    with {:ok, config} <- STS.new(options) do
+      public =
+        Vxpipe.CallEngine.Speech.ModelLanguages.option(config.language) ++
+          [
+            model: config.model,
+            voice: config.voice,
+            turn_control: config.turn_control,
+            response_start?: true
+          ]
+
+      {:ok, config, public}
+    end
+  end
+
+  defp google_session(DuplexSession, options, opening) do
+    with {:ok, config} <- Duplex.new(Keyword.put(options, :opening, opening)) do
+      {:ok, config,
+       [
+         model: config.model,
+         voice: config.voice,
+         language: config.language,
+         turn_control: "provider"
+       ]}
     end
   end
 

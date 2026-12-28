@@ -9,7 +9,7 @@ test("outgoing seeds dial the selected service and use the outgoing first-messag
   expect(document.source.defaults).toMatchObject({
     model_type: "llm",
     capabilities: {
-      model_inference: { model: expect.any(String) },
+      llm: { model: expect.any(String) },
       text_to_speech: { model: expect.any(String) },
       speech_to_text: { model: expect.any(String) },
     },
@@ -25,7 +25,7 @@ test("outgoing seeds dial the selected service and use the outgoing first-messag
 });
 
 test("a new flow starts with an incoming web caller and agent using the catalog recommendation", () => {
-  const catalog: ModelCatalog = { model_inference: { custom: [
+  const catalog: ModelCatalog = { llm: { custom: [
     { id: "old-model", name: "Old", default: false, voices: null },
     { id: "new-model", name: "New", default: true, voices: null },
   ] } };
@@ -35,7 +35,7 @@ test("a new flow starts with an incoming web caller and agent using the catalog 
   expect(doc.source.participant_key_sequence).toBe(2);
   expect(doc.source.participants.p1).toMatchObject({ type: "human", name: "Caller", connection: { service: "web", mode: "receive", admission: "start_call" } });
   expect(doc.source.participants.p2).toMatchObject({ type: "agent", name: "Agent", first_message: { mode: "wait_for_input" }, transfers: [], tools: {} });
-  expect(doc.source.defaults?.capabilities).toEqual({ model_inference: { provider: "custom", model: "new-model" } });
+  expect(doc.source.defaults?.capabilities).toEqual({ llm: { provider: "custom", model: "new-model" } });
   expect(doc.source.participants.p2).toHaveProperty("prompt", "");
   expect(validateSource(doc.source).map((issue) => issue.path)).toEqual(expect.arrayContaining([
     ["participants", "p2", "prompt"],
@@ -54,7 +54,7 @@ test("TTS recommendations keep the public model ID and leave the voice unselecte
 });
 
 test("new source prefers the existing Google default and fails clearly without a runnable model catalog", () => {
-  expect(newFlow(modelCatalogFixture, { direction: "incoming" }).source.defaults?.capabilities?.model_inference?.provider).toBe("google");
+  expect(newFlow(modelCatalogFixture, { direction: "incoming" }).source.defaults?.capabilities?.llm?.provider).toBe("google");
   expect(() => newFlow({}, { direction: "incoming" })).toThrow("model");
   expect(() => recommendedSelection(modelCatalogFixture, "text_to_speech", "missing")).toThrow("model");
 });

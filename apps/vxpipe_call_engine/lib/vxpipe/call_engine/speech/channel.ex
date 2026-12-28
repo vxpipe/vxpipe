@@ -640,17 +640,9 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     {:stop, :normal, state}
   end
 
-  def handle_info(
-        {:DOWN, monitor, :process, _pid, {:shutdown, reason}},
-        %{producer_monitor: monitor, descriptor: %{kind: :sts, continuity: :history_reseed}} =
-          state
-      )
-      when reason in [:reseed_failed, :moderation],
-      do: ChannelFailure.provider_shutdown(state, reason)
-
-  def handle_info({:DOWN, monitor, :process, _pid, _reason}, state)
+  def handle_info({:DOWN, monitor, :process, _pid, reason}, state)
       when monitor == state.producer_monitor,
-      do: ChannelFailure.producer_down(state)
+      do: ChannelFailure.producer_down(state, reason)
 
   def handle_info(
         {:producer_drain_expired, generation},

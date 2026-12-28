@@ -92,7 +92,7 @@ test("partial correction retains only still-applicable consumers", () => {
 test("draft retention follows client applicability while single-field failures keep value retention", () => {
   const ttsPath = ["defaults", "capabilities", "text_to_speech"];
   const draft: SourceIssue = { code: "missing_model_selection", path: ttsPath, reason: "intake requires text_to_speech for agent replies." };
-  const service: SourceIssue = { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "model_inference"], reason: "No usable google credential" };
+  const service: SourceIssue = { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "llm"], reason: "No usable google credential" };
   const matchingClient: SourceIssue = { code: "missing_model_selection", path: ttsPath, reason: "intake requires text_to_speech for agent replies." };
   const otherConsumer: SourceIssue = { code: "missing_model_selection", path: ttsPath, reason: "bbb requires text_to_speech for agent replies." };
   expect(retainBackendIssue(draft, source, source, [matchingClient])).toEqual(draft);

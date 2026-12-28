@@ -3,6 +3,37 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
 
   alias Vxpipe.CallEngine.{Flow, CallInvocation, FlowCompiler}
 
+  test "LLM bindings compile identically at the Flow and agent levels and reject ambiguity" do
+    binding = source().defaults.capabilities.llm
+
+    for key <- [:llm, "llm", :model_inference, "model_inference"] do
+      input =
+        update_in(
+          source(),
+          [:defaults, :capabilities],
+          &(&1 |> Map.delete(:llm) |> Map.put(key, binding))
+        )
+
+      assert {:ok, spec} = Flow.new(input, resource_id: "inline", revision: 1)
+      assert compile_spec(spec).participants["assistant"].capabilities.llm.kind == :llm
+
+      agent =
+        put_in(input, [:participants, "assistant", :capabilities], %{
+          key => %{provider: "fixture", model: "echo"}
+        })
+
+      assert {:ok, spec} = Flow.new(agent, resource_id: "inline", revision: 1)
+      assert compile_spec(spec).participants["assistant"].capabilities.llm.model == "echo"
+    end
+
+    for extra <- ["llm", :model_inference, "model_inference"] do
+      input = put_in(source(), [:defaults, :capabilities, extra], binding)
+      assert {:error, error} = Flow.new(input, resource_id: "inline", revision: 1)
+      assert error.details["path"] == ["defaults", "capabilities", "llm"]
+      assert error.details["reason"] == "is duplicated"
+    end
+  end
+
   test "compiles actual providers and whole-selection overrides without a profile registry" do
     source = source()
 
@@ -16,7 +47,7 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
              )
 
     assert {:ok, plan} = FlowCompiler.compile(flow, invocation, %{host_tools: %{}})
-    selection = plan.participants["assistant"].capabilities.model_inference
+    selection = plan.participants["assistant"].capabilities.llm
     assert selection.provider == "google"
     assert selection.model == "gemini-2.5-flash"
     assert selection.credential_name == "default"
@@ -31,12 +62,12 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
 
     overridden =
       put_in(source, [:participants, "assistant", :capabilities], %{
-        model_inference: %{provider: "fixture", model: "echo", options: %{}}
+        llm: %{provider: "fixture", model: "echo", options: %{}}
       })
 
     assert {:ok, flow} = Flow.new(overridden, resource_id: "inline", revision: 1)
     assert {:ok, plan} = FlowCompiler.compile(flow, invocation, %{host_tools: %{}})
-    selection = plan.participants["assistant"].capabilities.model_inference
+    selection = plan.participants["assistant"].capabilities.llm
     assert selection.provider == "fixture"
     assert selection.options == %{}
     assert selection.credential_name == nil
@@ -72,7 +103,7 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
   end
 
   test "rejects profile strings, internal adapters and credential or transport option injection" do
-    path = ["defaults", "capabilities", "model_inference"]
+    path = ["defaults", "capabilities", "llm"]
 
     for selection <- [
           "old-google-profile",
@@ -87,7 +118,7 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
             provider_options: %{base_url: "https://private-marker.example.test"}
           }
         ] do
-      input = put_in(source(), [:defaults, :capabilities, :model_inference], selection)
+      input = put_in(source(), [:defaults, :capabilities, :llm], selection)
       assert {:error, error} = Flow.new(input, resource_id: "inline", revision: 1)
       assert Enum.take(error.details["path"], 3) == path
       refute inspect(error) =~ "private-marker"
@@ -96,7 +127,7 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
 
   test "validates provider option conflicts and speech format before compilation" do
     input =
-      put_in(source(), [:defaults, :capabilities, :model_inference, :provider_options], %{
+      put_in(source(), [:defaults, :capabilities, :llm, :provider_options], %{
         google_thinking_budget: 1024,
         google_thinking_level: "high"
       })
@@ -121,6 +152,43 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
     plan
   end
 
+  test "Fish speech and language model overrides resolve independently across mode switches" do
+    live = %{
+      provider: "fish_audio",
+      model: "live-3",
+      credential_name: "speech",
+      options: %{voice: "1c8ce946e6c847e6a3b32a88cce2a1e4"}
+    }
+
+    native = %{live | model: "realtime-1-mini"}
+    llm = %{provider: "openai", model: "gpt-6-luna", credential_name: "reasoning"}
+
+    for {default, override, expected} <- [
+          {live, %{}, "google"},
+          {live, %{llm: llm}, "openai"},
+          {native, %{speech_to_speech: live}, "google"},
+          {live, %{speech_to_speech: native, llm: llm}, nil}
+        ] do
+      input =
+        source()
+        |> put_in([:defaults, :model_type], "speech_to_speech")
+        |> put_in([:defaults, :capabilities, :speech_to_speech], default)
+        |> put_in([:participants, "assistant", :capabilities], override)
+
+      assert {:ok, spec} = Flow.new(input, resource_id: "inline", revision: 1)
+      plan = compile_spec(spec)
+      agent = plan.participants["assistant"].capabilities
+      assert agent.speech_to_speech.model == if(expected, do: "live-3", else: "realtime-1-mini")
+      assert (agent.llm && agent.llm.provider) == expected
+      assert is_nil(agent.text_to_speech)
+      assert plan.participants["__entry__"].capabilities.text_to_speech.model == "morse"
+      assert plan.participants["caller"].capabilities.speech_to_text.provider == "deepgram"
+
+      if is_nil(expected),
+        do: assert(spec.participants["assistant"].capabilities.llm.model == "gpt-6-luna")
+    end
+  end
+
   defp source do
     %{
       schema_version: Flow.schema_version(),
@@ -134,7 +202,7 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
             model: "flux-general-en",
             options: %{encoding: "opus", sample_rate: 48_000}
           },
-          model_inference: %{
+          llm: %{
             provider: "google",
             model: "gemini-2.5-flash",
             options: %{temperature: 0.2}

@@ -5,7 +5,7 @@ defmodule Vxpipe.Calls.FlowErrorsTest do
   alias Vxpipe.Calls.FlowErrors
 
   test "reply configuration errors preserve their location with safe actionable guidance" do
-    path = ["participants", "receptionist", "capabilities", "model_inference"]
+    path = ["participants", "receptionist", "capabilities", "llm"]
     details = %{"path" => path, "reason" => "private provider details"}
     error = Error.new(:unsupported_agent_protocol, "private message", details: details)
 

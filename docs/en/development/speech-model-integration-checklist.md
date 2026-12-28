@@ -20,6 +20,18 @@ adapter.
   [Provider contract](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/sts_provider.ex),
   [lookup](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/capability_catalog.ex),
   [activation](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech_to_speech_runtime.ex)
+- **Choose the reply owner.** Resolve the inherited speech selection first.
+  For a model that needs the participant’s language model, set
+  `requires_llm: true` on its public model and `llm_reply?: true` on its
+  session descriptor. Check that the editor and startup resolve the same
+  `capabilities.llm` independently of the speech credential. Exercise draft,
+  publication, agent overrides, switching to a self-contained model and
+  transfer rollback. For caller audio, invoke the participant LLM only on a
+  committed turn. Send only authorized speech to the ordered reply slot.
+  Verify cancellation, receipt and local playout in both arrival orders.
+  [Selection](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/response_path.ex),
+  [reply state](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/llm_reply.ex),
+  [room tests](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/room_authority/speech_with_llm_test.exs)
 - **Models and voices.** Validate the startup model, voice and any language
   or backend model separately. Test the saved picker selection against the
   provider's session configuration. Expose one recommended model and the
@@ -135,13 +147,15 @@ adapter.
   [delegated usage](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/openai/gpt_live_usage.ex)
 - **Saved-room acceptance.** Run the STS conformance fixtures and a local
   wire fixture for network adapters. Exercise a saved room and run
-  hosted-provider checks in the default-excluded live lane. Select STS as
-  the agent’s sole response path. Cover an opening, audio in both
+  hosted-provider checks in the default-excluded live lane. Use one STS
+  session for speech output and verify the configured reply owner. Cover
+  an opening, audio in both
   directions, several turns, barge-in, an authorized tool round trip where
   supported, and the declared recovery behavior. Check audibility on the
   supported client or carrier.
   [Conformance](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/speech/sts_conformance_test.exs),
   [hosted fixture](../../../apps/vxpipe_call_engine/test/integration/gpt_live_hosted_test.exs),
+  [saved WebRTC checks](../../../apps/vxpipe_console/test/integration/conversational_speech_test.exs),
   [output credit and settlement](speech-runtime.md#output-credit-and-settlement)
 
 ## Provider-specific deviations and reusable handling
@@ -153,6 +167,9 @@ the adapter and preserve the room's admission, playback and tool contracts.
 | Integration | Difference and Vxpipe handling |
 | --- | --- |
 | ElevenLabs Realtime | Provider turn evidence, room barge-in and `:transcript_end` text settlement. Named and account voice IDs pass through to setup. On interruption the adapter emits `:tool_cancelled` for pending calls on that response. With `hold: :stop` and `input_cutover: :close`, the capability fences output and stops as `:input_cutover` on hold or an input-origin cutover. Unexpected socket loss stops the provider as `:session_failed` (`continuity: :none`). Realtime maps `response.function_call_arguments.done` to a call and sends a `function_call_output` via `conversation.item.create`. The separate signed-agent protocol uses `client_tool_call` and `client_tool_result` and has a remote-agent lease with checked cleanup. [Profile](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/elevenlabs/realtime_session.ex), [Realtime codec](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/elevenlabs/realtime.ex), [agent codec](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/elevenlabs/agent_protocol.ex) |
+| Fish Audio Realtime1-Mini | Use the [shared Realtime session](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/realtime/session.ex) with the [Fish handshake](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/fish_audio/realtime.ex). Require the effective session update before admission. The server continues after tool output. Check that a cancelled or duplicate result cannot start another reply. |
+| Fish Audio Live 3 | The [Duplex Converse session](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/fish_audio/live_session.ex) owns the microphone and speaker. The participant LLM owns tools and reply text. Check that tentative turns produce no effects, that each reply has a fresh wire ID and that an interrupted receipt contributes only its locally heard prefix. |
+| Gemini Live Duplex 1 | The [Live Interactions session](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/google/duplex_session.ex) shares voice discovery with Gemini Live 1 and 4 Live. It uses a separate interaction and transcript stream, paced input, and burst playback. Test source fencing on reattachment and cumulative usage on close. |
 | Gemini Live | Select provider detection or disable automatic detection and send explicit activity. Setup sends a prebuilt voice name. The adapter declares `:generation_boundary` text settlement and `hold: :stop`. Calls, results and cancellations carry native call IDs. Resume uses a private handle at an unambiguous, idle, playback-settled checkpoint. [Setup](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/google/sts.ex), [descriptor](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/google/sts_session.ex), [resumption](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/google/sts_resumption.ex) |
 | OpenAI GPT-Live | Configure the speech model, voice and delegated Responses model separately. Caller turns are inferred for publication from input transcript timestamps and the duration of caller audio pushed since the last fragment. The provider controls responses and barge-in. Continuous agent PCM is segmented separately for playback. Hold mutes input on the open session via `set_input_hold/2`. The descriptor declares `tool_cancellation?: false`. The adapter tracks host calls and continues a completed tool delegation once all pending results return. On supported reconnect, reseed from published history and carry late results from tracked calls into replacement context. [Session](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/openai/gpt_live_session.ex), [caller inference](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/duplex/turn_inference.ex), [delegation](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/openai/gpt_live_delegation.ex) |
 | Morse duplex | Credential-free local reference with the GPT-Live duplex facts. Exercise continuous output, provider-owned overlap, mute hold and scripted history reseed. [Morse session](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/morse_code/duplex_sts_session.ex), [profile](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/provider/morse_code_duplex/profile.ex) |

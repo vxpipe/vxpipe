@@ -52,6 +52,47 @@ defmodule Vxpipe.CallEngine.TestGoogleSTSTransport do
   end
 
   @impl true
+  def handle_call(:close_during_finish, _, state) do
+    send(
+      state.owner,
+      {:vxpipe_sts_transport, self(),
+       {:message, ~s({"event_type":"interaction.requires_reconnection"})}}
+    )
+
+    {:reply, :ok, Map.put(state, :finish?, true)}
+  end
+
+  def handle_call(
+        {:control, ~s({"event_type":"interaction.complete"})},
+        _,
+        %{finish?: true} = state
+      ) do
+    send(
+      state.owner,
+      {:vxpipe_sts_transport, self(),
+       {:message,
+        ~s({"event_type":"interaction.status_update","status":"idle","usage":{"total_audio_seconds":3}})}}
+    )
+
+    send(state.owner, {:vxpipe_sts_transport, self(), {:closed, :peer_closed}})
+    {:stop, :normal, :ok, state}
+  end
+
+  def handle_call(:drain_on_write, _from, state) do
+    send(
+      state.owner,
+      {:vxpipe_sts_transport, self(),
+       {:message, ~s({"event_type":"interaction.requires_reconnection"})}}
+    )
+
+    {:reply, :ok, Map.put(state, :draining?, true)}
+  end
+
+  def handle_call({:control, _}, _from, %{draining?: true} = state) do
+    send(state.owner, {:vxpipe_sts_transport, self(), {:closed, :peer_closed}})
+    {:stop, :normal, {:error, :connection_lost}, state}
+  end
+
   def handle_call({:control, message}, _from, state) do
     send(state.observer, {:test_google_sts_control, self(), message})
 

@@ -59,7 +59,7 @@ defmodule Vxpipe.Persistence.Integration.ProviderCredentialTransactionTest do
   test "holds the credential through the authorized write against a separate revoking transaction",
        ctx do
     observer = self()
-    requirements = [%{provider: "google", name: "default", path: ["model_inference"]}]
+    requirements = [%{provider: "google", name: "default", path: ["llm"]}]
     {:ok, initial} = Calls.save_flow(ctx.tenant.key, source(), ctx.options)
 
     routes =
@@ -140,7 +140,7 @@ defmodule Vxpipe.Persistence.Integration.ProviderCredentialTransactionTest do
       Sandbox.checkin(Repo)
     end)
 
-    requirements = [%{provider: "google", name: name, path: ["model_inference"]}]
+    requirements = [%{provider: "google", name: name, path: ["llm"]}]
 
     writer =
       db_task(fn ->
@@ -252,7 +252,7 @@ defmodule Vxpipe.Persistence.Integration.ProviderCredentialTransactionTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "google", model: "gemini-3.5-flash-lite"},
+          llm: %{provider: "google", model: "gemini-3.5-flash-lite"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }
       },

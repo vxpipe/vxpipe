@@ -94,7 +94,7 @@ function matches(item: Entry, filters: VoiceFilters) {
     return typeof value === "string" && typeof actual === "string" ? actual.toLowerCase() === value.toLowerCase() : actual === value;
   });
 }
-const modelName = (scope: VoiceScope) => ({ "google/gemini-3.1-flash-tts-preview": "Gemini 3.1 Flash TTS Preview", "sonic-3.6": "Sonic 3.6", eleven_flash_v2_5: "Eleven Flash v2.5", flux: "Flux", "gemini-3.1-flash-tts-preview": "Gemini 3.1 Flash TTS", coda: "Coda", "gpt-live-1": "GPT-Live 1", "gemini-3.8-live": "Gemini 3.8 Live", eleven_realtime_v1_mini: "Eleven Realtime Mini", eleven_realtime_v1_max: "Eleven Realtime Max" })[scope.model] ?? scope.model;
+const modelName = (scope: VoiceScope) => ({ "google/gemini-3.1-flash-tts-preview": "Gemini 3.1 Flash TTS Preview", "sonic-3.6": "Sonic 3.6", eleven_flash_v2_5: "Eleven Flash v2.5", flux: "Flux", "gemini-3.1-flash-tts-preview": "Gemini 3.1 Flash TTS", coda: "Coda", "gpt-live-1": "GPT-Live 1", "gpt-live-1.1": "GPT-Live 1.1", "gpt-live-1.2": "GPT-Live 1.2", "gemini-3.8-live": "Gemini 3.8 Live", "gemini-4-live": "Gemini 4 Live", "gemini-live-1": "Gemini Live 1", eleven_realtime_v1_mini: "Eleven Realtime Mini", eleven_realtime_v1_max: "Eleven Realtime Max" })[scope.model] ?? scope.model;
 export function fixtureVoiceCatalog({ fail = false, loading = false, freshness }: { fail?: boolean; loading?: boolean; freshness?: "stale" | "miss" } = {}): VoiceCatalogClient {
   return {
     refresh: async () => "queued",

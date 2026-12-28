@@ -4,13 +4,13 @@ import { applyJson } from "./json-edits";
 import { ModelCatalogClientContext } from "./model-catalog-context";
 import type { FlowSource, SourceDocument } from "./types";
 
-function missingTtsProviders(source: FlowSource, catalog: ModelCatalog): string[] {
+function missingProviders(source: FlowSource, catalog: ModelCatalog, kind: "text_to_speech" | "speech_to_speech"): string[] {
   const selections = [
-    source.defaults?.capabilities?.text_to_speech,
-    ...Object.values(source.participants).map(participant => participant.capabilities?.text_to_speech),
+    source.defaults?.capabilities?.[kind],
+    ...Object.values(source.participants).map(participant => participant.capabilities?.[kind]),
   ];
   const providers = selections.flatMap(selection => selection?.provider ? [selection.provider] : []);
-  return [...new Set(providers)].filter(provider => !Object.hasOwn(catalog.text_to_speech ?? {}, provider));
+  return [...new Set(providers)].filter(provider => !Object.hasOwn(catalog[kind] ?? {}, provider));
 }
 
 export function useApplyJson(
@@ -24,18 +24,28 @@ export function useApplyJson(
   return (text: string): void | Promise<void> => {
     if (!onChange) return;
     const next = applyJson(document, text, participantKey, catalog);
-    const missing = missingTtsProviders(next.source, catalog);
-    if (!client || !missing.length) {
+    const missing = missingProviders(next.source, catalog, "text_to_speech");
+    const speech = missingProviders(next.source, catalog, "speech_to_speech");
+    if (!client || (!missing.length && !speech.length)) {
       onChange(next);
       return;
     }
     const request = ++generation.current;
-    return Promise.all(missing.map(async provider =>
-      [provider, await client.models(provider, "text_to_speech")] as const
-    )).then(entries => {
+    const speechModels = async () => {
+      if (!speech.length) return [];
+      const available = await client.providers("speech_to_speech");
+      return Promise.all(available.filter(({ id }) => speech.includes(id)).map(async ({ id }) =>
+        [id, await client.models(id, "speech_to_speech")] as const
+      ));
+    };
+    return Promise.all([
+      Promise.all(missing.map(async provider => [provider, await client.models(provider, "text_to_speech")] as const)),
+      speechModels(),
+    ]).then(([entries, descriptors]) => {
       if (request !== generation.current) throw new Error("The document changed. Reopen its JSON before applying your edits.");
       const text_to_speech = { ...catalog.text_to_speech, ...Object.fromEntries(entries) };
-      onChange(applyJson(document, text, participantKey, { ...catalog, text_to_speech }));
+      const speech_to_speech = { ...catalog.speech_to_speech, ...Object.fromEntries(descriptors) };
+      onChange(applyJson(document, text, participantKey, { ...catalog, text_to_speech, speech_to_speech }));
     });
   };
 }

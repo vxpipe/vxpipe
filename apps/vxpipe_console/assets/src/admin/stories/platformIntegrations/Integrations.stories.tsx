@@ -33,7 +33,12 @@ function fixtureFetch(readOnly: boolean, removalFails: boolean, settingsDelay: n
       });
     }
     return Response.json({ tenant: null, bindings, model_catalog: modelCatalogFixture,
-      provider_capabilities: Object.fromEntries(setupProviders.map(provider => [provider.id, provider.id === "google" ? ["credential", "llm"] : ["credential", ...provider.capabilities]])) });
+      provider_capabilities: Object.fromEntries(setupProviders.map(provider => [
+        provider.id,
+        provider.id === "google" ? ["credential", "llm"] :
+          ["credential", ...provider.capabilities.map(capability => capability === "s2s" ? "sts" : capability)],
+      ])),
+    });
   };
   return fetchImpl;
 }
@@ -63,4 +68,13 @@ export const SlowSettings: Story = {
   },
 };
 
-export const FishAudioBinding: Story = { args: { savedProvider: "fish_audio" } };
+export const FishAudioBinding: Story = {
+  args: { savedProvider: "fish_audio" },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await body.findByRole("button", { name: "Edit Fish Audio" }));
+    await body.findByLabelText("Service name");
+    const dialog = within(body.getByRole("dialog"));
+    await expect(dialog.getByText("Speech-to-speech")).toBeVisible();
+  },
+};

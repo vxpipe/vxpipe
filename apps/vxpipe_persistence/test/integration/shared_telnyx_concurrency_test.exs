@@ -314,7 +314,7 @@ defmodule Vxpipe.Persistence.Integration.SharedTelnyxConcurrencyTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "local"},
+          llm: %{provider: "fixture", model: "local"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }
       },

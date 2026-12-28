@@ -1,9 +1,9 @@
 defmodule Vxpipe.Console.Test.UniversalEditorSite do
-  @moduledoc "Loopback-only browser fixture using the real editor authoring controllers."
+  @moduledoc "Loopback-only browser fixture using the production editor API routes."
   @behaviour Plug
 
   import Plug.Conn
-  alias Vxpipe.Console.AdminFlowAuthoringController, as: Controller
+  alias Vxpipe.Gateway.HTTP.{FlowReads, FlowWrites}
 
   def init(options), do: options
 
@@ -40,33 +40,17 @@ defmodule Vxpipe.Console.Test.UniversalEditorSite do
     )
   end
 
-  def call(conn, options) do
-    conn =
-      conn
-      |> Plug.Parsers.call(Plug.Parsers.init(parsers: [:json], json_decoder: JSON))
-      |> assign(:user_principal, options.authority)
-      |> fetch_query_params()
+  def call(
+        %{path_info: ["api", "tenants", tenant, "flows" | segments]} = conn,
+        %{tenant: tenant} = options
+      ) do
+    auth = [enabled: true, browser_auth: {__MODULE__, options.authority}]
+    conn = Plug.Parsers.call(conn, Plug.Parsers.init(parsers: [:json], json_decoder: JSON))
 
     result =
-      case {conn.method, conn.path_info} do
-        {"POST", ["api", "tenants", tenant, "flows"]} when tenant == options.tenant ->
-          Controller.create(conn, %{"tenant_key" => tenant})
-
-        {"PUT", ["api", "tenants", tenant, "flows", id]} when tenant == options.tenant ->
-          Controller.update(conn, %{"tenant_key" => tenant, "id" => id})
-
-        {"POST", ["api", "tenants", tenant, "flows", id, "revisions", revision, "publish"]}
-        when tenant == options.tenant ->
-          Controller.publish(conn, %{"tenant_key" => tenant, "id" => id, "revision" => revision})
-
-        {"GET", ["api", "tenants", tenant, "flows", id]} when tenant == options.tenant ->
-          Controller.show(
-            conn,
-            Map.merge(conn.query_params, %{"tenant_key" => tenant, "id" => id})
-          )
-
-        _other ->
-          send_resp(conn, 404, "not found")
+      case conn.method do
+        "GET" -> FlowReads.route(conn, FlowReads.init(auth), tenant, segments)
+        _ -> FlowWrites.route(conn, FlowWrites.init(auth), :tenant, tenant, segments)
       end
 
     if result.status in [200, 201] and conn.method in ["POST", "PUT"] do
@@ -75,6 +59,10 @@ defmodule Vxpipe.Console.Test.UniversalEditorSite do
 
     result
   end
+
+  def call(conn, _options), do: send_resp(conn, 404, "not found")
+
+  def authenticate(conn, authority), do: {:ok, conn, authority}
 
   defp json(conn, value),
     do: conn |> put_resp_content_type("application/json") |> send_resp(200, JSON.encode!(value))

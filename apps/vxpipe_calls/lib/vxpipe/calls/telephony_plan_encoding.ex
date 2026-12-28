@@ -1,12 +1,13 @@
 defmodule Vxpipe.Calls.TelephonyPlanEncoding do
   @moduledoc "Keeps stored plan bytes and their digests compatible as new fields are introduced."
 
-  alias Vxpipe.CallEngine.Flow.{ConnectionIntent, DataRequest}
+  alias Vxpipe.CallEngine.Flow.{CapabilitySelection, ConnectionIntent, DataRequest}
+  alias Vxpipe.CallEngine.ResolvedCallPlan.Capabilities
   alias Vxpipe.CallEngine.Telephony.ServiceReference
 
   def encode(plan) do
     plan
-    |> map_references(&wire_reference/1)
+    |> map_references(&wire_reference/1, :llm, :model_inference)
     |> map_requests(&wire_settings/1)
     |> omit_empty_requests()
     |> omit_ordinary_call()
@@ -17,7 +18,7 @@ defmodule Vxpipe.Calls.TelephonyPlanEncoding do
   def upgrade(plan),
     do:
       plan
-      |> map_references(&upgrade_reference/1)
+      |> map_references(&upgrade_reference/1, :model_inference, :llm)
       |> Map.put_new(:data_requests, %{})
       |> map_requests(&Map.put_new(&1, :retry_mode, :agent))
       |> Map.put_new(:diagnostic, false)
@@ -57,17 +58,33 @@ defmodule Vxpipe.Calls.TelephonyPlanEncoding do
   def legacy_retry?(_), do: false
 
   # Historical digest migrations encode a partial plan with no participant bindings.
-  defp map_references(%{participants: nil} = plan, _operation), do: plan
+  defp map_references(%{participants: nil} = plan, _operation, _from, _to), do: plan
 
-  defp map_references(plan, operation) do
+  defp map_references(plan, operation, from, to) do
     participants =
       Map.new(plan.participants, fn {id, participant} ->
         {id,
-         participant |> convert(:connection, operation) |> convert(:telephony_service, operation)}
+         participant
+         |> convert(:connection, operation)
+         |> convert(:telephony_service, operation)
+         |> convert(:capabilities, &model_field(&1, from, to))}
       end)
 
     %{plan | participants: participants}
   end
+
+  defp model_field(%Capabilities{} = fields, from, to)
+       when is_map_key(fields, from) and not is_map_key(fields, to) do
+    binding =
+      case Map.fetch!(fields, from) do
+        %CapabilitySelection{kind: ^from} = selection -> %{selection | kind: to}
+        value -> value
+      end
+
+    fields |> Map.delete(from) |> Map.put(to, binding)
+  end
+
+  defp model_field(fields, _from, _to), do: fields
 
   defp convert(participant, key, operation) do
     case Map.fetch(participant, key) do

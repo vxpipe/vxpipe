@@ -8,7 +8,7 @@ defmodule Vxpipe.CallEngine.CredentialSourceTest do
     tenant = "tenant-one"
 
     selection = %CapabilitySelection{
-      kind: :model_inference,
+      kind: :llm,
       provider: "google",
       model: "gemini-2.5-flash",
       credential_name: "shared",

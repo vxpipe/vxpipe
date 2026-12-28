@@ -146,6 +146,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
             overlapped?: false
           }
 
+          turn =
+            Vxpipe.CallEngine.RoomAuthority.SpeechReplies.correlate(state, provider_turn, turn)
+
           state = %{state | sts_turns: Map.put(state.sts_turns, turn_key, turn)}
           state = NativeCue.started(state, turn)
 
@@ -293,20 +296,31 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
               sequence
             )
 
+          source =
+            Vxpipe.CallEngine.RoomAuthority.SpeechReplies.interrupter(state, provider_turn, turn)
+
           state =
             publish_terminal(state, turn, AgentTurnInterrupted, %{
-              interrupted_by_participant_id: turn.agent_id,
-              interrupted_by_connection_id: turn.connection_id,
-              interruption_command_id: turn.command_id,
-              interruption_correlation_id: turn.correlation_id,
+              interrupted_by_participant_id: source.participant_id,
+              interrupted_by_connection_id: source.connection_id,
+              interruption_command_id: source.command_id,
+              interruption_correlation_id: source.correlation_id,
               played_ms: played_ms
             })
 
           state
           |> retire_output(provider_turn, sequence)
+          |> Vxpipe.CallEngine.RoomAuthority.SpeechReplies.interrupted(
+            capability,
+            provider_turn,
+            played_ms
+          )
           |> Vxpipe.CallEngine.RoomAuthority.NativeInput.settled(turn, false)
           |> Vxpipe.CallEngine.RoomAuthority.DataRetry.native_interrupted(capability, turn)
           |> NativeCue.completed(turn, 0)
+
+        :error when played_ms == 0 ->
+          Vxpipe.CallEngine.RoomAuthority.SpeechReplies.unplayed(state, capability, provider_turn)
 
         _unknown_or_stale ->
           state
@@ -527,6 +541,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
     }
   end
 
+  def finish_usage(%State{speech_to_speech_capability: %{pid: pid}} = state) do
+    observations = Capability.finish_usage(pid)
+    Vxpipe.CallEngine.RoomAuthority.UsageObservations.record(state, pid, observations)
+  end
+
+  def finish_usage(state), do: state
+
   @spec stop(State.t()) :: State.t()
   def stop(%State{speech_to_speech_capability: nil} = state),
     do: %{state | speech_to_speech_recovery: nil}
@@ -534,6 +555,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
   def stop(%State{} = state) do
     ToolStartup.cancel_timer(state)
     state = Tools.cancel_pending(state)
+    state = finish_usage(state)
     retire_sts_enforcer(state)
 
     if state.speech_to_speech_monitor,

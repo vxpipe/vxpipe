@@ -26,7 +26,7 @@ defmodule Vxpipe.CallEngine.DirectLLMRoomTest do
 
       participants =
         Map.update!(source.participants, "receiver", fn receiver ->
-          %{receiver | capabilities: %{model_inference: selection}}
+          %{receiver | capabilities: %{llm: selection}}
         end)
 
       assert {:ok, spec} =

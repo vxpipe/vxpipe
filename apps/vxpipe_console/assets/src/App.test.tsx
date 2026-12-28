@@ -163,6 +163,13 @@ const callPage = (
         },
 });
 
+async function openGoogleConnection() {
+  const connect = await screen.findByRole("button", { name: "Connect Google AI Studio" });
+  // Let the binding request and the form's initial provider effect settle before typing.
+  await act(async () => { fireEvent.click(connect); });
+  await screen.findByRole("form", { name: "Credential setup" });
+}
+
 const serviceDirectory = (tenantKey: string, credentials = true, input: RequestInfo | URL = "") => {
   const connections = credentials ? [{ provider: "google", name: "primary", source: "tenant", status: "connected",
     credential_id: "credential-google", platform_available: false, saved_fields: ["api_key"], last_validated_at: null, can_edit: true }] : [];
@@ -1023,8 +1030,7 @@ test("submits write-only credential values with CSRF and updates metadata after 
   expect(await screen.findByText("No connected integrations")).toBeVisible();
 
   fireEvent.click(screen.getByRole("link", { name: "AI models" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Google AI Studio" }));
-  await screen.findByRole("dialog");
+  await openGoogleConnection();
   expect(screen.getByRole("complementary", { name: "Console navigation", hidden: true })).toHaveAttribute("inert");
   fireEvent.change(await screen.findByLabelText("API key"), {
     target: { value: "private-value" },
@@ -1134,11 +1140,15 @@ test("ignores a stale credential submission after leaving the tenant services pa
   );
   expect(await screen.findByText("No connected integrations")).toBeVisible();
   fireEvent.click(screen.getByRole("link", { name: "AI models" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Google AI Studio" }));
+  await openGoogleConnection();
   fireEvent.change(await screen.findByLabelText("API key"), {
     target: { value: "private-value" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(fetchImpl).toHaveBeenCalledWith(
+    "/api/tenants/AAAAAAAAAAAAAAAA/credentials",
+    expect.objectContaining({ method: "POST" }),
+  ));
 
   window.history.pushState(
     {},
@@ -1180,8 +1190,7 @@ test("prevents closing a pending credential save and clears its draft after comp
   render(<App csrfToken="csrf-token" fetchImpl={fetchImpl} />);
   expect(await screen.findByText("No connected integrations")).toBeVisible();
   fireEvent.click(screen.getByRole("link", { name: "AI models" }));
-  const connect = await screen.findByRole("button", { name: "Connect Google AI Studio" });
-  await act(async () => { fireEvent.click(connect); });
+  await openGoogleConnection();
   fireEvent.change(await screen.findByLabelText("API key"), {
     target: { value: "first-secret" },
   });
@@ -1218,7 +1227,7 @@ test("prevents closing a pending credential save and clears its draft after comp
   });
 
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Google AI Studio" }));
+  await openGoogleConnection();
   expect(await screen.findByLabelText("API key")).toHaveValue("");
 });
 
@@ -1260,11 +1269,15 @@ test("presents service load, duplicate, and expired-session outcomes truthfully"
   );
   expect(await screen.findByText("No connected integrations")).toBeVisible();
   fireEvent.click(screen.getByRole("link", { name: "AI models" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Google AI Studio" }));
+  await openGoogleConnection();
   fireEvent.change(await screen.findByLabelText("API key"), {
     target: { value: "private-value" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(fetchImpl).toHaveBeenCalledWith(
+    "/api/tenants/AAAAAAAAAAAAAAAA/credentials",
+    expect.objectContaining({ method: "POST" }),
+  ));
   const dialog = screen.getByRole("dialog", { name: "Google AI Studio" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("already exists");
 

@@ -68,6 +68,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.State do
                 speech_to_speech_recovery: nil,
                 source_cutover: nil,
                 speech_to_speech_policy_revision: 0,
+                speech_reply: nil,
                 sts_turns: %{},
                 sts_hangup: nil,
                 sts_output_sequence: 0,

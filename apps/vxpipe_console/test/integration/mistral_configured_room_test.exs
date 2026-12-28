@@ -169,7 +169,7 @@ defmodule Vxpipe.Console.Integration.MistralConfiguredRoomTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{
+          llm: %{
             provider: "mistral",
             model: "mistral-small-latest",
             credential_name: "voice"

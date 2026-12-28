@@ -8,6 +8,7 @@ defmodule Vxpipe.CallEngine.TestGPTLiveTransport do
   def deliver(socket, message), do: GenServer.cast(socket, {:deliver, message})
   def deliver_sync(socket, message), do: GenServer.call(socket, {:deliver_sync, message})
   def deliver_raw(socket, payload), do: GenServer.cast(socket, {:deliver_raw, payload})
+  def disconnect_on_write(socket), do: GenServer.call(socket, :disconnect_on_write)
   def disconnect(socket), do: GenServer.cast(socket, :disconnect)
 
   @impl true
@@ -19,6 +20,14 @@ defmodule Vxpipe.CallEngine.TestGPTLiveTransport do
   end
 
   @impl true
+  def handle_call(:disconnect_on_write, _from, state),
+    do: {:reply, :ok, Map.put(state, :disconnect_on_write, true)}
+
+  def handle_call({:control, _}, _from, %{disconnect_on_write: true} = state) do
+    send(state.owner, {:vxpipe_sts_transport, self(), {:closed, :connection_lost}})
+    {:reply, {:error, :connection_lost}, state}
+  end
+
   def handle_call({:control, message}, _from, state) do
     send(state.observer, {:test_gpt_live_control, self(), JSON.decode!(message)})
     {:reply, :ok, state}

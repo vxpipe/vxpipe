@@ -30,10 +30,10 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
 
       if mode == "speech_to_speech" do
         assert caps.speech_to_speech.model == "morse-duplex"
-        assert is_nil(caps.text_to_speech) and is_nil(caps.model_inference)
+        assert is_nil(caps.text_to_speech) and is_nil(caps.llm)
       else
         assert caps.text_to_speech.model == "morse"
-        assert caps.model_inference.model == "test"
+        assert caps.llm.model == "test"
         assert is_nil(caps.speech_to_speech)
       end
     end
@@ -158,7 +158,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
              %{owner: "agent", status: :shared, purpose: :caller_idle} = use <- uses,
              do: {use.kind, use.path}
            ) == [
-             {:model_inference, ["defaults", "capabilities", "model_inference"]},
+             {:llm, ["defaults", "capabilities", "llm"]},
              {:text_to_speech, ["defaults", "capabilities", "text_to_speech"]}
            ]
   end
@@ -320,6 +320,43 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
              Vxpipe.CallEngine.PlanStartup.validate(plan, [])
   end
 
+  test "Live 3 requires the inherited language model at publication but allows a draft" do
+    speech = %{
+      provider: "fish_audio",
+      model: "live-3",
+      options: %{voice: "1c8ce946e6c847e6a3b32a88cce2a1e4"}
+    }
+
+    source =
+      put_in(flow_source(), [:defaults], %{
+        model_type: "speech_to_speech",
+        capabilities: %{speech_to_speech: speech}
+      })
+
+    assert {:ok, flow} = Flow.new(source, resource_id: "flow", revision: 1)
+
+    assert [%{code: :missing_model_selection, details: details}] =
+             CapabilityRequirements.missing_models(flow)
+
+    assert details["path"] == ["defaults", "capabilities", "llm"]
+    assert details["consumer"] == "agent"
+
+    assert [%{kind: :speech_to_speech}, %{kind: :llm}] =
+             CapabilityRequirements.responses(flow.participants["agent"], flow)
+
+    assert [%{kind: :speech_to_text, status: :optional}] =
+             CapabilityRequirements.runtimes(flow.participants["caller"], flow)
+
+    assert [%{kind: :speech_to_speech}] =
+             CapabilityRequirements.voice_uses(
+               nil,
+               "speech_to_speech",
+               nil,
+               source.defaults.capabilities,
+               "agent"
+             )
+  end
+
   defp flow_source do
     %{
       schema_version: Flow.schema_version(),
@@ -329,7 +366,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
           text_to_speech: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "test"},
+          llm: %{provider: "fixture", model: "test"},
           speech_to_speech: %{provider: "morse", model: "morse"}
         }
       },

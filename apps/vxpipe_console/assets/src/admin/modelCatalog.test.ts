@@ -9,6 +9,12 @@ test("parses the backend model and separate voice contract", () => {
   expect(parseModelCatalog(catalog)).toEqual(catalog);
 });
 
+test("the optional speech model LLM requirement must be a boolean", () => {
+  const speech = (requires_llm: unknown) => ({ speech_to_speech: { example: [{ ...model, requires_llm }] } });
+  for (const required of [true, false]) expect(parseModelCatalog(speech(required))).toEqual(speech(required));
+  expect(() => parseModelCatalog(speech("false"))).toThrow();
+});
+
 test("a malformed catalog cannot silently replace provider recommendations", () => {
   for (const value of [{ speech_to_text: { deepgram: [{ ...model, options: "invalid" }] } }, null, [], { unknown: {} }, { text_to_speech: { deepgram: [] } },
     { text_to_speech: { deepgram: [model, { ...model, id: "duplicate-default" }] } },
@@ -36,13 +42,13 @@ test("the native speech catalog omits Deepgram and Rime", () => {
 });
 
 test("speech-only providers stay out of model inference", () => {
-  expect(modelCatalogFixture.model_inference).not.toHaveProperty("sarvam");
-  expect(modelCatalogFixture.model_inference).not.toHaveProperty("inworld");
+  expect(modelCatalogFixture.llm).not.toHaveProperty("sarvam");
+  expect(modelCatalogFixture.llm).not.toHaveProperty("inworld");
 });
 
 test("retiring an LLM recommendation keeps the remaining catalog readable", () => {
   for (const models of [[], [{id: "new", name: "New", default: false, voices: null}]]) {
-    const catalog = {model_inference: {google: models}};
+    const catalog = {llm: {google: models}};
     expect(parseModelCatalog(catalog)).toEqual(catalog);
   }
 });

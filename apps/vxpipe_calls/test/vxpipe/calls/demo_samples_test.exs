@@ -43,7 +43,7 @@ defmodule Vxpipe.Calls.DemoSamplesTest do
       assert {:ok, flow} =
                Vxpipe.CallEngine.Flow.new(entry.source, resource_id: entry.id, revision: 1)
 
-      assert flow.default_capabilities.model_inference.provider == "google"
+      assert flow.default_capabilities.llm.provider == "google"
       assert flow.default_capabilities.text_to_speech.model == "flux"
       assert flow.default_capabilities.text_to_speech.options == %{"voice" => "haley"}
     end
@@ -52,7 +52,7 @@ defmodule Vxpipe.Calls.DemoSamplesTest do
              {:ok, flow} =
                Vxpipe.CallEngine.Flow.new(entry.source, resource_id: entry.id, revision: 1)
 
-             flow.default_capabilities.model_inference.provider == "zenmux"
+             flow.default_capabilities.llm.provider == "zenmux"
            end)
   end
 

@@ -8,7 +8,7 @@ defmodule Vxpipe.Console.TelemetryReporter.StartupProjection do
   @blockers [
     :speech_to_text,
     :text_to_speech,
-    :model_inference,
+    :llm,
     :tools,
     :recording,
     :room_services,

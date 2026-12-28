@@ -7,9 +7,11 @@ defmodule Vxpipe.CallEngine.Capability.GoogleSTSControllerTest do
   alias Vxpipe.CallEngine.{TestAudioOutputSink, TestGoogleSTSTransport}
   alias Vxpipe.Providers.Google.{STS, STSSession}
 
-  for profile <- [false, true] do
-    test "fixed Gemini opening without text completes after physical playback with response-start #{profile}" do
-      context = start_controller("provider", response_start?: unquote(profile))
+  for profile <- [false, true], model <- ~w(gemini-3.8-live gemini-4-live gemini-live-1) do
+    test "fixed #{model} opening without text completes after physical playback with response-start #{profile}" do
+      context =
+        start_controller("provider", model: unquote(model), response_start?: unquote(profile))
+
       capability = context.capability
       sink = context.sink
       assert :ok = SpeechToSpeech.begin_opening(capability, {:fixed, "Alpha."})
@@ -1773,6 +1775,7 @@ defmodule Vxpipe.CallEngine.Capability.GoogleSTSControllerTest do
     assert {:ok, config} =
              STS.new(
                api_key: "synthetic-google-controller-key",
+               model: Keyword.get(provider_options, :model, "gemini-3.8-live"),
                turn_control: turn_control,
                tools: tools
              )

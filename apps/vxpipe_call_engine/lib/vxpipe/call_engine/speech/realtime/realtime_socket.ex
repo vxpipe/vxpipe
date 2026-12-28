@@ -1,4 +1,4 @@
-defmodule Vxpipe.Providers.ElevenLabs.RealtimeSocket do
+defmodule Vxpipe.CallEngine.Speech.Realtime.RealtimeSocket do
   @moduledoc false
   @behaviour Vxpipe.CallEngine.Speech.Socket
 
@@ -20,13 +20,13 @@ defmodule Vxpipe.Providers.ElevenLabs.RealtimeSocket do
   @impl true
   def handle_frame({kind, payload}, state) when kind in [:text, :binary] do
     reference = make_ref()
-    send(state.owner, {:elevenlabs_realtime, self(), reference, payload})
+    send(state.owner, {:vxpipe_realtime, self(), reference, payload})
     {:await, reference, state}
   end
 
   @impl true
   def handle_disconnect(_reason, state) do
-    send(state.owner, {:elevenlabs_realtime_closed, self()})
+    send(state.owner, {:vxpipe_realtime_closed, self()})
     {:ok, state}
   end
 end

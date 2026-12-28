@@ -3,7 +3,8 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOpening do
 
   alias Vxpipe.CallEngine.Speech.Duplex.{BurstResponses, OutputSegmenter}
   alias Vxpipe.CallEngine.Speech.Opening
-  alias Vxpipe.Providers.OpenAI.{GPTLive, GPTLiveFixedOpening}
+  alias Vxpipe.CallEngine.Speech.Duplex.FixedOpening
+  alias Vxpipe.Providers.OpenAI.GPTLive
 
   def start(state, _context, _reference, _opening) when state.opening_started?,
     do: {:reply, {:error, :busy}, state}
@@ -23,7 +24,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOpening do
 
       fixed =
         case opening do
-          {:fixed, text} -> GPTLiveFixedOpening.new(state.segmenter, text)
+          {:fixed, text} -> FixedOpening.new(state.segmenter, text)
           :generated -> nil
         end
 
@@ -42,26 +43,30 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveOpening do
     end
   end
 
-  def burst_opened(state, reference) do
-    context = Vxpipe.Providers.OpenAI.GPTLivePlatform.origin(state)
-
-    case BurstResponses.burst_opened(state.bursts, reference, context) do
-      {:error, _reason} = error ->
-        {state, error}
-
-      {bursts, actions} ->
-        {%{state | pending_reply_context: nil}, {bursts, actions}}
-    end
-  end
-
   def decode(state, payload) do
     case {state.fixed_opening, GPTLive.decode(payload)} do
-      {nil, result} -> result
-      {_opening, {:ok, {:input_fragment, _fragment}}} -> {:ok, :opening_interrupted}
-      {_opening, {:ok, {:delegation, _id, _target, _response_id}}} -> {:ok, :opening_interrupted}
-      {_opening, result} -> result
+      {nil, result} ->
+        result
+
+      {_opening, {:ok, {:input_fragment, _fragment}}} ->
+        {:ok, :opening_interrupted}
+
+      {_opening, {:ok, {:delegation, _id, _target, _response_id}}} ->
+        {:ok, :opening_interrupted}
+
+      {opening, {:ok, {:output_fragment, %{text: " " <> rest} = fragment}}} ->
+        # GPT Live can prefix the first word with its inter-word separator.
+        trim? = drop_separator?(opening.fragments, String.starts_with?(opening.expected, " "))
+        text = if trim?, do: rest, else: fragment.text
+        {:ok, {:output_fragment, %{fragment | text: text}}}
+
+      {_opening, result} ->
+        result
     end
   end
+
+  @doc false
+  def drop_separator?(fragments, authored?), do: fragments == 0 and not authored?
 
   defp cue(:generated),
     do:

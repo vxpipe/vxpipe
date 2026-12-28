@@ -130,6 +130,61 @@ test("without a catalog client the manual voice input is unavailable", () => {
 });
 
 
+test.each(["1.1", "1.2"])("upgrading to GPT-Live %s retains compatible voice and delegation", async version => {
+  const value = { provider: "openai", model: "gpt-live-1", credential_name: "office", options: { voice: "cedar", backend_model: "gpt-5.6" } };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} onChange={onChange} />);
+  await choose("Model", `GPT-Live ${version}`);
+  expect(onChange).toHaveBeenCalledWith({ ...value, model: `gpt-live-${version}` });
+});
+
+test("matching the default GPT-Live revision retains the agent's own connection and options", async () => {
+  const value = { provider: "openai", model: "gpt-live-1", credential_name: "office", options: { voice: "cedar", backend_model: "gpt-5.6" } };
+  const inherited = { provider: "openai", model: "gpt-live-1.2", credential_name: "team", options: { voice: "marin" } };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} inherited={inherited} onChange={onChange} />);
+  await choose("Model", "GPT-Live 1.2");
+  expect(onChange).toHaveBeenCalledWith({ ...value, model: inherited.model });
+});
+
+test.each([
+  ["google", "gemini-live-1", "gemini-live-duplex-1", "Gemini Live Duplex 1"],
+  ["fish_audio", "live-3", "realtime-1-mini", "Realtime1-Mini"],
+])("matching an inherited %s model keeps the agent connection across protocols", async (provider, model, target, label) => {
+  const value = { provider, model, credential_name: "studio" };
+  const inherited = { provider, model: target, credential_name: "team" };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} inherited={inherited} onChange={onChange} />);
+  await choose("Model", label);
+  expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ ...value, model: target }));
+});
+
+test("selecting Duplex clears an incompatible external turn policy and retains the connection", async () => {
+  const value = { provider: "google", model: "gemini-live-1", credential_name: "studio", options: { voice: "Puck", turn_control: "external" } };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} onChange={onChange} />);
+  await choose("Model", "Gemini Live Duplex 1");
+  const selection = onChange.mock.calls[0]?.[0];
+  expect(selection).toMatchObject({ provider: "google", model: "gemini-live-duplex-1", credential_name: "studio" });
+  expect(selection.options?.turn_control).not.toBe("external");
+});
+
+test("Gemini upgrades preserve the voice and turn policy", async () => {
+  const value = { provider: "google", model: "gemini-3.8-live", options: { voice: "Puck", turn_control: "external" } };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} onChange={onChange} />);
+  await choose("Model", "Gemini Live 1");
+  expect(onChange).toHaveBeenCalledWith({ ...value, model: "gemini-live-1" });
+});
+
+test("switching back to 3.8 chooses its supported voice without losing turn settings", async () => {
+  const value = { provider: "google", model: "gemini-live-1", credential_name: "studio", options: { voice: "Fola", turn_control: "external" } };
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_speech" path={["speech_to_speech"]} catalog={modelCatalogFixture} value={value} onChange={onChange} />);
+  await choose("Model", "Gemini 3.8 Live");
+  expect(onChange).toHaveBeenCalledWith({ ...value, model: "gemini-3.8-live", options: { voice: "Kore", turn_control: "external" } });
+});
+
 test("new provider selections bind to the configured connection while model changes keep it", async () => {
   render(<CredentialNamesContext value={{ deepgram: ["office"] }}><Harness /></CredentialNamesContext>);
   await choose("Provider", "Deepgram");
@@ -138,7 +193,7 @@ test("new provider selections bind to the configured connection while model chan
   expect(saved()).toEqual({ provider: "deepgram", model: "flux", credential_name: "office", options: { voice: "haley" } });
 });
 
-test.each(["model_inference", "text_to_speech", "speech_to_text"] as const)("%s uses integration names and only the authorized catalog", async (kind) => {
+test.each(["llm", "text_to_speech", "speech_to_text"] as const)("%s uses integration names and only the authorized catalog", async (kind) => {
   const models = [{ id: "test", name: "Test", default: true, voices: null }];
   render(<CapabilityFields kind={kind} path={[kind]} catalog={{ [kind]: { google: models, elevenlabs: models, morse: models } }} onChange={vi.fn()} />);
   fireEvent.keyDown(screen.getByRole("combobox", { name: "Provider" }), { key: "ArrowDown" });
@@ -148,7 +203,7 @@ test.each(["model_inference", "text_to_speech", "speech_to_text"] as const)("%s 
 test("saved unavailable integrations retain their name and binding without appearing in new fields", async () => {
   const onChange = vi.fn();
   const value = { provider: "google", model: "saved-model", credential_name: "platform-google" };
-  const props = { kind: "model_inference" as const, path: ["model"], catalog: {}, onChange };
+  const props = { kind: "llm" as const, path: ["model"], catalog: {}, onChange };
   const view = render(<CapabilityFields {...props} value={value} />);
   expect(screen.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Google AI Studio (saved)");
   expect(onChange).not.toHaveBeenCalled();

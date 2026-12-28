@@ -34,10 +34,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Allocation do
     human_id = caller.participant_id
 
     caller_source =
-      case Map.get(state.speech_to_text_runtime, human_id) do
-        nil -> :sts
-        _human_stt -> :human_stt
-      end
+      Vxpipe.CallEngine.Speech.ResponsePath.caller_source(
+        runtime.reply_source,
+        not is_nil(Map.get(state.speech_to_text_runtime, human_id))
+      )
 
     capability_options =
       [

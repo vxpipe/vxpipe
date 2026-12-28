@@ -50,6 +50,7 @@ defmodule Vxpipe.CallEngine.Speech.STSProvider do
               | {:platform_event, reference(), Vxpipe.CallEngine.Speech.PlatformEvent.t()}
               | {:opening, reference(), Vxpipe.CallEngine.Speech.Opening.t()}
               | {:activity, :started | :ended}
+              | {:llm_reply, Vxpipe.CallEngine.Speech.LLMReply.command()}
               | {:tool_result, reference(), term()}
             ) :: :ok | {:error, :busy | :unsupported_operation | :session_failed}
   @optional_callbacks submit_input: 3
@@ -74,8 +75,11 @@ defmodule Vxpipe.CallEngine.Speech.STSProvider do
   @callback interrupt(pid(), reference()) :: :ok | {:error, atom()}
   @doc "Native result transport for context-free allocations; origin-aware allocations use submit_input/3."
   @callback send_tool_result(pid(), reference(), term()) :: :ok | {:error, atom()}
+  @doc "End the interaction and return any remaining usage before the room seals its archive."
+  @callback finish_usage(pid()) :: map() | nil
   @callback close(pid()) :: :ok | {:error, atom()}
-  @optional_callbacks input_quiescent?: 1,
+  @optional_callbacks finish_usage: 1,
+                      input_quiescent?: 1,
                       caller_input_idle?: 1,
                       data_output_boundary: 1,
                       set_input_hold: 2,

@@ -46,7 +46,10 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
     :buffer,
     :produced_ms,
     :held,
-    :dropped
+    :dropped,
+    closed_bursts: 0,
+    burst_text: "",
+    pre_roll_ms: 0
   ]
 
   @type t :: %__MODULE__{}
@@ -104,6 +107,23 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
 
   @doc "Align one provider output transcript fragment to an admitted output."
   @spec fragment(t(), map()) :: {t(), [term()]}
+  # With no provider timings we can attribute text only to the whole burst.
+  def fragment(%__MODULE__{} = state, %{text: text, timing: :burst} = fragment) do
+    separator =
+      if state.burst_text == "" or Map.get(fragment, :continuation?, false), do: "", else: " "
+
+    cond do
+      state.phase == :closed ->
+        {state, [{:dropped, text}]}
+
+      byte_size(state.burst_text) + byte_size(text) + byte_size(separator) > 65_536 ->
+        {state, [{:dropped, text}]}
+
+      true ->
+        {%{state | burst_text: state.burst_text <> separator <> text}, []}
+    end
+  end
+
   def fragment(%__MODULE__{} = state, fragment) do
     case normalize_fragment(fragment) do
       {:ok, text, start_ms, end_ms} ->
@@ -304,6 +324,7 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
         outputs: outputs,
         pre_roll: [],
         burst_ms: state.config.frame_ms,
+        pre_roll_ms: length(state.pre_roll) * state.config.frame_ms,
         buffer: pre_roll <> frame,
         produced_ms: state.produced_ms + state.config.frame_ms,
         silence_frames: silence_frames(state, frame)
@@ -323,6 +344,13 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
     state = update_output_duration(state, ref, state.burst_ms)
     {state, fragments} = check_held(state)
 
+    fragments =
+      if state.burst_text == "",
+        do: fragments,
+        else:
+          fragments ++
+            [{:transcript, ref, state.burst_text, 0, state.pre_roll_ms + state.burst_ms}]
+
     outputs =
       if state.phase == :awaiting do
         Map.update!(state.outputs, ref, &Map.put(&1, :pending_pcm, state.buffer))
@@ -334,6 +362,8 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter do
       state
       | phase: :closed,
         output_ref: nil,
+        burst_text: "",
+        closed_bursts: state.closed_bursts + 1,
         burst_ms: 0,
         buffer: <<>>,
         silence_frames: 0,

@@ -29,11 +29,12 @@ defmodule Vxpipe.Providers.LiveModels do
     "sarvam" => %{stt: "saaras:v4", tts: "bulbul:v4-flash", tts_voice: "simran_en_customer"},
     "minimax" => %{tts: "speech-2.8-turbo", tts_voice: "English_expressive_narrator"},
     "fish_audio" => %{
+      sts: "realtime-1-mini",
       stt: "transcribe-stream-1",
       tts: "s2.1-pro",
       tts_voice: "9a9cf47702da476aa4629e2506d4a857"
     },
-    "google" => %{sts: "gemini-3.8-live"},
+    "google" => %{sts: "gemini-live-1"},
     "elevenlabs" => %{
       stt: "scribe_v2_realtime",
       sts_backend: "gemini-3.5-flash-lite",
@@ -57,8 +58,19 @@ defmodule Vxpipe.Providers.LiveModels do
       tts: "flux-haley-en",
       fixture_tts: "aura-2-thalia-en"
     },
-    "openai" => %{sts: "gpt-live-1", backend: "gpt-6-luna"}
+    "openai" => %{sts: "gpt-live-1.2", backend: "gpt-6-luna"}
   }
+
+  def conversational_speech,
+    do: [
+      {"google", "gemini-live-1", :live_gemini},
+      {"google", "gemini-4-live", :live_gemini},
+      {"google", "gemini-live-duplex-1", :live_gemini},
+      {"openai", "gpt-live-1.1", :live_openai},
+      {"openai", "gpt-live-1.2", :live_openai},
+      {"fish_audio", "realtime-1-mini", :live_fish_audio},
+      {"fish_audio", "live-3", :live_fish_audio}
+    ]
 
   def llm(provider), do: Map.fetch!(@models, provider)
   def speech(provider, kind), do: @speech |> Map.fetch!(provider) |> Map.fetch!(kind)

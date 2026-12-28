@@ -52,6 +52,36 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
     refute response.resp_body =~ "api_key"
   end
 
+  test "speech discovery reports per-model language model requirements without credentials" do
+    configure_repository({:ok, %{tenant: %{key: @tenant_key, name: "Example"}, bindings: []}})
+    path = "/admin/api/tenants/#{@tenant_key}/providers"
+    auth = authenticate()
+    response = auth |> recycle() |> https_get(path <> "?capability=speech_to_speech")
+    providers = json_response(response, 200)["providers"]
+    assert Enum.any?(providers, &(&1["id"] == "fish_audio" and not &1["credential_available"]))
+
+    for {provider, models} <- [
+          {"fish_audio", ["realtime-1-mini"]},
+          {"google", ["gemini-4-live", "gemini-live-1"]},
+          {"openai", ["gpt-live-1.1", "gpt-live-1.2"]},
+          {"elevenlabs", ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"]}
+        ] do
+      response =
+        auth |> recycle() |> https_get(path <> "/#{provider}/models?capability=speech_to_speech")
+
+      listed = json_response(response, 200)["models"]
+
+      for id <- models,
+          do: assert(Enum.any?(listed, &(&1["id"] == id and &1["requires_llm"] == false)))
+
+      if provider == "fish_audio" do
+        assert Enum.any?(listed, &(&1["id"] == "live-3" and &1["requires_llm"] == true))
+      end
+
+      refute response.resp_body =~ "api_key"
+    end
+  end
+
   test "Decisions discovery reuses authorized connections for TypeSafe, Google and OpenAI" do
     auth = authenticate()
     path = "/api/tenants/#{@tenant_key}/providers"

@@ -99,7 +99,7 @@ test("switching one agent to STS preserves every stored selection and leaves oth
   const llm = { provider: "google", model: "saved-llm", provider_options: { keep: true } };
   const tts = { provider: "deepgram", model: "flux", options: { voice: "custom" } };
   const stt = { provider: "deepgram", model: "flux-general-multi" };
-  initial.source.defaults = { model_type: "llm", capabilities: { model_inference: llm, text_to_speech: tts, speech_to_text: stt } };
+  initial.source.defaults = { model_type: "llm", capabilities: { llm: llm, text_to_speech: tts, speech_to_text: stt } };
   initial.source.participants.reviewer = { type: "agent", prompt: "Review." };
   initial.source.participants.intake!.capabilities = { speech_to_text: stt };
   render(<Harness initial={initial} initialTab="voice" />);
@@ -118,7 +118,7 @@ test("switching one agent to STS preserves every stored selection and leaves oth
   expect(saved().participants.intake.model_type).toBe("llm");
   expect(saved().participants.intake.capabilities).toEqual({ speech_to_text: stt });
   expect(saved().participants.intake.capabilities).not.toHaveProperty("speech_to_speech");
-  expect(saved().participants.intake.capabilities).not.toHaveProperty("model_inference");
+  expect(saved().participants.intake.capabilities).not.toHaveProperty("llm");
   expect(saved().participants.reviewer).toEqual(initial.source.participants.reviewer);
 });
 

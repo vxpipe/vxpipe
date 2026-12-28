@@ -120,6 +120,37 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
     refute_received {:vxpipe_speech, %Event{session: ^session, kind: :turn_ended}}
   end
 
+  test "a leading separator on the first GPT transcript fragment does not change a fixed greeting" do
+    {session, wire} = start_ready_session(output_gap_ms: 80)
+    context = make_ref()
+    assert :ok = Session.begin_opening(session, {:fixed, "GOOD DAY"}, response_context: context)
+
+    for {word, offset} <- [{" GOOD", 0}, {" DAY", 20}] do
+      TestGPTLiveTransport.deliver_sync(wire, %{
+        "type" => "session.output_transcript.delta",
+        "delta" => word,
+        "start_ms" => offset,
+        "end_ms" => offset + 20
+      })
+    end
+
+    tone = :binary.copy(<<0, 16>>, 960)
+    silence = :binary.copy(<<0, 0>>, 1920)
+
+    TestGPTLiveTransport.deliver(wire, %{
+      "type" => "session.output_audio.delta",
+      "delta" => Base.encode64(tone <> silence)
+    })
+
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :response_started} = started},
+                   1000
+
+    :ok = Session.ack(session, started)
+    assert {:ok, _} = Session.admit_output(session, started.turn_ref)
+    assert {pcm, "GOOD DAY"} = collect_opening_output(session, [], [])
+    assert pcm == tone <> silence
+  end
+
   test "fixed opening rejects altered, missing and unsupported speech evidence without audio" do
     for text <- [nil, "GOOD DAY EXTRA", "GOOD DAY"] do
       {session, wire} = start_ready_session(output_gap_ms: 80)
@@ -342,6 +373,8 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
 
   test "hold waits for the mute acknowledgment before adding context or completing" do
     {session, wire} = start_ready_session()
+    assert :ok = Session.push_audio(session, <<1, 0>>, response_context: make_ref())
+    assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.append"}}
     provider = Session.provider(session)
     observer = self()
 
@@ -356,6 +389,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
     _ = :sys.get_state(provider)
     refute_received {:test_gpt_live_control, ^wire, %{"type" => "session.thinking.append"}}
     refute_received {:hold_result, _result}
+    refute_receive {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.append"}}, 160
 
     TestGPTLiveTransport.deliver(wire, %{
       "type" => "session.input_audio.muted",
@@ -854,6 +888,57 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
                     %{"type" => "session.input_audio.append"}}
   end
 
+  test "a disconnect first observed on gap silence uses the normal reseed barrier" do
+    {session, wire} = start_ready_session()
+    assert :ok = Session.push_audio(session, <<1, 0>>, response_context: make_ref())
+    assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.append"}}
+    assert :ok = TestGPTLiveTransport.disconnect_on_write(wire)
+    replacement = await_replacement(session)
+    assert_receive {:test_gpt_live_control, ^replacement, %{"type" => "session.start"}}
+    refute_received {:test_gpt_live_started, _, _}
+  end
+
+  test "a microphone gap advances the caller timeline without changing the response owner" do
+    {session, wire} = start_ready_session()
+    context = make_ref()
+
+    assert :ok =
+             Session.push_audio(session, :binary.copy(<<1, 0>>, 480), response_context: context)
+
+    assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.append"}}
+
+    TestGPTLiveTransport.deliver_sync(wire, %{
+      "type" => "session.input_transcript.delta",
+      "delta" => "Question",
+      "start_ms" => 0,
+      "end_ms" => 20
+    })
+
+    for kind <- [:speech_started, :input_transcript] do
+      assert_receive {:vxpipe_speech, %Event{session: ^session, kind: ^kind} = event}
+      assert :ok = Session.ack(session, event)
+    end
+
+    silence = Base.encode64(:binary.copy(<<0, 0>>, 480))
+
+    assert_receive {:test_gpt_live_control, ^wire,
+                    %{"type" => "session.input_audio.append", "audio" => ^silence}},
+                   500
+
+    for kind <- [:input_transcript, :turn_ended] do
+      assert_receive {:vxpipe_speech, %Event{session: ^session, kind: ^kind} = event}, 2000
+      assert :ok = Session.ack(session, event)
+    end
+
+    TestGPTLiveTransport.deliver_sync(wire, %{
+      "type" => "session.output_audio.delta",
+      "delta" => Base.encode64(:binary.copy(<<0, 16>>, 480))
+    })
+
+    assert_receive {:vxpipe_speech,
+                    %Event{session: ^session, kind: :response_started, response_context: ^context}}
+  end
+
   test "connection loss after an unanswered caller turn resumes with brief commentary" do
     {session, wire} = start_ready_session()
     context = make_ref()
@@ -1058,7 +1143,25 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
     monitor
   end
 
-  defp start_ready_session(options \\ []) do
+  for {event, reason} <- [
+        {%{"type" => "session.started", "session" => %{"id" => "s", "model" => "wrong"}},
+         :model_mismatch},
+        {%{"type" => "error", "error" => %{"code" => "model_not_found", "message" => "private"}},
+         :model_unavailable}
+      ] do
+    test "fails startup without a substitute session on #{reason}" do
+      {session, wire} = start_pending_session([])
+      provider = Session.provider(session)
+      monitor = Process.monitor(provider)
+      reason = unquote(reason)
+      TestGPTLiveTransport.deliver(wire, unquote(Macro.escape(event)))
+      assert_receive {:DOWN, ^monitor, :process, ^provider, {:shutdown, ^reason}}, 1_000
+      refute_received {:vxpipe_speech, %Event{session: ^session, kind: :ready}}
+      refute_received {:test_gpt_live_started, _, _}
+    end
+  end
+
+  defp start_pending_session(options) do
     {test_config, options} = Keyword.pop(options, :test_config)
 
     scope =
@@ -1082,6 +1185,12 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSessionTest do
 
     assert_receive {:test_gpt_live_started, wire, _connection}, 1_000
     assert_receive {:test_gpt_live_control, ^wire, %{"type" => "session.start"}}, 1_000
+
+    {session, wire}
+  end
+
+  defp start_ready_session(options \\ []) do
+    {session, wire} = start_pending_session(options)
 
     TestGPTLiveTransport.deliver(wire, %{"type" => "session.started", "session" => %{"id" => "s"}})
 

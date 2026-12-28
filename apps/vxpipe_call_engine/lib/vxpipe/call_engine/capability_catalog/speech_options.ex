@@ -12,7 +12,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
   alias Vxpipe.Providers.FishAudio.STT, as: FishAudioSTT
   alias Vxpipe.Providers.FishAudio.TTS, as: FishAudioTTS
-  alias Vxpipe.Providers.Google.STS, as: GoogleSTS
+  alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.Google.STT, as: GoogleSTT
   alias Vxpipe.Providers.Google.TTS, as: GoogleTTS
   alias Vxpipe.Providers.Inworld.STT, as: InworldSTT
@@ -492,19 +492,27 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   def speech_options(
         %CapabilitySelection{
           kind: :speech_to_speech,
-          provider: "elevenlabs",
+          provider: provider,
           model: model,
           options: input
         } = selection
-      ) do
+      )
+      when provider in ["elevenlabs", "fish_audio", "google"] do
+    adapter =
+      case provider do
+        "fish_audio" -> Vxpipe.Providers.FishAudio.STS
+        "google" -> GoogleSpeech
+        "elevenlabs" -> RealtimeSession
+      end
+
     language =
-      Vxpipe.Providers.ElevenLabs.Realtime.language_options(
+      Vxpipe.CallEngine.Speech.ModelLanguages.option(
         List.first(CapabilitySelection.languages(selection))
       )
 
     with {:ok, options} <- normalize(input, [:voice, :turn_control]),
          {:ok, descriptor} <-
-           RealtimeSession.configure(language ++ Keyword.put(options, :model, model)) do
+           adapter.configure(language ++ Keyword.put(options, :model, model)) do
       public = descriptor.settings
 
       {:ok,
@@ -514,25 +522,12 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
   def speech_options(%CapabilitySelection{
         kind: :speech_to_speech,
-        provider: "google",
-        model: "gemini-3.8-live",
-        options: input
-      }) do
-    with {:ok, options} <- normalize(input, [:voice, :turn_control]),
-         {:ok, public} <-
-           GoogleSTS.public_options(Keyword.put(options, :model, "gemini-3.8-live")) do
-      {:ok, [model: public.model, voice: public.voice, turn_control: public.turn_control]}
-    end
-  end
-
-  def speech_options(%CapabilitySelection{
-        kind: :speech_to_speech,
         provider: "openai",
-        model: "gpt-live-1",
+        model: model,
         options: input
       }) do
     with {:ok, options} <- normalize(input, [:voice, :backend_model]),
-         {:ok, public} <- GPTLive.public_options(Keyword.put(options, :model, "gpt-live-1")) do
+         {:ok, public} <- GPTLive.public_options(Keyword.put(options, :model, model)) do
       {:ok, [model: public.model, voice: public.voice, backend_model: public.backend_model]}
     end
   end

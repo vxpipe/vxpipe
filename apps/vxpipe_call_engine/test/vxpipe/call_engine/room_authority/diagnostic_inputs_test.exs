@@ -131,9 +131,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.DiagnosticInputsTest do
         kind: :agent,
         prompt: "private-plan-content",
         capabilities: %Capabilities{
-          model_inference:
+          llm:
             struct(CapabilitySelection,
-              kind: :model_inference,
+              kind: :llm,
               options: %{"private" => "private-plan-content"}
             )
         }

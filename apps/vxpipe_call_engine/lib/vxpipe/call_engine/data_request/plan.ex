@@ -1,6 +1,7 @@
 defmodule Vxpipe.CallEngine.DataRequest.Plan do
   @moduledoc "Checks that each data request action has a published, unseeded operator binding."
   alias Vxpipe.CallEngine.Flow.DataRequest
+  alias Vxpipe.CallEngine.Speech.ResponsePath
   alias Vxpipe.CallEngine.Tool.DataRequest, as: Action
 
   def valid?(plan) do
@@ -72,19 +73,22 @@ defmodule Vxpipe.CallEngine.DataRequest.Plan do
          kind: :agent,
          model_type: type,
          capabilities: %{
-           model_inference: model,
+           llm: model,
            text_to_speech: voice,
            speech_to_speech: native
          }
-       }) do
-    voice?(type, model != nil, voice != nil, native != nil)
+       })
+       when type in [:llm, :speech_to_speech] do
+    DataRequest.accepts_notices?(native) and
+      voice?(ResponsePath.resolve(type, native), model != nil, voice != nil, native != nil)
   end
 
   defp voice_path?(_), do: false
 
   @doc false
-  def voice?(:llm, true, true, false), do: true
-  def voice?(:speech_to_speech, false, false, true), do: true
+  def voice?(:llm_tts, true, true, false), do: true
+  def voice?(:native_speech, false, false, true), do: true
+  def voice?(:speech_with_llm, true, false, true), do: true
   def voice?(_, _, _, _), do: false
 
   defp valid_settings?(settings) do

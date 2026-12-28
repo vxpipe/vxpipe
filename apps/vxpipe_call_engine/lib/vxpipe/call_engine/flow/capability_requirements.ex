@@ -3,6 +3,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
   alias Vxpipe.CallEngine.{CapabilityCatalog, Flow}
   alias Vxpipe.CallEngine.Flow.{Capabilities, Guardrails}
+  alias Vxpipe.CallEngine.Speech.ResponsePath
 
   def consumers(%Flow{} = flow) do
     flow.participants
@@ -15,8 +16,8 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
   def model_type(agent, flow), do: agent.model_type || flow.default_model_type
 
-  def response_kinds(:llm), do: [:model_inference, :text_to_speech]
-  def response_kinds(:speech_to_speech), do: [:speech_to_speech]
+  def response_kinds(mode, speech),
+    do: mode |> ResponsePath.resolve(speech) |> ResponsePath.kinds()
 
   @doc """
   Response uses for one agent, shared by compiled and raw consumers.
@@ -38,7 +39,11 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
           }
         ]
   def response_uses(participant_id, effective_type, agent_caps, default_caps) do
-    uses_for_kinds(participant_id, response_kinds(effective_type), agent_caps, default_caps)
+    {speech, _path} =
+      response_binding(agent_caps, default_caps, :speech_to_speech, participant_id)
+
+    kinds = response_kinds(effective_type, speech)
+    uses_for_kinds(participant_id, kinds, agent_caps, default_caps)
   end
 
   @doc """
@@ -54,7 +59,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
   @spec response_binding(term(), term(), atom(), String.t()) :: {term(), [String.t()]}
   def response_binding(agent_caps, default_caps, kind, participant_id)
       when kind in [
-             :model_inference,
+             :llm,
              :text_to_speech,
              :speech_to_speech,
              :speech_to_text,
@@ -92,7 +97,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
       effective ->
         response_uses(participant_id, effective, agent_caps, default_caps)
-        |> Enum.filter(&(&1.kind != :model_inference))
+        |> Enum.filter(&(&1.kind != :llm))
     end
   end
 
@@ -178,7 +183,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
   defp needs_caller_stt?(%{kind: :agent} = agent, flow) do
     case responses(agent, flow) do
-      [%{kind: :speech_to_speech, selection: selection}] ->
+      [%{kind: :speech_to_speech, selection: selection} | _] ->
         not is_nil(selection) and
           Map.get(selection.options, "turn_control") in ["external", "hybrid"]
 
@@ -200,11 +205,11 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
   defp shared_purposes(agent, kind, flow) do
     first_message? =
       agent.first_message == :generated or
-        (agent.first_message == :fixed and kind != :model_inference)
+        (agent.first_message == :fixed and kind != :llm)
 
     for {purpose, true} <- [
           {:first_message, first_message?},
-          {:caller_idle, kind in [:model_inference, :text_to_speech]},
+          {:caller_idle, kind in [:llm, :text_to_speech]},
           {:action_announcement, kind == :text_to_speech},
           {:transfer_recovery, kind == :text_to_speech and transfers_to_staff?(agent, flow)},
           {:native_caller_evidence,

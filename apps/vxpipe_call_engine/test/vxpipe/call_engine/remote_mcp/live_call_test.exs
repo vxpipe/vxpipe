@@ -1266,7 +1266,7 @@ defmodule Vxpipe.CallEngine.RemoteMCP.LiveCallTest do
     {call_variables, variable_permissions} = variables_flow(options)
 
     receiver_capabilities =
-      %{model_inference: %{provider: "fixture", model: "test:scripted"}}
+      %{llm: %{provider: "fixture", model: "test:scripted"}}
       |> maybe_enable_speech(options)
 
     %{

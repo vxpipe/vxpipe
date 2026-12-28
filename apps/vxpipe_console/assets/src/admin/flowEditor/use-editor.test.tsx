@@ -8,7 +8,7 @@ const snapshot: EditorSnapshot = { document: structuredClone(editorFixture), sav
 snapshot.document.source.defaults = {
   model_type: "llm",
   capabilities: {
-    model_inference: { provider: "google", model: "gemini-2.5-flash" },
+    llm: { provider: "google", model: "gemini-2.5-flash" },
     text_to_speech: { provider: "morse", model: "morse" },
     speech_to_text: { provider: "morse", model: "morse" },
   },

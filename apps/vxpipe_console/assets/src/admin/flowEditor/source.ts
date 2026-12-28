@@ -14,6 +14,13 @@ export function parsePortableJson(json: string, scope: "participant" | "flow"): 
   } catch {
     throw new Error("Enter valid JSON before applying changes.");
   }
+  if (record(source)) {
+    if (scope === "participant") normalizeModelFields(source);
+    else {
+      normalizeModelFields(source.defaults);
+      if (record(source.participants)) Object.values(source.participants).forEach(normalizeModelFields);
+    }
+  }
   if (!hasIntegerValuedFloat) return source;
 
   const float = Symbol("JSON float");
@@ -37,6 +44,15 @@ export function parsePortableJson(json: string, scope: "participant" | "flow"): 
     }
   }
   return source;
+}
+
+function normalizeModelFields(owner: unknown) {
+  if (!record(owner) || !record(owner.capabilities)) return;
+  const fields = owner.capabilities;
+  if (!Object.hasOwn(fields, "model_inference")) return;
+  if (Object.hasOwn(fields, "llm")) throw new Error("capabilities.llm is duplicated.");
+  fields.llm = fields.model_inference;
+  delete fields.model_inference;
 }
 
 export function parseSource(json: string): SourceDocument {

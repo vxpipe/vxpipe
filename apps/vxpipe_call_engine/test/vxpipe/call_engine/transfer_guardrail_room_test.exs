@@ -124,7 +124,7 @@ defmodule Vxpipe.CallEngine.TransferGuardrailRoomTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          model_inference: %{provider: "fixture", model: "default"},
+          llm: %{provider: "fixture", model: "default"},
           speech_to_text: %{provider: "morse", model: "morse"},
           text_to_speech: %{provider: "morse", model: "morse"},
           decisions: %{provider: "openai", model: "gpt-6-luna", credential_name: "policy"}
@@ -142,7 +142,7 @@ defmodule Vxpipe.CallEngine.TransferGuardrailRoomTest do
           prompt: "Route callers safely.",
           first_message: %{mode: "wait_for_input"},
           capabilities: %{
-            model_inference: %{provider: "fixture", model: "default"},
+            llm: %{provider: "fixture", model: "default"},
             text_to_speech: %{
               provider: "deepgram",
               model: "flux-test-voice",

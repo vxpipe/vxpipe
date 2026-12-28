@@ -1,7 +1,7 @@
-defmodule Vxpipe.Providers.ElevenLabs.RealtimeOpening do
+defmodule Vxpipe.CallEngine.Speech.Realtime.RealtimeOpening do
   @moduledoc false
 
-  alias Vxpipe.Providers.ElevenLabs.Realtime
+  alias Vxpipe.CallEngine.Speech.Realtime.Protocol, as: Realtime
 
   def instructions(:generated),
     do: {"Begin the conversation with a brief greeting based on your system instructions.", nil}
@@ -46,7 +46,7 @@ defmodule Vxpipe.Providers.ElevenLabs.RealtimeOpening do
       }
 
       responses = state.responses |> Map.delete(token) |> Map.put(retry_token, retry)
-      :telemetry.execute([:vxpipe, :elevenlabs, :realtime, :opening_retry], %{count: 1}, %{})
+      :telemetry.execute([:vxpipe, state.provider, :realtime, :opening_retry], %{count: 1}, %{})
 
       {:retry,
        %{

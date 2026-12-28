@@ -93,7 +93,14 @@ defmodule Vxpipe.Providers.FishAudio.Voices do
     languages = Map.get(row, "languages", [])
     description = Map.get(row, "description", "")
 
-    with {:ok, _} <- TTS.public_options(model: model, voice: id),
+    adapter =
+      case model do
+        "realtime-1-mini" -> Vxpipe.Providers.FishAudio.Realtime
+        "live-3" -> Vxpipe.Providers.FishAudio.Live
+        _ -> TTS
+      end
+
+    with {:ok, _} <- adapter.public_options(model: model, voice: id),
          true <-
            Query.text?(name, 256) and String.trim(name) != "" and Query.text?(description, 4096),
          true <-

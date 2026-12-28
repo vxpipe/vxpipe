@@ -19,6 +19,20 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
   @inherited_path ["defaults", "capabilities", "text_to_speech"]
   @overridden_path ["participants", "__entry__", "capabilities", "text_to_speech"]
 
+  test "the pinned plan keeps its exact bytes while decoded capabilities use llm" do
+    {_, plan} = compile_entry_flow(%{type: "none"})
+    bytes = ResolvedPlanCodec.encode(plan)
+    pinned = :erlang.binary_to_term(bytes, [:safe])
+
+    assert Map.fetch!(pinned.participants["receiver"].capabilities, :model_inference).kind ==
+             :model_inference
+
+    assert {:ok, decoded} = ResolvedPlanCodec.decode(bytes)
+    assert decoded.participants["receiver"].capabilities.llm.kind == :llm
+    assert ResolvedPlanCodec.encode(decoded) == bytes
+    assert decoded == plan
+  end
+
   test "entry text opening, voice and recorded path round-trip and start" do
     {_flow, plan} = compile_entry_flow(%{type: "text", text: "Thanks for calling."})
     entry = Map.fetch!(plan.participants, "__entry__")
@@ -76,6 +90,13 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
     legacy =
       plan
       |> Map.drop([:phone_handler, :diagnostic, :data_requests])
+      |> Map.update!(:participants, fn participants ->
+        Map.new(participants, fn {id, participant} ->
+          {binding, fields} = Map.pop!(participant.capabilities, :llm)
+          stored = if binding, do: %{binding | kind: :model_inference}
+          {id, %{participant | capabilities: Map.put(fields, :model_inference, stored)}}
+        end)
+      end)
       |> update_in(
         [Access.key(:participants), "caller", Access.key(:connection)],
         &Map.drop(&1, [:ring_timeout_ms, :connection_type, :sip_credential_id])
@@ -254,7 +275,7 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "test:turns"},
+          llm: %{provider: "fixture", model: "test:turns"},
           text_to_speech: morse_voice()
         }
       },

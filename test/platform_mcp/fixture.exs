@@ -442,7 +442,7 @@ defmodule Vxpipe.PlatformMCPFixture do
           type: "agent",
           prompt: "Acceptance fixture.",
           first_message: %{mode: "wait_for_input"},
-          capabilities: %{model_inference: %{provider: "fixture", model: "test"}},
+          capabilities: %{llm: %{provider: "fixture", model: "test"}},
           tools: %{
             "customer_lookup" => %{type: "mcp", integration: "records", tool: "lookup_customer"}
           },

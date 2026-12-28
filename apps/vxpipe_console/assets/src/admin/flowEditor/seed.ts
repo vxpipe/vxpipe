@@ -7,7 +7,7 @@ export type NewCallDirection = { direction: "incoming" } | { direction: "outgoin
 export function recommendedSelection(catalog: ModelCatalog, capability: CatalogCapability, provider: string, credentialNames: Record<string, string[]> = {}): CapabilitySelection {
   const providers = catalog[capability];
   const models = providers && Object.hasOwn(providers, provider) ? providers[provider] : undefined;
-  const model = models?.find((model) => model.default) ?? (capability === "model_inference" ? models?.at(0) : undefined);
+  const model = models?.find((model) => model.default) ?? (capability === "llm" ? models?.at(0) : undefined);
   if (!model) throw new Error("No recommended model is available for this provider. Reload the model catalog.");
   return withConfiguredCredential(selectionForModel(provider, model, capability), credentialNames);
 }
@@ -29,7 +29,7 @@ export function selectionForModel(provider: string, model: ModelDescriptor, capa
 
 /** Start a text-capable draft; the author must supply its agent's prompt. */
 export function newFlow(catalog: ModelCatalog, choice: NewCallDirection): SourceDocument {
-  const providers = Object.keys(catalog.model_inference ?? {}).filter(provider => catalog.model_inference![provider]!.length).sort();
+  const providers = Object.keys(catalog.llm ?? {}).filter(provider => catalog.llm![provider]!.length).sort();
   const provider = providers.includes("google") ? "google" : providers[0];
   if (!provider) throw new Error("No runnable language model is available. Reload the model catalog.");
   if (choice.direction === "outgoing") {
@@ -38,7 +38,7 @@ export function newFlow(catalog: ModelCatalog, choice: NewCallDirection): Source
   }
   const entry = "p1";
   const handler = "p2";
-  const capabilities: Capabilities = { model_inference: recommendedSelection(catalog, "model_inference", provider) };
+  const capabilities: Capabilities = { llm: recommendedSelection(catalog, "llm", provider) };
   for (const kind of ["text_to_speech", "speech_to_text"] as const) {
     for (const id of Object.keys(catalog[kind] ?? {}).sort()) {
       const model = catalog[kind]![id]!.find(model => model.default);

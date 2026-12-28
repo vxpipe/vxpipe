@@ -67,8 +67,11 @@ defmodule Vxpipe.Calls.ConfiguredSamples do
     normalized = source |> JSON.encode!() |> JSON.decode!()
 
     case normalized["name"] do
-      name when is_binary(name) and byte_size(name) in 1..256 -> {:ok, normalized}
-      _invalid -> {:error, :invalid_sample_configuration}
+      name when is_binary(name) and byte_size(name) in 1..256 ->
+        Vxpipe.Calls.FlowModelFields.canonical(normalized)
+
+      _invalid ->
+        {:error, :invalid_sample_configuration}
     end
   end
 

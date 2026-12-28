@@ -23,7 +23,7 @@ const variables: SourceDocument = { ...editorFixture, source: { ...editorFixture
 } };
 const incoming = structuredClone(editorFixture);
 incoming.source.defaults = { model_type: "llm", capabilities: {
-  model_inference: { provider: "fixture", model: "test" },
+  llm: { provider: "fixture", model: "test" },
   text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "hannah" } },
   speech_to_text: { provider: "morse", model: "morse" },
 } };
@@ -148,7 +148,7 @@ export const SpokenEntryOpeningWithStsDefaults: Story = {
   },
 };
 export const EntryOpeningWithoutVoice: Story = {
-  args: { initialTab: "connection", initial: { ...editorFixture, source: { ...editorFixture.source, defaults: { model_type: "llm" as const, capabilities: { model_inference: { provider: "fixture", model: "test" } } }, participants: { ...editorFixture.source.participants, __entry__: { type: "entry", opening: { type: "text", text: "Welcome." } } } } } },
+  args: { initialTab: "connection", initial: { ...editorFixture, source: { ...editorFixture.source, defaults: { model_type: "llm" as const, capabilities: { llm: { provider: "fixture", model: "test" } } }, participants: { ...editorFixture.source.participants, __entry__: { type: "entry", opening: { type: "text", text: "Welcome." } } } } } },
 };
 
 export const BooleanVariableEnum: Story = {

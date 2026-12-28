@@ -43,11 +43,11 @@ defmodule Vxpipe.CallEngine.Readiness.BarrierTest do
 
   test "reconciliation retains unchanged readiness and prepares only added or changed bindings" do
     caller = resource(:speech_to_text, {:participant, "caller"})
-    source = resource(:model_inference, {:participant, "source-agent"})
+    source = resource(:llm, {:participant, "source-agent"})
     mixer = resource(:room_mixer, :room)
     barrier = Barrier.new("room-incarnation", "startup", [caller, source, mixer])
     ready = Enum.reduce([caller, source, mixer], barrier, &acknowledge(&2, &1))
-    incoming = resource(:model_inference, {:participant, "incoming-agent"})
+    incoming = resource(:llm, {:participant, "incoming-agent"})
 
     {handoff, diff} = Barrier.reconcile(ready, "handoff", [caller, incoming, mixer])
     assert diff.prepare == [incoming]
@@ -56,7 +56,7 @@ defmodule Vxpipe.CallEngine.Readiness.BarrierTest do
 
     assert Barrier.blockers(handoff) == [
              %{
-               kind: :model_inference,
+               kind: :llm,
                scope: {:participant, "incoming-agent"},
                status: :preparing
              }

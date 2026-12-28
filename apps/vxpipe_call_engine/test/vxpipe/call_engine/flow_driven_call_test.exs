@@ -930,7 +930,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
                fact.payload["provider"]["name"] == "test" and
                fact.payload["provider"]["integration_id"] ==
                  Vxpipe.CallEngine.Flow.CapabilitySelection.identity(
-                   receiver.capabilities.model_inference,
+                   receiver.capabilities.llm,
                    plan.tenant_id
                  ) and
                fact.payload["provider"]["request_id"] == "provider-request-room-1" and
@@ -1744,14 +1744,14 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
     changed_input =
       put_in(
         changed_input,
-        [:participants, "receiver", :capabilities, :model_inference, :model],
+        [:participants, "receiver", :capabilities, :llm, :model],
         "replacement:model"
       )
 
     assert get_in(changed_input, [:participants, "receiver", :prompt]) ==
              "Use a replacement prompt."
 
-    assert changed_input.participants["receiver"].capabilities.model_inference.model ==
+    assert changed_input.participants["receiver"].capabilities.llm.model ==
              "replacement:model"
 
     assert room.room_id == room_id
@@ -1771,7 +1771,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
     assert instructions =~ "Use the available host action."
     assert instructions =~ "Current agent participant_id:"
 
-    assert receiver.capabilities.model_inference.model == "test:scripted"
+    assert receiver.capabilities.llm.model == "test:scripted"
 
     assert {:ok, response} =
              ModelResponse.new(text: TestDialogue.speaker("Pinned configuration retained."))
@@ -1989,7 +1989,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
     plan =
       compile_plan(unique_id("room-zenmux-entry"),
         flow_transform: fn source ->
-          put_in(source, [:participants, "receiver", :capabilities, :model_inference], %{
+          put_in(source, [:participants, "receiver", :capabilities, :llm], %{
             provider: "zenmux",
             model: "openai/gpt-5",
             credential_name: "router",
@@ -2034,8 +2034,8 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
     room_id = unique_id("room-unsupported-provider")
     plan = compile_plan(room_id)
     receiver = plan.participants["receiver"]
-    invalid = %{receiver.capabilities.model_inference | provider: "unsupported"}
-    receiver = %{receiver | capabilities: %{receiver.capabilities | model_inference: invalid}}
+    invalid = %{receiver.capabilities.llm | provider: "unsupported"}
+    receiver = %{receiver | capabilities: %{receiver.capabilities | llm: invalid}}
     plan = %{plan | participants: Map.put(plan.participants, "receiver", receiver)}
 
     assert {:error,
@@ -2046,7 +2046,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
                   "participants",
                   "receiver",
                   "capabilities",
-                  "model_inference"
+                  "llm"
                 ]
               }
             }} = Vxpipe.CallEngine.TestCallStartup.start_call_raw(plan)
@@ -2255,7 +2255,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
           prompt: "Use the available host action.",
           first_message: %{mode: "wait_for_input"},
           capabilities:
-            Map.put(receiver_capabilities, :model_inference, %{
+            Map.put(receiver_capabilities, :llm, %{
               provider: "fixture",
               model: "test:scripted"
             }),
@@ -2268,7 +2268,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
           type: "agent",
           prompt: "This participant must not be started.",
           first_message: %{mode: "wait_for_input"},
-          capabilities: %{model_inference: %{provider: "fixture", model: "test:scripted"}},
+          capabilities: %{llm: %{provider: "fixture", model: "test:scripted"}},
           tools: %{},
           transfers: []
         }

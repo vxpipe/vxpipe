@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Run a speech-to-speech agent with Fish Audio Realtime1-Mini, or pair
+  Live 3 with your own language model for replies and tools. Both support
+  voices from your Fish Audio workspace.
+- Check `requires_llm` in the speech-to-speech model catalog to see whether
+  an agent needs a separate language model.
+- Choose Gemini Live 1 (recommended) or Gemini 4 Live for turn-based calls,
+  or Gemini Live Duplex 1 for continuous conversation. Search Google AI Studio’s
+  expanded voice library with all three models.
+- Choose OpenAI GPT-Live 1.1 or 1.2 for speech-to-speech agents. You can
+  keep the same connection and choose the voice and delegated model separately.
+
+### Changed
+
+- Configure the language model with `defaults.capabilities.llm` or override it
+  for one agent with `participants.<agent>.capabilities.llm`. Provider discovery
+  and validation use the same `llm` key.
+
 ## 0.8.3 - 2026-12-27
 
 ### Fixed

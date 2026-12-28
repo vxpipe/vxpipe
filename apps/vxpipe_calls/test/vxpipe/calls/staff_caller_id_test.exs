@@ -74,7 +74,7 @@ defmodule Vxpipe.Calls.StaffCallerIdTest do
   test "publish refreshes two inventory issues on the same revision and retains an unrelated issue",
        ctx do
     input =
-      source() |> update_in(["defaults", "capabilities"], &Map.delete(&1, "model_inference"))
+      source() |> update_in(["defaults", "capabilities"], &Map.delete(&1, "llm"))
 
     assert {:ok, draft} = FlowAuthoring.save(ctx.actor, ctx.tenant, input, ctx.options)
     assert {:ok, stored} = Flows.fetch(ctx.tenant, draft.flow_id, draft.revision, ctx.options)
@@ -341,7 +341,7 @@ defmodule Vxpipe.Calls.StaffCallerIdTest do
       "defaults" => %{
         "model_type" => "llm",
         "capabilities" => %{
-          "model_inference" => %{"provider" => "fixture", "model" => "test"},
+          "llm" => %{"provider" => "fixture", "model" => "test"},
           "speech_to_text" => %{"provider" => "morse", "model" => "morse"},
           "text_to_speech" => %{"provider" => "morse", "model" => "morse"}
         }

@@ -127,7 +127,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ReadinessBinding do
 
       {participant.participant_id,
        %{
-         model_inference: model,
+         llm: model,
          text_to_speech:
            ParticipantCapabilitySupervisor.whereis_text_to_speech(
              state.snapshot.tenant_id,

@@ -56,7 +56,7 @@ export async function exerciseProducts(client, { tenant, mount, secrets, progres
     schema_version: "20261128.01", name: `SDK ${mount}`,
     incoming_call: { caller: "caller", handled_by: "assistant" },
     call_variables: { sections: { order: { schema: { type: "object", properties: { id: { type: "string" } } } } } },
-    defaults: { model_type: "llm", capabilities: { speech_to_text: { provider: "morse", model: "morse" }, text_to_speech: { provider: "morse", model: "morse" }, model_inference: { provider: "fixture", model: "test" } } },
+    defaults: { model_type: "llm", capabilities: { speech_to_text: { provider: "morse", model: "morse" }, text_to_speech: { provider: "morse", model: "morse" }, llm: { provider: "fixture", model: "test" } } },
     participants: {
       caller: { type: "human", connection: { service: "web", mode: "receive", admission: "start_call" } },
       assistant: { type: "agent", prompt: "Synthetic acceptance only; no provider invocation." }

@@ -10,6 +10,7 @@ defmodule Vxpipe.Persistence.ResolvedPlanCodec do
   @spec decode(binary()) :: {:ok, ResolvedCallPlan.t()} | {:error, :invalid_stored_call_plan}
   def decode(encoded) when is_binary(encoded) do
     ResolvedCallPlan.ensure_data_loaded!()
+    Code.ensure_loaded!(TelephonyPlanEncoding)
 
     with %ResolvedCallPlan{schema_version: version} = plan <-
            :erlang.binary_to_term(encoded, [:safe]),

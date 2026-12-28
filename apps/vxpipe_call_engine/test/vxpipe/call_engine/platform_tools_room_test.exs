@@ -117,7 +117,7 @@ defmodule Vxpipe.CallEngine.PlatformToolsRoomTest do
           type: "agent",
           prompt: "Use the available platform tools.",
           first_message: %{mode: "wait_for_input"},
-          capabilities: %{model_inference: %{provider: "fixture", model: "test:scripted"}},
+          capabilities: %{llm: %{provider: "fixture", model: "test:scripted"}},
           tools: %{
             "current_time" => %{type: "platform", tool: "get_current_time"},
             "end_call" => %{type: "platform", tool: "hangup"}

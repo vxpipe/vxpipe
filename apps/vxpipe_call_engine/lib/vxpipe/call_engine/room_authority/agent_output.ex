@@ -27,6 +27,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
     FirstMessage,
     IdleWait,
     OutputHistory,
+    SpeechReplies,
     SpeechToSpeech,
     State,
     TextCapability,
@@ -46,6 +47,19 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
   end
 
   @spec text(pid(), struct(), String.t(), State.t()) :: State.t()
+  def text(
+        capability,
+        %{audio_response: true} = command,
+        text,
+        %State{speech_to_speech_runtime: %{reply_source: :agent}} = state
+      ) do
+    connection = Map.get(state.connections, command.connection_id)
+
+    if deliver_text?(capability, command, connection, text, state),
+      do: SpeechReplies.append(state, command, text),
+      else: state
+  end
+
   def text(capability, command, text, %State{} = state) do
     connection = Map.get(state.connections, command.connection_id)
 
@@ -157,14 +171,19 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
     if TurnState.active?(state, command) and
          TextCapability.current?(state, capability) and
          connection != nil and connection.participant_id == command.participant_id do
-      if TurnState.get(state, command).pending_speech == 0 do
-        emit_turn_failed(command, reason, connection, state)
-      else
-        TurnState.update(
-          state,
-          command,
-          &Map.merge(&1, %{generation_complete?: true, failure: reason})
-        )
+      cond do
+        SpeechReplies.speaking?(state, command) ->
+          SpeechReplies.failed(state, command)
+
+        TurnState.get(state, command).pending_speech == 0 ->
+          emit_turn_failed(command, reason, connection, state) |> SpeechReplies.failed(command)
+
+        true ->
+          TurnState.update(
+            state,
+            command,
+            &Map.merge(&1, %{generation_complete?: true, failure: reason})
+          )
       end
     else
       state
@@ -203,6 +222,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
     |> Map.update!(:next_sequence, &(&1 + 1))
     |> TurnState.delete(command)
     |> FirstMessage.complete(command)
+    |> SpeechReplies.resume_pending()
   end
 
   @spec playback(pid(), TextToSpeechRequest.t(), term(), State.t()) :: State.t()
@@ -246,10 +266,15 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
          connection.participant_id == command.participant_id do
       turn = TurnState.get(state, command)
 
-      if turn.pending_speech == 0 do
-        emit_turn_completed(command, connection, DateTime.utc_now(:millisecond), state)
-      else
-        TurnState.update(state, command, &%{&1 | generation_complete?: true})
+      cond do
+        SpeechReplies.owns?(state, command) ->
+          SpeechReplies.finish(state, command)
+
+        turn.pending_speech == 0 ->
+          emit_turn_completed(command, connection, DateTime.utc_now(:millisecond), state)
+
+        true ->
+          TurnState.update(state, command, &%{&1 | generation_complete?: true})
       end
     else
       state
@@ -338,19 +363,30 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
 
   defp interrupt_active(interrupter, state, observation) do
     turns = state.agent_turns |> Map.values() |> Enum.sort_by(& &1.order, :desc)
-    turn_ids = Enum.map(turns, &TurnState.key(&1.command))
+    {awaiting, other} = Enum.split_with(turns, &SpeechReplies.speaking?(state, &1.command))
+    turn_ids = Enum.map(other, &TurnState.key(&1.command))
 
     with {:ok, speech_requests} <- interrupt_text_to_speech(state, observation),
          {:ok, _commands} <- interrupt_text_generation(state, turn_ids, interrupter),
          {:ok, state} <- interrupt_speech_to_speech(state) do
-      Enum.each(turns, &OutputHistory.settle(state, &1.command))
+      Enum.each(other, &OutputHistory.settle(state, &1.command))
 
       played_by_turn = played_by_turn(speech_requests)
 
-      state = TurnState.clear(state)
+      # A speech receipt can arrive after this interruption. The coordinator
+      # queues the new request behind settlement of that exact prior turn.
+      state =
+        Enum.reduce(awaiting, TurnState.clear(state), fn turn, acc ->
+          acc
+          |> TurnState.replace(turn.command, turn)
+          |> Verdicts.drop_for_command(turn.command.id)
+          |> ToolCalls.cancel_active(turn)
+        end)
+
+      state = SpeechReplies.replaced(state, interrupter)
 
       state =
-        Enum.reduce(turns, state, fn turn, state ->
+        Enum.reduce(other, state, fn turn, state ->
           state =
             state |> Verdicts.drop_for_command(turn.command.id) |> ToolCalls.cancel_active(turn)
 
@@ -577,6 +613,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
     |> Map.update!(:next_sequence, &(&1 + 1))
     |> TurnState.complete(command)
     |> FirstMessage.complete(command)
+    |> SpeechReplies.resume_pending()
   end
 
   defp complete_spoken_segment(request, connection, state) do
@@ -669,7 +706,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
 
   defp interrupt_text_generation(_state, _ids, _interrupter), do: {:ok, []}
 
-  defp emit_turn_interrupted(command, interrupter, played_ms, state) do
+  def emit_turn_interrupted(command, interrupter, played_ms, state) do
     connection = Map.get(state.connections, command.connection_id)
 
     if connection != nil and connection.participant_id == command.participant_id do

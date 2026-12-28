@@ -682,7 +682,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaSessionTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{provider: "morse", model: "morse"},
-          model_inference: %{provider: "fixture", model: "google:test-model"},
+          llm: %{provider: "fixture", model: "google:test-model"},
           text_to_speech: %{provider: "morse", model: "morse"}
         }
       },

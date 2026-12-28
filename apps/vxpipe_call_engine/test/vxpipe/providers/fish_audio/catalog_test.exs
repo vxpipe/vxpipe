@@ -66,6 +66,22 @@ defmodule Vxpipe.Providers.FishAudio.CatalogTest do
     assert Enum.uniq_by(entry.attributes, & &1.key) == entry.attributes
     assert entry.id == @id and entry.name == "Test"
     assert {:ok, ^entry} = VoiceCatalog.get(@scope, @id, @key, @plug)
+    speech = %{@scope | model: "realtime-1-mini", capability: "speech_to_speech"}
+    assert {:ok, ^entry} = VoiceCatalog.get(speech, @id, @key, @plug)
+    assert {:ok, ^entry} = VoiceCatalog.get(%{speech | model: "live-3"}, @id, @key, @plug)
+
+    assert {:ok, %{voices: [^entry]}} =
+             VoiceCatalog.list(
+               speech,
+               %{
+                 "search" => "Test",
+                 "filters" => %{"self" => true, "language" => "es"},
+                 "cursor" => "2"
+               },
+               @key,
+               @plug
+             )
+
     Req.Test.stub(__MODULE__, &Plug.Conn.send_resp(&1, 404, "unavailable"))
     assert {:ok, nil} = VoiceCatalog.get(@scope, @id, @key, @plug)
     Req.Test.stub(__MODULE__, &Plug.Conn.send_resp(&1, 429, "limit"))

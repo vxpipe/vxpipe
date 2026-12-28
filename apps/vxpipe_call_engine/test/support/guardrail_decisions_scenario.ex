@@ -365,7 +365,7 @@ defmodule Vxpipe.CallEngine.TestGuardrailDecisionsScenario do
       tools: %{},
       transfers: [],
       capabilities: %{
-        model_inference: %{provider: "fixture", model: "default"},
+        llm: %{provider: "fixture", model: "default"},
         text_to_speech: %{provider: "morse", model: "morse", options: %{unit_duration_ms: 20}}
       }
     }

@@ -245,7 +245,7 @@ defmodule Vxpipe.Console.AdminFlowsEndpointTest do
         on_exit(fn -> :telemetry.detach(observer) end)
 
         source =
-          put_in(editor_source(), ["defaults", "capabilities", "model_inference"], %{
+          put_in(editor_source(), ["defaults", "capabilities", "llm"], %{
             "provider" => provider,
             "model" => unquote(model),
             "credential_name" => "modern"
@@ -265,12 +265,12 @@ defmodule Vxpipe.Console.AdminFlowsEndpointTest do
         refute inspect(published) =~ "synthetic-editor-private-marker"
 
         for invalid <- [
-              put_in(source, ["defaults", "capabilities", "model_inference", "options"], %{
+              put_in(source, ["defaults", "capabilities", "llm", "options"], %{
                 "max_tokens" => "invalid"
               }),
               put_in(
                 source,
-                ["defaults", "capabilities", "model_inference", "credential_name"],
+                ["defaults", "capabilities", "llm", "credential_name"],
                 "missing"
               )
             ] do
@@ -863,7 +863,7 @@ defmodule Vxpipe.Console.AdminFlowsEndpointTest do
       "defaults" => %{
         "model_type" => "llm",
         "capabilities" => %{
-          "model_inference" => %{"provider" => "fixture", "model" => "test"},
+          "llm" => %{"provider" => "fixture", "model" => "test"},
           "speech_to_text" => %{"provider" => "morse", "model" => "morse"},
           "text_to_speech" => %{"provider" => "morse", "model" => "morse"}
         }

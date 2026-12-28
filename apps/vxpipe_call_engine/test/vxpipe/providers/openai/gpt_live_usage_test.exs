@@ -1,7 +1,20 @@
 defmodule Vxpipe.Providers.OpenAI.GPTLiveUsageTest do
   use ExUnit.Case, async: true
 
-  alias Vxpipe.Providers.OpenAI.GPTLiveUsage
+  alias Vxpipe.Providers.OpenAI.{GPTLive, GPTLiveUsage}
+
+  test "new speech revisions attribute delegated tokens to their backend" do
+    for model <- ~w(gpt-live-1.1 gpt-live-1.2) do
+      assert {:ok, config} = GPTLive.new(api_key: "synthetic", model: model)
+      usage = GPTLiveUsage.new(config.backend_model)
+
+      assert {:ok, _, %{model: "gpt-6-luna"}} =
+               GPTLiveUsage.backend(usage, %{
+                 "id" => "resp",
+                 "usage" => %{"input_tokens" => 5, "output_tokens" => 3}
+               })
+    end
+  end
 
   test "converts cumulative voice seconds to exact millisecond deltas" do
     usage = GPTLiveUsage.new("gpt-5.6")

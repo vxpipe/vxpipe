@@ -101,7 +101,7 @@ Author flow source using `schema_version: "20261128.01"`. The six controls in
 | --- | --- |
 | AI agent type | `defaults.model_type` (required, `llm` or `speech_to_speech`) |
 | Text-to-Speech (TTS) | `defaults.capabilities.text_to_speech` |
-| LLM | `defaults.capabilities.model_inference` |
+| LLM | `defaults.capabilities.llm` |
 | Speech-to-Speech (STS) | `defaults.capabilities.speech_to_speech` |
 | Speech-to-Text (STT) | `defaults.capabilities.speech_to_text` |
 | Decisions | `defaults.capabilities.decisions` |
@@ -146,7 +146,7 @@ An empty first page has total/total_pages zero; a later nonexistent page is an
 error. Unknown parameters are rejected. Tenant `q` is a trimmed case-insensitive
 name/key search, up to 120 characters. Filtering and authorization precede paging.
 
-Provider capabilities include `model_inference`, `speech_to_text`,
+Provider capabilities include `llm`, `speech_to_text`,
 `text_to_speech` and `speech_to_speech`. Catalogs are local metadata, not live
 provider requests. They return `{providers}` or `{models}` unless pagination is
 requested, which selects `{items,pagination}`.

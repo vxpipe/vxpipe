@@ -77,6 +77,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.Committer do
             request.caller_participant_id,
             preparation.first_activation?
           ),
+        speech_reply: nil,
         pending_agent_teardowns: pending_agent_teardowns,
         pending_participant_transfer: nil,
         text_capability: text_capability(preparation, destination_snapshot),

@@ -283,7 +283,7 @@ test("the prompt panel feeds catalog dotted tool labels into the combined picker
       source: {
         schema_version: "20261128.01",
         defaults: { model_type: "llm", capabilities: {
-          model_inference: { provider: "fixture", model: "test" },
+          llm: { provider: "fixture", model: "test" },
           text_to_speech: { provider: "morse", model: "morse" },
           speech_to_text: { provider: "morse", model: "morse" },
         } },

@@ -105,6 +105,79 @@ defmodule Vxpipe.Persistence.DemoSamplesTest do
     assert Enum.all?(installed, &(&1.status == :installed and &1.revision == 1))
   end
 
+  for {provider, current, previous} <- [{"openai", "gpt-live-1.2", "gpt-live-1"}] do
+    test "unchanged #{provider} speech demos retain their original revision on reinstall",
+         context do
+      provision(context.tenant.key, [unquote(provider)], context.options)
+
+      assert {:ok, first} =
+               DemoSamples.install(context.actor, context.tenant.key, context.options)
+
+      row = Repo.one!(Vxpipe.Persistence.Schema.FlowRevision)
+      path = ["defaults", "capabilities", "speech_to_speech"]
+      assert get_in(row.source, path ++ ["model"]) == unquote(current)
+      pinned = put_in(row.source, path ++ ["model"], unquote(previous))
+      updated = replace_sample_source(row, pinned)
+
+      assert {:ok, ^first} =
+               DemoSamples.install(context.actor, context.tenant.key, context.options)
+
+      assert Repo.one!(Vxpipe.Persistence.Schema.FlowRevision).source == pinned
+      replace_sample_source(updated, put_in(pinned, path ++ ["options", "voice"], "custom"))
+
+      assert {:ok, [%{status: :conflict}]} =
+               DemoSamples.install(context.actor, context.tenant.key, context.options)
+    end
+  end
+
+  test "reinstall does not publish an edited speech model even if it matches an earlier template",
+       context do
+    provision(context.tenant.key, ["openai"], context.options)
+
+    assert {:ok, [%{flow_id: id}]} =
+             DemoSamples.install(context.actor, context.tenant.key, context.options)
+
+    assert {:ok, flow} = FlowStore.fetch_revision(Repo, context.tenant.key, id, 1)
+
+    draft =
+      put_in(flow.source, ["defaults", "capabilities", "speech_to_speech", "model"], "gpt-live-1")
+
+    assert {:ok, %{revision: 2}} =
+             Vxpipe.Calls.save_authorized_flow(
+               context.actor,
+               context.tenant.key,
+               draft,
+               Keyword.put(context.options, :flow_id, id)
+             )
+
+    assert {:ok, [%{status: :conflict}]} =
+             DemoSamples.install(context.actor, context.tenant.key, context.options)
+
+    assert {:ok, %{revision: 1}} =
+             FlowStore.fetch_published_revision(Repo, context.tenant.key, id)
+  end
+
+  defp replace_sample_source(row, source) do
+    digest = :crypto.hash(:sha256, JSON.encode!(source)) |> Base.encode16(case: :lower)
+    Repo.update!(Ecto.Changeset.change(row, source: source, source_digest: digest))
+  end
+
+  test "reinstalling an unchanged saved sample reuses the publication", context do
+    provision(context.tenant.key, ["deepgram", "openai"], context.options)
+    assert {:ok, first} = DemoSamples.install(context.actor, context.tenant.key, context.options)
+    row = Repo.one!(Vxpipe.Persistence.Schema.FlowRevision)
+
+    source =
+      update_in(row.source, ["defaults", "capabilities"], fn fields ->
+        {selection, rest} = Map.pop!(fields, "llm")
+        Map.put(rest, "model_inference", selection)
+      end)
+
+    digest = :crypto.hash(:sha256, JSON.encode!(source)) |> Base.encode16(case: :lower)
+    Repo.update!(Ecto.Changeset.change(row, source: source, source_digest: digest))
+    assert {:ok, ^first} = DemoSamples.install(context.actor, context.tenant.key, context.options)
+  end
+
   test "installs and resumes under actual write-only actor beyond the directory page", context do
     provision(context.tenant.key, ["deepgram", "openai"], context.options)
     assert {:ok, first} = DemoSamples.install(context.actor, context.tenant.key, context.options)
@@ -150,16 +223,18 @@ defmodule Vxpipe.Persistence.DemoSamplesTest do
   for {services, expected} <- [
         {["deepseek", "soniox", "rime"],
          %{
-           "model_inference" => "deepseek",
+           "llm" => "deepseek",
            "speech_to_text" => "soniox",
            "text_to_speech" => "rime"
          }},
         {["mistral"],
          %{
-           "model_inference" => "mistral",
+           "llm" => "mistral",
            "speech_to_text" => "mistral",
            "text_to_speech" => "mistral"
          }},
+        {["google"],
+         %{"llm" => "google", "speech_to_text" => "google", "text_to_speech" => "google"}},
         {["openai"], %{"speech_to_speech" => "openai"}}
       ] do
     @services services
@@ -206,7 +281,7 @@ defmodule Vxpipe.Persistence.DemoSamplesTest do
                  1
                )
 
-      assert source.source["defaults"]["capabilities"]["model_inference"]["provider"] == @provider
+      assert source.source["defaults"]["capabilities"]["llm"]["provider"] == @provider
     end
   end
 

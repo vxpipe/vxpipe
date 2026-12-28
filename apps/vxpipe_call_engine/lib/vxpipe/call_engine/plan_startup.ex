@@ -94,7 +94,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
   defp supported_model(%{kind: :human}), do: :ok
 
   defp supported_model(%{
-         capabilities: %{model_inference: %CapabilitySelection{provider: provider}}
+         capabilities: %{llm: %CapabilitySelection{provider: provider}}
        })
        when provider in @model_providers,
        do: :ok
@@ -102,7 +102,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
   defp supported_model(%{capabilities: %{speech_to_speech: %CapabilitySelection{}}}), do: :ok
 
   defp supported_model(participant),
-    do: unsupported_speech_configuration(participant, :model_inference)
+    do: unsupported_speech_configuration(participant, :llm)
 
   defp supported_speech(participant, kind, options) do
     selection = Map.fetch!(participant.capabilities, kind)
@@ -433,7 +433,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
          %ResolvedCallPlan{},
          %ResolvedCallPlan.Participant{
            kind: :agent,
-           capabilities: %{model_inference: nil, speech_to_speech: %CapabilitySelection{}}
+           capabilities: %{llm: nil, speech_to_speech: %CapabilitySelection{}}
          },
          options
        )
@@ -535,9 +535,8 @@ defmodule Vxpipe.CallEngine.PlanStartup do
                  participant,
                  credential_options(plan, options)
                ),
-             {:ok, integrations} <- AgentActivationOptions.mcp_integrations(participant, options),
-             {:ok, activation, tool_registry} <-
-               SpeechToSpeechActivation.resolve(plan, participant, options),
+             {:ok, activation, tool_registry, remote_mcp} <-
+               SpeechToSpeechActivation.prepare(plan, participant, options),
              {:ok, {^provider_module, runtime_options} = runtime_provider, provider_private} <-
                SpeechToSpeechRuntime.provider(provider, settings, activation),
              {:ok, usage_provider} <-
@@ -548,6 +547,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
                ) do
           {:ok,
            %SpeechToSpeechRuntime{
+             reply_source: if(activation == :speech_with_llm, do: :agent, else: :provider),
              call_id: plan.call_id,
              participant_id: participant.participant_id,
              activation_id: participant.activation_id,
@@ -555,7 +555,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
              tool_registry: tool_registry,
              tool_invocation_options:
                InvocationConfig.for_participant(plan, participant, tool_settings),
-             remote_mcp: SpeechToSpeechActivation.remote_mcp(participant, integrations, options),
+             remote_mcp: remote_mcp,
              provider: runtime_provider,
              provider_private: provider_private,
              usage_provider: usage_provider
@@ -696,9 +696,9 @@ defmodule Vxpipe.CallEngine.PlanStartup do
 
   defp validate_agent_path(agent, decisions) do
     mode = CapabilityRequirements.planned_model_type(agent)
-    kinds = CapabilityRequirements.response_kinds(mode)
+    kinds = CapabilityRequirements.response_kinds(mode, agent.capabilities.speech_to_speech)
     missing = Enum.find(kinds, &is_nil(Map.fetch!(agent.capabilities, &1)))
-    inactive = [:model_inference, :text_to_speech, :speech_to_speech] -- kinds
+    inactive = [:llm, :text_to_speech, :speech_to_speech] -- kinds
     unexpected = Enum.find(inactive, &Map.fetch!(agent.capabilities, &1))
     event = CapabilityRequirements.unsupported_guardrail_event(agent, mode)
 
@@ -734,7 +734,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
       Enum.flat_map(ResolvedCallPlan.room_participants(plan), fn {ref, participant} ->
         for kind <- [
               :speech_to_text,
-              :model_inference,
+              :llm,
               :text_to_speech,
               :speech_to_speech
             ] do
