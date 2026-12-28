@@ -128,3 +128,14 @@ export const Narrow: Story = {
 };
 export const ReadOnlyServicesAndCredentials: Story = { play: async () => {}, render: args => <NavigationJourney theme={args.theme} {...{ persona: "service-reader", initialPath: `${tenant}/services/ai` }} /> };
 export const ReadOnlyTenantServices: Story = { play: async () => {}, render: args => <NavigationJourney theme={args.theme} {...{ persona: "service-reader", initialPath: `${tenant}/services` }} /> };
+
+export const FishAudioConnection: Story = {
+  args: { scenario: "service-picker" },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await body.findByRole("button", { name: "Connect Fish Audio" }));
+    await body.findByLabelText("Service name");
+    const dialog = within(body.getByRole("dialog"));
+    await expect(dialog.getByText("Speech-to-speech")).toBeVisible();
+  },
+};
