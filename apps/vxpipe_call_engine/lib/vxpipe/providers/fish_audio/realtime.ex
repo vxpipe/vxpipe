@@ -135,8 +135,11 @@ defmodule Vxpipe.Providers.FishAudio.Realtime do
     end
   end
 
+  @doc false
+  def selected_model?(model), do: model == @model or model == :omitted
+
   def acknowledged?(config, actual) do
-    Map.get(actual, "model", @model) == @model and matches?(session(config), actual)
+    selected_model?(Map.get(actual, "model", :omitted)) and matches?(session(config), actual)
   end
 
   defp matches?(expected, actual) when is_map(expected) and is_map(actual),
@@ -146,8 +149,14 @@ defmodule Vxpipe.Providers.FishAudio.Realtime do
 
   def decode(payload), do: Protocol.decode(payload, &decode_event/2)
 
-  defp decode_event("session.created", %{"session" => %{"model" => @model}}),
-    do: {:ok, :configure}
+  defp decode_event("session.created", %{
+         "session" => %{"type" => "realtime", "id" => id, "audio" => audio} = session
+       })
+       when is_binary(id) and byte_size(id) in 1..256 and is_map(audio) do
+    if selected_model?(Map.get(session, "model", :omitted)),
+      do: {:ok, :configure},
+      else: {:error, :invalid_message}
+  end
 
   defp decode_event("session.updated", %{"session" => session}) when is_map(session),
     do: {:ok, {:configured, session}}

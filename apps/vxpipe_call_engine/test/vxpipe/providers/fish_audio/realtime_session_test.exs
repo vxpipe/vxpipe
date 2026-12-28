@@ -20,6 +20,27 @@ defmodule Vxpipe.Providers.FishAudio.RealtimeSessionTest do
     assert descriptor.format.sample_rate == 24_000
   end
 
+  test "the model-scoped socket can omit the selected model in both handshake events" do
+    created = %{"type" => "realtime", "id" => "initial", "audio" => %{}}
+    encode = fn session -> JSON.encode!(%{"type" => "session.created", "session" => session}) end
+    assert {:ok, :configure} = Realtime.decode(encode.(created))
+
+    for invalid <- [
+          %{},
+          Map.put(created, "model", "other"),
+          Map.put(created, "model", nil),
+          Map.put(created, "type", "transcription"),
+          Map.delete(created, "id")
+        ] do
+      assert {:error, :invalid_message} = Realtime.decode(encode.(invalid))
+    end
+
+    {:ok, config} = Realtime.new(api_key: "synthetic")
+    ack = Realtime.session(config)
+    assert Realtime.acknowledged?(config, ack)
+    refute Realtime.acknowledged?(config, Map.put(ack, "model", "other"))
+  end
+
   test "a normalized locale is acknowledged only when it preserves Fish speech rules" do
     for {locale, spoken, hint} <- [
           {"de-DE", "de", "de"},
@@ -538,7 +559,10 @@ defmodule Vxpipe.Providers.FishAudio.RealtimeSessionTest do
              )
 
     assert_receive {:realtime_wire, wire}, 5000
-    send_event(session, wire, "session.created", %{"session" => %{"model" => @model}})
+
+    send_event(session, wire, "session.created", %{
+      "session" => %{"id" => "initial", "type" => "realtime", "audio" => %{}, "model" => @model}
+    })
 
     assert_receive {:realtime_sent, ^wire, %{"type" => "session.update", "session" => update}},
                    1000
