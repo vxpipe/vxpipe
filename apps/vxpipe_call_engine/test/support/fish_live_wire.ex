@@ -6,6 +6,23 @@ defmodule Vxpipe.CallEngine.TestFishLiveWire do
   def deliver(pid, packet), do: GenServer.call(pid, {:deliver, packet})
   def close(pid), do: GenServer.stop(pid)
 
+  def ready(wire) do
+    deliver(wire, %{
+      "type" => "session.started",
+      "audio" => %{
+        "encoding" => "pcm_s16le",
+        "sample_rate" => 16000,
+        "output_sample_rate" => 24000
+      },
+      "limits" => %{
+        "max_session_s" => 1800,
+        "idle_s" => 30,
+        "max_text_bytes" => 4096,
+        "max_message_bytes" => 131_072
+      }
+    })
+  end
+
   @impl true
   def init(opts) do
     owner = Keyword.fetch!(opts, :owner)

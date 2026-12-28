@@ -493,20 +493,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     assert_receive {:live_wire, wire}, 2000
     assert_receive {:live_sent, ^wire, %{"type" => "session.start"}}, 2000
 
-    Wire.deliver(wire, %{
-      "type" => "session.started",
-      "audio" => %{
-        "encoding" => "pcm_s16le",
-        "sample_rate" => 16000,
-        "output_sample_rate" => 24000
-      },
-      "limits" => %{
-        "max_session_s" => 1800,
-        "idle_s" => 30,
-        "max_text_bytes" => 4096,
-        "max_message_bytes" => 131_072
-      }
-    })
+    Wire.ready(wire)
 
     TestCallStartup.await_ready(plan.room_id, sink)
     {wire, sink}
