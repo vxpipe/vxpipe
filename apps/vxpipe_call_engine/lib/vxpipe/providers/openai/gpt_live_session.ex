@@ -24,6 +24,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
   alias Vxpipe.Providers.OpenAI.{
     GPTLive,
     GPTLiveDelegation,
+    GPTLiveInputClock,
     GPTLiveOpening,
     GPTLivePlatform,
     GPTLiveRetiredTools,
@@ -46,6 +47,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
     :wire_module,
     :wire_options,
     :setup_timer,
+    :gap_timer,
     :close_timer,
     :session_id,
     :inference,
@@ -249,31 +251,8 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
   def handle_call({:submit_input, _context, _operation}, _from, %{held?: true} = state),
     do: {:reply, {:error, :busy}, state}
 
-  def handle_call({:submit_input, context, {:audio, pcm}}, _from, state) do
-    with {:ok, command} <- GPTLive.audio_append(pcm),
-         :ok <- send_control(state, state.wire, command) do
-      {bursts, []} = BurstResponses.input_accepted(state.bursts, context)
-      duration = div(byte_size(pcm) * 1_000, 48_000)
-      {inference, events} = TurnInference.audio_pushed(state.inference, duration)
-
-      state = %{
-        state
-        | latest_context: context,
-          bursts: bursts,
-          inference: inference,
-          input_ms: state.input_ms + duration
-      }
-
-      state = GPTLivePlatform.caller(state, events)
-
-      case emit_events(state, events) do
-        :ok -> {:reply, :ok, state}
-        _failure -> {:stop, {:shutdown, :session_failed}, {:error, :session_failed}, state}
-      end
-    else
-      _failure -> {:reply, {:error, :session_failed}, state}
-    end
-  end
+  def handle_call({:submit_input, context, {:audio, pcm}}, _from, state),
+    do: GPTLiveInputClock.submit(state, context, pcm)
 
   def handle_call({:submit_input, context, {:text, reference, text}}, _from, state)
       when is_reference(reference),
@@ -369,7 +348,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
 
         state = GPTLivePlatform.caller(%{state | inference: inference}, events)
 
-        case emit_events(state, events) do
+        case GPTLiveInputClock.emit_events(state, events) do
           :ok -> {:noreply, state}
           _failure -> {:stop, {:shutdown, :session_failed}, state}
         end
@@ -450,6 +429,9 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
     GenServer.reply(pending.from, {:error, :session_failed})
     {:stop, {:shutdown, :hold_timeout}, %{state | pending_hold: nil}}
   end
+
+  def handle_info({:timeout, timer, {:input_gap, remaining}}, %{gap_timer: timer} = state)
+      when is_reference(timer), do: GPTLiveInputClock.tick(state, remaining)
 
   def handle_info({:output_idle, generation}, %{output_generation: generation} = state) do
     output_result(Output.idle(%{state | output_timer: nil}))
@@ -594,15 +576,6 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
     end
   end
 
-  defp emit_events(state, events) do
-    Enum.reduce_while(events, :ok, fn {kind, fields}, :ok ->
-      case Event.emit(state.channel, kind, fields) do
-        :ok -> {:cont, :ok}
-        _failure -> {:halt, {:error, :session_failed}}
-      end
-    end)
-  end
-
   defp output_result({:ok, state}), do: {:noreply, state}
   defp output_result({:error, reason, state}), do: {:stop, {:shutdown, reason}, state}
 
@@ -740,6 +713,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
         retired_tools: GPTLiveRetiredTools.capture(state.delegation),
         usage: GPTLiveUsage.new(state.config.backend_model),
         input_ms: 0,
+        gap_timer: nil,
         output_timer: nil,
         output_generation: make_ref(),
         unanswered?: false
