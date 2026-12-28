@@ -39,8 +39,8 @@ defmodule Vxpipe.CallEngine.Integration.GPTLiveHostedTest do
 
     {_first_audio, outputs} = await_audio(session, deadline, outputs)
 
-    submit_fixture(session, :interrupt)
     assert :ok = GPTLiveSession.interrupt(provider, first_turn)
+    submit_fixture(session, :interrupt)
     {_yielded_completed, outputs} = await_output_completed(session, first_turn, deadline, outputs)
 
     {%Event{turn_ref: second_turn}, outputs} =
@@ -159,13 +159,18 @@ defmodule Vxpipe.CallEngine.Integration.GPTLiveHostedTest do
     pcm = File.read!(path)
     assert byte_size(pcm) in 1..@fixture_bytes_limit
     assert rem(byte_size(pcm), 2) == 0
-    pcm = pcm <> :binary.copy(<<0, 0>>, 48_000)
+    # Keep microphone time on the wire. The event loop continues the clock after speech.
+    start = System.monotonic_time(:millisecond)
     context = make_ref()
-    chunk_bytes = 48_000
 
-    for offset <- 0..div(byte_size(pcm) - 1, chunk_bytes) do
-      size = min(chunk_bytes, byte_size(pcm) - offset * chunk_bytes)
-      chunk = binary_part(pcm, offset * chunk_bytes, size)
+    padding = Integer.mod(-byte_size(pcm), 960)
+    frames = for <<chunk::binary-size(960) <- pcm <> :binary.copy(<<0>>, padding)>>, do: chunk
+
+    for {chunk, index} <- Enum.with_index(frames) do
+      receive do
+      after
+        max(start + index * 20 - System.monotonic_time(:millisecond), 0) -> :ok
+      end
 
       unless Session.push_audio(session, chunk, response_context: context) == :ok,
         do: flunk("hosted audio submission failed")
