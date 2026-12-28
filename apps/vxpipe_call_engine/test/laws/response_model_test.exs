@@ -11,6 +11,13 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(assisted(), expects: ResponsePath.kinds(:speech_with_llm) == [:speech_to_speech, :llm])
   end
 
+  laws "only a reply with no speech can retire without playout evidence" do
+    law(failed_inference(), expects: LLMReply.unspoken?(:open, 0))
+    law(streaming(), expects: not LLMReply.unspoken?(:open, 1))
+    law(greeting(), expects: not LLMReply.unspoken?(:fixed, 0))
+    law(interrupted(), expects: not LLMReply.unspoken?(:cancelled, 0))
+  end
+
   # Identity comparison and authenticated speaker selection happen at the room boundary.
   laws "only the active open reply can pass speaker text to speech" do
     law(current(), expects: LLMReply.writable?(true, :open, :speaker))

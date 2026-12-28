@@ -326,6 +326,25 @@ defmodule Vxpipe.CallEngine.Speech.Session do
     end
   end
 
+  @doc "Submit a host-authored speech command on the ordered, origin-checked input slot."
+  @spec reply(term(), Vxpipe.CallEngine.Speech.LLMReply.command(), keyword()) ::
+          :ok | {:error, atom()}
+  def reply(allocation, {:speak, ref, text} = action, options)
+      when is_reference(ref) and is_binary(text) and byte_size(text) in 1..65_536,
+      do: reply_command(allocation, action, options)
+
+  def reply(allocation, {kind, ref} = action, options)
+      when kind in [:finish, :cancel] and is_reference(ref),
+      do: reply_command(allocation, action, options)
+
+  def reply(_, _, _), do: {:error, :invalid_reply}
+
+  defp reply_command(allocation, action, options) do
+    with {:ok, command} <- input_command(allocation, options) do
+      submit_input(allocation, Map.put(command, :operation, {:llm_reply, action}), <<>>)
+    end
+  end
+
   @doc "Deliver one native tool result through the ordered STS command slot, without caller evidence."
   def send_tool_result(allocation, call, result, options \\ []) when is_reference(call) do
     with {:ok, command} <- input_command(allocation, options) do

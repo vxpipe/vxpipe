@@ -51,6 +51,7 @@ defmodule Vxpipe.CallEngine.Speech.STSInput do
     do: ResponseContexts.rollback(contexts, command.ref)
 
   @doc "Whether an input-slot command is supported for the descriptor kind."
+  def supported?(%{kind: :sts, llm_reply?: true}, %{operation: {:llm_reply, _}}), do: true
   def supported?(%{kind: kind}, %{operation: {:push_text, _, _}}), do: kind == :sts
   def supported?(%{kind: kind}, %{operation: {:platform_event, _, _}}), do: kind == :sts
   def supported?(%{kind: kind}, %{operation: {:begin_opening, _, _}}), do: kind == :sts

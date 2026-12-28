@@ -50,6 +50,7 @@ defmodule Vxpipe.CallEngine.Speech.STSProvider do
               | {:platform_event, reference(), Vxpipe.CallEngine.Speech.PlatformEvent.t()}
               | {:opening, reference(), Vxpipe.CallEngine.Speech.Opening.t()}
               | {:activity, :started | :ended}
+              | {:llm_reply, Vxpipe.CallEngine.Speech.LLMReply.command()}
               | {:tool_result, reference(), term()}
             ) :: :ok | {:error, :busy | :unsupported_operation | :session_failed}
   @optional_callbacks submit_input: 3

@@ -13,6 +13,19 @@ defmodule Vxpipe.CallEngine.Speech.LLMReplyTest do
   defp admit(ctx, type, text),
     do: LLMReply.admit(ctx.state, ctx.generation, ctx.turn, ctx.context, type, text)
 
+  test "abandoning a failed inference releases its slot without admitting the same input again",
+       ctx do
+    assert {:ok, s, {:infer, reply, _, _}} = admit(ctx, :committed, "hello")
+    assert :ignored = LLMReply.abandon(s, make_ref())
+    assert {:ok, spoken, _} = LLMReply.append(s, reply, 1, :speaker, "Hello.")
+    assert :ignored = LLMReply.abandon(spoken, reply)
+    assert {:ok, empty} = LLMReply.abandon(s, reply)
+    assert :ignored = admit(%{ctx | state: empty}, :committed, "hello")
+
+    assert {:ok, _, {:infer, _, _, _}} =
+             admit(%{ctx | state: empty, turn: make_ref()}, :committed, "next")
+  end
+
   test "one authorized committed turn starts one inference per generation", ctx do
     for kind <- [:interim, :eager, :resumed, :dropped, :backchannel] do
       assert :ignored = admit(ctx, kind, "do not respond")

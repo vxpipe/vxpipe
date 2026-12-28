@@ -97,6 +97,19 @@ defmodule Vxpipe.CallEngine.Speech.LLMReply do
 
   def append(_, _, _, _, _), do: :ignored
 
+  @doc false
+  def unspoken?(:open, 0), do: true
+  def unspoken?(_, _), do: false
+
+  @spec abandon(t(), reference()) :: {:ok, t()} | :ignored
+  def abandon(%{reply: reply} = state, reply) do
+    if unspoken?(state.phase, state.sequence),
+      do: {:ok, %{new(state.generation) | turns: state.turns}},
+      else: :ignored
+  end
+
+  def abandon(_, _), do: :ignored
+
   @spec finish(t(), reference()) :: result()
   def finish(%{reply: reply, phase: phase} = state, reply) when phase in [:open, :fixed],
     do: {:ok, %{state | phase: :finished, finished?: true}, {:finish, reply}}
