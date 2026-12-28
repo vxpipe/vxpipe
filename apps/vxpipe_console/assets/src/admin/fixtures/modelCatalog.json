@@ -147,7 +147,7 @@
     ],
     "google": [
       {
-        "default": false,
+        "default": true,
         "id": "gemini-live-1",
         "name": "Gemini Live 1",
         "requires_llm": false,
@@ -169,7 +169,7 @@
         }
       },
       {
-        "default": true,
+        "default": false,
         "id": "gemini-3.8-live",
         "name": "Gemini 3.8 Live",
         "requires_llm": false,

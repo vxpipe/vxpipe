@@ -138,7 +138,7 @@ test("Setup advertises configured Gemini Live only when Google STS is installed"
   const providers = installedProviders({google: ["credential", "llm", "stt", "sts", "tts"]});
   expect(providers).toEqual([
     expect.objectContaining({id: "google", capabilities: ["stt", "llm", "tts", "s2s"],
-      defaultModels: expect.objectContaining({s2s: "gemini-3.8-live"})}),
+      defaultModels: expect.objectContaining({s2s: "gemini-live-1"})}),
   ]);
   expect(installedProviders({google: ["credential", "llm", "stt", "tts"]})[0]?.capabilities).not.toContain("s2s");
 });

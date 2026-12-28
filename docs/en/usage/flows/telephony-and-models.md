@@ -305,8 +305,8 @@ Conversation languages select the first supported normalization locale. Mexican 
 
 ### Google Gemini Live
 
-For turn-based speech, select `gemini-live-1` or `gemini-4-live` with a
-Google AI Studio connection. The picker searches
+For turn-based speech, connect Google AI Studio. New Google speech selections
+recommend `gemini-live-1`. You can also choose `gemini-4-live`. The picker searches
 [Google’s prebuilt voices](https://aistudio.google.com/api-reference/voices/list-voices).
 Choose a preset such as `Kore` or `Puck`. The first supported conversation
 language sets the preferred voice locale. If none matches, Google defaults to

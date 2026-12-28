@@ -36,12 +36,17 @@ defmodule Vxpipe.Providers.Google.STS do
 
   def preset?(_), do: false
 
+  @doc false
+  def recommended?(id), do: id == "gemini-live-1"
+
   def models do
-    [
-      Model.new("gemini-live-1", "Gemini Live 1", false, Model.free_voice("Kore")),
-      Model.new("gemini-4-live", "Gemini 4 Live", false, Model.free_voice("Kore")),
-      Model.new(@model, "Gemini 3.8 Live", true, Model.free_voice("Kore"))
-    ]
+    for {id, label} <- [
+          {"gemini-live-1", "Gemini Live 1"},
+          {"gemini-4-live", "Gemini 4 Live"},
+          {@model, "Gemini 3.8 Live"}
+        ] do
+      Model.new(id, label, recommended?(id), Model.free_voice("Kore"))
+    end
   end
 
   def new(options) when is_list(options) do

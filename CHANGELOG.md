@@ -9,8 +9,8 @@
   voices from your Fish Audio workspace.
 - Check `requires_llm` in the speech-to-speech model catalog to see whether
   an agent needs a separate language model.
-- Use Gemini Live 1 or Gemini 4 Live for turn-based calls, or choose Gemini
-  Live Duplex 1 for continuous conversation. Search Google AI Studio’s
+- Choose Gemini Live 1 (recommended) or Gemini 4 Live for turn-based calls,
+  or Gemini Live Duplex 1 for continuous conversation. Search Google AI Studio’s
   expanded voice library with all three models.
 - Choose OpenAI GPT-Live 1.1 or 1.2 for speech-to-speech agents. You can
   keep the same connection and choose the voice and delegated model separately.

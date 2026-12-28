@@ -51,7 +51,7 @@ defmodule Vxpipe.CallEngine.Speech.ModelCatalogTest do
           {"elevenlabs", :sts, "eleven_realtime_v1_mini"},
           {"google", :stt, "gemini-3.5-transcribe-live"},
           {"google", :tts, "gemini-3.1-flash-tts-preview"},
-          {"google", :sts, "gemini-3.8-live"},
+          {"google", :sts, "gemini-live-1"},
           {"fish_audio", :sts, "realtime-1-mini"},
           {"openai", :sts, "gpt-live-1.2"},
           {"rime", :tts, "coda"}
