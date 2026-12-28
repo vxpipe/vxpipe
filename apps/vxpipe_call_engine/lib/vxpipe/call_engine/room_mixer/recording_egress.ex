@@ -37,6 +37,7 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
                 room_duplicate_frames: 0,
                 agent_duplicate_frames: 0,
                 selected_connection_ids: MapSet.new(),
+                flushed_ends: %{},
                 live_handoffs: %{},
                 bound_listeners: %{}
               ]
@@ -237,6 +238,13 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
 
   def excluded(_), do: :ok
 
+  @spec reset_cadence(nil | t()) :: :ok
+  def reset_cadence(nil), do: :ok
+
+  def reset_cadence(%__MODULE__{} = state) do
+    Enum.each(state.live_handoffs, fn {_, handoff} -> EgressHandoff.reset_cadence(handoff) end)
+  end
+
   @spec install_policy(nil | t(), Snapshot.t()) :: {non_neg_integer(), nil | t()}
   def install_policy(nil, _snapshot), do: {0, nil}
 
@@ -285,24 +293,16 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
             )
       }
 
-      case dedupe_put(state, frame) do
-        {:duplicate, state} ->
-          {:ok, state}
+      size = state.configuration.frame_samples
+      slot = div(frame.timestamp, size) * size
 
-        {:insert, state} ->
-          case TimestampBuffer.put(
-                 state.buffer,
-                 frame_with_evidence(frame, 0, nil, state.connection_order)
-               ) do
-            {:ok, buffer} ->
-              {:ok, %{state | buffer: buffer}}
+      last_end = Map.get(state.flushed_ends, RecordingSelection.group_key(frame), 0)
 
-            {:error, :buffer_full} ->
-              {:error, :buffer_full, %{state | buffer_overflows: state.buffer_overflows + 1}}
-
-            {:error, reason} ->
-              {:error, reason, state}
-          end
+      if slot <= state.buffer.last_flushed_timestamp or frame.timestamp < last_end do
+        :ok = EgressHandoff.count_rejection(handoff)
+        {:error, :stale_timestamp, state}
+      else
+        dedupe_put(state, frame, slot, size)
       end
     else
       {:error, reason} ->
@@ -316,9 +316,27 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
 
   def take_through(%__MODULE__{} = state, timestamp) do
     case TimestampBuffer.take_through(state.buffer, timestamp) do
-      {:ok, buckets, buffer} -> {:ok, buckets, %{state | buffer: buffer}}
-      {:error, reason} -> {:error, reason}
+      {:ok, buckets, buffer} ->
+        ends = flushed_ends(state, buckets, timestamp)
+        {:ok, buckets, %{state | buffer: buffer, flushed_ends: ends}}
+
+      {:error, reason} ->
+        {:error, reason}
     end
+  end
+
+  # Only the last released bucket can overlap the next one. Remember its
+  # sample ends, never its PCM, to reject copies after the writer consumed it.
+  defp flushed_ends(state, buckets, timestamp) do
+    size = state.configuration.frame_samples
+    slot = div(timestamp, size) * size
+    pending = Map.reject(state.flushed_ends, fn {_, finish} -> finish <= slot + size end)
+
+    for {^slot, bucket} <- buckets,
+        {_, frame} <- bucket,
+        frame.timestamp > slot,
+        into: pending,
+        do: {RecordingSelection.group_key(frame), frame.timestamp + size}
   end
 
   @spec stats(nil | t()) :: map()
@@ -347,84 +365,67 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingEgress do
     })
   end
 
-  # Bounded source deduplication shared by room-origin and agent-origin
-  # accepted frames. Within one room-clock timestamp, frames sharing a
-  # selection group (room together, otherwise per source) are reduced to one:
-  # first accepted wins, except a different payload chooses the newest
-  # admitted listener. Equivalent payloads preserve the first accepted frame
-  # while tracking the highest admission rank seen for that payload, so a
-  # later different payload is compared against the payload's best rank
-  # instead of only the first frame's rank. Duplicates are counted and the
-  # winning connection is recorded; PCM is never stored in metadata and no
-  # per-timestamp history is kept beyond the bounded egress buffer.
-  @spec dedupe_put(t(), NormalizedFrame.t()) :: {:duplicate, t()} | {:insert, t()}
-  defp dedupe_put(%__MODULE__{} = state, %NormalizedFrame{} = frame) do
-    bucket = Map.get(state.buffer.buckets, frame.timestamp, %{})
-    group = RecordingSelection.group_key(frame)
+  # The room grid bounds memory. Select by actual playback intervals on
+  # either side of a boundary, and keep the PCM offset separate from its key.
+  defp dedupe_put(state, frame, slot, size) do
+    matches =
+      for at <- [slot - size, slot, slot + size],
+          {key, other} <- Map.get(state.buffer.buckets, at, %{}),
+          RecordingSelection.same_group?(other, frame, size) do
+        {at, key, other}
+      end
+      |> Enum.sort_by(fn {_, _, other} -> {other.payload != frame.payload, other.timestamp} end)
 
-    existing =
-      Enum.find(bucket, fn {_key, other} ->
-        RecordingSelection.group_key(other) == group
-      end)
+    case matches do
+      [] ->
+        insert(
+          state,
+          state.buffer,
+          slot,
+          frame_with_evidence(frame, 0, nil, state.connection_order)
+        )
 
-    case existing do
-      nil ->
-        {:insert, state}
+      [{at, key, kept} | rest] ->
+        {winner, selected} = select(kept, frame, rest, state.connection_order, size)
+        duplicates = kept.recording_duplicate_frames + 1
+        winner = frame_with_evidence(winner, duplicates, selected, state.connection_order)
+        buffer = TimestampBuffer.delete(state.buffer, at, key)
+        target = div(winner.timestamp, size) * size
+        insert(count_duplicate(state, frame, selected), buffer, target, winner)
+    end
+  end
 
-      {existing_key, kept} ->
-        case RecordingSelection.resolve(kept, frame, state.connection_order) do
-          :distinct ->
-            {:insert, state}
+  defp select(kept, incoming, rest, order, size) do
+    # When a listener straddles two distinct frames, keep the already
+    # non-overlapping timeline. Equivalent copies still count as evidence.
+    case RecordingSelection.resolve(kept, incoming, order, size) do
+      {:keep_first, 1, selected} ->
+        winner = RecordingSelection.track_equivalent(kept, incoming, order)
 
-          {:keep_first, 1, selected} ->
-            kept_duplicates = Map.get(kept, :recording_duplicate_frames, 0) + 1
-
-            updated = %{
-              kept
-              | recording_duplicate_frames: kept_duplicates,
-                recording_selected_connection_id: selected
-            }
-
-            updated =
-              if kept.payload == frame.payload do
-                RecordingSelection.track_equivalent(updated, frame, state.connection_order)
-              else
-                updated
-              end
-
-            buffer = %{
-              state.buffer
-              | buckets:
-                  Map.put(
-                    state.buffer.buckets,
-                    frame.timestamp,
-                    Map.put(bucket, existing_key, updated)
-                  )
-            }
-
-            {:duplicate, count_duplicate(%{state | buffer: buffer}, frame, selected)}
-
-          {:replace, 1, selected} ->
-            kept_duplicates = Map.get(kept, :recording_duplicate_frames, 0) + 1
-
-            incoming =
-              frame_with_evidence(frame, kept_duplicates, selected, state.connection_order)
-
-            pruned = Map.delete(bucket, existing_key)
-            new_key = TimestampBuffer.source_key(incoming)
-
-            buffer = %{
-              state.buffer
-              | buckets:
-                  Map.put(
-                    state.buffer.buckets,
-                    frame.timestamp,
-                    Map.put(pruned, new_key, incoming)
-                  )
-            }
-
-            {:duplicate, count_duplicate(%{state | buffer: buffer}, frame, selected)}
+        if rest == [] and incoming.payload == kept.payload do
+          {%{winner | timestamp: min(incoming.timestamp, kept.timestamp)}, selected}
+        else
+          {winner, selected}
         end
+
+      {:replace, 1, selected} when rest == [] ->
+        {incoming, selected}
+
+      {:replace, 1, _selected} ->
+        {kept, kept.connection_id}
+    end
+  end
+
+  defp insert(state, buffer, slot, frame) do
+    case TimestampBuffer.put(buffer, frame, slot) do
+      {:ok, updated} ->
+        {:ok, %{state | buffer: updated}}
+
+      {:error, :buffer_full} ->
+        {:error, :buffer_full, %{state | buffer_overflows: state.buffer_overflows + 1}}
+
+      {:error, reason} ->
+        {:error, reason, state}
     end
   end
 

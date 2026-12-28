@@ -27,9 +27,14 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingSelection do
     end
   end
 
-  @spec same_group?(NormalizedFrame.t(), NormalizedFrame.t()) :: boolean()
-  def same_group?(%NormalizedFrame{} = a, %NormalizedFrame{} = b) do
-    a.timestamp == b.timestamp and group_key(a) == group_key(b)
+  # Copies on different listeners can start anywhere within one frame.
+  # Adjacent frames on a single output meet at the endpoint without overlap.
+  @spec overlap?(integer(), integer(), pos_integer()) :: boolean()
+  def overlap?(a, b, size), do: abs(a - b) < size
+
+  @spec same_group?(NormalizedFrame.t(), NormalizedFrame.t(), pos_integer()) :: boolean()
+  def same_group?(%NormalizedFrame{} = a, %NormalizedFrame{} = b, size \\ 1) do
+    overlap?(a.timestamp, b.timestamp, size) and group_key(a) == group_key(b)
   end
 
   @spec equivalent_max_order(NormalizedFrame.t(), %{String.t() => non_neg_integer()}) ::
@@ -62,22 +67,44 @@ defmodule Vxpipe.CallEngine.RoomMixer.RecordingSelection do
           admission_order(incoming.connection_id, connection_order)
         )
 
-      %{kept | recording_equivalent_max_order: max_order}
+      %{
+        kept
+        | recording_equivalent_max_order: max_order,
+          recording_window: earliest_window(kept.recording_window, incoming.recording_window)
+      }
     else
       kept
     end
   end
+
+  # Equal PCM can be confirmed on either transport. Listener selection is
+  # independent of the earliest evidence that the audio was sent and finished.
+  defp earliest_window(nil, window), do: window
+  defp earliest_window(window, nil), do: window
+
+  defp earliest_window({sent, finish}, {other_sent, other_finish}),
+    do: {min(sent, other_sent), min(finish, other_finish)}
 
   @type resolution ::
           {:keep_first, non_neg_integer(), String.t()}
           | {:replace, non_neg_integer(), String.t()}
           | :distinct
 
-  @spec resolve(NormalizedFrame.t(), NormalizedFrame.t(), %{String.t() => non_neg_integer()}) ::
+  @spec resolve(
+          NormalizedFrame.t(),
+          NormalizedFrame.t(),
+          %{String.t() => non_neg_integer()},
+          pos_integer()
+        ) ::
           resolution()
-  def resolve(%NormalizedFrame{} = kept, %NormalizedFrame{} = incoming, connection_order)
+  def resolve(
+        %NormalizedFrame{} = kept,
+        %NormalizedFrame{} = incoming,
+        connection_order,
+        size \\ 1
+      )
       when is_map(connection_order) do
-    if same_group?(kept, incoming) do
+    if same_group?(kept, incoming, size) do
       if kept.payload == incoming.payload do
         selected = Map.get(kept, :recording_selected_connection_id) || kept.connection_id
         {:keep_first, 1, selected}

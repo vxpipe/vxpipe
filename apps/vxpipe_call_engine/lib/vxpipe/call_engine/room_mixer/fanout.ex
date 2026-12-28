@@ -168,7 +168,7 @@ defmodule Vxpipe.CallEngine.RoomMixer.Fanout do
     tagged_egress = Enum.map(egress, &{TimestampBuffer.source_key(&1), :egress, &1})
 
     (tagged_ingress ++ tagged_egress)
-    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.sort_by(fn {key, _, frame} -> {frame.timestamp, key} end)
     |> Enum.reduce(totals, fn {_key, provenance, frame}, totals ->
       concrete_mode =
         case provenance do
@@ -217,7 +217,8 @@ defmodule Vxpipe.CallEngine.RoomMixer.Fanout do
       recipient_participant_id: delivery.entry.recipient_id,
       mode: :room_track,
       source_participant_ids: ["__room__"],
-      timestamp: delivery.timestamp,
+      timestamp: frame.timestamp,
+      recording_window: frame.recording_window,
       output_generation: Map.get(delivery.entry, :output_generation, 0),
       policy_revision: SubscriptionCatalog.interval(delivery.entry, delivery.policy),
       sample_rate: delivery.format.sample_rate,
@@ -238,7 +239,8 @@ defmodule Vxpipe.CallEngine.RoomMixer.Fanout do
       recipient_participant_id: delivery.entry.recipient_id,
       mode: mode,
       source_participant_ids: [frame.source_participant_id],
-      timestamp: delivery.timestamp,
+      timestamp: frame.timestamp,
+      recording_window: frame.recording_window,
       output_generation: Map.get(delivery.entry, :output_generation, 0),
       policy_revision: SubscriptionCatalog.interval(delivery.entry, delivery.policy),
       sample_rate: delivery.format.sample_rate,

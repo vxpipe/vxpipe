@@ -36,8 +36,9 @@ defmodule Vxpipe.CallEngine.RoomMixer.OpeningGate do
   def awaiting?(%__MODULE__{}), do: false
 
   @spec admits_recording?(t(), map()) :: boolean()
-  def admits_recording?(%__MODULE__{minimum_timestamp: nil} = _gate, %{origin: :room} = frame),
-    do: is_integer(Map.get(frame, :timestamp)) and Map.get(frame, :timestamp) >= 0
+  # A permitted room cue may finish after the participant gate opens.
+  def admits_recording?(%__MODULE__{}, %{origin: :room, timestamp: timestamp}),
+    do: is_integer(timestamp) and timestamp >= 0
 
   def admits_recording?(%__MODULE__{} = gate, %{timestamp: timestamp}),
     do: admits?(gate, timestamp)

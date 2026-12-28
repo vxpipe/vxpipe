@@ -1,6 +1,7 @@
 defmodule Vxpipe.Gateway.Media.AudioOutput.Delivery do
   @moduledoc false
 
+  alias Vxpipe.CallEngine.Recording.EgressHandoff
   alias Vxpipe.Gateway.AudioQuality.Playout
   alias Vxpipe.Gateway.Media.AudioOutput.State
 
@@ -9,6 +10,8 @@ defmodule Vxpipe.Gateway.Media.AudioOutput.Delivery do
     case :queue.out(state.queue) do
       {{:value, frame}, queue} ->
         frame = observe_playout(state, frame)
+        # A later permission grant cannot authorize a frame already dispatched.
+        interval = EgressHandoff.interval(state.recording_egress)
 
         case safe_push(state.pipeline, state.pipeline_id, frame) do
           :ok ->
@@ -16,6 +19,8 @@ defmodule Vxpipe.Gateway.Media.AudioOutput.Delivery do
              %{
                state
                | in_flight: frame,
+                 playback_window: previous_window(state, interval),
+                 recording_interval: interval,
                  playout: Playout.frame(state.playout, state.current),
                  queue: queue,
                  delivered_sequence_next: frame.sequence_number + 1
@@ -35,6 +40,16 @@ defmodule Vxpipe.Gateway.Media.AudioOutput.Delivery do
   end
 
   def drain(%State{} = state), do: {:ok, state}
+
+  # A new recording interval must not inherit a deadline from before consent.
+  # The room mix is paced continuously and is never offered to the recording.
+  defp previous_window(%{current: %{audio_scope: :mixed}} = state, _interval),
+    do: state.playback_window
+
+  defp previous_window(%{recording_interval: interval} = state, interval),
+    do: state.playback_window
+
+  defp previous_window(_state, _interval), do: nil
 
   defp observe_playout(%State{pipeline: Vxpipe.Gateway.Telephony.SIP.Output} = state, frame) do
     case Vxpipe.CallEngine.Diagnostics.ProbeCapture.stage_sip(

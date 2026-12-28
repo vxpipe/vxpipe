@@ -24,6 +24,12 @@
   for one agent with `participants.<agent>.capabilities.llm`. Provider discovery
   and validation use the same `llm` key.
 
+### Fixed
+
+- Phone recordings keep the last confirmed speech frame when a call ends
+  immediately after playback. A late playback timer no longer inserts a
+  silent frame into continuous speech.
+
 ## 0.8.3 - 2026-12-27
 
 ### Fixed

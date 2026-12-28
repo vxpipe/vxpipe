@@ -126,6 +126,36 @@ defmodule Vxpipe.CallEngine.RoomMixerRecordingDeduplicationTest do
     assert stats.recording_egress_room_duplicate_frames == 0
   end
 
+  for skew <- [1, 10, 12, 19] do
+    test "listeners #{skew} ms apart preserve one continuous track when arrival order reverses" do
+      {mixer, _recorder, identity, _stream} = start_agent_room("paced", 160)
+      {:ok, early} = RoomMixer.open_recording_egress(mixer, "early")
+      {:ok, late} = RoomMixer.open_recording_egress(mixer, "late")
+      first = :binary.copy(<<42, 0>>, 160)
+      second = :binary.copy(<<43, 0>>, 160)
+
+      for {handoff, start, payload} <- [
+            {late, 39 + unquote(skew), first},
+            {early, 39, first},
+            {early, 59, second},
+            {late, 59 + unquote(skew), second}
+          ] do
+        frame = egress(identity, "agent-1", handoff.connection_id, :participant, payload)
+        playout = {start, start, EgressHandoff.interval(handoff)}
+        assert :ok = EgressHandoff.offer(handoff, frame, playout)
+      end
+
+      assert {:ok, %{delivered: 2}} = RoomMixer.flush_through(mixer, 800)
+      assert_receive {:test_recording_chunk, _, a}
+      assert_receive {:test_recording_chunk, _, b}
+      assert {a.offset_samples, a.payload} == {39 * 8, first}
+      assert {b.offset_samples, b.payload} == {59 * 8, second}
+      assert a.recording_duplicate_frames == 1
+      assert a.recording_selected_connection_id == "late"
+      assert b.recording_duplicate_frames == 1
+    end
+  end
+
   test "agent different payload chooses newest admitted listener" do
     {mixer, _recording, identity, _agent_stream} = start_agent_room("agent-diff")
     assert {:ok, handoff_1} = RoomMixer.open_recording_egress(mixer, "listener-1")
@@ -258,7 +288,7 @@ defmodule Vxpipe.CallEngine.RoomMixerRecordingDeduplicationTest do
     {mixer, recording, identity}
   end
 
-  defp start_agent_room(suffix) do
+  defp start_agent_room(suffix, samples \\ 2) do
     identity = %{
       tenant_id: "tenant-dedupe",
       call_id: "call-#{suffix}",
@@ -267,7 +297,7 @@ defmodule Vxpipe.CallEngine.RoomMixerRecordingDeduplicationTest do
     }
 
     token = make_ref()
-    mixer = start_mixer(identity, token)
+    mixer = start_mixer(identity, token, samples)
     :ok = apply_policy(mixer, 0, true, ["agent-1", "alice"])
 
     recording =
@@ -291,7 +321,7 @@ defmodule Vxpipe.CallEngine.RoomMixerRecordingDeduplicationTest do
     {mixer, recording, identity, agent_stream}
   end
 
-  defp start_mixer(identity, recording_token) do
+  defp start_mixer(identity, recording_token, samples \\ 2) do
     start_supervised!(
       {RoomMixer,
        Map.to_list(identity) ++
@@ -300,7 +330,7 @@ defmodule Vxpipe.CallEngine.RoomMixerRecordingDeduplicationTest do
            recording_token: recording_token,
            sample_rate: 8_000,
            channels: 1,
-           frame_samples: 2,
+           frame_samples: samples,
            maximum_buffered_timestamps: 8,
            maximum_sink_frames: 8,
            clock: fn -> Process.get(:egress_clock_ms, 0) end,

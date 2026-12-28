@@ -152,6 +152,214 @@ defmodule Vxpipe.CallEngine.RoomMixerOpeningRecordingTest do
     assert {:ok, []} = RoomMixer.take(room_sub, 4)
   end
 
+  test "phone and immediate egress share a slot at an opening between frame boundaries" do
+    mixer = start_mixer(awaiting_opening_audio: true, clock: fn -> 119 end, frame_samples: 160)
+    :ok = apply_policy(mixer, 0, true, ["agent"])
+    {:ok, track} = subscribe_recording(mixer, "agent", {:individual_tracks, ["agent"]})
+    :ok = RoomMixer.complete_opening(mixer)
+
+    {:ok, early} = RoomMixer.open_recording_egress(mixer, "early")
+    {:ok, phone} = RoomMixer.open_recording_egress(mixer, "phone")
+    {:ok, web} = RoomMixer.open_recording_egress(mixer, "web")
+    payload = :binary.copy(<<42, 0>>, 160)
+
+    for {id, handoff, start} <- [{"early", early, 118}, {"phone", phone, 120}] do
+      frame = egress("agent", id, :participant, payload)
+
+      assert :ok =
+               EgressHandoff.offer(
+                 handoff,
+                 frame,
+                 {start, start, EgressHandoff.interval(handoff)}
+               )
+    end
+
+    assert :ok = EgressHandoff.offer(web, egress("agent", "web", :participant, payload))
+    assert {:ok, %{delivered: 1}} = RoomMixer.flush_through(mixer, 1_200)
+    assert {:ok, [frame]} = RoomMixer.take(track, 4)
+    assert frame.timestamp == 119 * 8
+    assert frame.recording_selected_connection_id == "phone"
+    assert frame.recording_duplicate_frames == 1
+  end
+
+  test "recording clips the actual start, even for an offer after a frozen cutoff" do
+    clock = :atomics.new(1, [])
+    :atomics.put(clock, 1, 101)
+
+    mixer =
+      start_mixer(
+        awaiting_opening_audio: true,
+        clock: fn -> :atomics.get(clock, 1) end,
+        frame_samples: 160
+      )
+
+    :ok = apply_policy(mixer, 0, true, ["agent"])
+    {:ok, track} = subscribe_recording(mixer, "agent", {:individual_tracks, ["agent"]})
+    :ok = RoomMixer.complete_opening(mixer)
+    {:ok, web} = RoomMixer.open_recording_egress(mixer, "web")
+    :atomics.put(clock, 1, 120)
+    payload = :binary.copy(<<42, 0>>, 160)
+    assert :ok = EgressHandoff.offer(web, egress("agent", "web", :participant, payload))
+    token = recording_token(mixer)
+    assert {:ok, %{"agent" => []}} = RoomMixer.recording_tail(mixer, token, 119)
+    assert {:ok, %{"agent" => [partial]}} = RoomMixer.recording_tail(mixer, token, 121)
+    assert partial.payload == :binary.copy(<<42, 0>>, 8)
+    assert partial.timestamp == 120 * 8
+    assert {:ok, %{delivered: 1}} = RoomMixer.flush_through(mixer, 1_200)
+    assert {:ok, [whole]} = RoomMixer.take(track, 1)
+    assert whole.timestamp == partial.timestamp
+    assert whole.payload == payload
+  end
+
+  test "one millisecond of send jitter does not add gaps to continuous immediate audio" do
+    clock = :atomics.new(1, [])
+    mixer = start_mixer(clock: fn -> :atomics.get(clock, 1) end, frame_samples: 160)
+    :ok = apply_policy(mixer, 0, true, ["agent"])
+    {:ok, _track} = subscribe_recording(mixer, "agent", {:individual_tracks, ["agent"]})
+    {:ok, web} = RoomMixer.open_recording_egress(mixer, "web")
+
+    for ms <- [120, 141, 162] do
+      :atomics.put(clock, 1, ms)
+      payload = :binary.copy(<<ms, 0>>, 160)
+      assert :ok = EgressHandoff.offer(web, egress("agent", "web", :participant, payload))
+    end
+
+    token = recording_token(mixer)
+    assert {:ok, %{"agent" => frames}} = RoomMixer.recording_tail(mixer, token, 190)
+    assert Enum.map(frames, & &1.timestamp) == [120 * 8, 140 * 8, 160 * 8]
+    assert {:ok, %{"agent" => [a, b]}} = RoomMixer.recording_tail(mixer, token, 161)
+    assert a.payload == :binary.copy(<<120, 0>>, 160)
+    assert b.payload == :binary.copy(<<141, 0>>, 160)
+  end
+
+  test "a later WebRTC send cannot shorten a fully confirmed phone copy at hangup" do
+    clock = :atomics.new(1, [])
+    mixer = start_mixer(clock: fn -> :atomics.get(clock, 1) end, frame_samples: 160)
+    :ok = apply_policy(mixer, 0, true, ["agent"])
+    {:ok, _track} = subscribe_recording(mixer, "agent", {:individual_tracks, ["agent"]})
+    {:ok, web} = RoomMixer.open_recording_egress(mixer, "web")
+    {:ok, phone} = RoomMixer.open_recording_egress(mixer, "phone")
+
+    for {start, sent} <- [{121, 121}, {141, 160}] do
+      :atomics.put(clock, 1, sent)
+      payload = :binary.copy(<<start, 0>>, 160)
+      :ok = EgressHandoff.offer(web, egress("agent", "web", :participant, payload))
+      playout = {start, start, EgressHandoff.interval(phone)}
+      :ok = EgressHandoff.offer(phone, egress("agent", "phone", :participant, payload), playout)
+    end
+
+    assert {:ok, %{"agent" => frames}} =
+             RoomMixer.recording_tail(mixer, recording_token(mixer), 161)
+
+    assert Enum.map(frames, &byte_size(&1.payload)) == [320, 320]
+    assert Enum.map(frames, & &1.recording_selected_connection_id) == ["web", "web"]
+  end
+
+  test "a permitted opening cue can be confirmed after the opening has finished" do
+    mixer = start_mixer(awaiting_opening_audio: true, clock: fn -> 119 end, frame_samples: 160)
+    :ok = apply_policy(mixer, 0, true, ["caller"])
+    {:ok, track} = subscribe_recording(mixer, "room", :room_track)
+    {:ok, phone} = RoomMixer.open_recording_egress(mixer, "phone")
+    :ok = RoomMixer.complete_opening(mixer)
+    payload = :binary.copy(<<42, 0>>, 160)
+    frame = egress("caller", "phone", :room, payload)
+    assert :ok = EgressHandoff.offer(phone, frame, {110, 110, EgressHandoff.interval(phone)})
+    assert {:ok, %{delivered: 1}} = RoomMixer.flush_through(mixer, 1_200)
+    assert {:ok, [cue]} = RoomMixer.take(track, 1)
+    assert cue.timestamp == 110 * 8
+    assert cue.payload == payload
+  end
+
+  test "an immediate reply does not inherit the room opening's timing" do
+    clock = :atomics.new(1, [])
+
+    mixer =
+      start_mixer(
+        awaiting_opening_audio: true,
+        clock: fn -> :atomics.get(clock, 1) end,
+        frame_samples: 160
+      )
+
+    :ok = apply_policy(mixer, 0, true, ["agent", "caller"])
+    {:ok, _track} = subscribe_recording(mixer, "agent", {:individual_tracks, ["agent"]})
+    {:ok, web} = RoomMixer.open_recording_egress(mixer, "web")
+    :atomics.put(clock, 1, 120)
+    :ok = EgressHandoff.offer(web, egress("caller", "web", :room, :binary.copy(<<1, 0>>, 160)))
+    :atomics.put(clock, 1, 141)
+    :ok = RoomMixer.complete_opening(mixer)
+
+    :ok =
+      EgressHandoff.offer(web, egress("agent", "web", :participant, :binary.copy(<<2, 0>>, 160)))
+
+    assert {:ok, %{"agent" => [reply]}} =
+             RoomMixer.recording_tail(mixer, recording_token(mixer), 161)
+
+    assert reply.timestamp == 141 * 8
+  end
+
+  test "an excluded frame cannot set the clock for post-opening speech on the same connection" do
+    clock = :atomics.new(1, [])
+
+    mixer =
+      start_mixer(
+        awaiting_opening_audio: true,
+        clock: fn -> :atomics.get(clock, 1) end,
+        frame_samples: 160
+      )
+
+    :ok = apply_policy(mixer, 0, true, ["agent"])
+    {:ok, _track} = subscribe_recording(mixer, "agent", {:individual_tracks, ["agent"]})
+    {:ok, web} = RoomMixer.open_recording_egress(mixer, "web")
+    :atomics.put(clock, 1, 98)
+
+    :ok =
+      EgressHandoff.offer(web, egress("agent", "web", :participant, :binary.copy(<<1, 0>>, 160)))
+
+    assert RoomMixer.stats(mixer).recording_egress_buffered_timestamps == 0
+    :atomics.put(clock, 1, 119)
+    :ok = RoomMixer.complete_opening(mixer)
+    :atomics.put(clock, 1, 137)
+    payload = :binary.copy(<<2, 0>>, 160)
+    :ok = EgressHandoff.offer(web, egress("agent", "web", :participant, payload))
+
+    assert {:ok, %{"agent" => [reply]}} =
+             RoomMixer.recording_tail(mixer, recording_token(mixer), 157)
+
+    assert reply.timestamp == 137 * 8
+    assert reply.payload == payload
+  end
+
+  test "a listener copy across the last flushed boundary cannot overlap recorded speech" do
+    mixer = start_mixer(frame_samples: 160)
+    :ok = apply_policy(mixer, 0, true, ["agent"])
+    {:ok, _track} = subscribe_recording(mixer, "agent", {:individual_tracks, ["agent"]})
+    {:ok, early} = RoomMixer.open_recording_egress(mixer, "early")
+    {:ok, late} = RoomMixer.open_recording_egress(mixer, "late")
+    payload = :binary.copy(<<42, 0>>, 160)
+
+    :ok =
+      EgressHandoff.offer(
+        early,
+        egress("agent", "early", :participant, payload),
+        {119, 119, EgressHandoff.interval(early)}
+      )
+
+    assert {:ok, %{delivered: 1}} = RoomMixer.flush_through(mixer, 100 * 8)
+
+    :ok =
+      EgressHandoff.offer(
+        late,
+        egress("agent", "late", :participant, payload),
+        {120, 120, EgressHandoff.interval(late)}
+      )
+
+    assert {:ok, %{"agent" => [only]}} =
+             RoomMixer.recording_tail(mixer, recording_token(mixer), 450)
+
+    assert only.timestamp == 119 * 8
+    assert RoomMixer.stats(mixer).recording_egress_rejected_frames == 1
+  end
+
   defp start_mixer(overrides) do
     base = [
       tenant_id: @identity.tenant_id,

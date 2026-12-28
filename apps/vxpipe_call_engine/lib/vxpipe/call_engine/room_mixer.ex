@@ -302,6 +302,10 @@ defmodule Vxpipe.CallEngine.RoomMixer do
   end
 
   def handle_call(:complete_opening, _from, state) do
+    if OpeningGate.awaiting?(state.opening_gate) do
+      :ok = RecordingEgress.reset_cadence(state.recording_egress)
+    end
+
     {:reply, :ok, %{state | opening_gate: OpeningGate.open(state.opening_gate)}}
   end
 

@@ -21,6 +21,7 @@ defmodule Vxpipe.CallEngine.Media.MixedFrame do
   defstruct @enforce_keys ++
               [
                 output_generation: 0,
+                recording_window: nil,
                 recording_duplicate_frames: 0,
                 recording_selected_connection_id: nil
               ]
@@ -41,6 +42,7 @@ defmodule Vxpipe.CallEngine.Media.MixedFrame do
           mode: mode(),
           source_participant_ids: [String.t()],
           timestamp: non_neg_integer(),
+          recording_window: nil | {non_neg_integer(), non_neg_integer()},
           policy_revision: non_neg_integer(),
           output_generation: non_neg_integer(),
           sample_rate: pos_integer(),
