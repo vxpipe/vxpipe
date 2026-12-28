@@ -144,6 +144,7 @@ defmodule Vxpipe.CallEngine.TelemetryTest do
 
     for {adapter, label} <- [
           {Vxpipe.Providers.FishAudio.RealtimeSession, :fish_audio},
+          {Vxpipe.Providers.FishAudio.LiveSession, :fish_audio},
           {Vxpipe.Providers.ElevenLabs.RealtimeSession, :elevenlabs},
           {Vxpipe.Providers.Google.STSSession, :google},
           {Vxpipe.Providers.OpenAI.GPTLiveSession, :openai}

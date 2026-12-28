@@ -11,6 +11,22 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation do
   @enforce_keys [:system_prompt, :tools]
   defstruct @enforce_keys ++ [fixed_opening: nil]
 
+  def prepare(plan, participant, options) do
+    case Vxpipe.CallEngine.Speech.ResponsePath.resolve(
+           :speech_to_speech,
+           participant.capabilities.speech_to_speech
+         ) do
+      :speech_with_llm ->
+        {:ok, :speech_with_llm, nil, nil}
+
+      :native_speech ->
+        with {:ok, integrations} <- AgentActivation.mcp_integrations(participant, options),
+             {:ok, activation, registry} <- resolve(plan, participant, options) do
+          {:ok, activation, registry, remote_mcp(participant, integrations, options)}
+        end
+    end
+  end
+
   def resolve(plan, participant, options) do
     with :ok <- native_tools_supported(participant.tools),
          {:ok, prompt} <-

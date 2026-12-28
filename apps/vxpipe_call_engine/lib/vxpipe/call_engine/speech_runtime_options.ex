@@ -289,7 +289,11 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     do: Keyword.validate(settings, [])
 
   defp validate_options(adapter, :speech_to_speech, settings)
-       when adapter in [RealtimeSession, Vxpipe.Providers.FishAudio.RealtimeSession],
+       when adapter in [
+              RealtimeSession,
+              Vxpipe.Providers.FishAudio.RealtimeSession,
+              Vxpipe.Providers.FishAudio.LiveSession
+            ],
        do: Keyword.validate(settings, [])
 
   defp validate_options(_provider, _kind, _settings),

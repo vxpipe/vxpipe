@@ -11,6 +11,13 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(assisted(), expects: ResponsePath.kinds(:speech_with_llm) == [:speech_to_speech, :llm])
   end
 
+  laws "one caller turn source stays active across shared recognizer configurations" do
+    law(delegated(), expects: ResponsePath.caller_source(:agent, true) == :sts)
+    law(alone(), expects: ResponsePath.caller_source(:agent, false) == :sts)
+    law(human(), expects: ResponsePath.caller_source(:provider, true) == :human_stt)
+    law(native_only(), expects: ResponsePath.caller_source(:provider, false) == :sts)
+  end
+
   laws "only a reply with no speech can retire without playout evidence" do
     law(failed_inference(), expects: LLMReply.unspoken?(:open, 0))
     law(streaming(), expects: not LLMReply.unspoken?(:open, 1))

@@ -535,9 +535,8 @@ defmodule Vxpipe.CallEngine.PlanStartup do
                  participant,
                  credential_options(plan, options)
                ),
-             {:ok, integrations} <- AgentActivationOptions.mcp_integrations(participant, options),
-             {:ok, activation, tool_registry} <-
-               SpeechToSpeechActivation.resolve(plan, participant, options),
+             {:ok, activation, tool_registry, remote_mcp} <-
+               SpeechToSpeechActivation.prepare(plan, participant, options),
              {:ok, {^provider_module, runtime_options} = runtime_provider, provider_private} <-
                SpeechToSpeechRuntime.provider(provider, settings, activation),
              {:ok, usage_provider} <-
@@ -548,6 +547,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
                ) do
           {:ok,
            %SpeechToSpeechRuntime{
+             reply_source: if(activation == :speech_with_llm, do: :agent, else: :provider),
              call_id: plan.call_id,
              participant_id: participant.participant_id,
              activation_id: participant.activation_id,
@@ -555,7 +555,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
              tool_registry: tool_registry,
              tool_invocation_options:
                InvocationConfig.for_participant(plan, participant, tool_settings),
-             remote_mcp: SpeechToSpeechActivation.remote_mcp(participant, integrations, options),
+             remote_mcp: remote_mcp,
              provider: runtime_provider,
              provider_private: provider_private,
              usage_provider: usage_provider

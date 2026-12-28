@@ -26,6 +26,11 @@ defmodule Vxpipe.CallEngine.Speech.ResponsePath do
   def from_descriptor(%{requires_llm: true}), do: :speech_with_llm
   def from_descriptor(_other), do: :native_speech
 
+  @doc "Select one authority for caller turns during a speech-to-speech call."
+  def caller_source(:agent, true), do: :sts
+  def caller_source(_, true), do: :human_stt
+  def caller_source(_, false), do: :sts
+
   def kinds(:llm_tts), do: [:llm, :text_to_speech]
   def kinds(:native_speech), do: [:speech_to_speech]
   def kinds(:speech_with_llm), do: [:speech_to_speech, :llm]

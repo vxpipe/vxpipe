@@ -20,6 +20,7 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
   ]
   defstruct @enforce_keys ++
               [
+                reply_source: :provider,
                 guardrails: nil,
                 tool_registry: nil,
                 tool_invocation_options: nil,
@@ -32,6 +33,7 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
           call_id: String.t(),
           participant_id: String.t(),
           activation_id: String.t() | nil,
+          reply_source: :provider | :agent,
           guardrails: nil | keyword(),
           tool_registry: nil | Vxpipe.AgentRuntime.ToolRegistry.t(),
           tool_invocation_options: nil | keyword(),
@@ -45,6 +47,10 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
 
   def configure(GPTLiveSession, options) do
     with {:ok, _config} <- GPTLive.new(options), do: {:ok, options}
+  end
+
+  def configure(FishAudio.LiveSession, options) do
+    with {:ok, _config} <- FishAudio.Live.new(options), do: {:ok, options}
   end
 
   def configure(FishAudio.RealtimeSession, options) do
@@ -70,6 +76,19 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
       {:ok, selected, []}
     else
       _invalid -> {:error, :invalid_configuration}
+    end
+  end
+
+  def provider({FishAudio.LiveSession, options}, settings, :speech_with_llm) do
+    with {:ok, config} <- FishAudio.Live.new(options),
+         public = [
+           model: config.model,
+           voice: config.voice,
+           language: config.language,
+           turn_control: "provider"
+         ],
+         {:ok, selected, []} <- provider({FishAudio.LiveSession, public}, settings) do
+      {:ok, selected, [config: config]}
     end
   end
 
