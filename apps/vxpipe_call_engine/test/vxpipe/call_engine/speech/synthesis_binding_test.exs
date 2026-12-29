@@ -161,6 +161,55 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
         end
       end
 
+      @tag :untimed_interruption
+      test "partial playback does not turn an untimed sentence into a spoken transcript", ctx do
+        {public, private} = runtime(ctx)
+
+        assert {:ok, session, :starting} =
+                 Session.start(ctx.scope,
+                   provider: ctx.session,
+                   options: public,
+                   private: private,
+                   usage: true
+                 )
+
+        event(session, :ready)
+        assert {:ok, descriptor} = Session.describe(session)
+        text = "One two."
+        assert {:ok, %{ref: request}} = Session.speak(session, text)
+        assert %Event{request_ref: ^request} = event(session, :input_submitted)
+        assert_receive {:test_request_tts_started, worker, ^text}, 1_000
+        monitor = Process.monitor(worker)
+        samples = div(descriptor.format.sample_rate, 5)
+        pcm = :binary.copy(<<1, 0>>, samples)
+        send(worker, {:audio, pcm})
+
+        assert_receive {:vxpipe_speech_audio,
+                        %Audio{request_ref: ^request, payload: ^pcm} = audio},
+                       1_000
+
+        assert :ok = Session.validate_audio(session, audio)
+        assert :ok = Session.ack_audio(session, audio)
+        assert_receive {:test_request_tts_audio_consumed, ^worker, :ok}, 1_000
+        assert {:ok, ticket} = Session.fence_output(session, request)
+        assert {:error, :invalid_playback} = Session.cancel(session, ticket, 201)
+        assert {:ok, playback} = Session.cancel(session, ticket, 100)
+        assert playback.request_played_ms == 100
+        assert_receive {:DOWN, ^monitor, :process, ^worker, _}, 1_000
+        assert %Event{request_ref: ^request, usage: usage} = event(session, :cancelled)
+        assert usage.usage_identity.provider == ctx.provider
+        assert usage.usage_identity.model == ctx.model
+        assert usage.generated_bytes == 2 * samples and usage.input_characters == 8
+        refute_received {:vxpipe_tts_timing, ^session, ^request, _}
+
+        assert :no_cut =
+                 Vxpipe.CallEngine.Speech.PlaybackText.cut(nil, text, playback.request_played_ms)
+
+        assert {:ok, ^playback} = Session.cancel(session, ticket, 100)
+        refute_received {:vxpipe_speech, %Event{session: ^session, request_ref: ^request}}
+        assert :ok = Session.close(session)
+      end
+
       test "cancelling while awaiting credit retains generated usage and isolates the next request",
            ctx do
         {public, private} = runtime(ctx)

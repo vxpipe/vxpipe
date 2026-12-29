@@ -23,6 +23,40 @@ defmodule Vxpipe.Providers.Mistral.TTSSessionTest do
     end
   end
 
+  @tag :untimed_interruption
+  test "untimed playback keeps measured bytes through a socket replacement" do
+    {session, wire} = start_session(usage: true)
+    text = "One two."
+    %{ref: request} = speak(session, wire, text)
+    pcm = :binary.copy(<<1, 0>>, 4_800)
+    delta(wire, wave(pcm))
+
+    assert_receive {:vxpipe_speech_audio, %Audio{request_ref: ^request, payload: ^pcm} = audio},
+                   1_000
+
+    assert :ok = Session.validate_audio(session, audio)
+    assert :ok = Session.ack_audio(session, audio)
+    assert {:ok, ticket} = Session.fence_output(session, request)
+    assert {:error, :invalid_playback} = Session.cancel(session, ticket, 201)
+    assert {:ok, playback} = Session.cancel(session, ticket, 100)
+    assert playback.request_played_ms == 100
+    assert_receive {:speech_wire_closed, ^wire}, 1_000
+    assert_receive {:speech_wire_connected, replacement}, 1_000
+    handshake(replacement)
+    assert %Event{kind: :cancelled, request_ref: ^request, usage: usage} = next(session)
+    assert usage.usage_identity.provider == :mistral
+    assert usage.usage_identity.model == "voxtral-mini-tts-3-0"
+    assert usage.input_characters == 8 and usage.generated_bytes == 9_600
+    refute_received {:vxpipe_tts_timing, ^session, ^request, _}
+
+    assert :no_cut =
+             Vxpipe.CallEngine.Speech.PlaybackText.cut(nil, text, playback.request_played_ms)
+
+    assert {:ok, ^playback} = Session.cancel(session, ticket, 100)
+    refute_received {:vxpipe_speech, %Event{session: ^session, request_ref: ^request}}
+    assert :ok = Session.close(session)
+  end
+
   test "a host tool interrupts the opening generation before a new reply is admitted" do
     {session, wire} = start_session()
     handle = speak(session, wire, "Opening")
@@ -97,7 +131,7 @@ defmodule Vxpipe.Providers.Mistral.TTSSessionTest do
         1::little-16, 24_000::little-32, 48_000::little-32, 2::little-16, bits::little-16, "data",
         byte_size(pcm)::little-32, pcm::binary>>
 
-  defp start_session do
+  defp start_session(overrides \\ []) do
     server = start_supervised!({Wire, owner: self()})
     tree = start_supervised!({CapabilityTree, owner: self()})
     {:ok, config} = TTS.new(api_key: "synthetic-key", voice: "voice_447")
@@ -105,6 +139,7 @@ defmodule Vxpipe.Providers.Mistral.TTSSessionTest do
     {:ok, session, :starting} =
       Session.start(CapabilityTree.scope(tree),
         provider: TTSSession,
+        usage: Keyword.get(overrides, :usage, false),
         options: [voice: "voice_447"],
         private: [config: %{config | endpoint: Wire.endpoint(server)}]
       )
