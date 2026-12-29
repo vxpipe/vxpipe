@@ -19,7 +19,7 @@ function transport(id = attemptId, run = runId, caller: string | null = null) {
   const stopped: Status = {...live, mediaConfirmed: false, media: "ended", state: "ended", activationId: null, reason: "hangup"};
   const snapshot = parseCallInspectionResponse(observation.snapshot);
   snapshot.call.id = run;
-  const baseline: Observation = {revision: 1, cursor: 1, usageIncomplete: false, snapshot};
+  const baseline: Observation = {serverTime: Date.parse(observation.server_time), revision: 1, cursor: 1, usageIncomplete: false, snapshot};
   const api = {
     prepare: vi.fn<DialerApi["prepare"]>().mockResolvedValue(prepared),
     start: vi.fn<DialerApi["start"]>().mockResolvedValue({...awaiting, state: "starting"}),

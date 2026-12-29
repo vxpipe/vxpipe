@@ -35,6 +35,7 @@ defmodule Vxpipe.Console.FlowDialerJSON do
   def render(%{inspection: view, cursor: cursor, expires_at: expiry}) do
     %{
       run_id: view.call.id,
+      server_time: DateTime.utc_now(),
       expires_at: expiry,
       cursor: cursor,
       revision: view.revision,

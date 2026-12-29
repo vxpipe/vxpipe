@@ -28,4 +28,25 @@ defmodule Vxpipe.Console.FlowDialerInspectionLawsTest do
     law(transient(), expects: not display(true, true, true))
     law(permitted(), expects: display(true, true, false))
   end
+
+  # The browser only repositions a later matching key in an exact time tie.
+  # Evidence from different callers or different presses stays independent.
+  def move_key(later, same_time, same_event, same_input),
+    do: later and same_time and same_event and same_input
+
+  laws "only the same transfer can break a timeline tie" do
+    law(matched(), expects: move_key(true, true, true, true))
+    law(distinct(input), expects: not move_key(true, true, false, input))
+    law(unrelated(), expects: not move_key(true, true, true, false))
+    law(previous(time, event, input), expects: not move_key(false, time, event, input))
+    law(different_time(event, input), expects: not move_key(true, false, event, input))
+  end
+
+  def live(available, ended), do: available and not ended
+
+  laws "only a live review can advance elapsed time or show connected participants" do
+    law(active(), expects: live(true, false))
+    law(expired(ended), expects: not live(false, ended))
+    law(terminal(), expects: not live(true, true))
+  end
 end

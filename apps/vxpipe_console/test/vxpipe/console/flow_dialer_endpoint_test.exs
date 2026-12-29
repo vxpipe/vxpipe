@@ -220,12 +220,16 @@ defmodule Vxpipe.Console.FlowDialerEndpointTest do
     assert action(c, :renew, req)["expires_at"] == expiry
 
     assert %{
+             "server_time" => observed_at,
              "snapshot" => %{
                "call" => %{"id" => ^run_id, "recording" => "not_requested"},
                "participants" => [_ | _]
              }
            } =
              action(c, :observe, Map.put(req, :cursor, nil))
+
+    assert {:ok, at, 0} = DateTime.from_iso8601(observed_at)
+    assert DateTime.compare(at, run.created_at) != :lt
 
     tab = %{c | tab: PublicId.uuid()}
     other = %{c | token: editor(c.tenant).token}

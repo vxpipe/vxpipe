@@ -1,9 +1,10 @@
-import { createCallDetailsStore, type CallDetailsSnapshot, type CallDetailsStore } from "@vxpipe/core";
+import type { CallDetailsReader } from "@vxpipe/core";
+import { dialerReader } from "./reader";
 import { DialerError, type DialerApi, type Observation } from "./api";
 
 export type Review = {
   id: string;
-  controller: {details: CallDetailsStore};
+  controller: {details: CallDetailsReader};
   usageIncomplete: boolean;
   reconnecting: boolean;
 };
@@ -12,11 +13,6 @@ type Events = {
   terminal(reason: string | null): void;
   gone(reason: "denied" | "expired" | "gone"): void;
 };
-
-function finalText(snapshot: CallDetailsSnapshot): CallDetailsSnapshot {
-  return {...snapshot, timeline: snapshot.timeline.filter(item =>
-    item.kind !== "message" || item.value.state !== "streaming")};
-}
 
 /** Subscribe through the private observer. No public call history reader,
  * channel, tenant key or media transcript is part of this controller. */
@@ -28,6 +24,8 @@ export function privateInspection(api: Pick<DialerApi, "observe" | "discard">, r
   let finished = false;
   let sealed = false;
   let review: Review | undefined;
+  let reader: ReturnType<typeof dialerReader> | undefined;
+  let tick: ReturnType<typeof setInterval> | undefined;
   let request: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = setTimeout(() => gone("expired"), Math.max(0, expiresAt - Date.now()));
@@ -36,6 +34,8 @@ export function privateInspection(api: Pick<DialerApi, "observe" | "discard">, r
     if (closed) return;
     closed = true;
     clearTimeout(deadline);
+    clearInterval(tick);
+    reader = undefined;
     clearTimeout(timer);
     request?.abort();
     review = undefined;
@@ -62,11 +62,15 @@ export function privateInspection(api: Pick<DialerApi, "observe" | "discard">, r
         !snapshot.incarnation || (finished && !terminal) ||
         (previous && (previous.incarnationId !== snapshot.incarnation.incarnationId ||
           previous.roomId !== snapshot.incarnation.roomId))) return false;
-    const next = terminal ? finalText(snapshot) : snapshot;
     cursor = value.cursor;
     revision = value.revision;
-    const controller = review?.controller ?? {details: createCallDetailsStore(next)};
-    if (review) controller.details.replaceBaseline(next);
+    if (reader) reader.replace(snapshot, value.serverTime);
+    else {
+      reader = dialerReader(snapshot, value.serverTime);
+      if (!terminal) tick = setInterval(() => { if (available()) reader?.tick(); }, 1000);
+    }
+    if (terminal) clearInterval(tick);
+    const controller = review?.controller ?? {details: reader.details};
     review = { id: runId, controller, usageIncomplete: value.usageIncomplete, reconnecting: false };
     const notify = terminal && !finished;
     sealed = finished = terminal;
@@ -105,11 +109,12 @@ export function privateInspection(api: Pick<DialerApi, "observe" | "discard">, r
   function finish(reason: string | null) {
     if (!available() || finished) return;
     finished = true;
-    if (review) {
+    clearInterval(tick);
+    if (review && reader) {
       // The control path can end the call while the observer is offline.
       // Keep only authorized, final evidence until the sealed response arrives.
-      const snapshot = finalText(review.controller.details.getSnapshot());
-      review.controller.details.replaceBaseline({
+      const snapshot = reader.details.getSnapshot();
+      reader.replace({
         ...snapshot,
         call: {...snapshot.call, state: "ended", terminalReason: reason},
         completeness: {...snapshot.completeness, state: "incomplete"},

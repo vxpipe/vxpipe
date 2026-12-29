@@ -6,7 +6,7 @@ import { attemptId, observation, runId } from "./testFixtures";
 
 function snapshot(revision: number, state: "running" | "ended" = "running", text = "Working…"): Observation {
   const snapshot = parseCallInspectionResponse(observation.snapshot);
-  return { cursor: revision + 2, revision, usageIncomplete: false, snapshot: {
+  return { serverTime: Date.parse(observation.server_time), cursor: revision + 2, revision, usageIncomplete: false, snapshot: {
     ...snapshot, call: {...snapshot.call, state, terminalReason: state === "ended" ? "hangup" : null},
     timeline: [{id: "m", revision, kind: "message", value: {id: "m", occurredAt: snapshot.call.createdAt,
       participantId: "caller", text, state: text.endsWith("…") ? "streaming" : "final"}}],
@@ -159,4 +159,79 @@ test.each(["failure", "finish"])("a suspended tab cannot republish expired detai
   expect(f.update).toHaveBeenCalledOnce();
   expect(f.gone).toHaveBeenCalledExactlyOnceWith("expired");
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test("live duration follows the server clock while observation waits and freezes when the call ends", async () => {
+  // Six seconds in transit before reservation counts against local expiry.
+  // Elapsed time still starts at the server's admission point.
+  const f = setup(3_594_000);
+  f.api.observe.mockResolvedValueOnce(snapshot(1)).mockImplementation(() => new Promise(() => {}));
+  const inspection = f.start();
+  await vi.advanceTimersByTimeAsync(1);
+  const details = f.current().controller.details;
+  const changed = vi.fn();
+  const unsubscribe = details.subscribe(changed);
+  const initial = details.getSnapshot();
+  await vi.advanceTimersByTimeAsync(2100);
+  expect(details.getSnapshot().call.durationMs).toBe(2000);
+  expect(details.getSnapshot().timeline).toBe(initial.timeline);
+  expect(changed).toHaveBeenCalledTimes(2);
+  inspection.finish("hangup");
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(details.getSnapshot().call.durationMs).toBe(2000);
+  const final = snapshot(2, "ended");
+  final.snapshot.call.durationMs = 2150;
+  f.api.observe.mockResolvedValueOnce(final);
+  inspection.refresh();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(details.getSnapshot().call.durationMs).toBe(2150);
+  unsubscribe();
+  inspection.close();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each(["server", "local"])("%s hangup clears connected participants without inventing joins", async end => {
+  const f = setup();
+  const value = snapshot(1, end === "server" ? "ended" : "running");
+  const states = ["speaking", "listening", "left", "inactive"] as const;
+  value.snapshot.participants = states.map(state => ({id: state, revision: 1, value: {
+    id: state, role: "agent", state, name: state, description: null, systemPrompt: null,
+    transferPolicies: [], capabilities: [], tools: [],
+  }}));
+  f.api.observe.mockResolvedValueOnce(value).mockImplementation(() => new Promise(() => {}));
+  const inspection = f.start();
+  await vi.advanceTimersByTimeAsync(1);
+  if (end === "local") inspection.finish("hangup");
+  const displayed = f.current().controller.details.getSnapshot().participants;
+  expect(displayed.map(p => p.value.state)).toEqual(["left", "left", "left", "inactive"]);
+  inspection.close();
+});
+
+test("show a transfer key once before its same-time effects while preserving the original facts", async () => {
+  const f = setup();
+  const value = snapshot(1);
+  const trigger = {type: "dtmf", eventId: "six", pressedBy: "caller", key: "6"} as const;
+  const transfer = (id: string, sequence: number) => ({id, sourceSequence: sequence, revision: sequence,
+    kind: "activity", value: {kind: "transfer", id, text: id, occurredAt: value.snapshot.call.createdAt, trigger}} as const);
+  const key = (id: string, sequence: number, eventId = id) => ({id, sourceSequence: sequence, revision: sequence,
+    kind: "activity", value: {kind: "call", id, text: id, occurredAt: value.snapshot.call.createdAt,
+      keypad: {key: "6", eventId, pressedBy: "caller", outcome: {status: "applied", action: "Transfer to Billing"}}}} as const);
+  value.snapshot.timeline = [key("previous", 1), transfer("started", 2), transfer("completed", 3),
+    key("key", 4, "six"), key("unrelated", 5)];
+  f.api.observe.mockResolvedValueOnce(value);
+  const inspection = f.start();
+  await vi.advanceTimersByTimeAsync(1);
+  const timeline = f.current().controller.details.getSnapshot().timeline;
+  expect(timeline.map(item => item.sourceSequence)).toEqual([1, 4, 2, 3, 5]);
+  expect(value.snapshot.timeline.map(item => item.sourceSequence)).toEqual([1, 2, 3, 4, 5]);
+
+  const later = key("key", 4, "six");
+  const distinct = snapshot(2);
+  distinct.snapshot.timeline = [transfer("started", 2),
+    {...later, value: {...later.value, occurredAt: "2026-01-01T04:30:01Z"}}];
+  f.api.observe.mockResolvedValueOnce(distinct);
+  inspection.refresh();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(f.current().controller.details.getSnapshot().timeline.map(item => item.id)).toEqual(["started", "key"]);
+  inspection.close();
 });

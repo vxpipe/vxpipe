@@ -14,7 +14,7 @@ export const started = {
 };
 export const connected = { ...started, media_confirmed: true, state: "active", media: "connected", activation_id: "menu-a", ready: false };
 export const observation = {
-  cursor: 1, revision: 1, run_id: runId, expires_at: started.expires_at,
+  cursor: 1, revision: 1, run_id: runId, server_time: now, expires_at: started.expires_at,
   latest_fact_sequence: 1, latest_variable_revision: 0, dropped: 0, rejected: 0,
   snapshot: {
     schema_version: 1, usage_incomplete: false, audio_quality_unavailable: true,

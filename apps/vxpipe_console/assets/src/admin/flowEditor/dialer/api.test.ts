@@ -32,10 +32,10 @@ test("observation reads only the authorized full snapshot for the same run", asy
   const { fetch, client } = setup();
   fetch.mockResolvedValueOnce(Response.json(observation));
   const result = await client.observe(attemptId, runId, null, signal);
-  expect(result).toMatchObject({ cursor: 1, revision: 1, usageIncomplete: false,
+  expect(result).toMatchObject({ serverTime: Date.parse(observation.server_time), cursor: 1, revision: 1, usageIncomplete: false,
     snapshot: { call: { id: runId }, incarnation: {incarnationId: "incarnation"} } });
   expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({ editor: tabId, revision: 3, request_id: attemptId, cursor: null });
-  for (const invalid of [{run_id: "other"}, {cursor: -1}, {revision: 0},
+  for (const invalid of [{run_id: "other"}, {server_time: "invalid"}, {cursor: -1}, {revision: 0},
     {snapshot: {...observation.snapshot, call: {...observation.snapshot.call, id: "other"}}}]) {
     fetch.mockResolvedValueOnce(Response.json({...observation, ...invalid}));
     await expect(client.observe(attemptId, runId, 1, signal)).rejects.toBeInstanceOf(DialerError);

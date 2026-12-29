@@ -64,7 +64,8 @@ function readObservation(data: ObjectValue, runId: string) {
   try {
     const snapshot = parseCallInspectionResponse(data.snapshot);
     assertValid(snapshot.call.id === runId && snapshot.incarnation !== null);
-    return { cursor: data.cursor, revision: data.revision, usageIncomplete: data.snapshot.usage_incomplete, snapshot };
+    return { cursor: data.cursor, revision: data.revision, serverTime: instant(data.server_time),
+      usageIncomplete: data.snapshot.usage_incomplete, snapshot };
   } catch {
     // Drop decoder errors that could carry fields from a private transcript.
     throw new DialerError();
