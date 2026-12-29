@@ -5,7 +5,6 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
   alias Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation
   alias Vxpipe.CallEngine.Speech.{Descriptor, Offering, TwoWay}
   alias Vxpipe.CallEngine.Speech.TwoWay.Runtime
-  alias Vxpipe.Providers.ElevenLabs.{Realtime, RealtimeSession}
   alias Vxpipe.Providers.FishAudio
   alias Vxpipe.CallEngine.Speech.Realtime.RealtimeOpening
 
@@ -49,10 +48,6 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
     with {:ok, _config} <- FishAudio.Realtime.new(options), do: {:ok, options}
   end
 
-  def configure(RealtimeSession, options) do
-    with {:ok, _config} <- Realtime.new(options), do: {:ok, options}
-  end
-
   def configure(provider, options) do
     if Runtime.session?(provider) do
       with {:ok, _config} <- Runtime.config(provider, options), do: {:ok, options}
@@ -87,8 +82,8 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
   end
 
   def provider({adapter, options}, settings, %SpeechToSpeechActivation{} = activation)
-      when adapter in [RealtimeSession, FishAudio.RealtimeSession] do
-    codec = if adapter == RealtimeSession, do: Realtime, else: FishAudio.Realtime
+      when adapter == FishAudio.RealtimeSession do
+    codec = FishAudio.Realtime
 
     tools =
       Enum.map(activation.tools, fn tool ->

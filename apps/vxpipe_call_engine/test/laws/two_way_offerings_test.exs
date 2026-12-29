@@ -89,7 +89,20 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayOfferingLawsTest do
   end
 
   # Inputs are trusted declaration tags. Runtime tests cover the corresponding commands and events.
+  laws "closing input on cutover requires a stopped session" do
+    law(stops(), expects: Descriptor.valid_input_cutover?(:close, :stop))
+    law(optional(), expects: Descriptor.valid_input_cutover?(nil, :mute))
+    law(muted(), expects: not Descriptor.valid_input_cutover?(:close, :mute))
+    law(unknown_cutover(), expects: not Descriptor.valid_input_cutover?(:reuse, :stop))
+  end
+
   laws "a continuous duplex stream cannot release on a turn boundary" do
+    law(realtime(), expects: TwoWay.output?(:turns, :transcript_end, :room, :stop))
+
+    law(realtime_provider(),
+      expects: not TwoWay.output?(:turns, :transcript_end, :provider, :stop)
+    )
+
     law(turns(), expects: TwoWay.output?(:turns, :generation_boundary, :room, :stop))
     law(duplex(), expects: TwoWay.output?(:continuous, :transcript_end, :provider, :mute))
     law(crossed(), expects: not TwoWay.output?(:continuous, :generation_boundary, :room, :stop))
@@ -100,21 +113,48 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayOfferingLawsTest do
     )
   end
 
-  laws "protocol selection cannot swap a model's shape, timing or reasoning source" do
+  laws "protocol selection cannot swap shape, timing, reasoning or settlement" do
+    law(settlement(),
+      expects:
+        not TwoWay.same_mode?(
+          {:turns, :optional_word, :native, :generation_boundary},
+          {:turns, :optional_word, :native, :transcript_end}
+        )
+    )
+
     law(equal_media(), expects: TwoWay.same_mode?({16_000, 24_000}, {16_000, 24_000}))
     law(reversed_media(), expects: not TwoWay.same_mode?({16_000, 24_000}, {24_000, 16_000}))
-    law(same(), expects: TwoWay.same_mode?({:turns, :word, :native}, {:turns, :word, :native}))
+
+    law(same(),
+      expects:
+        TwoWay.same_mode?(
+          {:turns, :word, :native, :generation_boundary},
+          {:turns, :word, :native, :generation_boundary}
+        )
+    )
 
     law(shape(),
-      expects: not TwoWay.same_mode?({:turns, :word, :native}, {:continuous, :word, :native})
+      expects:
+        not TwoWay.same_mode?(
+          {:turns, :word, :native, :generation_boundary},
+          {:continuous, :word, :native, :generation_boundary}
+        )
     )
 
     law(timing(),
-      expects: not TwoWay.same_mode?({:turns, :word, :native}, {:turns, :burst, :native})
+      expects:
+        not TwoWay.same_mode?(
+          {:turns, :word, :native, :generation_boundary},
+          {:turns, :burst, :native, :generation_boundary}
+        )
     )
 
     law(backend(),
-      expects: not TwoWay.same_mode?({:turns, :word, :native}, {:turns, :word, :agent})
+      expects:
+        not TwoWay.same_mode?(
+          {:turns, :word, :native, :generation_boundary},
+          {:turns, :word, :agent, :generation_boundary}
+        )
     )
   end
 end

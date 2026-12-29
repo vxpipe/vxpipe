@@ -29,6 +29,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
                 output_transcript?: true,
                 response_start: :required,
                 output_on_hold: :interrupt,
+                input_cutover: nil,
                 finish_usage?: false,
                 audio_only_opening?: false
               ]
@@ -37,15 +38,17 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
   def supports?(%{audio_only_opening?: true}, :audio_only_opening), do: true
   def supports?(_, _), do: false
 
-  def valid_rates?(%__MODULE__{input_rate: input, output_rate: output}),
-    do: is_integer(input) and input > 0 and is_integer(output) and output > 0
+  def valid?(%__MODULE__{input_rate: input, output_rate: output} = profile) do
+    is_integer(input) and input > 0 and is_integer(output) and output > 0 and
+      Descriptor.valid_controls?(profile)
+  end
 
   def supported?(%__MODULE__{} = profile, session) do
     Offering.session?(session, STSProvider) and
       Offering.implements?(session, profile: 0, submit_input: 3) and
-      session.profile() === profile and valid_rates?(profile) and
+      session.profile() === profile and valid?(profile) and
       Descriptor.valid_output_timing?(:sts, profile.timing) and
-      is_boolean(profile.private_notices?) and is_boolean(profile.tool_cancellation?) and
+      is_boolean(profile.private_notices?) and
       is_boolean(profile.finish_usage?) and is_boolean(profile.audio_only_opening?) and
       (not profile.finish_usage? or Offering.implements?(session, finish_usage: 1)) and
       (profile.hold != :mute or Offering.implements?(session, set_input_hold: 2)) and
@@ -86,6 +89,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
       continuity: profile.continuity,
       tool_cancellation?: profile.tool_cancellation?,
       hold: profile.hold,
+      input_cutover: profile.input_cutover,
       output_on_hold: profile.output_on_hold
     )
   end

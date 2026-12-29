@@ -15,6 +15,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
     :input_rate,
     :output_rate,
     :shape,
+    :settlement,
     :timing,
     :reasoning
   ]
@@ -23,6 +24,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
                 languages: [],
                 language_default: nil,
                 language_required?: false,
+                direct_language?: false,
                 voice_names: [],
                 backend_default: nil
               ]
@@ -72,6 +74,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
 
   @doc false
   def output?(:turns, :generation_boundary, :room, :stop), do: true
+  def output?(:turns, :transcript_end, :room, :stop), do: true
   def output?(:continuous, :transcript_end, :provider, :mute), do: true
   def output?(_, _, _, _), do: false
 
@@ -80,13 +83,13 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
 
   def compatible?(rules, %{profile: profile, voices: voices}) do
     same_mode?(mode(rules), mode(profile)) and
-      Profile.valid_rates?(profile) and
+      Profile.valid?(profile) and
       same_mode?({rules.input_rate, rules.output_rate}, {profile.input_rate, profile.output_rate}) and
       Offering.subset?(rules.controls, profile.controls) and
       Map.has_key?(voices, rules.voice_source)
   end
 
-  defp mode(profile), do: {profile.shape, profile.timing, profile.reasoning}
+  defp mode(profile), do: {profile.shape, profile.timing, profile.reasoning, profile.settlement}
 
   def admitted?(offer),
     do:
@@ -98,12 +101,18 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
          result = struct!(rules, options),
          true <- Offering.subset?(result.languages, rules.languages),
          true <- valid_language_default?(result),
+         true <- is_boolean(result.direct_language?),
+         true <-
+           not result.direct_language? or Offering.implements?(entry.model, valid_language?: 2),
          true <- Delegation.valid?(result, entry),
          true <-
            Offering.subset?(result.controls, rules.controls) and "provider" in result.controls,
          true <- Offering.implements?(entry.model, valid_voice?: 2),
          true <- entry.model.valid_voice?(entry.variant, result.voice_default) do
-      {:ok, result}
+      # A host language restriction also applies to direct session constructors.
+      if result.languages == rules.languages,
+        do: {:ok, result},
+        else: {:ok, %{result | direct_language?: false}}
     else
       _ -> @invalid
     end
@@ -144,7 +153,8 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
 
   def selection_options(offer, %{vad: false} = selection) do
     with {:ok, options} <- Offering.normalize(selection.options, [:voice, :turn_control]),
-         {:ok, language} <- selected_language(CapabilitySelection.languages(selection)),
+         {:ok, language} <-
+           selected_language(CapabilitySelection.languages(selection), offer.rules),
          {:ok, public} <- validate(offer, language ++ [model: offer.id] ++ options) do
       {:ok,
        language ++ [model: public.model, voice: public.voice, turn_control: public.turn_control]}
@@ -155,9 +165,13 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
 
   def selection_options(_, _), do: {:error, :unsupported_capability}
 
-  defp selected_language([]), do: {:ok, []}
-  defp selected_language([code]) when is_binary(code), do: {:ok, [language: code]}
-  defp selected_language(_), do: @invalid
+  defp selected_language([], _), do: {:ok, []}
+
+  defp selected_language([code], rules) when is_binary(code) do
+    if code in rules.languages, do: {:ok, [language: code]}, else: @invalid
+  end
+
+  defp selected_language(_, _), do: @invalid
 
   def validate(%{rules: %{reasoning: :delegated}} = offer, options),
     do: Delegation.validate(offer, options)
@@ -176,7 +190,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
            ),
          true <- opts[:model] == offer.id and opts[:turn_control] in rules.controls,
          true <- offer.model.valid_voice?(offer.variant, opts[:voice]),
-         true <- valid_language?(rules, opts[:language]) do
+         true <- valid_language?(offer, opts[:language]) do
       public =
         Map.new(Keyword.delete(opts, :language)) |> ModelLanguages.put(:language, opts[:language])
 
@@ -186,8 +200,12 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
     end
   end
 
-  defp valid_language?(rules, nil), do: not rules.language_required?
-  defp valid_language?(rules, language), do: language in rules.languages
+  defp valid_language?(%{rules: rules}, nil), do: not rules.language_required?
+
+  defp valid_language?(%{rules: %{direct_language?: true}} = offer, code),
+    do: offer.model.valid_language?(offer.variant, code)
+
+  defp valid_language?(%{rules: rules}, code), do: code in rules.languages
 
   def configure(offer, options) do
     with true <- Offering.keywords?(options),

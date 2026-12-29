@@ -223,15 +223,24 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
         :none
       ]
 
+  @doc false
+  def valid_input_cutover?(nil, _hold), do: true
+  def valid_input_cutover?(:close, :stop), do: true
+  def valid_input_cutover?(_, _), do: false
+
+  @doc false
+  def valid_controls?(controls) do
+    controls.continuity in [:resumption_handle, :history_reseed, :none] and
+      is_boolean(controls.tool_cancellation?) and
+      controls.hold in [:stop, :mute] and
+      controls.output_on_hold in [nil, :interrupt, :drain] and
+      valid_input_cutover?(controls.input_cutover, controls.hold)
+  end
+
   defp valid_duplex_facts?(descriptor) do
     descriptor.output_shape in [:turns, :continuous] and
       descriptor.barge_in in [:room, :provider] and
-      descriptor.continuity in [:resumption_handle, :history_reseed, :none] and
-      is_boolean(descriptor.tool_cancellation?) and
-      descriptor.hold in [:stop, :mute] and
-      descriptor.output_on_hold in [nil, :interrupt, :drain] and
-      descriptor.input_cutover in [nil, :close] and
-      (descriptor.input_cutover != :close or descriptor.hold == :stop) and
+      valid_controls?(descriptor) and
       (descriptor.endpointing != :inferred_gap or
          (descriptor.turn_control == "provider" and descriptor.speech_start?)) and
       (descriptor.barge_in != :provider or not descriptor.history_reconciliation?)

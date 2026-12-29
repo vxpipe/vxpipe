@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   @moduledoc "Closed mapping from inline capability selections to internal adapters."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.Registry
 
@@ -100,9 +99,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
          do: {:ok, catalog.session(model)}
   end
 
-  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "elevenlabs"}),
-    do: Registry.resolve_capability("elevenlabs", :sts)
-
   def adapter(%CapabilitySelection{
         kind: :speech_to_speech,
         provider: "morse_code",
@@ -161,9 +157,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "fish_audio", kind: :speech_to_speech}, options),
     do: validate_provider(Vxpipe.Providers.FishAudio.STS, options)
-
-  defp validate_speech(%{provider: "elevenlabs", kind: :speech_to_speech}, options),
-    do: validate_provider(RealtimeSession, options)
 
   defp validate_speech(%{kind: :speech_to_speech} = selection, options) do
     with {:ok, offer} <-

@@ -290,6 +290,38 @@ defmodule Vxpipe.CallEngine.ProviderVoiceCatalogTest do
     assert {:ok, "flux-haley-en"} = Deepgram.FluxTextToSpeech.model_for_voice("haley")
   end
 
+  test "Realtime account voices are independent of synthesis fine-tuning on Mini and Max" do
+    voice = %{
+      "voice_id" => "ProVoice42",
+      "name" => "Studio",
+      "category" => "professional",
+      "fine_tuning" => %{"state" => %{"eleven_flash_v2_5" => "failed"}}
+    }
+
+    Req.Test.stub(__MODULE__, fn conn ->
+      case conn.request_path do
+        "/v2/voices" -> Req.Test.json(conn, %{"voices" => [voice], "has_more" => false})
+        "/v1/voices/ProVoice42" -> Req.Test.json(conn, voice)
+      end
+    end)
+
+    for model <- ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"] do
+      scope = scope("elevenlabs", model, "speech_to_speech")
+
+      assert {:ok, %{voices: [%{id: "ProVoice42"}]}} =
+               VoiceCatalog.list(scope, %{}, @payload, @plug)
+
+      assert {:ok, %{id: "ProVoice42"}} = VoiceCatalog.get(scope, "ProVoice42", @payload, @plug)
+
+      assert {:ok, %{id: "brian", name: "Brian"}} =
+               VoiceCatalog.get(scope, "brian", @payload, @plug)
+    end
+
+    synthesis = scope("elevenlabs", "eleven_flash_v2_5", "text_to_speech")
+    assert {:ok, %{voices: []}} = VoiceCatalog.list(synthesis, %{}, @payload, @plug)
+    assert {:ok, nil} = VoiceCatalog.get(synthesis, "ProVoice42", @payload, @plug)
+  end
+
   test "ElevenLabs Realtime keeps catalog IDs unchanged in the output voice string for Mini and Max" do
     Req.Test.stub(__MODULE__, fn conn ->
       assert Plug.Conn.get_req_header(conn, "xi-api-key") == ["synthetic-account-key"]

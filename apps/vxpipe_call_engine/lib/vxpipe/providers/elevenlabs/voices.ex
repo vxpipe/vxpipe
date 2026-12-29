@@ -39,7 +39,7 @@ defmodule Vxpipe.Providers.ElevenLabs.Voices do
            HTTP.get("https://api.elevenlabs.io/v2/voices", headers(payload), params, options),
          {:ok, cursor} <- cursor(body),
          voices when is_list(voices) and length(voices) <= 100 <- Map.get(body, "voices"),
-         {:ok, entries} <- entries(voices, scope.model) do
+         {:ok, entries} <- entries(voices, voice_scope(scope)) do
       {:ok, %{voices: entries, nextCursor: cursor}}
     else
       {:error, _} = error -> error
@@ -56,7 +56,9 @@ defmodule Vxpipe.Providers.ElevenLabs.Voices do
     case HTTP.get("https://api.elevenlabs.io/v1/voices/" <> id, headers(payload), %{}, options) do
       {:ok, body} ->
         with {:ok, entry} <- entry(body) do
-          if entry.id == id and compatible?(body, scope.model), do: {:ok, entry}, else: {:ok, nil}
+          if entry.id == id and compatible?(body, voice_scope(scope)),
+            do: {:ok, entry},
+            else: {:ok, nil}
         end
 
       {:error, :voice_not_found} ->
@@ -128,8 +130,10 @@ defmodule Vxpipe.Providers.ElevenLabs.Voices do
 
   defp entry(_), do: {:error, :invalid_voice_catalog_response}
 
-  defp compatible?(_, model) when model in ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"],
-    do: true
+  defp voice_scope(%{capability: "speech_to_speech"}), do: :realtime
+  defp voice_scope(%{model: model}), do: model
+
+  defp compatible?(_, :realtime), do: true
 
   defp compatible?(%{"category" => "professional", "fine_tuning" => %{"state" => states}}, model)
        when is_map(states),

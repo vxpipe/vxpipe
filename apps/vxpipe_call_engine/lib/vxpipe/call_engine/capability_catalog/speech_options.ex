@@ -3,7 +3,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.Deepgram
-  alias Vxpipe.Providers.ElevenLabs.RealtimeSession
 
   alias Vxpipe.CallEngine.Provider.MorseCode.Config, as: MorseConfig
   import Vxpipe.CallEngine.Speech.Offering, only: [normalize: 2]
@@ -32,12 +31,8 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
           options: input
         } = selection
       )
-      when provider in ["elevenlabs", "fish_audio"] do
-    adapter =
-      case provider do
-        "fish_audio" -> Vxpipe.Providers.FishAudio.STS
-        "elevenlabs" -> RealtimeSession
-      end
+      when provider == "fish_audio" do
+    adapter = Vxpipe.Providers.FishAudio.STS
 
     language =
       Vxpipe.CallEngine.Speech.ModelLanguages.option(

@@ -9,7 +9,7 @@ defmodule Vxpipe.Providers.FishAudio.RealtimeSession do
   @impl true
   def configure(options), do: Session.configure(:fish_audio, Realtime, options)
   @impl true
-  def start_link(options), do: Session.start_link(:fish_audio, Realtime, Realtime, options)
+  def start_link(options), do: Session.start_link(__MODULE__, Realtime, Realtime, options)
   @impl true
   defdelegate submit_input(pid, context, operation), to: Session
   @impl true

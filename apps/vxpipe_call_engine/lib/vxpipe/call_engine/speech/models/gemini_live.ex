@@ -21,6 +21,7 @@ defmodule Vxpipe.CallEngine.Speech.Models.GeminiLive do
       input_rate: 16_000,
       output_rate: 24_000,
       shape: :continuous,
+      settlement: :transcript_end,
       timing: :local_burst,
       reasoning: :native
     }
@@ -42,6 +43,7 @@ defmodule Vxpipe.CallEngine.Speech.Models.GeminiLive do
       input_rate: 16_000,
       output_rate: 24_000,
       shape: :turns,
+      settlement: :generation_boundary,
       timing: :optional_word,
       reasoning: :native
     }

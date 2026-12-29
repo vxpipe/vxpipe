@@ -5,8 +5,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.CallEngine.Speech.{Offering, TwoWay}
 
-  alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-
   @media_ingress [
     maximum_frames: 50,
     maximum_bytes: 262_144,
@@ -80,7 +78,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
 
   defp validate_options(adapter, :speech_to_speech, settings)
        when adapter in [
-              RealtimeSession,
               Vxpipe.Providers.FishAudio.RealtimeSession,
               Vxpipe.Providers.FishAudio.LiveSession
             ],

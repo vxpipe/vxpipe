@@ -35,6 +35,7 @@ defmodule Vxpipe.CallEngine.Speech.Models.GPTLive do
       input_rate: 24_000,
       output_rate: 24_000,
       shape: :continuous,
+      settlement: :transcript_end,
       timing: :fragment,
       reasoning: :delegated
     }

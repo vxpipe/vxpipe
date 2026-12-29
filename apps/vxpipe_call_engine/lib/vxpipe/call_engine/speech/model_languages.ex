@@ -1,8 +1,6 @@
 defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   @moduledoc "Language selection contracts for installed speech models."
 
-  @realtime ~w(af am ar as ast az be bg bn bs ca ceb ckb cs cy da de el en es et fa ff fi fil fr gl gu ha he hi hr hu hy id is it ja jv ka kam kk kn ko ky lb lg ln lo lt lv mi mk ml mn mr ms mt my ne nl no oc or pa pl ps pt pt-br ro ru sd sk sl sn so sr sv sw ta te tg th tr uk ur uz vi wo yue zh zu)
-
   def descriptor(:stt, "deepgram", model),
     do: Vxpipe.Providers.Deepgram.Recognition.language_field(model)
 
@@ -11,10 +9,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
 
   def descriptor(:sts, "fish_audio", "realtime-1-mini"),
     do: field(false, "automatic", Vxpipe.CallEngine.Speech.Models.FishLanguages.codes())
-
-  def descriptor(:sts, "elevenlabs", model)
-      when model in ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"],
-      do: field(false, "en", @realtime)
 
   def descriptor(:stt, provider, model) do
     alias Vxpipe.CallEngine.Speech.{Offering, STTOffering, STTOfferings}

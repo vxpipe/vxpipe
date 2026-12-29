@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   @moduledoc "On-demand authoring catalogs. Callers must resolve and authorize credentials first."
   alias Vxpipe.CallEngine.ModelCatalog
   alias Vxpipe.CallEngine.VoiceCatalog.Query
-  alias Vxpipe.Providers.ElevenLabs.Voices
 
   @preview_adapters [Vxpipe.Providers.Inworld.Voices, Vxpipe.Providers.Sarvam.Voices]
 
@@ -88,7 +87,6 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
 
   defp resolve(_), do: {:error, :invalid_voice_scope}
   defp adapter(_, _, %{voices: %{type: :list}}), do: {:ok, :finite}
-  defp adapter("elevenlabs", "speech_to_speech", _), do: {:ok, Voices}
 
   defp adapter("fish_audio", "speech_to_speech", _),
     do: {:ok, Vxpipe.Providers.FishAudio.Voices}
