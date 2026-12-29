@@ -19,7 +19,8 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
   @external_resource Path.expand("../../../fixtures/speech/installed.json", __DIR__)
   @choices for row <- @external_resource |> File.read!() |> JSON.decode!(),
                row["capability"] == "tts",
-               row["provider"] in ~w(google zenmux fish_audio sarvam minimax inworld assemblyai mistral),
+               row["provider"] in ~w(google zenmux fish_audio sarvam minimax inworld assemblyai mistral cartesia),
+               row["model"] != "sonic-3.6-2026-08-27",
                do: {row["provider"], row["model"]}
 
   test "a second host serves request and context models without joining the installed catalog" do
@@ -54,7 +55,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
     test "#{host} #{model} keeps its variant while the second host owns credentials, protocol and upstream ID",
          ctx do
       assert {:ok, original} = Offerings.resolve(:tts, ctx.host, ctx.model)
-      offer = guest(ctx.host)
+      offer = guest(if(ctx.host == "cartesia", do: ctx.model, else: ctx.host))
       assert offer.model == original.model
       assert offer.variant == original.variant
       refute offer.protocol == original.protocol
@@ -133,7 +134,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
     assert :ok = Session.ack_audio(session, audio)
     assert %Event{request_ref: ^request} = event(session, :completed)
 
-    if ctx.host in ["minimax", "assemblyai", "inworld"] do
+    if ctx.host in ["minimax", "assemblyai", "inworld", "cartesia"] do
       assert_receive {:vxpipe_tts_timing, ^session, ^request, {:word, [{^text, 0, 1}]}}, 1000
     else
       refute_received {:vxpipe_tts_timing, ^session, ^request, _}
@@ -161,7 +162,8 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
       model: offer.id,
       kind: :text_to_speech,
       credential_name: "default",
-      options: %{},
+      options:
+        if(offer.rules.voice_required?, do: %{"voice" => offer.rules.voice_default}, else: %{}),
       provider_options: %{}
     }
 
