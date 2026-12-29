@@ -83,13 +83,12 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
     end)
   end
 
-  def resolve(preferences, kind, "soniox", model)
-      when {kind, model} in [{:stt, "stt-rt-v6"}, {:tts, "tts-rt-v2"}] do
-    %{values: values, multiple: multiple} = ModelLanguages.descriptor(kind, "soniox", model)
-    preferences = Enum.map(preferences || [], &soniox_language(&1, kind))
+  def resolve(preferences, :tts, "soniox", "tts-rt-v2" = model) do
+    %{values: values} = ModelLanguages.descriptor(:tts, "soniox", model)
+    preferences = Enum.map(preferences || [], &soniox_language(&1, :tts))
 
-    case resolve_supported(preferences, values, multiple) do
-      [] when kind == :tts -> ["en"]
+    case resolve_supported(preferences, values, false) do
+      [] -> ["en"]
       codes -> codes
     end
   end
@@ -141,6 +140,15 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
   end
 
   def resolve(preferences, kind, provider, model) do
+    alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
+
+    case Offerings.resolve(kind, provider, model) do
+      {:ok, %Offering{} = offer} -> Offering.hints(offer, preferences)
+      _ -> from_descriptor(preferences, kind, provider, model)
+    end
+  end
+
+  defp from_descriptor(preferences, kind, provider, model) do
     case ModelLanguages.descriptor(kind, provider, model) do
       nil ->
         []

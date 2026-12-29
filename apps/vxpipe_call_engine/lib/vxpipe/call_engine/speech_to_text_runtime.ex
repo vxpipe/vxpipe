@@ -247,7 +247,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
   end
 
   def provider({provider, config}, settings) when is_struct(config) do
-    if Code.ensure_loaded?(provider) and function_exported?(provider, :offerings, 0),
+    if STTBinding.stream?(provider),
       do: STTBinding.runtime(provider, config, settings),
       else: {:error, :invalid_configuration}
   end
@@ -328,7 +328,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
       )
 
   def usage_identity(provider, config) when is_struct(config) do
-    if Code.ensure_loaded?(provider) and function_exported?(provider, :offerings, 0),
+    if STTBinding.stream?(provider),
       do: usage_identity(provider, provider.public_options(config)),
       else: {:error, :invalid_usage_identity}
   end

@@ -2,7 +2,7 @@ defmodule Vxpipe.Providers.Soniox.STTSession do
   @moduledoc false
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, SessionTree, STTProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, Recognition, SessionTree, STTProvider}
   alias Vxpipe.Providers.Soniox.{STT, STTSocket, STTTurns}
   @setup_timeout 15_000
 
@@ -25,28 +25,11 @@ defmodule Vxpipe.Providers.Soniox.STTSession do
   @impl true
   defdelegate models(), to: Vxpipe.Providers.Soniox.STT
 
+  defdelegate offerings(), to: STT
+
   @impl true
   def configure(options) do
-    with {:ok, public} <- STT.public_options(options) do
-      Descriptor.new(
-        kind: :stt,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: 16_000,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{provider: :soniox, model: public.model, provenance: :locally_measured},
-        readiness: :initialized,
-        endpointing: :provider_semantic,
-        finite_input?: true,
-        speech_start?: true,
-        speech_start_evidence: :transcript
-      )
-    end
+    with {:ok, offer} <- STT.offering(options), do: Recognition.configure(offer, options)
   end
 
   @impl true

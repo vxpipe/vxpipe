@@ -12,6 +12,13 @@ defmodule Vxpipe.CallEngine.Speech.STTBinding do
   @enforce_keys [:adapter, :tenant, :credential, :offer, :config]
   defstruct @enforce_keys
 
+  # Native sessions can also declare offerings. Only a stream adapter
+  # implements this binding and its normalized event protocol.
+  def stream?(adapter) do
+    Code.ensure_loaded?(adapter) and function_exported?(adapter, :offerings, 0) and
+      match?({:ok, [%STTOffering{} | _]}, adapter.offerings())
+  end
+
   # The caller supplies the adapter from the fixed registry. Offline conformance
   # tests supply their own adapter at this boundary, never through a Flow.
   def resolve(adapter, %CapabilitySelection{kind: :speech_to_text} = selection, tenant, options) do

@@ -24,7 +24,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   end
 
   defp resolve_adapter(provider, selection, tenant_id, options, kind) do
-    if kind == :speech_to_text and function_exported?(provider, :offerings, 0) do
+    if kind == :speech_to_text and STTBinding.stream?(provider) do
       STTBinding.resolve(provider, selection, tenant_id, options)
     else
       resolve_native(provider, selection, tenant_id, options, kind)

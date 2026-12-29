@@ -1,11 +1,32 @@
 defmodule Vxpipe.Providers.Soniox.STT do
   @moduledoc false
-  alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
+  alias Vxpipe.CallEngine.Speech.{Models, Offering, Recognition}
   alias Vxpipe.Providers.Soniox
   @derive {Inspect, only: [:model, :sample_rate]}
   defstruct [:api_key, :endpoint, :model, :languages, :encoding, :sample_rate]
 
-  def models, do: [Model.new("stt-rt-v6", "Soniox STT v6", true)]
+  @default "stt-rt-v6"
+
+  def offerings,
+    do:
+      Offering.direct(:stt, :soniox, __MODULE__, [
+        Offering.entry(@default, Models.SonioxSTT, :v6, true)
+      ])
+
+  def speech_protocol,
+    do: %{
+      capability: :stt,
+      session: Soniox.STTSession,
+      controls: [:finite_input],
+      max_hints: :all,
+      vad: true,
+      boundary: {:direct, :soniox, __MODULE__, [{@default, @default, Models.SonioxSTT, :v6}]},
+      readiness: :initialized,
+      endpointing: :provider_semantic
+    }
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @default)
 
   def new(options) when is_list(options) do
     with true <- Keyword.keyword?(options),
@@ -22,26 +43,9 @@ defmodule Vxpipe.Providers.Soniox.STT do
 
   def new(_), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         {:ok, opts} <-
-           Keyword.validate(options,
-             model: "stt-rt-v6",
-             sample_rate: 16_000,
-             encoding: :linear16,
-             languages: []
-           ),
-         true <-
-           opts[:model] == "stt-rt-v6" and opts[:encoding] == :linear16 and
-             opts[:sample_rate] == 16_000,
-         true <- ModelLanguages.valid?(:stt, "soniox", opts[:model], opts[:languages]) do
-      {:ok, Map.new(opts)}
-    else
-      _ -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Recognition.public_options(offer, options)
   end
-
-  def public_options(_), do: {:error, :invalid_configuration}
 
   def settings(config),
     do: [
@@ -55,8 +59,13 @@ defmodule Vxpipe.Providers.Soniox.STT do
     do: %{url: config.endpoint, headers: [{"authorization", "Bearer " <> config.api_key}]}
 
   def start_payload(config) do
+    {:ok, offer} = offering(model: config.model)
+    start_payload(offer, config)
+  end
+
+  def start_payload(offer, config) do
     message = %{
-      model: config.model,
+      model: offer.upstream,
       audio_format: "pcm_s16le",
       sample_rate: config.sample_rate,
       num_channels: 1,

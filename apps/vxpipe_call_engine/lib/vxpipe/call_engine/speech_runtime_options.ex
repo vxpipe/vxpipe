@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   @moduledoc "Internal speech transport defaults and explicit per-call test overrides."
 
   alias Vxpipe.CallEngine.Speech.ContextTTSSocket
+  alias Vxpipe.CallEngine.Speech.STTBinding
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.Google.STTSession, as: GoogleSTTSession
@@ -290,7 +291,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
        do: Keyword.validate(settings, [])
 
   defp validate_options(provider, :speech_to_text, settings) do
-    if Code.ensure_loaded?(provider) and function_exported?(provider, :offerings, 0) do
+    if STTBinding.stream?(provider) do
       Keyword.validate(settings,
         media_ingress: nil,
         wire_module: provider.wire_module(),

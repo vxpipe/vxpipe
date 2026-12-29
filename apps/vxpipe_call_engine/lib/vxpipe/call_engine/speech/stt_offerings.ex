@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
   Validates declarations supplied by a trusted STT adapter. Only installed/1
   looks up providers. Callers cannot select a module through a Flow.
   """
-  alias Vxpipe.CallEngine.Speech.{Descriptor, Offerings, STTOffering}
+  alias Vxpipe.CallEngine.Speech.{Descriptor, Offering, Offerings, STTOffering}
 
   @settings [:protocol, :encodings, :controls, :max_hints, :vad]
   @host [:provider, :protocols, :encodings, :controls, :max_hints, :vad]
@@ -44,7 +44,7 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
 
       with {:ok, catalog} <- adapter.offerings(),
            {:ok, offer} <- fetch(catalog, :stt, Atom.to_string(identity.provider), identity.model) do
-        permitted_vad?(offer.vad, offer.protocol.features().boundary, descriptor.turn_finalize?)
+        permits_vad?(offer, descriptor)
       else
         _ -> false
       end
@@ -52,6 +52,12 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
       true
     end
   end
+
+  defp permits_vad?(%Offering{} = offer, _descriptor),
+    do: offer.rules.vad and offer.rules.__struct__.admitted?(offer)
+
+  defp permits_vad?(%STTOffering{} = offer, descriptor),
+    do: permitted_vad?(offer.vad, offer.protocol.features().boundary, descriptor.turn_finalize?)
 
   def new(host, defaults, entries) do
     with true <- fields?(host, @host),

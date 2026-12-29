@@ -7,10 +7,8 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   @flash ~w(en ja zh de hi fr ko pt it es id nl tr fil pl sv bg ro ar cs el fi hr ms sk da ta uk ru hu no vi)
   @sonic ~w(en de es fr ja pt zh hi ko it nl pl ru sv tr tl bg ro ar cs el fi hr ms sk da ta uk hu no vi bn th he ka id te gu kn ml mr pa)
 
-  # Both current models publish the same ISO codes. Script restrictions apply to synthesis.
-  @soniox ~w(af sq ar az eu be bn bs bg ca zh hr cs da nl en et fi fr gl de el gu he hi hu id it ja kn kk ko lv lt mk ms ml mr no fa pl pt pa ro ru sr sk sl es sw sv tl ta te th tr uk ur vi cy)
-  def descriptor(:stt, "soniox", "stt-rt-v6"), do: field(true, "automatic", @soniox)
-  def descriptor(:tts, "soniox", "tts-rt-v2"), do: field(false, "en", @soniox)
+  def descriptor(:tts, "soniox", "tts-rt-v2"),
+    do: field(false, "en", Vxpipe.CallEngine.Speech.Models.SonioxLanguages.codes())
 
   # Inworld first-party STT and evaluated TTS-2 languages, November 2026.
   @inworld_stt ~w(ar yue zh cs da nl en fil fi fr de el hi hu id it ja ko mk ms fa pl pt ro ru es sv th tr vi)
@@ -138,11 +136,14 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   def descriptor(:tts, "deepgram", "flux"), do: field(false, "en", ["en"])
 
   def descriptor(:stt, provider, model) do
-    alias Vxpipe.CallEngine.Speech.{STTOffering, STTOfferings}
+    alias Vxpipe.CallEngine.Speech.{Offering, STTOffering, STTOfferings}
 
     with {:ok, catalog} <- STTOfferings.installed(provider),
          {:ok, offer} <- STTOfferings.fetch(catalog, :stt, provider, model) do
-      STTOffering.languages(offer)
+      case offer do
+        %STTOffering{} -> STTOffering.languages(offer)
+        %Offering{} -> Offering.languages(offer)
+      end
     else
       _ -> nil
     end

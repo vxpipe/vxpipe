@@ -26,7 +26,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.Rime.TTS
   alias Vxpipe.Providers.Sarvam.STT, as: SarvamSTT
   alias Vxpipe.Providers.Sarvam.TTS, as: SarvamTTS
-  alias Vxpipe.Providers.Soniox.STT, as: SonioxSTT
   alias Vxpipe.Providers.Soniox.TTS, as: SonioxTTS
 
   @morse_keys [
@@ -244,23 +243,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
          encoding: public.encoding,
          sample_rate: public.sample_rate
        ]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "soniox",
-          kind: :speech_to_text,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    with {:ok, options} <- normalize(input, [:encoding, :sample_rate]),
-         {:ok, public} <-
-           SonioxSTT.public_options(
-             [languages: CapabilitySelection.languages(selection), model: model] ++ options
-           ) do
-      {:ok, Map.to_list(public)}
     end
   end
 
@@ -559,12 +541,18 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   end
 
   def speech_options(%CapabilitySelection{kind: :speech_to_text, provider: provider} = selection) do
-    alias Vxpipe.CallEngine.Speech.{STTOffering, STTOfferings}
+    alias Vxpipe.CallEngine.Speech.{Offering, STTOffering, STTOfferings}
     languages = CapabilitySelection.languages(selection)
 
     with {:ok, catalog} <- STTOfferings.installed(provider),
          {:ok, offer} <- STTOfferings.fetch(catalog, :stt, provider, selection.model) do
-      STTOffering.selection_options(offer, selection.options, languages, selection.vad)
+      case offer do
+        %STTOffering{} ->
+          STTOffering.selection_options(offer, selection.options, languages, selection.vad)
+
+        %Offering{} ->
+          Offering.selection_options(offer, selection)
+      end
     end
   end
 
