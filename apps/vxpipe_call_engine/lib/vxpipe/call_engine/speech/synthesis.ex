@@ -245,9 +245,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   end
 
   defp language_parameter?(offer),
-    do:
-      offer.protocol.speech_protocol().language_source == :parameter and
-        offer.rules.languages != []
+    do: offer.protocol.speech_protocol().language_source == :parameter
 
   defp selected_language(_, []), do: {:ok, []}
 

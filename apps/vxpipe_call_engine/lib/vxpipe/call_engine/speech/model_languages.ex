@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   @moduledoc "Language selection contracts for installed speech models."
 
   @realtime ~w(af am ar as ast az be bg bn bs ca ceb ckb cs cy da de el en es et fa ff fi fil fr gl gu ha he hi hr hu hy id is it ja jv ka kam kk kn ko ky lb lg ln lo lt lv mi mk ml mn mr ms mt my ne nl no oc or pa pl ps pt pt-br ro ru sd sk sl sn so sr sv sw ta te tg th tr uk ur uz vi wo yue zh zu)
-  @flash ~w(en ja zh de hi fr ko pt it es id nl tr fil pl sv bg ro ar cs el fi hr ms sk da ta uk ru hu no vi)
 
   def descriptor(:stt, "deepgram", model),
     do: Vxpipe.Providers.Deepgram.Recognition.language_field(model)
@@ -25,8 +24,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   def descriptor(:sts, "elevenlabs", model)
       when model in ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"],
       do: field(false, "en", @realtime)
-
-  def descriptor(:tts, "elevenlabs", "eleven_flash_v2_5"), do: field(false, "automatic", @flash)
 
   def descriptor(:tts, "rime", "coda"), do: field(false, "en", ~w(en es fr pt de ja ar hi it nl))
   def descriptor(:tts, "deepgram", "flux"), do: field(false, "en", ["en"])

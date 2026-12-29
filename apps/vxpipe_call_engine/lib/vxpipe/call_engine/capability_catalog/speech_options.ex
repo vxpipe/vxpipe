@@ -4,7 +4,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-  alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
@@ -46,27 +45,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
          {:ok, public} <- TTS.public_options(language ++ Keyword.put(options, :model, "coda")) do
       {:ok,
        language ++ [model: public.model, speaker: public.speaker, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "elevenlabs",
-          kind: :text_to_speech,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
-         {:ok, public} <-
-           ElevenLabsTTS.public_options(language ++ Keyword.put(options, :model, model)) do
-      {:ok,
-       language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
     end
   end
 

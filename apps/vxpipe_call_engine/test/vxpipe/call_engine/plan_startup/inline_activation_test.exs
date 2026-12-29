@@ -637,7 +637,18 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
   test "ElevenLabs compiled TTS uses its scoped credential and measured credited audio" do
     alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session, TTSUsage}
     plan = elevenlabs_plan()
-    assert {:ok, startup} = PlanStartup.new(plan, elevenlabs_options())
+
+    transport = [
+      wire_module: Vxpipe.CallEngine.TestTextToSpeechTransport,
+      wire_options: [observer: self()]
+    ]
+
+    options =
+      Keyword.put(elevenlabs_options(), :text_to_speech,
+        providers: %{ElevenLabsTTSSession => transport}
+      )
+
+    assert {:ok, startup} = PlanStartup.new(plan, options)
     assert {ElevenLabsTTSSession, public} = startup.text_to_speech.provider
     assert Keyword.fetch!(public, :model) == "eleven_flash_v2_5"
     assert Keyword.fetch!(public, :voice) == "JBFqnCBsd6RMkjVDRZzb"
@@ -645,11 +656,13 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
 
     assert [
              config: config,
-             wire_module: Vxpipe.CallEngine.Speech.ContextTTSSocket,
-             wire_options: []
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
+             wire_module: Vxpipe.CallEngine.TestTextToSpeechTransport,
+             wire_options: [observer: observer]
            ] =
              startup.text_to_speech.provider_private
 
+    assert observer == self()
     assert config.api_key == "synthetic-elevenlabs-private-marker"
     assert startup.text_to_speech.usage_provider.name == "elevenlabs"
     refute inspect(startup) =~ "synthetic-elevenlabs-private-marker"
@@ -662,11 +675,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
              Session.start(CapabilityTree.scope(tree),
                provider: ElevenLabsTTSSession,
                options: public,
-               private:
-                 Keyword.merge(startup.text_to_speech.provider_private,
-                   wire_module: Vxpipe.CallEngine.TestTextToSpeechTransport,
-                   wire_options: [observer: self()]
-                 ),
+               private: startup.text_to_speech.provider_private,
                usage: true
              )
 

@@ -8,7 +8,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
   alias Vxpipe.CallEngine.Speech.Offering
 
-  alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
   alias Vxpipe.Providers.OpenAI.GPTLiveSession
@@ -82,14 +81,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
 
   defp validate_options(TTSSession, :text_to_speech, settings),
     do: Keyword.validate(settings, maximum_requests: nil)
-
-  defp validate_options(ElevenLabsTTSSession, :text_to_speech, settings),
-    do:
-      Keyword.validate(settings,
-        maximum_requests: nil,
-        wire_module: ContextTTSSocket,
-        wire_options: []
-      )
 
   defp validate_options(RemoteMorseTTSSession, :text_to_speech, settings),
     do:

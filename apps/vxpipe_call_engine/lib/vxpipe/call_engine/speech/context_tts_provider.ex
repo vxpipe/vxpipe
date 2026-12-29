@@ -67,7 +67,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSProvider do
     do:
       completion == :context_end and
         timing in [:word, :character, :untimed_socket, :untimed_control] and
-        interruption in [:cancel, :replace_socket]
+        interruption in [:cancel, :replace_socket, :drain_context]
 
   def wire?(session, wire),
     do:

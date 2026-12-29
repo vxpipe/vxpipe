@@ -70,6 +70,10 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
 
   # Socket compatibility and codec-specific timing are checked at the binding boundary.
   laws "a context uses its own terminal and never promises playback receipts" do
+    law(closed_context(),
+      expects: ContextTTSProvider.stream?(:context_end, :character, :drain_context)
+    )
+
     law(character(), expects: ContextTTSProvider.stream?(:context_end, :character, :cancel))
     law(word_stream(), expects: ContextTTSProvider.stream?(:context_end, :word, :cancel))
     law(no_receipt(), expects: not ContextTTSProvider.stream?(:context_end, :receipt, :cancel))

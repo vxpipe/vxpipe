@@ -4,7 +4,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-  alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
@@ -106,9 +105,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "rime"}),
     do: Registry.resolve_capability("rime", :tts)
 
-  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "elevenlabs"}),
-    do: Registry.resolve_capability("elevenlabs", :tts)
-
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "morse_code_api"}),
     do: Registry.resolve_capability("morse_code_api", :tts)
 
@@ -186,9 +182,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "rime", kind: :text_to_speech}, options),
     do: validate_provider(TTSSession, options)
-
-  defp validate_speech(%{provider: "elevenlabs", kind: :text_to_speech}, options),
-    do: validate_provider(ElevenLabsTTSSession, options)
 
   defp validate_speech(%{provider: "morse_code_api", kind: :text_to_speech}, options),
     do: validate_provider(RemoteMorseTTSSession, options)
