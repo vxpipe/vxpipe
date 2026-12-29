@@ -1,7 +1,10 @@
 defmodule Vxpipe.Providers.Deepgram.FluxTextToSpeech do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.Speech.Model
+  alias Vxpipe.CallEngine.Flow.CapabilitySelection
+  alias Vxpipe.CallEngine.Speech.{Models.FluxTTS, Offering, Synthesis}
+  alias Vxpipe.CallEngine.VoiceCatalog.NamedVoices
+  alias Vxpipe.Providers.Deepgram.TTSSession
   alias Vxpipe.Providers.Deepgram.FluxTextToSpeech.Signal
 
   @endpoint "wss://api.deepgram.com/v2/speak"
@@ -10,11 +13,11 @@ defmodule Vxpipe.Providers.Deepgram.FluxTextToSpeech do
   @maximum_identifier_bytes 128
   @maximum_message_bytes 262_144
   @maximum_text_bytes 65_536
-  @sample_rates [8_000, 16_000, 24_000, 32_000, 44_100, 48_000]
+  @default_wire "flux-haley-en"
 
   @derive {Inspect, only: [:model, :encoding, :sample_rate]}
   @enforce_keys [:api_key, :model, :encoding, :sample_rate]
-  defstruct @enforce_keys ++ [endpoint: @endpoint]
+  defstruct @enforce_keys ++ [endpoint: @endpoint, speech_ref: nil]
 
   @type t :: %__MODULE__{
           api_key: String.t(),
@@ -24,21 +27,65 @@ defmodule Vxpipe.Providers.Deepgram.FluxTextToSpeech do
           sample_rate: pos_integer()
         }
 
-  def model_for_voice(voice) when is_binary(voice) do
-    if byte_size(voice) in 1..64 and Regex.match?(~r/\A[a-z][a-z0-9-]*\z/, voice) and
-         not String.ends_with?(voice, "-") do
-      {:ok, "flux-" <> voice <> "-en"}
+  def offerings,
+    do:
+      Offering.direct(:tts, :deepgram, __MODULE__, [
+        Offering.entry("flux", FluxTTS, :english, true)
+      ])
+
+  def speech_protocol,
+    do:
+      Synthesis.persistent_protocol(TTSSession, {:deepgram_flux_tts, 1},
+        sample_rates: [8_000, 16_000, 24_000, 32_000, 44_100, 48_000],
+        language_source: :voice,
+        named_only: false,
+        voice_catalog: NamedVoices
+      )
+
+  def models, do: Offering.models(__MODULE__)
+
+  def model_for_voice(voice) do
+    with {:ok, [offer]} <- offerings(), do: model_for_voice(offer, voice)
+  end
+
+  defp model_for_voice(offer, voice) do
+    if offer.model.valid_voice?(offer.variant, voice),
+      do: {:ok, offer.upstream <> "-" <> voice <> "-en"},
+      else: {:error, :unsupported_capability}
+  end
+
+  def wire_model?(offer, id) do
+    is_binary(id) and String.starts_with?(id, offer.upstream <> "-") and
+      (byte_size(id) - byte_size(offer.upstream) - 1) in 1..120 and
+      (not offer.rules.named_only or
+         Enum.any?(offer.rules.voice_names, &(model_for_voice(offer, &1) == {:ok, id})))
+  end
+
+  # Released Flows can pin the complete wire name with an explicit encoding.
+  # A family selection instead supplies a voice and defaults to linear PCM.
+  def selection_options(offer, selection) do
+    family? = selection.model == offer.id
+    fields = if family?, do: [:voice, :encoding, :sample_rate], else: [:encoding, :sample_rate]
+    languages = CapabilitySelection.languages(selection)
+    default = if family?, do: "linear16"
+
+    with true <-
+           languages == [] or (family? and languages == ["en"] and "en" in offer.rules.languages),
+         {:ok, options} <- Offering.normalize(selection.options, fields),
+         {"linear16", options} <- Keyword.pop(options, :encoding, default),
+         {:ok, public} <- public_options(offer, [model: selection.model] ++ options) do
+      {:ok, [model: public.model, encoding: :linear16] ++ Keyword.take(options, [:sample_rate])}
     else
-      {:error, :unsupported_capability}
+      _ -> {:error, :unsupported_capability}
     end
   end
 
-  def model_for_voice(_voice), do: {:error, :unsupported_capability}
-
-  def models, do: [Model.new("flux", "Flux", true, Model.free_voice("hannah"))]
+  def settings(config),
+    do: [model: config.model, encoding: config.encoding, sample_rate: config.sample_rate]
 
   def new(options) when is_list(options) do
-    with true <- valid_api_key?(Keyword.get(options, :api_key)),
+    with true <- Offering.keywords?(options),
+         true <- valid_api_key?(Keyword.get(options, :api_key)),
          {:ok, public} <- public_options(Keyword.delete(options, :api_key)) do
       {:ok, struct(__MODULE__, Map.put(public, :api_key, Keyword.fetch!(options, :api_key)))}
     else
@@ -46,32 +93,41 @@ defmodule Vxpipe.Providers.Deepgram.FluxTextToSpeech do
     end
   end
 
-  def public_options(options) when is_list(options) do
-    with {:ok, options} <-
+  def public_options(options) do
+    with {:ok, [offer]} <- offerings(), do: public_options(offer, options)
+  end
+
+  def public_options(offer, options) do
+    with true <- Offering.keywords?(options),
+         {:linear16, options} <- Keyword.pop(options, :encoding, :linear16),
+         {:ok, options} <-
            Keyword.validate(options,
-             model: "flux-haley-en",
+             model: @default_wire,
              voice: nil,
-             encoding: :linear16,
-             sample_rate: 16_000
+             sample_rate: offer.rules.sample_rate
            ),
-         {:ok, model} <-
-           wire_model(Keyword.fetch!(options, :model), Keyword.fetch!(options, :voice)),
-         :linear16 <- Keyword.fetch!(options, :encoding),
-         rate <- Keyword.fetch!(options, :sample_rate),
-         true <- rate in @sample_rates do
-      {:ok, %{model: model, encoding: :linear16, sample_rate: rate}}
+         rate = Keyword.fetch!(options, :sample_rate),
+         true <- rate in offer.rules.sample_rates,
+         {:ok, wire} <- wire_name(offer, options) do
+      {:ok, %{model: wire, encoding: :linear16, sample_rate: rate}}
     else
-      _invalid -> {:error, :invalid_configuration}
+      _ -> {:error, :invalid_configuration}
     end
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
+  defp wire_name(offer, options) do
+    model = Keyword.fetch!(options, :model)
 
-  defp wire_model(model, voice) do
     cond do
-      Model.supported?(models(), model) -> model_for_voice(voice)
-      is_nil(voice) and valid_model?(model) -> {:ok, model}
-      true -> {:error, :invalid_configuration}
+      model == offer.id ->
+        with {:ok, public} <- Synthesis.validate(offer, options),
+             do: model_for_voice(offer, public.voice)
+
+      is_nil(options[:voice]) and wire_model?(offer, model) ->
+        {:ok, model}
+
+      true ->
+        {:error, :invalid_configuration}
     end
   end
 
@@ -207,12 +263,6 @@ defmodule Vxpipe.Providers.Deepgram.FluxTextToSpeech do
   end
 
   defp valid_api_key?(value), do: is_binary(value) and byte_size(String.trim(value)) > 0
-
-  defp valid_model?("flux-" <> model) do
-    byte_size(model) > 0 and byte_size(model) <= 120
-  end
-
-  defp valid_model?(_model), do: false
 
   defp valid_identifier?(value) do
     is_binary(value) and byte_size(value) > 0 and byte_size(value) <= @maximum_identifier_bytes

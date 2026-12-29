@@ -34,6 +34,44 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
     )
   end
 
+  # Only an acknowledged, interruptible stream can provide the caller-heard receipt.
+  laws "a receipt requires speech completion or the matching interrupt" do
+    law(interrupt(),
+      expects:
+        PersistentTTSProvider.stream?(
+          :speech_completed,
+          :receipt,
+          :interrupt,
+          :provider_acknowledged
+        )
+    )
+
+    law(no_estimate(),
+      expects:
+        not PersistentTTSProvider.stream?(
+          :speech_completed,
+          :estimated_word,
+          :interrupt,
+          :provider_acknowledged
+        )
+    )
+
+    law(no_early_ready(),
+      expects:
+        not PersistentTTSProvider.stream?(:speech_completed, :receipt, :interrupt, :initialized)
+    )
+
+    law(no_drain(),
+      expects:
+        not PersistentTTSProvider.stream?(
+          :speech_completed,
+          :receipt,
+          :drain,
+          :provider_acknowledged
+        )
+    )
+  end
+
   # Wire settings are trusted declaration tags. Public language values never select the tag.
   laws "Sonic language encoding must be known even when no language is sent" do
     law(base(), expects: SonicProtocol.valid_encoding?(:language))
@@ -61,6 +99,8 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
   # A model may name supported text languages without a socket language field.
   laws "a transport cannot silently omit a mandatory language" do
     law(selected(), expects: Synthesis.language_source?(:parameter, true, true))
+    law(by_voice(), expects: Synthesis.language_source?(:voice, false, true))
+    law(no_voice_language(), expects: not Synthesis.language_source?(:voice, true, true))
     law(in_text(), expects: Synthesis.language_source?(:input_text, false, true))
     law(missing_input(), expects: not Synthesis.language_source?(:input_text, true, true))
     law(unlisted(), expects: Synthesis.language_source?(:none, false, false))

@@ -34,15 +34,17 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
     with {:ok, descriptor} <- offer.session.configure(public),
          true <- descriptor.kind == offer.capability,
          true <- descriptor.usage_identity.provider == offer.provider,
-         true <- descriptor.usage_identity.model == usage_model(offer) do
+         true <- descriptor.usage_identity.model == usage_model(offer, public) do
       {:ok, descriptor}
     else
       _ -> @invalid
     end
   end
 
-  defp usage_model(%Offering{capability: :tts} = offer), do: Synthesis.usage_model(offer)
-  defp usage_model(offer), do: offer.id
+  defp usage_model(%Offering{capability: :tts} = offer, public),
+    do: Synthesis.usage_model(offer, public[:model])
+
+  defp usage_model(offer, _), do: offer.id
 
   defp authenticate(:origin, %{auth_kind: "api_key", payload: %{"base_url" => origin} = payload})
        when is_binary(origin) do
@@ -114,11 +116,11 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
   def public(capability, session, %protocol{model: id} = config) do
     with true <- Code.ensure_loaded?(session) and function_exported?(session, :offerings, 0),
          {:ok, catalog} <- session.offerings(),
-         %Offering{} = offer <-
-           Enum.find(
+         [%Offering{} = offer] <-
+           Enum.filter(
              catalog,
              &(&1.capability == capability and &1.session == session and &1.protocol == protocol and
-                 &1.id == id)
+                 Offering.matches_id?(&1, id))
            ) do
       {:ok, offer, protocol.settings(config)}
     else

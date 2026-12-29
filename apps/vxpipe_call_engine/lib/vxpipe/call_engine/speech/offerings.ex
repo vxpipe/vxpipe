@@ -20,6 +20,19 @@ defmodule Vxpipe.CallEngine.Speech.Offerings do
          do: fetch(catalog, capability, provider, id)
   end
 
+  # Saved selections may contain an explicit wire name. Discovery and public
+  # catalog lookup remain exact. Never guess between overlapping declarations.
+  def for_selection(:tts, provider, id) do
+    with {:ok, catalog} <- installed(:tts, provider),
+         [offer] <- Enum.filter(catalog, &Vxpipe.CallEngine.Speech.Offering.matches_id?(&1, id)) do
+      {:ok, offer}
+    else
+      _ -> @unsupported
+    end
+  end
+
+  def for_selection(kind, provider, id), do: resolve(kind, provider, id)
+
   def installed(capability, provider) when capability in @capabilities and is_binary(provider) do
     with {:ok, adapter} <- Registry.resolve_capability(provider, capability),
          true <- function_exported?(adapter, :offerings, 0),

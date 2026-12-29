@@ -1,6 +1,8 @@
 defmodule Vxpipe.CallEngine.TestFailingTextToSpeechTransport do
   @moduledoc false
 
+  defdelegate accepts?(session), to: Vxpipe.Providers.Deepgram.TTSSocket
+
   def start_link(options) do
     transport_options = Keyword.fetch!(options, :transport_options)
     observer = Keyword.fetch!(transport_options, :observer)

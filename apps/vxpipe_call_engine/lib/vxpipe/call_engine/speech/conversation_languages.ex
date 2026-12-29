@@ -84,8 +84,6 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
     end
   end
 
-  def resolve(_, :tts, "deepgram", "flux"), do: []
-
   def resolve(preferences, kind, provider, model) do
     case Offerings.resolve(kind, provider, model) do
       {:ok, %Offering{} = offer} -> Offering.hints(offer, preferences)

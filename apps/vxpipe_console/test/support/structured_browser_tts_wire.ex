@@ -3,6 +3,8 @@ defmodule Vxpipe.Console.Test.StructuredBrowserTTSWire do
 
   alias Vxpipe.Providers.Deepgram.TTSSocket
 
+  defdelegate accepts?(session), to: TTSSocket
+
   def start_link(options), do: TTSSocket.start_link(options)
   def close(socket), do: TTSSocket.close(socket)
 

@@ -99,7 +99,7 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
       else: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
   end
 
-  defp adapter(provider, _, _) when provider in ["openai", "deepgram"],
+  defp adapter("openai", "speech_to_speech", _),
     do: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
 
   defp adapter(provider, "text_to_speech", %{id: model}) do

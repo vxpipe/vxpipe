@@ -46,7 +46,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   defp target(provider, _, _), do: {:ok, provider}
 
   defp offering(capability, provider, selection) do
-    case Offerings.resolve(capability, selection.provider, selection.model) do
+    case Offerings.for_selection(capability, selection.provider, selection.model) do
       {:ok, %Offering{session: ^provider}} = result -> result
       _ -> {:error, :unsupported_capability}
     end
@@ -96,13 +96,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   end
 
   def usage_provider(_tenant, _selection, _unavailable), do: {:error, :invalid_usage_identity}
-
-  defp configure_provider(
-         Vxpipe.Providers.Deepgram.TTSSession,
-         options,
-         :text_to_speech
-       ),
-       do: Vxpipe.Providers.Deepgram.FluxTextToSpeech.new(options)
 
   defp configure_provider(Vxpipe.Providers.MorseCode.Remote.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.MorseCode.Remote.TTS.new(options)

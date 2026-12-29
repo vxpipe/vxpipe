@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   @moduledoc "Closed mapping from inline capability selections to internal adapters."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
@@ -98,9 +97,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "deepgram"}),
-    do: Registry.resolve_capability("deepgram", :tts)
-
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "morse_code_api"}),
     do: Registry.resolve_capability("morse_code_api", :tts)
 
@@ -136,7 +132,11 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   def adapter(%CapabilitySelection{kind: :text_to_speech} = selection) do
     with {:ok, offer} <-
-           Vxpipe.CallEngine.Speech.Offerings.resolve(:tts, selection.provider, selection.model),
+           Vxpipe.CallEngine.Speech.Offerings.for_selection(
+             :tts,
+             selection.provider,
+             selection.model
+           ),
          do: {:ok, offer.session}
   end
 
@@ -172,9 +172,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
        ) do
     validate_provider(Vxpipe.Providers.MorseCode.TTSSession, options)
   end
-
-  defp validate_speech(%{provider: "deepgram", kind: :text_to_speech}, options),
-    do: validate_provider(Deepgram.TTSSession, options)
 
   defp validate_speech(%{provider: "morse_code_api", kind: :text_to_speech}, options),
     do: validate_provider(RemoteMorseTTSSession, options)

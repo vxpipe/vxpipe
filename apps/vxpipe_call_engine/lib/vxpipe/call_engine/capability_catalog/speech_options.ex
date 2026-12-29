@@ -14,13 +14,13 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   def speech_options(
         %CapabilitySelection{
           provider: "deepgram",
-          kind: kind,
+          kind: :speech_to_text,
           model: model,
           options: input
         } = selection
       ) do
     Deepgram.Speech.selection_options(
-      kind,
+      :speech_to_text,
       model,
       input,
       CapabilitySelection.languages(selection)
@@ -135,7 +135,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   def speech_options(%CapabilitySelection{kind: :text_to_speech} = selection) do
     alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
 
-    with {:ok, offer} <- Offerings.resolve(:tts, selection.provider, selection.model),
+    with {:ok, offer} <- Offerings.for_selection(:tts, selection.provider, selection.model),
          do: Offering.selection_options(offer, selection)
   end
 

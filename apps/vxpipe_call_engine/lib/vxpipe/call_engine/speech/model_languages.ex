@@ -25,8 +25,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
       when model in ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"],
       do: field(false, "en", @realtime)
 
-  def descriptor(:tts, "deepgram", "flux"), do: field(false, "en", ["en"])
-
   def descriptor(:stt, provider, model) do
     alias Vxpipe.CallEngine.Speech.{Offering, STTOffering, STTOfferings}
 

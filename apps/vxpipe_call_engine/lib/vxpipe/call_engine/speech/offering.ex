@@ -135,11 +135,16 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
     offer.upstream
   end
 
+  def matches_id?(%{id: id}, id), do: true
+  def matches_id?(%{capability: :tts} = offer, id), do: Synthesis.wire_model?(offer, id)
+  def matches_id?(_, _), do: false
+
   def selection_options(offer, %CapabilitySelection{provider_options: specific} = selection)
       when specific == %{} do
     kind = offer.rules.__struct__
 
-    if selection.provider == Atom.to_string(offer.provider) and selection.model == offer.id and
+    if selection.provider == Atom.to_string(offer.provider) and
+         matches_id?(offer, selection.model) and
          selection.kind == kind.selection_kind() and
          LocalBinding.accepts?(offer, selection.credential_name) do
       kind.selection_options(offer, selection)

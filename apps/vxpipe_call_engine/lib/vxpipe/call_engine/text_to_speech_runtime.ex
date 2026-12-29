@@ -2,9 +2,6 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Speech.NativeBinding
-  alias Vxpipe.Providers.Deepgram.FluxTextToSpeech
-  alias Vxpipe.Providers.Deepgram.TTSSession, as: FluxSession
-
   alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
   alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
 
@@ -31,28 +28,6 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
           activation_id: String.t() | nil,
           usage_provider: Vxpipe.CallEngine.Usage.ProviderContext.t()
         }
-
-  def provider({FluxSession, %FluxTextToSpeech{} = config}, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         wire_module when is_atom(wire_module) <-
-           Keyword.get(
-             settings,
-             :wire_module,
-             Vxpipe.Providers.Deepgram.TTSSocket
-           ),
-         wire_options when is_list(wire_options) <- Keyword.get(settings, :wire_options, []),
-         true <- Keyword.keyword?(wire_options) do
-      public = [model: config.model, encoding: config.encoding, sample_rate: config.sample_rate]
-
-      with {:ok, descriptor} <- FluxSession.configure(public) do
-        {:ok, {FluxSession, public},
-         [config: config, wire_module: wire_module, wire_options: wire_options], descriptor}
-      end
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
 
   def provider({RemoteMorseTTSSession, %RemoteMorseTTS{} = config}, settings) do
     with nil <- Keyword.get(settings, :transport),

@@ -6,7 +6,6 @@ defmodule Vxpipe.CallEngine.VoiceCatalog.NamedVoices do
   alias Vxpipe.CallEngine.Speech.Models.GeminiVoices
 
   @openai ~w(alloy ash ballad beacon bossa brise calandria cedar cinder compas coral delta destello echo flitz gleam halo harema hornero juni luciernaga marin meridian nira noeul nuri pearl quartz ripple sage shida shimmer sillage stone tempo verse vesper willow)
-  @flux ~w(hannah kit alexis cliff sienna cole brooke colin gemma haley heather miles sean bree brittany bruce conor donovan drew elise jack kai kelsey maeve marcelo marcus meena meghan naveen paige priya rufus sharon tanner wade wes)
 
   def filters, do: []
   def list(scope, query, _payload, _options), do: Query.page(entries(scope), query)
@@ -18,12 +17,19 @@ defmodule Vxpipe.CallEngine.VoiceCatalog.NamedVoices do
   defp entries(%{provider: "openai", model: model})
        when model in ~w(gpt-live-1 gpt-live-1.1 gpt-live-1.2), do: named(@openai)
 
-  defp entries(%{provider: "deepgram", model: "flux"}), do: named(@flux)
-
   defp entries(%{provider: provider, capability: "text_to_speech", model: model}) do
     case Vxpipe.CallEngine.Speech.Offerings.resolve(:tts, provider, model) do
-      {:ok, offer} -> presets(offer.rules.voice_names)
-      _ -> []
+      {:ok, offer} ->
+        if function_exported?(offer.model, :voice_label, 1),
+          do:
+            Enum.map(
+              offer.rules.voice_names,
+              &%{id: &1, name: offer.model.voice_label(&1), attributes: []}
+            ),
+          else: presets(offer.rules.voice_names)
+
+      _ ->
+        []
     end
   end
 

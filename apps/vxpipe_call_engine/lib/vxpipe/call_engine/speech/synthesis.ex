@@ -93,7 +93,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       Offering.implements?(input, selection: 2, public_options: 2) and
       Offering.implements?(voices, filters: 0, list: 4, get: 4) and
       Descriptor.valid_label?(tag) and is_integer(version) and version > 0 and
-      Offering.valid_rates?(rates) and source in [:parameter, :input_text, :none] and
+      Offering.valid_rates?(rates) and source in [:parameter, :input_text, :voice, :none] and
       is_boolean(named) and
       transport?(protocol)
   end
@@ -147,6 +147,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     case source do
       :parameter -> not required or listed
       :input_text -> not required
+      :voice -> listed and not required
       :none -> not required and not listed
       _ -> false
     end
@@ -253,9 +254,22 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     end
   end
 
-  def selection_options(offer, selection) do
-    with false <- selection.vad,
-         {:ok, input} <- offer.rules.input.selection(offer, selection),
+  def wire_model?(offer, id) do
+    match?(%{usage_label: :wire_model}, offer.protocol.speech_protocol()) and
+      offer.protocol.wire_model?(offer, id)
+  end
+
+  def selection_options(offer, %{vad: false} = selection) do
+    case offer.protocol.speech_protocol() do
+      %{usage_label: :wire_model} -> offer.protocol.selection_options(offer, selection)
+      _ -> standard_options(offer, selection)
+    end
+  end
+
+  def selection_options(_, _), do: {:error, :unsupported_capability}
+
+  defp standard_options(offer, selection) do
+    with {:ok, input} <- offer.rules.input.selection(offer, selection),
          {:ok, public} <- validate(offer, input) do
       settings = offer.protocol.settings(public)
 
@@ -342,8 +356,9 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     with {:ok, public} <- validate(offer, options), do: describe(offer, public)
   end
 
-  def usage_model(offer) do
+  def usage_model(offer, model) do
     case offer.protocol.speech_protocol() do
+      %{usage_label: :wire_model} -> model
       %{transport: {:persistent, _}, usage_label: label} -> label
       _ -> LocalBinding.usage_model(offer)
     end
@@ -366,7 +381,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       },
       usage_identity: %{
         provider: offer.provider,
-        model: usage_model(offer),
+        model: usage_model(offer, public.model),
         provenance: protocol.provenance
       },
       readiness: protocol.readiness,

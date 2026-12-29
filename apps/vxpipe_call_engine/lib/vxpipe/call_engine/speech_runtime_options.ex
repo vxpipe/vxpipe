@@ -4,7 +4,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.CallEngine.Speech.ContextTTSSocket
   alias Vxpipe.CallEngine.Speech.{LocalBinding, Synthesis, STTBinding}
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
-  alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
   alias Vxpipe.CallEngine.Speech.Offering
 
@@ -68,14 +67,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     else
       _ -> {:error, :invalid_speech_runtime_options}
     end
-  end
-
-  defp validate_options(Deepgram.TTSSession, :text_to_speech, settings) do
-    Keyword.validate(settings,
-      maximum_requests: nil,
-      wire_module: Deepgram.TTSSocket,
-      wire_options: []
-    )
   end
 
   defp validate_options(RemoteMorseTTSSession, :text_to_speech, settings),

@@ -36,8 +36,16 @@ defmodule Vxpipe.CallEngine.Speech.PersistentTTSProvider do
   @doc false
   def stream?(completion, timing, interruption, readiness),
     do:
-      completion == :done and timing == :estimated_word and interruption == :drain and
-        readiness == :initialized
+      (completion == :done and timing == :estimated_word and interruption == :drain and
+         readiness == :initialized) or
+        (completion == :speech_completed and timing == :receipt and interruption == :interrupt and
+           readiness == :provider_acknowledged)
+
+  # Some protocols select, configure and report a voice-specific wire name.
+  def admitted?(offer, %{protocol: protocol, usage_label: :wire_model}),
+    do:
+      protocol == offer.protocol and
+        Offering.implements?(protocol, wire_model?: 2, selection_options: 2)
 
   # Preserve the released usage atom for this protocol without deriving atoms from input.
   def admitted?(offer, %{protocol: protocol, usage_label: label}),

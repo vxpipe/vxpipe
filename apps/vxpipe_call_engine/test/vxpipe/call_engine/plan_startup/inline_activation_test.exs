@@ -50,7 +50,12 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     assert public_tts_config[:model] == "flux-haley-en"
     assert public_tts_config[:sample_rate] == 16_000
 
-    assert [config: tts_config, wire_module: _, wire_options: []] =
+    assert [
+             config: tts_config,
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
+             wire_module: _,
+             wire_options: []
+           ] =
              startup.text_to_speech.provider_private
 
     assert tts_config.api_key == "deepgram-tenant-private-marker"
