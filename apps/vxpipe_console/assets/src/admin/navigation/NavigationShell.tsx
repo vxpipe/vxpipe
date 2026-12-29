@@ -6,10 +6,12 @@ import { AdminOverlayContext } from "../AdminLayoutContext";
 import { AdminShell } from "../AdminShell";
 import type { Tenant, Theme } from "../authentication/types";
 import type { NavigationItem } from "./navigationPolicy";
+import { UpdateNotice, type AvailableUpdate } from "./UpdateNotice";
 import { TenantPicker } from "./TenantPicker";
 import "./navigation.css";
 const icons = { "API Keys": KeyRound, Calls: Phone, "Flows": FileCode2, Services: Plug, Integrations: Plug, "Platform Integrations": Plug, Tenants: Building2, Roles: ShieldCheck, Users, "Tenant Settings": Settings, Installation: Settings };
-export function NavigationShell({ children, tenants, selected, path, onNavigate, onLogout, theme, pickerState, onRetry, projectedItems: items, directoryPath, picker, realLinks = false, email, external = false }: {
+export function NavigationShell({ children, availableUpdate, tenants, selected, path, onNavigate, onLogout, theme, pickerState, onRetry, projectedItems: items, directoryPath, picker, realLinks = false, email, external = false }: {
+  availableUpdate?: AvailableUpdate;
   children: ReactNode; tenants: Tenant[]; selected?: Tenant; path: string;
   onNavigate: (path: string) => void; onLogout: () => void; theme: Theme;
   projectedItems: { tenant: NavigationItem[]; platform: NavigationItem[] }; directoryPath?: string; picker?: ReactNode; realLinks?: boolean; email?: string; external?: boolean;
@@ -42,6 +44,7 @@ export function NavigationShell({ children, tenants, selected, path, onNavigate,
         <a href={href("/account/connections")} aria-current={path === "/account/connections" ? "page" : undefined} onClick={event => { if (!shouldInterceptNavigation(event)) return; event.preventDefault(); navigate("/account/connections"); }}><Plug size={17} aria-hidden />Your connections</a>
       </nav> : null}
     </div>
+    {availableUpdate && <UpdateNotice {...availableUpdate} />}
     {!settings ? <nav aria-label="Workspace settings" className="navigation-workspace-settings"><a href={href(items.platform[0]?.href ?? "/account")} onClick={event => { if (!shouldInterceptNavigation(event)) return; event.preventDefault(); navigate(items.platform[0]?.href ?? "/account"); }}><Settings size={17} aria-hidden />Settings</a></nav> : null}
     <div className="navigation-account"><span title={email}>{email}</span>
       <button onClick={onLogout}><LogOut size={17} aria-hidden />Logout</button>

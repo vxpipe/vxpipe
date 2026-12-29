@@ -19,3 +19,28 @@ test("a direct settings visit can return to the regular directory for an all-ten
   expect(screen.getByLabelText("Current route")).toHaveTextContent("/tenants");
   expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/roles");
 });
+
+test("the real sidebar reads updates from navigation and clears the notice after a permission change", async () => {
+  vi.spyOn(AuthenticationApi.prototype, "session").mockResolvedValue({ user: users[0], role: roles[0] });
+  const navigation = {
+    actor: { id: users[0].id, kind: "superadmin" }, tenant_scope: "all", directory_access: true,
+    directory_path: "/tenants", landing_path: "/tenants", tenant: null,
+    platform_destinations: [{ id: "roles", label: "Roles", path: "/roles" }],
+  };
+  const fetchImpl = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...navigation,
+      release: { latest_version: "0.8.4", update_available: true },
+    }))
+    .mockResolvedValueOnce(Response.json({ ...navigation, actor: { id: users[0].id, kind: "member" } }));
+  render(<MemoryRouter initialEntries={["/roles"]}>
+    <ConsoleNavigation csrfToken="test" fetchImpl={fetchImpl}><Location /></ConsoleNavigation>
+  </MemoryRouter>);
+
+  const update = await screen.findByRole("link", { name: /How to update/ });
+  expect(update).toHaveTextContent("VxPipe 0.8.4 is available");
+  expect(update).toHaveAttribute("href", "https://vxpipe.com/en/docs/usage/upgrade");
+  fireEvent.click(screen.getByRole("link", { name: "Back to tenants" }));
+  await screen.findByRole("combobox", { name: "Switch tenant" });
+  expect(screen.queryByRole("link", { name: /How to update/ })).toBeNull();
+  expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual(["/admin/api/navigation", "/admin/api/navigation"]);
+});

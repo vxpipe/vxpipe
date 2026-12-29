@@ -12,6 +12,37 @@ afterEach(() => {
 
 const dashboard = `/t/${tenants[0].key}/dashboard`;
 
+const release = { latest_version: "0.8.4", update_available: true };
+
+test("the sidebar keeps an available release and its upgrade guide across Settings", () => {
+  render(<NavigationJourney initialPath={dashboard} release={release} />);
+  const update = screen.getByRole("link", { name: /How to update/ });
+  expect(update).toHaveTextContent("VxPipe 0.8.4 is available");
+  expect(update).toHaveAttribute("href", "https://vxpipe.com/en/docs/usage/upgrade");
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  expect(screen.getByRole("link", { name: /How to update/ })).toBeVisible();
+});
+
+test("a tenant manager without creation rights does not see the update notice", () => {
+  render(<NavigationJourney persona="multiple" initialPath={dashboard} release={release} />);
+  expect(screen.queryByRole("link", { name: /How to update/ })).toBeNull();
+});
+
+test("tenant creators see the upgrade guide only while a newer release is available", () => {
+  const identity = {
+    directoryAccess: true,
+    role: { id: "creator", name: "Creator", kind: null, grants: [{ permission: "tenants.write", scope: "installation" as const }] },
+    user: { id: "creator", email: "creator@example.test", roleId: "creator", enabled: true, memberships: [] },
+  };
+  const page = (available: boolean) => <NavigationJourney initialPath={dashboard} identity={identity}
+    release={{ ...release, update_available: available }} />;
+  const view = render(page(true));
+  expect(screen.getByRole("link", { name: /How to update/ })).toHaveAttribute("href",
+    "https://vxpipe.com/en/docs/usage/upgrade");
+  view.rerender(page(false));
+  expect(screen.queryByRole("link", { name: /How to update/ })).toBeNull();
+});
+
 test("the dashboard journey uses the Console empty state and keeps the calls destination", () => {
   render(<NavigationJourney initialPath={dashboard} state="empty" />);
   const calls = within(screen.getByRole("region", { name: "Recent calls" }));

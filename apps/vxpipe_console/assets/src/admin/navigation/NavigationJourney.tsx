@@ -32,6 +32,7 @@ import { CallDetailsStory } from "../CallDetailsStory";
 import { TenantServicesStory } from "../TenantServicesStory";
 import { DashboardView } from "./DashboardView";
 import { navigationFixture, type Persona } from "./navigationFixtures";
+import { parseAvailableUpdate, type ReleaseProjection } from "./navigationApi";
 import { NavigationShell } from "./NavigationShell";
 import { NavigationEditor } from "./NavigationEditor";
 import { OnboardingPreview } from "./OnboardingPreview";
@@ -58,7 +59,8 @@ function WebhookKeysFixture({ outcome }: { outcome: WebhookOutcome }) {
 }
 
 export type NavigationState = "ready" | "loading" | "unavailable" | "empty";
-export function NavigationJourney({ persona = "all", initialPath = "/", theme = "dark", state = "ready", pickerState = "ready", initialTenants = tenants, directoryPageSize = 25, creationOutcome = "ready", tenantEditOutcome = "ready", initialTenantDetails = {}, identity, recentCallsUnavailable = false, webhookOutcome = "ready" }: {
+export function NavigationJourney({ persona = "all", initialPath = "/", theme = "dark", state = "ready", pickerState = "ready", initialTenants = tenants, release, directoryPageSize = 25, creationOutcome = "ready", tenantEditOutcome = "ready", initialTenantDetails = {}, identity, recentCallsUnavailable = false, webhookOutcome = "ready" }: {
+  release?: ReleaseProjection;
   webhookOutcome?: WebhookOutcome;
   recentCallsUnavailable?: boolean;
   tenantEditOutcome?: "ready" | "error" | "pending" | "unavailable"; initialTenantDetails?: Record<string, { name: string; timezone: string }>;
@@ -66,6 +68,7 @@ export function NavigationJourney({ persona = "all", initialPath = "/", theme = 
 }) {
   const connections = useConnectedClientsFixture();
   const { user: initialUser, role, directoryAccess } = useMemo(() => identity ?? navigationFixture(persona), [identity, persona]);
+  const availableUpdate = canCreateTenants(role) ? parseAvailableUpdate(release) : undefined;
   const firstRun = state === "ready" && !initialTenants.length && directoryAccess && canCreateTenants(role) && hasTenantServiceRead(role) &&
     (initialPath === "/" || initialPath === "/tenants");
   const [directoryTenants, setDirectoryTenants] = useState(() =>
@@ -133,7 +136,7 @@ export function NavigationJourney({ persona = "all", initialPath = "/", theme = 
       navigate(href);
     }}>{label}</a>
   );
-  const shell = (content: ReactNode, activePath = path) => <NavigationShell email={user.email} projectedItems={navigationItems(role, user, tenant)} tenants={visible} selected={tenant} path={activePath} onNavigate={navigate} onLogout={() => { setSignedOut(true); setSelection(undefined); }} theme={theme} pickerState={pickerPhase} onRetry={() => setPickerPhase("ready")}>{content}</NavigationShell>;
+  const shell = (content: ReactNode, activePath = path) => <NavigationShell availableUpdate={availableUpdate} email={user.email} projectedItems={navigationItems(role, user, tenant)} tenants={visible} selected={tenant} path={activePath} onNavigate={navigate} onLogout={() => { setSignedOut(true); setSelection(undefined); }} theme={theme} pickerState={pickerPhase} onRetry={() => setPickerPhase("ready")}>{content}</NavigationShell>;
   if (signedOut || path.startsWith("/auth/")) return (
     <AuthenticationView
       {...authenticationFixture(initialPath, state, theme)}

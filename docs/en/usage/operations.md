@@ -78,6 +78,17 @@ Empty database settings are treated as absent. Invalid selected values fail
 startup instead of silently using a lower-priority alias. Development/test
 checkout defaults come from `bin/setup`; production must supply its own settings.
 
+## Release checks
+
+Each Console server checks `https://vxpipe.com/latest-version.txt` at startup
+and every six hours. Allow outbound HTTPS to `vxpipe.com` to enable these
+checks. The server sends no account or tenant data and caches the result
+locally. If a check fails, Console hides the notice and navigation still works.
+
+When a newer stable release is available, superadmins and users who can create
+tenants see **How to update** in the sidebar the next time they navigate.
+The link opens the [upgrade guide](upgrade.md). Updates are manual.
+
 ## Installation URL
 
 During first account setup, save the canonical public origin, such as

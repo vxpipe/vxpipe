@@ -5,6 +5,7 @@ defmodule Vxpipe.Console.Application do
 
   alias Vxpipe.Console.Endpoint
   alias Vxpipe.Console.LiveMountLog
+  alias Vxpipe.Console.ReleaseUpdates
   alias Vxpipe.Console.TelemetryReporter
   alias Vxpipe.Gateway.CallAdmission
   alias Vxpipe.Gateway.FlowAuthoring
@@ -22,12 +23,22 @@ defmodule Vxpipe.Console.Application do
         {Phoenix.PubSub, name: Vxpipe.Console.PubSub},
         Vxpipe.Console.IntegrationsDirectory.Supervisor,
         {TelemetryReporter, max_pending_events: Keyword.fetch!(diagnostics, :max_pending_events)}
-      ] ++ [{Endpoint, gateway_mount: gateway_mount(gateway, storage_configured?)}]
+      ] ++
+        release_updates() ++
+        [{Endpoint, gateway_mount: gateway_mount(gateway, storage_configured?)}]
 
     Supervisor.start_link(children,
       strategy: :one_for_one,
       name: Vxpipe.Console.Supervisor
     )
+  end
+
+  defp release_updates do
+    if Keyword.get(Application.fetch_env!(:vxpipe_console, Endpoint), :server) do
+      [ReleaseUpdates]
+    else
+      []
+    end
   end
 
   @impl true

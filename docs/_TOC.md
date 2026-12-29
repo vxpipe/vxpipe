@@ -1,7 +1,7 @@
 # Documentation table of contents
 
-The handbook has **35 English pages** under `en/`. Getting started is at the root,
-with 17 pages under `usage/` (9 of them under `usage/flows/`) and 17 under `development/`.
+The handbook has **41 English pages** under `en/`. Getting started is at the root,
+with 23 pages under `usage/` (12 of them under `usage/flows/`) and 17 under `development/`.
 Architecture belongs in development.
 `locales.json` selects `en` as the default; future translations mirror these paths.
 
@@ -14,6 +14,7 @@ acceptance progress live in the [handbook milestone](https://github.com/HashNuke
 - [Getting started](en/index.md)
 - [Install on Railway](en/usage/install/railway.md)
 - [Install with Docker](en/usage/install/docker.md)
+- [Upgrade VxPipe](en/usage/upgrade.md)
 - [Flows](en/usage/flows/index.md)
   - [Configuring telephony and models](en/usage/flows/telephony-and-models.md)
   - [Variables](en/usage/flows/variables.md)
