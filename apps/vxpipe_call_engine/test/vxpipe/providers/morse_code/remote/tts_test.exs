@@ -2,7 +2,7 @@ defmodule Vxpipe.Providers.MorseCode.Remote.TTSTest do
   use ExUnit.Case, async: true
 
   alias Vxpipe.Providers.MorseCode.Remote.{Endpoint, TTS, TTSSession}
-  alias Vxpipe.CallEngine.TextToSpeechRuntime
+  alias Vxpipe.CallEngine.{TestTextToSpeechTransport, TextToSpeechRuntime}
 
   test "runtime keeps the origin private and separates opening-audio caches across hosts" do
     assert {:ok, first} = Endpoint.new("https://first.morse.example")
@@ -26,14 +26,17 @@ defmodule Vxpipe.Providers.MorseCode.Remote.TTSTest do
                TextToSpeechRuntime.provider({TTSSession, a}, [{key, :unexpected}])
     end
 
+    assert {:error, :invalid_configuration} =
+             TextToSpeechRuntime.provider({TTSSession, a}, wire_module: __MODULE__)
+
     assert {:ok, {TTSSession, overridden_public}, overridden_private, ^descriptor} =
              TextToSpeechRuntime.provider({TTSSession, a},
-               wire_module: __MODULE__,
+               wire_module: TestTextToSpeechTransport,
                wire_options: [observer: self()]
              )
 
     assert overridden_public == public
-    assert Keyword.fetch!(overridden_private, :wire_module) == __MODULE__
+    assert Keyword.fetch!(overridden_private, :wire_module) == TestTextToSpeechTransport
     assert Keyword.fetch!(overridden_private, :wire_options) == [observer: self()]
     assert {:ok, ^descriptor} = TTSSession.configure(overridden_public)
   end

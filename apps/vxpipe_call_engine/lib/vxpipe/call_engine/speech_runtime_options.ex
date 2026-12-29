@@ -1,14 +1,12 @@
 defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   @moduledoc "Internal speech transport defaults and explicit per-call test overrides."
 
-  alias Vxpipe.CallEngine.Speech.ContextTTSSocket
   alias Vxpipe.CallEngine.Speech.{LocalBinding, Synthesis, STTBinding}
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
   alias Vxpipe.CallEngine.Speech.Offering
 
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-  alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
   alias Vxpipe.Providers.OpenAI.GPTLiveSession
 
   @media_ingress [
@@ -68,14 +66,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
       _ -> {:error, :invalid_speech_runtime_options}
     end
   end
-
-  defp validate_options(RemoteMorseTTSSession, :text_to_speech, settings),
-    do:
-      Keyword.validate(settings,
-        maximum_requests: nil,
-        wire_module: ContextTTSSocket,
-        wire_options: []
-      )
 
   defp validate_options(
          Vxpipe.CallEngine.Provider.MorseCodeTTS.Session,

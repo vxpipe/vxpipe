@@ -97,9 +97,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
 
   def usage_provider(_tenant, _selection, _unavailable), do: {:error, :invalid_usage_identity}
 
-  defp configure_provider(Vxpipe.Providers.MorseCode.Remote.TTSSession, options, :text_to_speech),
-    do: Vxpipe.Providers.MorseCode.Remote.TTS.new(options)
-
   defp configure_provider(provider, options, :text_to_speech) do
     case provider.configure(options) do
       {:ok, _descriptor} -> {:ok, options}
@@ -121,28 +118,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   end
 
   defp authenticate_speech(options, nil), do: {:ok, options}
-
-  defp authenticate_speech(options, %Vxpipe.CallEngine.ProviderCredential{
-         provider: "morse_code_api",
-         payload: %{"base_url" => origin, "api_key" => key}
-       })
-       when is_binary(origin) and is_binary(key),
-       do: {:ok, [base_url: origin, api_key: key] ++ options}
-
-  defp authenticate_speech(options, %Vxpipe.CallEngine.ProviderCredential{
-         provider: "morse_code_api",
-         payload: %{"base_url" => origin}
-       })
-       when is_binary(origin),
-       do: {:ok, [base_url: origin] ++ options}
-
-  defp authenticate_speech(options, %Vxpipe.CallEngine.ProviderCredential{
-         provider: provider,
-         auth_kind: "api_key",
-         payload: %{"api_key" => key, "region" => region}
-       })
-       when provider in ["soniox", "assemblyai"],
-       do: {:ok, [api_key: key, region: region] ++ options}
 
   defp authenticate_speech(options, %Vxpipe.CallEngine.ProviderCredential{
          auth_kind: "api_key",

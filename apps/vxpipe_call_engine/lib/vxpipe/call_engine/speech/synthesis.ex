@@ -91,14 +91,19 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       ) do
     Offering.session?(session, TTSProvider) and
       Offering.implements?(input, selection: 2, public_options: 2) and
-      Offering.implements?(voices, filters: 0, list: 4, get: 4) and
+      is_boolean(named) and voice_catalog?(voices, named) and
       Descriptor.valid_label?(tag) and is_integer(version) and version > 0 and
       Offering.valid_rates?(rates) and source in [:parameter, :input_text, :voice, :none] and
-      is_boolean(named) and
       transport?(protocol)
   end
 
   def protocol?(_), do: false
+
+  @doc false
+  def finite_voices?(named, nonempty), do: named and nonempty
+
+  defp voice_catalog?(:finite, named), do: named
+  defp voice_catalog?(catalog, _), do: Offering.implements?(catalog, filters: 0, list: 4, get: 4)
 
   defp transport?(%{
          transport: {:request, driver},
@@ -200,8 +205,10 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     matcher = offer.rules.preference
     profile = offer.protocol.speech_protocol()
 
-    (is_nil(matcher) or Offering.implements?(matcher, hints: 2) or
-       Offering.implements?(matcher, hints: 3)) and
+    (profile.auth != :origin or Offering.implements?(offer.protocol, cache_scope: 1)) and
+      admitted_voices?(offer, profile.voice_catalog) and
+      (is_nil(matcher) or Offering.implements?(matcher, hints: 2) or
+         Offering.implements?(matcher, hints: 3)) and
       case profile.transport do
         {:request, driver} ->
           RequestTTSProvider.driver?(offer.protocol, driver, offer.rules.timing)
@@ -214,16 +221,34 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       end
   end
 
+  defp admitted_voices?(offer, :finite),
+    do:
+      finite_voices?(offer.rules.named_only, offer.rules.voice_names != []) and
+        Offering.implements?(offer.model, voice_label: 1) and
+        Enum.all?(offer.rules.voice_names, &valid_voice?(offer, &1))
+
+  defp admitted_voices?(_, _), do: true
+
   defp valid_voice?(offer, voice) do
     offer.model.valid_voice?(offer.variant, voice) and
       (not offer.rules.named_only or voice in offer.rules.voice_names)
   end
 
   def public_model(offer) do
-    rules = offer.rules
-    voice = Model.free_voice(rules.voice_default, Atom.to_string(rules.voice_parameter))
-    Model.new(offer.id, rules.name, offer.default, voice)
+    catalog = offer.protocol.speech_protocol().voice_catalog
+    Model.new(offer.id, offer.rules.name, offer.default, picker(offer, catalog))
   end
+
+  defp picker(%{rules: rules, model: model}, :finite) do
+    values =
+      for id <- rules.voice_names,
+          do: %{id: id, name: model.voice_label(id), default: id == rules.voice_default}
+
+    %{type: :list, parameter: Atom.to_string(rules.voice_parameter), values: values}
+  end
+
+  defp picker(%{rules: rules}, _),
+    do: Model.free_voice(rules.voice_default, Atom.to_string(rules.voice_parameter))
 
   def languages(%{language_default: nil}), do: nil
 

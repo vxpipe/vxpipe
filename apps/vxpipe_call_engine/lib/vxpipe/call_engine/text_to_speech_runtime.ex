@@ -2,9 +2,6 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Speech.NativeBinding
-  alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
-  alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
-
   @derive {Inspect, only: [:maximum_requests, :asset_cache_identity]}
   @enforce_keys [
     :provider,
@@ -29,24 +26,6 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
           usage_provider: Vxpipe.CallEngine.Usage.ProviderContext.t()
         }
 
-  def provider({RemoteMorseTTSSession, %RemoteMorseTTS{} = config}, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         wire_module when is_atom(wire_module) <-
-           Keyword.get(settings, :wire_module, Vxpipe.CallEngine.Speech.ContextTTSSocket),
-         wire_options when is_list(wire_options) <- Keyword.get(settings, :wire_options, []),
-         true <- Keyword.keyword?(wire_options) do
-      public = [model: config.model, voice: config.voice, sample_rate: config.sample_rate]
-
-      with {:ok, descriptor} <- RemoteMorseTTSSession.configure(public) do
-        {:ok, {RemoteMorseTTSSession, public},
-         [config: config, wire_module: wire_module, wire_options: wire_options], descriptor}
-      end
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
-
   def provider({provider, config}, settings) when is_struct(config),
     do: NativeBinding.runtime(:tts, provider, config, settings)
 
@@ -64,15 +43,17 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
     end
   end
 
-  def descriptor_cache_identity(
-        {RemoteMorseTTSSession, %RemoteMorseTTS{} = config},
-        descriptor
-      ),
+  # Public descriptors exclude private origins. Host-specific opening audio
+  # must still be partitioned by the endpoint used for the request.
+  def descriptor_cache_identity({_session, %protocol{} = config}, descriptor) do
+    if function_exported?(protocol, :cache_scope, 1),
       do:
         :crypto.hash(
           :sha256,
-          :erlang.term_to_binary({descriptor.cache_identity, config.endpoint})
-        )
+          :erlang.term_to_binary({descriptor.cache_identity, protocol.cache_scope(config)})
+        ),
+      else: descriptor.cache_identity
+  end
 
   def descriptor_cache_identity(_selected, descriptor), do: descriptor.cache_identity
 

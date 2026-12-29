@@ -5,7 +5,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
-  alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Registry
 
@@ -97,9 +96,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "morse_code_api"}),
-    do: Registry.resolve_capability("morse_code_api", :tts)
-
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model})
       when provider in ["google", "fish_audio"] do
     with {:ok, catalog} <- Registry.resolve_capability(provider, :sts),
@@ -172,9 +168,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
        ) do
     validate_provider(Vxpipe.Providers.MorseCode.TTSSession, options)
   end
-
-  defp validate_speech(%{provider: "morse_code_api", kind: :text_to_speech}, options),
-    do: validate_provider(RemoteMorseTTSSession, options)
 
   defp validate_speech(%{provider: "openai", kind: :speech_to_speech}, options) do
     case GPTLive.public_options(options) do

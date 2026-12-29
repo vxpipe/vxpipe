@@ -2,37 +2,18 @@ defmodule Vxpipe.Providers.MorseCode.Remote.TTSSession do
   @moduledoc false
   @behaviour Vxpipe.CallEngine.Speech.TTSProvider
   @behaviour Vxpipe.CallEngine.Speech.ContextTTSProvider
-  alias Vxpipe.CallEngine.Speech.{ContextTTSSession, Descriptor}
+  alias Vxpipe.CallEngine.Speech.{ContextTTSProvider, ContextTTSSession, Synthesis}
   alias Vxpipe.Providers.MorseCode.Remote.TTS
 
+  defdelegate offerings(), to: TTS
+  def stream, do: ContextTTSProvider.stream(TTS, :untimed_control, interruption: :drain_context)
+
   @impl true
-  defdelegate models(), to: Vxpipe.Providers.MorseCode.Remote.TTS
+  defdelegate models(), to: TTS
 
   @impl true
   def configure(options) do
-    with {:ok, public} <- TTS.public_options(options) do
-      Descriptor.new(
-        kind: :tts,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          channels: 1,
-          byte_order: :little,
-          signed?: true,
-          sample_rate: public.sample_rate
-        },
-        usage_identity: %{
-          provider: :morse_code_api,
-          model: public.model,
-          provenance: :locally_measured
-        },
-        readiness: :initialized,
-        endpointing: :none,
-        cache_identity:
-          :crypto.hash(:sha256, :erlang.term_to_binary({:morse_code_api_tts, 1, public}))
-      )
-    end
+    with {:ok, offer} <- TTS.offering(options), do: Synthesis.configure(offer, options)
   end
 
   @impl true
@@ -47,14 +28,7 @@ defmodule Vxpipe.Providers.MorseCode.Remote.TTSSession do
   defdelegate validate_text(text), to: TTS
 
   @impl true
-  def request_configuration(%TTS{} = config) do
-    with {:ok, descriptor} <-
-           configure(model: config.model, voice: config.voice, sample_rate: config.sample_rate) do
-      {:ok, descriptor}
-    end
-  end
-
-  def request_configuration(_config), do: {:error, :invalid_configuration}
+  def request_configuration(config), do: ContextTTSProvider.configuration(__MODULE__, config)
 
   @impl true
   defdelegate connection_options(config), to: TTS

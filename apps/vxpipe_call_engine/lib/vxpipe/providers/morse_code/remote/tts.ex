@@ -1,22 +1,34 @@
 defmodule Vxpipe.Providers.MorseCode.Remote.TTS do
   @moduledoc false
-  alias Vxpipe.CallEngine.Speech.Model
-  alias Vxpipe.Providers.MorseCode.Remote.{Credential, Endpoint}
+  alias Vxpipe.CallEngine.Speech.{Models.MorseTTS, Offering, Synthesis}
+  alias Vxpipe.Providers.MorseCode.Remote.{Credential, Endpoint, TTSSession}
 
   @rates [8_000, 16_000, 24_000, 48_000]
   @enforce_keys [:api_key, :endpoint, :model, :voice, :sample_rate]
   @derive {Inspect, only: [:model, :voice, :sample_rate]}
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [speech_ref: nil]
 
-  def models do
-    voices = %{
-      type: :list,
-      parameter: "voice",
-      values: [%{id: "morse", name: "Morse 700 Hz", default: true}]
-    }
+  def offerings,
+    do:
+      Offering.direct(:tts, :morse_code_api, __MODULE__, [
+        Offering.entry("morse_v1", MorseTTS, :v1, true)
+      ])
 
-    [Model.new("morse_v1", "MorseCodeApiTTS", true, voices)]
-  end
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, "morse_v1")
+  defdelegate settings(config), to: Synthesis, as: :voice_settings
+
+  def cache_scope(%__MODULE__{endpoint: origin}), do: origin
+
+  def speech_protocol,
+    do:
+      Synthesis.context_protocol(TTSSession, {:morse_code_api_tts, 1},
+        auth: :origin,
+        sample_rates: @rates,
+        language_source: :none,
+        named_only: true,
+        voice_catalog: :finite
+      )
 
   def new(options) do
     if Keyword.keyword?(options) and Keyword.has_key?(options, :base_url) do
@@ -28,8 +40,7 @@ defmodule Vxpipe.Providers.MorseCode.Remote.TTS do
 
   # The second argument is a privately resolved origin, never a flow option.
   def new(options, endpoint) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- unique_options?(options),
+    with true <- Offering.keywords?(options),
          {:ok, public} <- public_options(Keyword.drop(options, [:api_key, :base_url])) do
       case Keyword.fetch(options, :base_url) do
         {:ok, origin} when is_binary(origin) ->
@@ -59,30 +70,13 @@ defmodule Vxpipe.Providers.MorseCode.Remote.TTS do
 
   def new(_options, _endpoint), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- unique_options?(options),
-         {:ok, options} <-
-           Keyword.validate(options, model: "morse_v1", voice: "morse", sample_rate: 16_000),
-         "morse_v1" <- Keyword.fetch!(options, :model),
-         "morse" <- Keyword.fetch!(options, :voice),
-         rate <- Keyword.fetch!(options, :sample_rate),
-         true <- rate in @rates do
-      {:ok, %{model: "morse_v1", voice: "morse", sample_rate: rate}}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Synthesis.validate(offer, options)
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
-
-  def validate_text(text) when is_binary(text) do
-    if String.valid?(text) and String.trim(text) != "" and byte_size(text) <= 4_096,
-      do: :ok,
-      else: {:error, :invalid_text}
+  def validate_text(text) do
+    if MorseTTS.valid_text?(text), do: :ok, else: {:error, :invalid_text}
   end
-
-  def validate_text(_text), do: {:error, :invalid_text}
 
   def connection_options(%__MODULE__{} = config) do
     uri = URI.new!(config.endpoint)
@@ -95,7 +89,7 @@ defmodule Vxpipe.Providers.MorseCode.Remote.TTS do
           path: "/v1/text-to-speech/#{config.voice}/multi-stream-input",
           query:
             URI.encode_query(%{
-              model_id: config.model,
+              model_id: Offering.upstream(__MODULE__, config.model),
               output_format: "pcm_#{config.sample_rate}",
               auto_mode: true,
               inactivity_timeout: 180
@@ -157,9 +151,6 @@ defmodule Vxpipe.Providers.MorseCode.Remote.TTS do
   end
 
   def validate_audio(_audio), do: {:error, :invalid_message}
-
-  defp unique_options?(options),
-    do: length(options) == length(Enum.uniq(Keyword.keys(options)))
 
   defp optional_legacy_key(nil), do: :ok
   defp optional_legacy_key(key), do: Credential.validate("api_key", %{"api_key" => key})

@@ -5,7 +5,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
-  alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
 
   alias Vxpipe.CallEngine.Provider.MorseCode.Config, as: MorseConfig
@@ -25,18 +24,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
       input,
       CapabilitySelection.languages(selection)
     )
-  end
-
-  def speech_options(%CapabilitySelection{
-        provider: "morse_code_api",
-        kind: :text_to_speech,
-        model: model,
-        options: input
-      }) do
-    with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
-         {:ok, public} <- RemoteMorseTTS.public_options(Keyword.put(options, :model, model)) do
-      {:ok, [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
-    end
   end
 
   def speech_options(

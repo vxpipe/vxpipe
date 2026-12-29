@@ -10,6 +10,13 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
 
   @moduletag :laws
 
+  # Whether the catalog declares a finite list and whether its model enforces it.
+  laws "a fixed synthesis picker is backed by an enforced, nonempty voice list" do
+    law(fixed(), expects: Synthesis.finite_voices?(true, true))
+    law(unrestricted(), expects: not Synthesis.finite_voices?(false, true))
+    law(empty(), expects: not Synthesis.finite_voices?(true, false))
+  end
+
   # Input describes the terminal, timing evidence and interruption command on a persistent wire.
   laws "an estimated word stream drains through done without inventing receipts" do
     law(done(),
