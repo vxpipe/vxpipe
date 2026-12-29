@@ -9,7 +9,7 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
 
   @derive {Inspect, only: [:tenant]}
   @enforce_keys [:offer, :tenant, :credential, :config, :descriptor, :transport]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [phase: :ready]
   @invalid {:error, :invalid_configuration}
 
   def resolve(offer, selection, tenant, options) do
@@ -83,6 +83,7 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
 
     proof = %__MODULE__{
       offer: offer,
+      phase: if(offer.capability == :sts, do: :pending, else: :ready),
       tenant: tenant,
       credential:
         Map.merge(identity, %{"name" => credential.name, "provider" => credential.provider}),
@@ -99,7 +100,25 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
     {:ok, {offer.session, config}, settings}
   end
 
-  def runtime(capability, session, config, settings) do
+  # The private prompt and tools are resolved after the provider credential.
+  # Authenticate the original, unmodified selection before attaching them.
+  def pending(session, config, settings) do
+    with true <- Offering.keywords?(settings),
+         [] <- Keyword.keys(settings) -- [:speech_binding, :credential_identity],
+         %__MODULE__{phase: :pending, config: ^config, transport: transport} = proof <-
+           settings[:speech_binding],
+         true <- transport == %{} and is_reference(config.speech_ref),
+         {:ok, offer, public} <- public(:sts, session, config),
+         true <- prepared?(settings, offer),
+         {:ok, descriptor} <- describe(offer, public),
+         true <- bound?(proof.descriptor, descriptor) do
+      {:ok, proof}
+    else
+      _ -> @invalid
+    end
+  end
+
+  def runtime(capability, session, config, settings) when capability in [:stt, :tts] do
     with true <- Offering.keywords?(settings),
          {:ok, offer, public} <- public(capability, session, config),
          {:ok, descriptor} <- describe(offer, public),
@@ -112,6 +131,8 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
       _ -> @invalid
     end
   end
+
+  def runtime(_, _, _, _), do: @invalid
 
   def public(capability, session, %protocol{model: id} = config) do
     with true <- Code.ensure_loaded?(session) and function_exported?(session, :offerings, 0),
@@ -135,7 +156,7 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
 
     case Keyword.get(settings, :speech_binding) do
       %__MODULE__{offer: ^offer, credential: credential} ->
-        identity == Map.drop(credential, ["provider", "name"])
+        bound?(identity, Map.drop(credential, ["provider", "name"]))
 
       nil ->
         is_nil(identity)
@@ -187,15 +208,26 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
   @doc false
   def bound?(expected, actual), do: expected === actual
 
+  @doc false
+  def startable?(kind, :ready) when kind in [:stt, :tts, :sts], do: true
+  def startable?(_, _), do: false
+
+  # A two-way session has only its activation and exact private transport.
+  # Reject every added key, including options unknown to the selected protocol.
+  defp session_transport(:sts, private),
+    do: private |> Keyword.drop([:speech_binding, :config]) |> Map.new()
+
+  defp session_transport(_, private), do: selected_transport(private)
+
   def authorized?(session, descriptor, private) do
     config = Keyword.get(private, :config)
 
     case Keyword.get(private, :speech_binding) do
       %__MODULE__{} = proof ->
-        Offering.keywords?(private) and
+        Offering.keywords?(private) and startable?(proof.offer.capability, proof.phase) and
           bound?(
             {proof.offer.session, proof.descriptor, proof.config, proof.transport},
-            {session, descriptor, config, selected_transport(private)}
+            {session, descriptor, config, session_transport(proof.offer.capability, private)}
           ) and
           is_reference(config.speech_ref)
 

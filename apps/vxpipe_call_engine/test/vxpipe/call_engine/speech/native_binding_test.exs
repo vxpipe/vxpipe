@@ -69,7 +69,12 @@ defmodule Vxpipe.CallEngine.Speech.NativeBindingTest do
     assert {:ok, selected, settings} = prepare(selection, "one", options)
     identity = Keyword.fetch!(settings, :credential_identity)
 
-    for wrong <- [Map.put(identity, "version", 2), Map.put(identity, "id", "other"), nil] do
+    for wrong <- [
+          Map.put(identity, "version", 1.0),
+          Map.put(identity, "version", 2),
+          Map.put(identity, "id", "other"),
+          nil
+        ] do
       assert {:error, :invalid_configuration} =
                SpeechToTextRuntime.provider(
                  selected,

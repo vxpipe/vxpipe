@@ -40,6 +40,12 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   defp target(provider, selection, :text_to_speech),
     do: offering(:tts, provider, selection)
 
+  defp target(provider, selection, :speech_to_speech) do
+    if Offering.implements?(provider, offerings: 0),
+      do: offering(:sts, provider, selection),
+      else: {:ok, provider}
+  end
+
   defp target(provider, _, _), do: {:ok, provider}
 
   defp offering(capability, provider, selection) do

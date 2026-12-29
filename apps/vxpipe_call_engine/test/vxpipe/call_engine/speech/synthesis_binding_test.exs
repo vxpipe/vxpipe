@@ -63,6 +63,7 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
               [request_module: __MODULE__],
               [request_module: ctx.wrong],
               [credential_identity: %{}],
+              [credential_identity: Map.put(settings[:credential_identity], "version", 1.0)],
               [speech_binding: nil],
               [wire_options: []]
             ] do

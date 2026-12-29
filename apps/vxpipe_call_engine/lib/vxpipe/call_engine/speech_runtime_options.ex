@@ -3,8 +3,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
 
   alias Vxpipe.CallEngine.Speech.{LocalBinding, Synthesis, STTBinding}
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
-  alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
-  alias Vxpipe.CallEngine.Speech.Offering
+  alias Vxpipe.CallEngine.Speech.{Offering, TwoWay}
 
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.OpenAI.GPTLiveSession
@@ -80,17 +79,26 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   defp validate_options(GPTLiveSession, :speech_to_speech, settings),
     do: Keyword.validate(settings, [])
 
-  defp validate_options(GoogleSTSSession, :speech_to_speech, settings),
+  defp validate_options(%Offering{capability: :sts}, :speech_to_speech, settings),
     do: Keyword.validate(settings, [])
 
   defp validate_options(adapter, :speech_to_speech, settings)
        when adapter in [
               RealtimeSession,
-              Vxpipe.Providers.Google.DuplexSession,
               Vxpipe.Providers.FishAudio.RealtimeSession,
               Vxpipe.Providers.FishAudio.LiveSession
             ],
        do: Keyword.validate(settings, [])
+
+  defp validate_options(provider, :speech_to_speech, settings) when is_atom(provider) do
+    with true <- Offering.implements?(provider, offerings: 0),
+         {:ok, all} <- provider.offerings(),
+         %Offering{} = offer <- Enum.find(all, &TwoWay.session_for?(&1, provider)) do
+      validate_options(offer, :speech_to_speech, settings)
+    else
+      _ -> {:error, :invalid_speech_runtime_options}
+    end
+  end
 
   defp validate_options(provider, :speech_to_text, settings) when is_atom(provider) do
     if STTBinding.stream?(provider) do

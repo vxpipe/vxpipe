@@ -26,6 +26,15 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
 
   def selection_kind, do: :speech_to_speech
 
+  @doc false
+  def descriptor_kind?(kind), do: kind == :sts
+
+  @doc false
+  def session_for?(%Offering{capability: :sts, session: expected}, requested),
+    do: expected === requested
+
+  def session_for?(_, _), do: false
+
   def protocol(session, voices) do
     %{
       capability: :sts,
@@ -76,7 +85,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   def admitted?(offer),
     do:
       offer.session.profile().protocol == offer.protocol and
-        Offering.implements?(offer.protocol, public_settings: 2)
+        Offering.implements?(offer.protocol, public_settings: 2, activate: 3, validate: 1)
 
   def narrow(rules, options, entry) do
     with true <- Enum.all?(Keyword.keys(options), &(&1 in @fields)),

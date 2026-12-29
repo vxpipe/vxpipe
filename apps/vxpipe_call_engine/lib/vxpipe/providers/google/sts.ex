@@ -20,7 +20,8 @@ defmodule Vxpipe.Providers.Google.STS do
 
   @enforce_keys [:api_key, :model, :voice, :turn_control]
   @derive {Inspect, only: [:model, :voice, :turn_control]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, language: nil, system_prompt: "", tools: []]
+  defstruct @enforce_keys ++
+              [:speech_ref, endpoint: @endpoint, language: nil, system_prompt: "", tools: []]
 
   alias Vxpipe.CallEngine.Speech.{ModelLanguages, Offering, TwoWay}
   alias Vxpipe.Providers.Google.{Speech, STSSession, Voices}
@@ -70,8 +71,12 @@ defmodule Vxpipe.Providers.Google.STS do
 
   def new(_options), do: {:error, :invalid_configuration}
 
+  def activate(config, activation, tools),
+    do: %{config | system_prompt: activation.system_prompt, tools: tools}
+
   def validate(%__MODULE__{endpoint: @endpoint} = config) do
-    options = config |> Map.from_struct() |> Map.delete(:endpoint) |> Map.to_list()
+    config = %{config | speech_ref: nil}
+    options = config |> Map.from_struct() |> Map.drop([:endpoint, :speech_ref]) |> Map.to_list()
 
     case new(options) do
       {:ok, ^config} -> :ok

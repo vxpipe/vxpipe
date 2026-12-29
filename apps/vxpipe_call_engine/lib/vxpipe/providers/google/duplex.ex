@@ -6,7 +6,7 @@ defmodule Vxpipe.Providers.Google.Duplex do
   @url "wss://generativelanguage.googleapis.com/v1beta/interactions/live"
   @derive {Inspect, only: [:model, :language, :voice]}
   @enforce_keys [:headers, :model, :voice, :language, :tools, :system_prompt, :opening]
-  defstruct @enforce_keys ++ [url: @url]
+  defstruct @enforce_keys ++ [:speech_ref, url: @url]
 
   @doc false
   def reattach?(requested, clean), do: requested and clean
@@ -55,7 +55,17 @@ defmodule Vxpipe.Providers.Google.Duplex do
     end
   end
 
+  def activate(config, activation, tools),
+    do: %{
+      config
+      | system_prompt: activation.system_prompt,
+        tools: tools,
+        opening: activation.opening
+    }
+
   def validate(%__MODULE__{headers: [{"x-goog-api-key", key}]} = config) do
+    config = %{config | speech_ref: nil}
+
     case new(
            api_key: key,
            model: config.model,
