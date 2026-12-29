@@ -91,7 +91,7 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
 
     with {:ok, offer} <- Offerings.resolve(kind, provider, id),
          model = Offerings.public_model(offer),
-         adapter when adapter != :none <- adapter(offer, model) do
+         adapter when adapter != :none <- adapter(offer) do
       {:ok, model, adapter}
     else
       _ -> {:error, :invalid_voice_scope}
@@ -99,9 +99,12 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   end
 
   defp resolve(_), do: {:error, :invalid_voice_scope}
-  defp adapter(_, %{voices: %{type: :list}}), do: :finite
-  defp adapter(%{capability: :sts} = offer, _), do: TwoWay.voice_catalog(offer)
-  defp adapter(%{capability: :tts} = offer, _), do: offer.protocol.speech_protocol().voice_catalog
+
+  @doc false
+  def adapter(%Offering{capability: :sts} = offer), do: TwoWay.voice_catalog(offer)
+
+  def adapter(%Offering{capability: :tts} = offer),
+    do: offer.protocol.speech_protocol().voice_catalog
 
   defp valid_id?(adapter, id) do
     if Offering.implements?(adapter, valid_id?: 1),

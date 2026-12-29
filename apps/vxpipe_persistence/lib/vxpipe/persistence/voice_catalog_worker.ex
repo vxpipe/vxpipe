@@ -16,8 +16,12 @@ defmodule Vxpipe.Persistence.VoiceCatalogWorker do
   end
 
   @impl true
-  def perform(%{args: %{"key" => "voices:public:rime" = key}}),
-    do: sync(Repo, key, :public, fn -> Snapshot.fetch("rime", %{}, []) end)
+  def perform(%{args: %{"key" => "voices:public:" <> provider = key}}) do
+    case Snapshot.policy(provider) do
+      {:cached, :public} -> sync(Repo, key, :public, fn -> Snapshot.fetch(provider, %{}, []) end)
+      _ -> {:error, :invalid_voice_scope}
+    end
+  end
 
   def perform(%{args: %{"key" => "voices:cred:" <> id = key}}) do
     query =

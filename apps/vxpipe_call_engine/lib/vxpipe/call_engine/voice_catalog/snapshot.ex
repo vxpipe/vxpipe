@@ -1,41 +1,59 @@
 defmodule Vxpipe.CallEngine.VoiceCatalog.Snapshot do
   @moduledoc "Collects bounded normalized voice pages in a background job."
-  alias Vxpipe.Providers.{
-    ElevenLabs,
-    Rime,
-    Inworld,
-    Mistral,
-    Soniox,
-    MiniMax,
-    Cartesia,
-    FishAudio
-  }
+  alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
+  alias Vxpipe.CallEngine.VoiceCatalog
 
-  def policy("rime"), do: Rime.Voices.catalog_policy()
-  def policy("elevenlabs"), do: ElevenLabs.Voices.catalog_policy()
-  def policy("inworld"), do: Inworld.Voices.catalog_policy()
-  def policy("soniox"), do: Soniox.Voices.catalog_policy()
-  def policy("mistral"), do: Mistral.Voices.catalog_policy()
-  def policy("minimax"), do: MiniMax.Voices.catalog_policy()
-  def policy("cartesia"), do: Cartesia.Voices.catalog_policy()
-  def policy("fish_audio"), do: FishAudio.Voices.catalog_policy()
-  def policy(_), do: :static
+  def policy(%{provider: provider, capability: capability, model: id}) do
+    sources = sources(provider)
 
-  def fetch("rime", _, options), do: Rime.Voices.catalog(:all, options)
+    if List.keymember?(sources, {capability, id}, 0),
+      do: elem(plan(sources), 0),
+      else: :static
+  end
 
-  def fetch("elevenlabs", payload, options),
-    do: pages(ElevenLabs.Voices, %{model: :catalog}, payload, options)
+  def policy(provider), do: provider |> sources() |> plan() |> elem(0)
 
-  def fetch("minimax", payload, options), do: MiniMax.Voices.catalog(payload, options)
-  def fetch("inworld", payload, options), do: pages(Inworld.Voices, %{}, payload, options)
+  def fetch(provider, payload, options) do
+    case plan(sources(provider)) do
+      {{:cached, _}, {adapter, :all}} -> adapter.snapshot(payload, options)
+      {{:cached, _}, {adapter, model}} -> pages(adapter, %{model: model}, payload, options)
+      _ -> {:error, :invalid_voice_scope}
+    end
+  end
 
-  def fetch("mistral", payload, options),
-    do: pages(Mistral.Voices, %{model: "voxtral-mini-tts-3-0"}, payload, options)
+  defp sources(provider) do
+    for kind <- [:tts, :sts],
+        {:ok, offers} <- [Offerings.installed(kind, provider)],
+        offer <- offers,
+        adapter = VoiceCatalog.adapter(offer),
+        Offering.implements?(adapter, catalog_policy: 0) do
+      {{Atom.to_string(offer.rules.__struct__.selection_kind()), offer.id}, adapter}
+    end
+  end
 
-  def fetch("soniox", payload, options),
-    do: pages(Soniox.Voices, %{model: "tts-rt-v2"}, payload, options)
+  # The job only has a provider or credential key. A multi-model cache must
+  # have a single adapter that explicitly knows how to collect every sibling.
+  defp plan([]), do: {:static, nil}
 
-  defp pages(adapter, scope, payload, options) do
+  defp plan([{{_, id}, adapter} | others]) do
+    same? = Enum.all?(others, fn {_, source} -> source == adapter end)
+    combined? = Offering.implements?(adapter, snapshot: 2)
+
+    with true <- shareable?(same?, others == [], combined?),
+         {:cached, scope} = policy when scope in [:credential, :public] <-
+           adapter.catalog_policy() do
+      {policy, {adapter, if(combined?, do: :all, else: id)}}
+    else
+      _ -> {:live, nil}
+    end
+  end
+
+  @doc false
+  def shareable?(same_source?, one_model?, combined?),
+    do: same_source? and (one_model? or combined?)
+
+  @doc false
+  def pages(adapter, scope, payload, options) do
     fetch_page = fn cursor ->
       adapter.list(scope, %{cursor: cursor, filters: %{}, search: ""}, payload, options)
     end

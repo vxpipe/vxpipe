@@ -6,6 +6,7 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
 
   alias Vxpipe.CallEngine.Speech.LocalBinding
   alias Vxpipe.CallEngine.Speech.Recognition.TurnDetection
+  alias Vxpipe.CallEngine.VoiceCatalog.Snapshot
   @moduletag :laws
 
   # Tags stand for the exact public binaries after decoding, before credential lookup.
@@ -14,6 +15,14 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(kind(), expects: not Offerings.same_key?({:stt, :host, :id}, {:tts, :host, :id}))
     law(host(), expects: not Offerings.same_key?({:stt, :host, :id}, {:stt, :other, :id}))
     law(model(), expects: not Offerings.same_key?({:stt, :host, :id}, {:stt, :host, :next}))
+  end
+
+  # A snapshot key is shared by the provider's eligible public models.
+  laws "only a single source can populate a shared voice snapshot" do
+    law(one_voice_source(), expects: Snapshot.shareable?(true, true, false))
+    law(combined_catalog(), expects: Snapshot.shareable?(true, false, true))
+    law(uncatalogued_sibling(), expects: not Snapshot.shareable?(true, false, false))
+    law(mixed_voice_sources(), expects: not Snapshot.shareable?(false, false, true))
   end
 
   # Admission verifies the protocol, pinned implementation and exact offering key.

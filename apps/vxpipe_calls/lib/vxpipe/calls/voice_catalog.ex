@@ -77,7 +77,7 @@ defmodule Vxpipe.Calls.VoiceCatalog do
 
     with {_, _} <- repo,
          true <- not is_nil(scheduler),
-         {:cached, policy} <- Catalog.Snapshot.policy(scope.provider),
+         {:cached, policy} <- Catalog.Snapshot.policy(scope),
          false <- match?({:preview, _}, operation) do
       {key, identity} =
         case policy do

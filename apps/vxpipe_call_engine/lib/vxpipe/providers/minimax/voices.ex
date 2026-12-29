@@ -12,6 +12,7 @@ defmodule Vxpipe.Providers.MiniMax.Voices do
 
   def valid_id?(id), do: MiniMaxSpeech.valid_voice?(:turbo_2_8, id)
   def catalog_policy, do: {:cached, :credential}
+  def snapshot(payload, options), do: catalog(payload, options)
 
   def filters do
     [

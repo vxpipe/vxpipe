@@ -4,6 +4,7 @@ defmodule Vxpipe.Providers.Rime.Voices do
   alias Vxpipe.Providers.Rime.TTS
 
   def catalog_policy, do: {:cached, :public}
+  def snapshot(_payload, options), do: catalog(:all, options)
 
   def filters do
     [

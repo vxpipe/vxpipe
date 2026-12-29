@@ -11,6 +11,15 @@ defmodule Vxpipe.Providers.ElevenLabs.Voices do
   ]
   def catalog_policy, do: {:cached, :credential}
 
+  def snapshot(payload, options),
+    do:
+      Vxpipe.CallEngine.VoiceCatalog.Snapshot.pages(
+        __MODULE__,
+        %{model: :catalog},
+        payload,
+        options
+      )
+
   def filters do
     [
       %{
