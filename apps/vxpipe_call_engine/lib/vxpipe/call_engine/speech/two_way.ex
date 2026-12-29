@@ -76,6 +76,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   def output?(:turns, :generation_boundary, :room, :stop), do: true
   def output?(:turns, :transcript_end, :room, :stop), do: true
   def output?(:continuous, :transcript_end, :provider, :mute), do: true
+  def output?(:continuous, :generation_boundary, :provider, :mute), do: true
   def output?(_, _, _, _), do: false
 
   @doc false
@@ -84,17 +85,34 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   def compatible?(rules, %{profile: profile, voices: voices}) do
     same_mode?(mode(rules), mode(profile)) and
       Profile.valid?(profile) and
+      valid_response_mode?(rules.reasoning, profile.response_start) and
       same_mode?({rules.input_rate, rules.output_rate}, {profile.input_rate, profile.output_rate}) and
       Offering.subset?(rules.controls, profile.controls) and
       Map.has_key?(voices, rules.voice_source)
   end
 
+  @doc false
+  def reply_by?(:agent, :agent), do: true
+  def reply_by?(:native, :provider), do: true
+  def reply_by?(:delegated, :provider), do: true
+  def reply_by?(_, _), do: false
+
+  @doc false
+  def valid_response_mode?(:agent, mode), do: mode == :required
+
+  def valid_response_mode?(reasoning, mode),
+    do: reply_by?(reasoning, :provider) and mode in [:required, :optional]
+
   defp mode(profile), do: {profile.shape, profile.timing, profile.reasoning, profile.settlement}
 
-  def admitted?(offer),
-    do:
-      offer.session.profile().protocol == offer.protocol and
-        Offering.implements?(offer.protocol, public_settings: 2, activate: 3, validate: 1)
+  def admitted?(offer) do
+    reasoning = offer.rules.reasoning
+
+    offer.session.profile().protocol == offer.protocol and
+      Offering.implements?(offer.protocol, public_settings: 2, validate: 1) and
+      (reply_by?(reasoning, :agent) or
+         (reply_by?(reasoning, :provider) and Offering.implements?(offer.protocol, activate: 3)))
+  end
 
   def narrow(rules, options, entry) do
     with true <- Enum.all?(Keyword.keys(options), &(&1 in @fields)),
@@ -124,21 +142,30 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   def voice_catalog(offer),
     do: Map.fetch!(offer.protocol.speech_protocol().voices, offer.rules.voice_source)
 
-  def accepts_notices?(offer), do: Profile.supports?(offer.session.profile(), :private_notice)
+  # With a separate LLM, private updates go to that agent and stay off the speech wire.
+  def accepts_notices?(offer),
+    do:
+      reply_by?(offer.rules.reasoning, :agent) or
+        Profile.supports?(offer.session.profile(), :private_notice)
 
   def audio_only_opening?(session) do
     Offering.implements?(session, profile: 0) and
       Profile.supports?(session.profile(), :audio_only_opening)
   end
 
-  def public_model(offer),
-    do:
+  def public_model(offer) do
+    model =
       Model.new(
         offer.id,
         offer.rules.name,
         offer.default,
         Model.free_voice(offer.rules.voice_default)
       )
+
+    if reply_by?(offer.rules.reasoning, :agent),
+      do: Map.put(model, :requires_llm, true),
+      else: model
+  end
 
   def languages(%{language_default: nil}), do: nil
 

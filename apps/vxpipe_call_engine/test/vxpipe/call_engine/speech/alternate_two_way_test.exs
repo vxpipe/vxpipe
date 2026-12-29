@@ -163,6 +163,49 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     end
   end
 
+  test "agent-authored replies need response-start evidence without a Flow opt-in" do
+    alias Vxpipe.CallEngine.Speech.TwoWay
+    assert {:ok, entries} = AlternateTwoWay.offerings()
+    assert {:ok, offer} = Offerings.fetch(entries, :sts, "guest", "live-3")
+    wire = offer.protocol.speech_protocol()
+    assert TwoWay.compatible?(offer.rules, wire)
+    optional = %{wire.profile | response_start: :optional}
+    refute TwoWay.compatible?(offer.rules, %{wire | profile: optional})
+  end
+
+  test "the host-authored reply path binds speech without publishing the private prompt or tools" do
+    assert {:ok, entries} = AlternateTwoWay.offerings()
+    assert {:ok, offer} = Offerings.fetch(entries, :sts, "guest", "live-3")
+    assert [%{requires_llm: true, id: "live-3"}] = offer.session.models()
+    assert {:ok, {session, config} = selected, settings} = prepare(offer)
+    native = %SpeechToSpeechActivation{system_prompt: "private", tools: []}
+
+    assert {:error, :invalid_configuration} =
+             SpeechToSpeechRuntime.provider(selected, settings, native)
+
+    assert {:ok, {^session, public}, private} =
+             SpeechToSpeechRuntime.provider(selected, settings, :speech_with_llm)
+
+    assert private[:config] === config
+    assert {:ok, descriptor} = session.configure(public)
+    assert descriptor.llm_reply?
+    refute session.profile().private_notices?
+    assert DataRequest.accepts_notices?(offer)
+    assert descriptor.output_shape == :continuous
+    assert descriptor.output_settlement == :generation_boundary
+    assert descriptor.output_timing == :receipt
+    assert descriptor.hold == :mute
+    assert descriptor.barge_in == :provider
+
+    for id <- ["gemini-live-1", "gpt-live-1"] do
+      assert {:ok, other} = Offerings.fetch(entries, :sts, "guest", id)
+      assert {:ok, provider, options} = prepare(other)
+
+      assert {:error, :invalid_configuration} =
+               SpeechToSpeechRuntime.provider(provider, options, :speech_with_llm)
+    end
+  end
+
   test "the test wire only accepts the guest account" do
     assert {:ok, [offer | _]} = AlternateTwoWay.offerings()
     assert {:ok, {session, config}, _} = prepare(offer)
@@ -202,8 +245,14 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
   defp boot(offer) do
     options = if external?(offer), do: %{"turn_control" => "external"}, else: %{}
     assert {:ok, selected, settings} = prepare(offer, options)
-    prompt = "guest prompt " <> offer.id
-    activation = %SpeechToSpeechActivation{system_prompt: prompt, tools: []}
+
+    {prompt, activation} =
+      if offer.protocol == AlternateTwoWay.Reply do
+        {nil, :speech_with_llm}
+      else
+        prompt = "guest prompt " <> offer.id
+        {prompt, %SpeechToSpeechActivation{system_prompt: prompt, tools: []}}
+      end
 
     assert {:ok, {session, public}, private} =
              SpeechToSpeechRuntime.provider(selected, settings, activation)
@@ -285,6 +334,16 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     end
   end
 
+  defp check_opening(%{protocol: AlternateTwoWay.Reply}, allocation, pid) do
+    origin = make_ref()
+    ref = make_ref()
+
+    for action <- [{:speak, ref, "Welcome"}, {:finish, ref}] do
+      assert :ok = Session.reply(allocation, action, response_context: origin)
+      assert_receive {:alternate_reply, ^pid, ^origin, ^action}, 1_000
+    end
+  end
+
   defp check_opening(offer, allocation, pid) do
     origin = make_ref()
     opening = {:fixed, "Welcome " <> offer.id}
@@ -292,7 +351,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     assert_receive {:alternate_opening, ^pid, ^origin, ^opening}, 1_000
   end
 
-  defp check_notice(%{protocol: AlternateTwoWay.Continuous}, allocation, pid, context) do
+  defp check_notice(%{protocol: protocol}, allocation, pid, context)
+       when protocol in [AlternateTwoWay.Continuous, AlternateTwoWay.Reply] do
     assert {:error, :unsupported_operation} =
              Session.platform_event(allocation, :transfer_denied, response_context: context)
 

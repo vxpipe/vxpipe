@@ -96,7 +96,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayOfferingLawsTest do
     law(unknown_cutover(), expects: not Descriptor.valid_input_cutover?(:reuse, :stop))
   end
 
-  laws "a continuous duplex stream cannot release on a turn boundary" do
+  laws "continuous streams require provider interruptions and mute on hold" do
     law(realtime(), expects: TwoWay.output?(:turns, :transcript_end, :room, :stop))
 
     law(realtime_provider(),
@@ -105,12 +105,35 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayOfferingLawsTest do
 
     law(turns(), expects: TwoWay.output?(:turns, :generation_boundary, :room, :stop))
     law(duplex(), expects: TwoWay.output?(:continuous, :transcript_end, :provider, :mute))
+
+    law(reply_stream(),
+      expects: TwoWay.output?(:continuous, :generation_boundary, :provider, :mute)
+    )
+
+    law(reply_stop(),
+      expects: not TwoWay.output?(:continuous, :generation_boundary, :provider, :stop)
+    )
+
     law(crossed(), expects: not TwoWay.output?(:continuous, :generation_boundary, :room, :stop))
     law(turn_hold(), expects: not TwoWay.output?(:turns, :generation_boundary, :room, :mute))
 
     law(duplex_hold(),
       expects: not TwoWay.output?(:continuous, :transcript_end, :provider, :stop)
     )
+  end
+
+  laws "only agent-authored replies require a separate LLM" do
+    law(agent(), expects: TwoWay.reply_by?(:agent, :agent))
+    law(native(), expects: TwoWay.reply_by?(:native, :provider))
+    law(delegated(), expects: TwoWay.reply_by?(:delegated, :provider))
+    law(agent_as_native(), expects: not TwoWay.reply_by?(:agent, :provider))
+    law(extra_agent(), expects: not TwoWay.reply_by?(:native, :agent))
+    law(extra_delegate(), expects: not TwoWay.reply_by?(:delegated, :agent))
+    law(unrecognized(), expects: not TwoWay.reply_by?(:other, :provider))
+    law(reply_started(), expects: TwoWay.valid_response_mode?(:agent, :required))
+    law(missing_start(), expects: not TwoWay.valid_response_mode?(:agent, :optional))
+    law(provider_option(), expects: TwoWay.valid_response_mode?(:native, :optional))
+    law(delegated_option(), expects: TwoWay.valid_response_mode?(:delegated, :optional))
   end
 
   laws "protocol selection cannot swap shape, timing, reasoning or settlement" do

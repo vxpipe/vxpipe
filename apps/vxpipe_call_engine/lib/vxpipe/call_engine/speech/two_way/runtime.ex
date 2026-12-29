@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Runtime do
   The selected model, media, usage identity and credential stay fixed. A
   turn-based session can additionally request explicit response-start events.
   """
-  alias Vxpipe.CallEngine.Speech.{NativeBinding, Offering, STSProvider}
+  alias Vxpipe.CallEngine.Speech.{NativeBinding, Offering, STSProvider, TwoWay}
 
   @invalid {:error, :invalid_configuration}
 
@@ -53,7 +53,26 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Runtime do
 
   def activate(_, _, _), do: @invalid
 
+  # The application sends replies to this session. Its LLM owns the private prompt and tools.
+  defp apply_activation(offer, config, descriptor, :speech_with_llm) do
+    with true <- TwoWay.reply_by?(offer.rules.reasoning, :agent),
+         true <- descriptor.llm_reply?,
+         :ok <- offer.protocol.validate(config),
+         public = offer.protocol.settings(config),
+         {:ok, ^descriptor} <- offer.session.configure(public) do
+      {:ok, {offer.session, public}, config, descriptor}
+    else
+      _ -> @invalid
+    end
+  end
+
   defp apply_activation(offer, config, descriptor, activation) do
+    if TwoWay.reply_by?(offer.rules.reasoning, :provider),
+      do: provider_activation(offer, config, descriptor, activation),
+      else: @invalid
+  end
+
+  defp provider_activation(offer, config, descriptor, activation) do
     session = offer.session
     protocol = offer.protocol
 

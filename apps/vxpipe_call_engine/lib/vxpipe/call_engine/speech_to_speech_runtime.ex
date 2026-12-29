@@ -120,6 +120,12 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
     _exception -> {:error, :invalid_configuration}
   end
 
+  def provider({session, _} = selected, settings, :speech_with_llm) do
+    if Runtime.session?(session),
+      do: Runtime.activate(selected, settings, :speech_with_llm),
+      else: {:error, :invalid_configuration}
+  end
+
   def provider({session, _} = selected, settings, %SpeechToSpeechActivation{} = activation) do
     if Runtime.session?(session) do
       Runtime.activate(selected, settings, activation)

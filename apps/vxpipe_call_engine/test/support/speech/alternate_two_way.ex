@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
   use GenServer
 
   alias Vxpipe.CallEngine.Speech.{Channel, Event, Models, Offering, TwoWay}
-  alias Vxpipe.CallEngine.Speech.AlternateTwoWay.{Continuous, Delegated, Realtime, Turns}
+  alias Vxpipe.CallEngine.Speech.AlternateTwoWay.{Continuous, Delegated, Realtime, Reply, Turns}
   alias Vxpipe.CallEngine.VoiceCatalog.Query
 
   def offerings(order \\ :forward) do
@@ -11,7 +11,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
       provider: :guest,
       capability: :sts,
       limits: [],
-      protocols: [Turns, Continuous, Delegated, Realtime]
+      protocols: [Turns, Continuous, Delegated, Realtime, Reply]
     }
 
     entries = [
@@ -32,7 +32,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
       entry("eleven_realtime_v1_max", Models.ElevenRealtime, :v1_max,
         protocol: Realtime,
         languages: ["en"]
-      )
+      ),
+      entry("live-3", Models.FishLive, :live_3, protocol: Reply)
     ]
 
     Offering.new(
@@ -113,6 +114,9 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
   def handle_call({:input, ctx, {:platform_event, _, event}}, _, %{protocol: protocol} = state)
       when protocol in [Turns, Delegated, Realtime],
       do: notify(state, :alternate_notice, ctx, event.event)
+
+  def handle_call({:input, ctx, {:llm_reply, action}}, _, %{protocol: Reply} = state),
+    do: notify(state, :alternate_reply, ctx, action)
 
   def handle_call({:input, ctx, {:audio, pcm}}, _, state),
     do: notify(state, :alternate_input, ctx, pcm)

@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
   Session behavior promised by a two-way protocol. A model selects compatible
   behavior without choosing a socket or implementing the room's lifecycle.
   """
-  alias Vxpipe.CallEngine.Speech.{Descriptor, Offering, STSProvider}
+  alias Vxpipe.CallEngine.Speech.{Descriptor, Offering, STSProvider, TwoWay}
 
   @enforce_keys [
     :protocol,
@@ -80,6 +80,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
       turn_control: turn,
       turn_control_supported: offer.rules.controls,
       response_start?: response_start?,
+      llm_reply?: TwoWay.reply_by?(profile.reasoning, :agent),
       input_transcript?: profile.input_transcript?,
       output_transcript?: profile.output_transcript?,
       output_timing: profile.timing,
