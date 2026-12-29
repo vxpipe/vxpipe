@@ -290,7 +290,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
         {:reply, {:error, reason}, state}
 
       {:error, :provider_start_failed, state} ->
-        Telemetry.provider_failure(:stt, state.provider_module, :provider_failed)
+        Telemetry.provider_failure(:stt, State.telemetry_provider(state), :provider_failed)
         {:reply, {:error, :provider_start_failed}, state}
 
       {:error, reason, state} ->
@@ -526,7 +526,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
 
   defp stop_unavailable(reason, state) do
     state = Usage.finish_session(state, :failed)
-    maybe_report_provider_failure(reason, state.provider_module)
+    maybe_report_provider_failure(reason, State.telemetry_provider(state))
     send(state.owner, {:vxpipe_stt_unavailable, self(), state.identity, reason})
     {:stop, reason, state}
   end
