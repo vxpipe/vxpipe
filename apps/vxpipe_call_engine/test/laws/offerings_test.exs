@@ -34,4 +34,12 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(key_only(), expects: Recognition.valid_auth?(:api_key))
     law(anonymous(), expects: not Recognition.valid_auth?(:anonymous))
   end
+
+  laws "a variant may narrow the number of ordered hints" do
+    law(auto(), expects: Recognition.allowed_hints?(0, 0))
+    law(unsupported(), expects: not Recognition.allowed_hints?(1, 0))
+    law(six(), expects: Recognition.allowed_hints?(6, 6))
+    law(seven(), expects: not Recognition.allowed_hints?(7, 6))
+    law(unbounded(), expects: not Recognition.allowed_hints?(:all, 6))
+  end
 end

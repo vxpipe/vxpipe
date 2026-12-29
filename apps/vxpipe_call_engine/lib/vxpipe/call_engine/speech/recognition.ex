@@ -4,7 +4,8 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   alias Vxpipe.CallEngine.Speech.{ConversationLanguages, Descriptor, Model, Offering, STTProvider}
 
   @enforce_keys [:name, :languages, :max_hints, :controls]
-  defstruct @enforce_keys ++ [vad: true, preference: :standard]
+  defstruct @enforce_keys ++
+              [vad: true, preference: :standard, detected: [], numeric_rate?: false]
 
   @controls [:finite_input, :force_end_turn, :eager_end, :resume]
   @fields [:languages, :max_hints, :controls, :vad]
@@ -94,12 +95,16 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
     end
   end
 
-  defp allowed_hints?(:all, :all), do: true
+  @doc false
+  def allowed_hints?(:all, :all), do: true
 
-  defp allowed_hints?(limit, max),
+  def allowed_hints?(limit, max),
     do: is_integer(limit) and limit >= 0 and (max == :all or (is_integer(max) and limit <= max))
 
   def public_model(offer), do: Model.new(offer.id, offer.rules.name, offer.default)
+
+  def languages(%{max_hints: 0, detected: [_ | _] = codes}),
+    do: %{multiple: false, default: "automatic", values: [], detected: codes}
 
   def languages(%{max_hints: 0}), do: nil
 
@@ -141,7 +146,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
            encoding: Map.get(input, "encoding", :linear16)
          ],
          {:ok, public} <- public_options(offer, options) do
-      {:ok, Map.to_list(public)}
+      {:ok, offer.protocol.settings(public)}
     else
       _ -> {:error, :unsupported_capability}
     end
@@ -158,7 +163,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
            ),
          true <-
            opts[:model] == offer.id and opts[:encoding] == :linear16 and
-             opts[:sample_rate] == 16_000,
+             valid_rate?(opts[:sample_rate], offer.rules),
          true <- Offering.subset?(opts[:languages], offer.rules.languages),
          true <- allowed_hints?(length(opts[:languages]), offer.rules.max_hints) do
       {:ok, Map.new(opts)}
@@ -166,6 +171,9 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
       _ -> @invalid
     end
   end
+
+  defp valid_rate?(rate, %{numeric_rate?: true}), do: rate == 16_000
+  defp valid_rate?(rate, _rules), do: rate === 16_000
 
   def configure(offer, options) do
     with {:ok, public} <- public_options(offer, options) do
@@ -184,7 +192,9 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
         endpointing: protocol.endpointing,
         finite_input?: :finite_input in offer.rules.controls,
         speech_start?: true,
-        speech_start_evidence: :transcript
+        eager_end?: :eager_end in offer.rules.controls,
+        resume?: :resume in offer.rules.controls,
+        speech_start_evidence: Map.get(protocol, :speech_start_evidence)
       )
     end
   end

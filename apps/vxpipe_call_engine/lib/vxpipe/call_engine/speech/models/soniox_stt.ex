@@ -8,6 +8,7 @@ defmodule Vxpipe.CallEngine.Speech.Models.SonioxSTT do
       languages: Vxpipe.CallEngine.Speech.Models.SonioxLanguages.codes(),
       max_hints: :all,
       controls: [:finite_input],
+      numeric_rate?: true,
       preference: :mandarin
     }
   end

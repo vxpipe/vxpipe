@@ -91,9 +91,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
       Vxpipe.Providers.Mistral.STTSession ->
         Vxpipe.Providers.Mistral.STT.new(options)
 
-      Vxpipe.Providers.Cartesia.STTSession ->
-        Vxpipe.Providers.Cartesia.STT.new(options)
-
       Vxpipe.Providers.FishAudio.STTSession ->
         Vxpipe.Providers.FishAudio.STT.new(options)
 

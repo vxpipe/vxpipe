@@ -23,6 +23,7 @@ defmodule Vxpipe.Providers.Soniox.STT do
       max_hints: :all,
       vad: true,
       boundary: {:direct, :soniox, __MODULE__, [{@default, @default, Models.SonioxSTT, :v6}]},
+      speech_start_evidence: :transcript,
       readiness: :initialized,
       endpointing: :provider_semantic
     }

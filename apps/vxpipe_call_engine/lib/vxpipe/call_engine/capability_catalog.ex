@@ -4,7 +4,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.AssemblyAI.STTSession, as: AssemblyAISTTSession
   alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITTSSession
-  alias Vxpipe.Providers.Cartesia.STTSession, as: CartesiaSTTSession
   alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
@@ -123,7 +122,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     do: Registry.resolve_capability("google", :stt)
 
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: provider})
-      when provider in ["assemblyai", "cartesia", "inworld", "sarvam", "mistral"],
+      when provider in ["assemblyai", "inworld", "sarvam", "mistral"],
       do: Registry.resolve_capability(provider, :stt)
 
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "fish_audio"}),
@@ -260,9 +259,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "mistral", kind: :speech_to_text}, options),
     do: validate_provider(MistralSTTSession, options)
-
-  defp validate_speech(%{provider: "cartesia", kind: :speech_to_text}, options),
-    do: validate_provider(CartesiaSTTSession, options)
 
   defp validate_speech(%{provider: "fish_audio", kind: :speech_to_text}, options),
     do: validate_provider(FishAudioSTTSession, options)

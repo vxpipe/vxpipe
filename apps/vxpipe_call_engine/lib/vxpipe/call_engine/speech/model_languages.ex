@@ -52,18 +52,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
       when model in ["scribe_v2_realtime", "scribe_v3_live"],
       do: field(true, "automatic", @scribe)
 
-  def descriptor(:stt, "cartesia", "ink-2"),
-    do: Map.put(field(false, "automatic", []), :detected, ~w(en fr hi ja es))
-
-  def descriptor(:stt, "cartesia", "ink-preview") do
-    field(
-      true,
-      "automatic",
-      ~w(ar bn bg zh yue cs da nl en fi fr ka de el gu he hi hu id it ja kn ko ms ml mr no or pl pt pa ro ru sk es sv tl ta te th tr uk ur vi)
-    )
-    |> Map.put(:max_hints, 6)
-  end
-
   def descriptor(:tts, "mistral", "voxtral-mini-tts-3-0"),
     do:
       field(

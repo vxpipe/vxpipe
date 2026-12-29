@@ -16,7 +16,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.Sarvam.TTSSession, as: SarvamTTSSession
   alias Vxpipe.Providers.AssemblyAI.STTSession, as: AssemblyAISTTSession
   alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITTSSession
-  alias Vxpipe.Providers.Cartesia.STTSession, as: CartesiaSTTSession
   alias Vxpipe.Providers.Soniox.TTSSession, as: SonioxTTSSession
   alias Vxpipe.Providers.Mistral.STTSession, as: MistralSTTSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
@@ -136,14 +135,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     Keyword.validate(settings,
       media_ingress: nil,
       wire_module: Vxpipe.Providers.Mistral.STTSocket,
-      wire_options: []
-    )
-  end
-
-  defp validate_options(CartesiaSTTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Vxpipe.Providers.Cartesia.STTSocket,
       wire_options: []
     )
   end

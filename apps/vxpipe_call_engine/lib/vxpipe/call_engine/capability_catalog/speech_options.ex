@@ -4,7 +4,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.AssemblyAI.STT, as: AssemblyAISTT
   alias Vxpipe.Providers.AssemblyAI.TTS, as: AssemblyAITTS
-  alias Vxpipe.Providers.Cartesia.STT, as: CartesiaSTT
   alias Vxpipe.Providers.Cartesia.TTS, as: CartesiaTTS
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
@@ -243,23 +242,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
          encoding: public.encoding,
          sample_rate: public.sample_rate
        ]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "cartesia",
-          kind: :speech_to_text,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    with {:ok, options} <- normalize(input, [:encoding, :sample_rate]),
-         {:ok, public} <-
-           CartesiaSTT.public_options(
-             [model: model, languages: CapabilitySelection.languages(selection)] ++ options
-           ) do
-      {:ok, CartesiaSTT.settings_options(public)}
     end
   end
 
