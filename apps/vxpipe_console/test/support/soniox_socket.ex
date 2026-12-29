@@ -13,4 +13,5 @@ defmodule Vxpipe.Console.Test.SonioxSocket do
 
   defdelegate configure(socket, payload), to: STTSocket
   defdelegate send_audio(socket, audio), to: STTSocket
+  defdelegate finish_input(socket), to: STTSocket
 end
