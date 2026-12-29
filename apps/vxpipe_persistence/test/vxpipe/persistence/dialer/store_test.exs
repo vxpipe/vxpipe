@@ -199,7 +199,11 @@ defmodule Vxpipe.Persistence.Dialer.StoreTest do
     assert {:error, :not_found} = Store.fetch(Repo, ctx.scope, first.id, @now)
     assert {:ok, ^first, :existing} = Store.reserve(Repo, ctx.scope, first.id, "node-c", @now)
     assert {:ok, ^separate} = Store.fetch(Repo, other, separate.id, @now)
-    assert {:ok, ^run} = Store.fetch(Repo, current, run.id, @now)
+    assert {:ok, %{media_confirmed: true}} = Store.fetch(Repo, current, run.id, @now)
+    assert {:ok, %{media_confirmed: true}} = Store.stop(Repo, current, run.id, :cancelled, @now)
+    assert {:ok, %{media_confirmed: true}} = Store.finish(Repo, run, :remote_ended, @now)
+    assert {:ok, %{media_confirmed: true}} = Store.fetch(Repo, current, run.id, @now)
+    assert %{media_confirmed: false} = first
   end
 
   defp clock(offsets) do

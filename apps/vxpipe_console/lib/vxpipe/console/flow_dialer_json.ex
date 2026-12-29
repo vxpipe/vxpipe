@@ -11,6 +11,7 @@ defmodule Vxpipe.Console.FlowDialerJSON do
       binding: if(run.state == :prepared, do: comparison_tag(run.draft)),
       run_id: run.run_id,
       state: run.state,
+      media_confirmed: run.media_confirmed,
       reason: run.reason,
       server_time: DateTime.utc_now(),
       prepared_until: run.prepared_until,

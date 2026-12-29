@@ -197,8 +197,12 @@ defmodule Vxpipe.Console.Integration.FlowDialerMediaTest do
            }
 
     assert action(ctx, :press, %{command | key: "9"}, 409)["error"]["code"] == "conflicting_key"
-    assert action(ctx, :stop, Map.put(req, :reason, "hangup"))["reason"] == "hangup"
+
+    assert %{"media_confirmed" => true, "reason" => "hangup"} =
+             action(ctx, :stop, Map.put(req, :reason, "hangup"))
+
     await(ctx, id, :ended)
+    assert %{"media_confirmed" => true, "state" => "ended"} = action(ctx, :status, req)
     result = action(ctx, :observe, Map.put(req, :cursor, nil))
     assert result["revision"] > 0
     assert result["latest_variable_revision"] == 1

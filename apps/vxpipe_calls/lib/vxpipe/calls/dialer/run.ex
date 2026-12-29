@@ -14,7 +14,8 @@ defmodule Vxpipe.Calls.Dialer.Run do
                 :created_at,
                 :lease_until,
                 :reason,
-                :ended_at
+                :ended_at,
+                media_confirmed: false
               ]
 
   @type t :: %__MODULE__{}

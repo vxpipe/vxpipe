@@ -103,12 +103,21 @@ defmodule Vxpipe.Persistence.Dialer.Store do
   def replace_reviews(repo, scope, run, clock, verify \\ &trusted/1) do
     with {:ok, query} <- scoped(scope, run.id, time(clock)) do
       current = where(query, [r], r.run_id == ^run.run_id and r.owner == ^run.owner)
-      locked(repo, current, clock, verify, &retire_previous(repo, &1, &2, clock))
+
+      locked(repo, current, clock, verify, fn row, now ->
+        case confirmation(row.state, Run.live?(row, now), row.media_confirmed) do
+          :reject -> repo.rollback(:cancelled)
+          :confirmed -> []
+          :first -> retire_previous(repo, row, now, clock)
+        end
+      end)
     end
   end
 
   defp retire_previous(repo, row, now, clock) do
-    unless replaceable?(row.state, Run.live?(row, now)), do: repo.rollback(:cancelled)
+    # The browser can miss the entire connected interval. Record the fact
+    # atomically with retirement, so even the final stop reply identifies it.
+    persist(repo, row, media_confirmed: true)
 
     prior =
       from(r in available(now),
@@ -126,7 +135,13 @@ defmodule Vxpipe.Persistence.Dialer.Store do
   end
 
   @doc false
-  def replaceable?(state, live), do: state == :active and live
+  def confirmation(state, live, confirmed) do
+    cond do
+      state != :active or not live -> :reject
+      confirmed -> :confirmed
+      true -> :first
+    end
+  end
 
   @impl true
   def renew(repo, scope, id, clock, verify \\ &trusted/1) do
