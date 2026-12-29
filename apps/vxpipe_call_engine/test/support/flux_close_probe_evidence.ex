@@ -106,7 +106,15 @@ defmodule Vxpipe.CallEngine.TestFluxCloseProbe.Evidence do
   end
 
   defp tail_verified?(state) do
-    text = state.turns |> Enum.sort_by(&elem(&1, 0)) |> Enum.map_join(" ", &elem(&1, 1))
+    # Keep corrections until the latest text for each turn is known. A silent
+    # turn has no words to separate and must not add a trailing space.
+    text =
+      state.turns
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.map(&elem(&1, 1))
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.join(" ")
+
     is_binary(state.expected_tail) and String.ends_with?(text, state.expected_tail)
   end
 end

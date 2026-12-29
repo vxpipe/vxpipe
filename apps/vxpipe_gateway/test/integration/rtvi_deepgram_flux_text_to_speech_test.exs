@@ -22,7 +22,9 @@ defmodule Vxpipe.Gateway.Integration.RTVIDeepgramFluxTextToSpeechTest do
                       room_creation: [
                         enabled: true,
                         trusted_call: [
-                          flow: TestTurnCall.flow(speech_to_text: false, text_to_speech: true),
+                          # The LLM path requires caller recognition even for
+                          # send-text. Keep TestTurnCall's local Morse input.
+                          flow: TestTurnCall.flow(text_to_speech: true),
                           resource_id: "live-speech-flow",
                           revision: 1,
                           host_tools: %{}
@@ -134,7 +136,12 @@ defmodule Vxpipe.Gateway.Integration.RTVIDeepgramFluxTextToSpeechTest do
         })
       )
 
-    assert %{"type" => "bot-ready"} = await_rtvi(client, client_channel, 5_000)
+    Vxpipe.Gateway.TestRTVIReadiness.assert_ready(
+      client,
+      client_channel,
+      output_track.id,
+      "client-ready-live-tts"
+    )
 
     # Keep one long sentence so the two logical turns each produce one speech segment.
     first_input = "Hello again and how are you feeling about what we should talk about?"
