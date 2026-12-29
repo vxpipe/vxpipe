@@ -36,6 +36,8 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
     "twilio" => "Twilio"
   }
 
+  defdelegate preload_language_models(), to: Vxpipe.AgentRuntime.ModelCatalog, as: :preload
+
   def provider_name(id), do: Map.get(@names, id, id)
 
   def catalog do

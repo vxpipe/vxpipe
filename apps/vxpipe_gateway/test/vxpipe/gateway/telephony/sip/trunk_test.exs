@@ -119,8 +119,17 @@ defmodule Vxpipe.Gateway.Telephony.SIP.TrunkTest do
     assert event(:answered).remote_attempt_id == attempt
     assert event(:media_started).provider_connection_id == trunk
 
+    ports = :sys.get_state(owner).ports
+
+    media_monitors =
+      for {socket, port} <- [{ports.rtp, local.port}, {ports.rtcp, local.port + 1}] do
+        assert {:ok, ^port} = :inet.port(socket)
+        {socket, :inet.monitor(socket)}
+      end
+
     %{
       port: local.port,
+      media_monitors: media_monitors,
       final: final,
       attempt: attempt,
       owner: owner,
@@ -144,8 +153,14 @@ defmodule Vxpipe.Gateway.Telephony.SIP.TrunkTest do
     assert frame.media.payload == :binary.copy(<<byte>>, 160)
   end
 
-  defp assert_owner_released(%{owner: owner, monitor: ref, port: port}) do
+  defp assert_owner_released(%{owner: owner, monitor: ref, port: port} = leg) do
     assert_receive {:DOWN, ^ref, :process, ^owner, :normal}, 2000
+
+    # The owner's exit can arrive before either UDP socket has closed.
+    for {socket, monitor} <- leg.media_monitors do
+      assert_receive {:DOWN, ^monitor, _type, ^socket, _reason}, 2000
+      :inet.cancel_monitor(monitor)
+    end
 
     for local <- [port, port + 1] do
       assert {:ok, socket} = :gen_udp.open(local, [:binary, ip: @ip])
