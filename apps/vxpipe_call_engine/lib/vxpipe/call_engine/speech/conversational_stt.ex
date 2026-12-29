@@ -22,6 +22,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     SessionTree,
     Silero.Detector,
     STTActivityPCM,
+    STTBinding,
     STTOfferings,
     STTProvider,
     STTTurnStart
@@ -45,29 +46,14 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
            Keyword.fetch!(options, :provider),
          true <- Code.ensure_loaded?(provider),
          vad when is_boolean(vad) <- Keyword.fetch!(options, :vad),
-         {:ok, descriptor} <- provider.configure(Keyword.fetch!(options, :options)),
-         :ok <- STTOfferings.validate_conversation(provider, descriptor, vad) do
-      {:ok,
-       %{
-         descriptor
-         | settings: Map.put(descriptor.settings, :vad, vad),
-           finite_input?: false,
-           frame_input?: true,
-           turn_finalize?: false,
-           speech_start_evidence: if(vad, do: :local_acoustic, else: :transcript)
-       }
-       |> local_endpointing(vad)}
+         {:ok, descriptor} <- provider.configure(Keyword.fetch!(options, :options)) do
+      STTOfferings.conversation(provider, descriptor, vad)
     else
       _invalid -> {:error, :invalid_configuration}
     end
   rescue
     _error -> {:error, :invalid_configuration}
   end
-
-  defp local_endpointing(descriptor, false), do: descriptor
-
-  defp local_endpointing(descriptor, true),
-    do: %{descriptor | endpointing: :local_gap, eager_end?: false, resume?: false}
 
   @impl true
   def start_link(options), do: STTProvider.start_link(__MODULE__, options)
@@ -161,7 +147,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
            Session.start(CapabilityTree.scope(tree),
              provider: Keyword.fetch!(private, :recognizer),
              options: Keyword.fetch!(private, :recognizer_options),
-             private: Keyword.get(private, :recognizer_private, []),
+             private: STTBinding.recognizer_private(private, state.descriptor.settings.vad),
              start_timeout:
                max(state.allocation.deadline - System.monotonic_time(:millisecond), 1)
            ),

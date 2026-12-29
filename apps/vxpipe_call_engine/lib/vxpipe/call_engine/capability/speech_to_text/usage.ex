@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.Usage do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Capability.SpeechToText.State
-  alias Vxpipe.CallEngine.Speech.Event
+  alias Vxpipe.CallEngine.Speech.{Event, STTBinding}
   alias Vxpipe.CallEngine.Id
   alias Vxpipe.CallEngine.MediaPolicy.{Effective, Snapshot}
   alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
@@ -89,7 +89,18 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.Usage do
   def accept_input(%State{} = state), do: state
 
   @spec observe_signal(State.t(), Signal.t()) :: State.t()
-  def observe_signal(%State{usage: %SpeechToTextSession{} = session} = state, %Signal{} = signal) do
+  def observe_signal(
+        %State{descriptor: %{readiness: :initialized}} = state,
+        %Signal{kind: :connected, request_id: nil} = signal
+      ) do
+    # In the shared protocol contract local initialization only opens the input
+    # gate. Existing standalone recognizers keep their own readiness semantics.
+    if STTBinding.shared?(state.provider_private), do: state, else: record_signal(state, signal)
+  end
+
+  def observe_signal(state, signal), do: record_signal(state, signal)
+
+  defp record_signal(%State{usage: %SpeechToTextSession{} = session} = state, %Signal{} = signal) do
     {session, observations} =
       SpeechToTextSession.observe_signal(
         session,
@@ -102,7 +113,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.Usage do
     %{state | usage: session}
   end
 
-  def observe_signal(%State{} = state, %Signal{}), do: state
+  defp record_signal(%State{} = state, %Signal{}), do: state
 
   def detach(%State{usage: usage} = state) do
     completed? = usage != nil and MapSet.size(usage.finalized_turns) > 0

@@ -4,7 +4,9 @@ defmodule Vxpipe.CallEngine.Speech.STTProtocol do
 
   @callback features() :: map()
   @callback init(module(), pid(), map()) :: {:ok, term()} | {:error, atom()}
-  @callback decode(binary(), term()) :: {:ok, [Signal.t()], term()} | {:error, atom()}
+  @callback decode(binary(), term()) ::
+              {:ok, [Signal.t() | Vxpipe.CallEngine.Speech.STTSegments.input()], term()}
+              | {:error, atom()}
   @callback audio(module(), pid(), binary()) :: :ok | {:error, atom()}
   @callback finalize(module(), pid()) :: :ok | {:error, atom()}
   @callback close(module(), pid()) :: :ok | {:error, atom()}

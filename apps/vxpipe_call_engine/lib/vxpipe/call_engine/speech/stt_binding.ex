@@ -65,6 +65,16 @@ defmodule Vxpipe.CallEngine.Speech.STTBinding do
     end
   end
 
+  def shared?(private) do
+    inner = Keyword.get(private, :recognizer_private, private)
+    match?(%__MODULE__{}, Keyword.get(inner, :stt_binding))
+  end
+
+  def recognizer_private(private, vad) do
+    inner = Keyword.get(private, :recognizer_private, [])
+    if shared?(inner), do: Keyword.put(inner, :local_endpointing, vad), else: inner
+  end
+
   def runtime(adapter, config, settings) do
     binding = Keyword.get(settings, :stt_binding)
 
