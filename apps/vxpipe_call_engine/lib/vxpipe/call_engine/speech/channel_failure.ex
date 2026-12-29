@@ -64,7 +64,9 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
   end
 
   def drainable_stt_failure?(state) do
-    state.descriptor.kind == :stt and EventQueue.pending_kind?(state.events, :turn_ended)
+    state.descriptor.kind == :stt and
+      (EventQueue.pending_kind?(state.events, :turn_ended) or
+         (state.active? and EventQueue.pending_kind?(state.events, :recognition_acknowledged)))
   end
 
   def drainable_sts_usage?(state) do

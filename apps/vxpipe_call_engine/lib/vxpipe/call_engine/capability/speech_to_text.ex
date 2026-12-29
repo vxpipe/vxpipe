@@ -394,6 +394,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     result =
       case State.event(state, event) do
         {:ok, %Signal{} = signal, updated} -> handle_signal(signal, updated)
+        {:metadata, evidence, current} -> {:noreply, Usage.metadata(current, evidence)}
         {:error, :stale_session} -> {:noreply, state}
         {:error, _reason} -> stop_unavailable(:invalid_provider_message, state)
       end

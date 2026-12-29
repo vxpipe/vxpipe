@@ -39,9 +39,11 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
   # This is usage evidence only. A prepared allocation has no authorized consumer.
   def recognizer_acknowledged(
         %Allocation{consumer: consumer} = allocation,
-        %Event{kind: :ready, readiness: :provider_acknowledged} = event
+        %Event{} = event
       )
-      when is_pid(consumer) do
+      when is_pid(consumer) and
+             (event.kind == :recognition_acknowledged or
+                (event.kind == :ready and event.readiness == :provider_acknowledged)) do
     if Allocation.valid?(allocation) do
       send(
         consumer,
@@ -466,7 +468,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
       not Event.supported?(event, state.descriptor) ->
         {:reply, {:error, :invalid_event}, state}
 
-      is_nil(state.consumer) and event.kind != :ready ->
+      is_nil(state.consumer) and event.kind not in [:ready, :recognition_acknowledged] ->
         {:reply, :discarded, state}
 
       EventQueue.full?(state.events, @maximum_pending) ->

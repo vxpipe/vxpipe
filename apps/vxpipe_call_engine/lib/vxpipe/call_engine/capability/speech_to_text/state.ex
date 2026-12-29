@@ -318,6 +318,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
 
   def event(
         %__MODULE__{session: session} = state,
+        %Event{session: session, kind: :recognition_acknowledged} = event
+      ) do
+    with :ok <- Session.ack(session, event), do: {:metadata, event, state}
+  end
+
+  def event(
+        %__MODULE__{session: session} = state,
         %Event{session: session} = event
       ) do
     with :ok <- Session.ack(session, event),

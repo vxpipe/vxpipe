@@ -59,7 +59,28 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.Usage do
     end
   end
 
+  def acknowledge(
+        %State{session: current, private_allocation: nil} = state,
+        allocation,
+        %Event{kind: :recognition_acknowledged} = event
+      ) do
+    if accept_ack?(current, allocation, state.readiness_status) do
+      state = if is_nil(state.usage), do: start_active_session(state), else: state
+      metadata(state, event)
+    else
+      state
+    end
+  end
+
   def acknowledge(state, _, _), do: state
+
+  def metadata(state, %Event{kind: :recognition_acknowledged} = event) do
+    observe_signal(state, %Signal{
+      kind: :connected,
+      provider_sequence: event.sequence,
+      request_id: event.provider_request_id
+    })
+  end
 
   @doc false
   def accept_ack?(nil, _, _), do: false

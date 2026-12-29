@@ -8,6 +8,14 @@ defmodule Vxpipe.CallEngine.STTAttributionTest do
   alias Vxpipe.CallEngine.Speech.{ConversationalSTT, Event, LocalTurnEnd}
   alias Vxpipe.Providers.Deepgram.STTSession
 
+  # The private acknowledgement is only needed after local initialization.
+  # The queue and generation are exercised by the supervised session tests.
+  laws "metadata cannot silently replace the native acknowledgement contract" do
+    law(initialized(), expects: Event.late_ack?(:stt, :initialized))
+    law(already_acknowledged(), expects: not Event.late_ack?(:stt, :provider_acknowledged))
+    law(wrong_kind(), expects: not Event.late_ack?(:tts, :initialized))
+  end
+
   # Tokens stand for exact allocations after the wrapper validates the inner event.
   laws "only the current preparing allocation can supply early usage evidence" do
     law(current(), expects: Usage.accept_ack?(:first, :first, :preparing))

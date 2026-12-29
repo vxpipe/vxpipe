@@ -24,6 +24,12 @@ defmodule Vxpipe.CallEngine.Speech.SegmentProtocol do
   @impl true
   def decode(payload, state) when byte_size(payload) <= 262_144 do
     case JSON.decode(payload) do
+      {:ok, %{"kind" => "ack", "request" => id}} when is_binary(id) and byte_size(id) in 1..256 ->
+        {:ok, [{:acknowledged, id}], state}
+
+      {:ok, %{"kind" => "ack"}} ->
+        {:ok, [], state}
+
       {:ok, %{"key" => <<key>>, "kind" => "pause"}} when key in ?A..?Z ->
         {:ok, [{:pause, key}], state}
 

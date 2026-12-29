@@ -13,6 +13,7 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
     :decoder,
     :descriptor,
     :segments,
+    acknowledgements: [],
     last_sequence: -1,
     turns: %{}
   ]
@@ -159,6 +160,18 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
       deliver(rest, state)
     else
       with {:ok, next} <- publish(signal, state), do: deliver(rest, %{next | last_sequence: seq})
+    end
+  end
+
+  defp deliver([{:acknowledged, id} | rest], %{descriptor: %{readiness: :initialized}} = state) do
+    # One genuine ID and one distinct conflicting ID exhaust the evidence.
+    ids = state.acknowledgements
+
+    if length(ids) < 2 and id not in ids and Event.valid_request_id?(id) do
+      with {:ok, next} <- emit(state, :recognition_acknowledged, provider_request_id: id),
+           do: deliver(rest, %{next | acknowledgements: [id | ids]})
+    else
+      deliver(rest, state)
     end
   end
 

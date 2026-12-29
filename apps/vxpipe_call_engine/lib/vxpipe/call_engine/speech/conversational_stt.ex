@@ -18,6 +18,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     Channel,
     Event,
     LocalTurnEnd,
+    RecognitionEvidence,
     Session,
     SessionTree,
     Silero.Detector,
@@ -115,6 +116,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
          cursor: 0,
          ready?: false,
          recognizer_ready: nil,
+         pending_ids: [],
          detector_ready?: not vad,
          stream: nil,
          boundary: nil,
@@ -397,6 +399,9 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     end
   end
 
+  defp recognition(state, %Event{kind: :recognition_acknowledged} = event),
+    do: RecognitionEvidence.acknowledge(state, event)
+
   defp recognition(_state, %Event{kind: :failed}), do: {:error, :session_failed}
 
   defp recognition(state, event) do
@@ -566,8 +571,9 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
 
   defp activate(state) do
     with fields when is_list(fields) <- ready_fields(state),
-         result when result in [:ok, :discarded] <- Event.emit(state.channel, :ready, fields) do
-      {:noreply, %{state | ready?: true, recognizer_ready: nil}}
+         result when result in [:ok, :discarded] <- Event.emit(state.channel, :ready, fields),
+         :ok <- RecognitionEvidence.flush(state) do
+      {:noreply, %{state | ready?: true, recognizer_ready: nil, pending_ids: []}}
     else
       :waiting -> {:noreply, state}
       _failure -> fail(state)
