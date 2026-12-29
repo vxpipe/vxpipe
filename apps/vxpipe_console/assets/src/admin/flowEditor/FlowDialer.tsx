@@ -24,6 +24,7 @@ export type DialerProps = {
     tenantKey?: string;
     timeZone: string;
     reconnecting?: boolean;
+    usageIncomplete?: boolean;
   };
   blocked?: string;
   error?: string;
@@ -53,22 +54,23 @@ const microphoneHint = "Allow microphone access in your browser to continue.";
 function DialerInspection({ inspection, phase, theme }: Pick<DialerProps, "inspection" | "phase" | "theme">) {
   const requesting = phase === "requesting";
   const connecting = phase === "connecting";
+  const loading = phase === "active" || phase === "ending" || phase === "ended";
   if (!inspection) return <>
     <h2 className="dialer-row">Call details</h2>
-    <div className="dialer-empty" role="status" aria-busy={connecting}>
-      {requesting ? <Mic aria-hidden /> : connecting ? <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" /> : <Phone aria-hidden />}
-      <p>{requesting ? "Waiting for microphone access" : connecting ? "Connecting…" : "No test calls yet"}</p>
-      <span>{requesting ? microphoneHint : connecting ? "Waiting for browser audio." : "Start a call to see the transcript, keypad actions and transfers here."}</span>
+    <div className="dialer-empty" role="status" aria-busy={connecting || loading}>
+      {requesting ? <Mic aria-hidden /> : connecting || loading ? <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" /> : <Phone aria-hidden />}
+      <p>{requesting ? "Waiting for microphone access" : connecting ? "Connecting…" : loading ? "Loading call details…" : "No test calls yet"}</p>
+      <span>{requesting ? microphoneHint : connecting ? "Waiting for browser audio." : loading ? "Waiting for call events." : "Start a call to see the transcript, keypad actions and transfers here."}</span>
     </div>
   </>;
   const previous = phase === "ready" || requesting || connecting;
   return <InspectionConsole key={inspection.id}
     controller={inspection.controller} tenantKey={inspection.tenantKey}
     reconnecting={inspection.reconnecting} timeZone={inspection.timeZone} theme={theme} layout="fill"
-    initialHistoryFilters={{ events: "Call events", tools: "With details" }}
+    initialHistoryFilters={{ events: "Call events", tools: "With details", audioQuality: "Hide" }}
     headerContext={<>
       <h2 className="dialer-identity">{previous ? "Previous call" : "Call details"}</h2>
-      <CallArchiveIndicator details={inspection.controller.details} />
+      <CallArchiveIndicator details={inspection.controller.details} usageIncomplete={inspection.usageIncomplete} />
     </>} />;
 }
 

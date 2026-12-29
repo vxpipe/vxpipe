@@ -5,11 +5,12 @@ import type { CallDetailsReader } from "@vxpipe/core";
 
 const notices = {
   incomplete: { icon: TriangleAlert, title: "Incomplete recording", text: "Some audio is missing from this recording." },
+  usage: { icon: TriangleAlert, title: "Incomplete usage", text: "Some model or phone usage could not be confirmed." },
   history: { icon: FileWarning, title: "Partial history", text: "Some messages or events may be missing from this call’s history." },
   exclusions: { icon: ShieldCheck, title: "Recorded with exclusions", text: "The recording policy excluded some audio from this call." },
 };
 
-export function CallArchiveIndicator({ details }: { details: CallDetailsReader }) {
+export function CallArchiveIndicator({ details, usageIncomplete }: { details: CallDetailsReader; usageIncomplete?: boolean }) {
   const snapshot = useSyncExternalStore(details.subscribe, details.getSnapshot, details.getSnapshot);
   const recording = snapshot.call.recording;
   const coverage = recording?.status === "recorded" ? recording.coverage : undefined;
@@ -18,6 +19,7 @@ export function CallArchiveIndicator({ details }: { details: CallDetailsReader }
   const items = [];
   if (coverage === "incomplete") items.push(notices.incomplete);
   if (snapshot.completeness.state === "incomplete") items.push(notices.history);
+  if (usageIncomplete) items.push(notices.usage);
   if (coverage === "exclusions") items.push(notices.exclusions);
   if (items.length && !hadWarning) setHadWarning(true);
   return <>

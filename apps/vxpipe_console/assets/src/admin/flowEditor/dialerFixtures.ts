@@ -7,7 +7,7 @@ import type { FlowSource, SourceDocument } from "./types";
 import { pageSnapshot } from "./page-fixtures";
 
 export type DialerScenario = Exclude<DialerPhase, "requesting"> | "editor" | "previous" | "denied" | "microphone" | "reconnecting" | "unconfirmed" | "unsupported"
-  | "staff" | "playback" | "occupied" | "device" | "expired" | "conflict" | "interrupted" | "incomplete";
+  | "loading" | "staff" | "playback" | "occupied" | "device" | "expired" | "conflict" | "interrupted" | "incomplete";
 export type MicrophoneResponse = "Waiting" | "Allow" | "Block";
 const microphoneBlocked = "Microphone blocked. Allow microphone access in your browser, then try again.";
 
@@ -117,7 +117,7 @@ function sample(original: CallDetailsSnapshot, callId: string, connection: Diale
   if (ended) timeline.push(event(elapsed, { kind: "call", id: "ended", text: "Caller hung up" }));
   const [caller, agent] = original.participants;
   return {
-    ...original,
+    ...original, audioQualityUnavailable: true,
     call: { ...original.call, id: callId, createdAt: at(0), startedAt: at(0), endedAt: ended ? at(elapsed) : null,
       state: ended ? "ended" : "running", durationMs: elapsed * 1000, terminalReason: ended ? "caller_hangup" : null },
     incarnation: { roomId: "room-" + callId, incarnationId: "run-" + callId },
@@ -167,7 +167,7 @@ function session(number: number, caller: DialerCaller, previous = false, ended =
 /** A local fixture clock and synthetic inspection snapshots. No browser media or remote calls. */
 export function useDialerFixture(scenario?: DialerScenario, source?: FlowSource, microphone: MicrophoneResponse = "Allow") {
   const initialCaller = previewCaller(source);
-  const running = scenario === "active" || scenario === "reconnecting" || scenario === "unconfirmed" ||
+  const running = scenario === "loading" || scenario === "active" || scenario === "reconnecting" || scenario === "unconfirmed" ||
     scenario === "playback" || scenario === "interrupted";
   const initialPhase = scenario === "incomplete" ? "ended" : scenario === "connecting" || scenario === "ending" || scenario === "ended" ? scenario : "ready";
   const [phase, setPhase] = useState<DialerPhase>(running ? "active" : initialPhase);
@@ -223,7 +223,8 @@ export function useDialerFixture(scenario?: DialerScenario, source?: FlowSource,
     return {
       caller: phase === "ready" || phase === "requesting" || phase === "connecting" ? nextCaller : call?.caller,
       initialMode: scenario === "editor" ? "editor" : "dialer", phase, microphoneMuted, speakerMuted, error, keyStatus,
-      inspection: call && { id: call.id, timeZone: call.timeZone, controller: call.controller, reconnecting: scenario === "reconnecting" && phase === "active" },
+      inspection: scenario === "loading" && phase === "active" && call?.id === "test-000001" ? undefined : call && { id: call.id, timeZone: call.timeZone, controller: call.controller,
+        usageIncomplete: scenario === "incomplete" && call.id === "test-000001", reconnecting: scenario === "reconnecting" && phase === "active" },
       interrupted: scenario === "interrupted" && phase === "active" && call?.id === "test-000001",
       playbackBlocked: phase === "active" && playbackBlocked,
       blocked: restriction || (!caller ? "Choose an incoming connection in the editor." : undefined),

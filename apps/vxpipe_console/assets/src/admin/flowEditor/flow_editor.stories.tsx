@@ -300,7 +300,14 @@ function dialerStory(dialer: DialerScenario, action: string, enabled = true, ser
         await expect(mute).toHaveAccessibleName("Unmute microphone");
         await userEvent.click(mute);
       }
-      if (dialer === "incomplete") await expect(canvas.getByRole("button", { name: "Partial history" })).toBeVisible();
+      if (dialer === "loading") {
+        await expect(canvas.getByText("Loading call details…")).toBeVisible();
+        await expect(canvas.getByRole("button", { name: "Key 1" })).toBeEnabled();
+      }
+      if (dialer === "incomplete") {
+        await expect(canvas.getByRole("button", { name: "Partial history, Incomplete usage" })).toBeVisible();
+        await expect(canvas.getByText("The menu changed before the key arrived")).toBeVisible();
+      }
       if (dialer === "previous") await expect(canvas.getByText("Previous call")).toBeVisible();
       if (dialer === "ended") await expect(canvas.getByText("Call ended")).toBeVisible();
     },
@@ -336,6 +343,7 @@ export const DialerSaveFailed: Story = {
 export const DialerWebRTC = dialerStory("ready", "Start call", true, "web");
 export const DialerPreviousCall = dialerStory("previous", "Start call");
 export const DialerConnecting = dialerStory("connecting", "Cancel");
+export const DialerLoadingDetails = dialerStory("loading", "End call");
 export const DialerActive = dialerStory("active", "End call");
 export const DialerEnding = dialerStory("ending", "Ending…", false);
 export const DialerEnded = dialerStory("ended", "Call again");

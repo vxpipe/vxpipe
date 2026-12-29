@@ -2,6 +2,10 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, test, vi } from "vitest";
 import editor from "./flow_editor.stories";
 import { dialerDocument } from "./dialerFixtures";
+import { createCallDetailsStore } from "@vxpipe/core";
+import { FlowDialer, type DialerProps } from "./FlowDialer";
+import { parseCallInspectionResponse } from "../../callInspection";
+import { observation } from "./dialer/testFixtures";
 
 vi.mock("./flow-canvas", () => ({ FlowCanvas: () => null }));
 afterEach(cleanup);
@@ -339,7 +343,7 @@ test("an older save completes before saving the version requested for the call",
 test("dropped live events use the standard partial history indicator", () => {
   render(<editor.component scenario="default" theme="light" dialer="incomplete" />);
   expect(screen.getByText("The menu changed before the key arrived")).toBeVisible();
-  expect(button("Partial history")).toBeVisible();
+  expect(button("Partial history, Incomplete usage")).toBeVisible();
   expect(button("Call again")).toBeEnabled();
 });
 
@@ -380,4 +384,26 @@ test("dismissing the conflict notification never grants admission and returning 
   await screen.findByRole("button", { name: "Dialer" });
   click("Dialer");
   expect(button("Start call")).toBeEnabled();
+});
+
+function liveProps(): DialerProps {
+  return {phase: "active", microphoneMuted: false, speakerMuted: false, theme: "light", flowName: "Draft",
+    draft: {editVersion: 1, readOnly: false, dirty: false, busy: false, save: vi.fn()},
+    caller: {kind: "webrtc"}, renderEditor: () => null,
+    onMicrophone: vi.fn(), onSpeaker: vi.fn(), onPress: vi.fn(), onEdit: vi.fn(), onStart: vi.fn(), onStop: vi.fn()};
+}
+
+test("a connected caller waiting for the first observation still has controls", () => {
+  render(<FlowDialer {...liveProps()} />);
+  expect(screen.getByText("Loading call details…")).toBeVisible();
+  expect(screen.queryByText("No test calls yet")).toBeNull();
+  expect(button("Key #")).toBeEnabled();
+});
+
+test("dialer inspection flags partial usage and omits the intentional absence of audio capture", () => {
+  const details = createCallDetailsStore(parseCallInspectionResponse(observation.snapshot));
+  render(<FlowDialer {...liveProps()} inspection={{id: observation.run_id, controller: {details}, timeZone: "UTC", usageIncomplete: true}} />);
+  expect(screen.queryByText("Audio quality measurements could not be loaded.")).toBeNull();
+  click("Incomplete usage");
+  expect(screen.getAllByText("Some model or phone usage could not be confirmed.").length).toBeGreaterThan(0);
 });
