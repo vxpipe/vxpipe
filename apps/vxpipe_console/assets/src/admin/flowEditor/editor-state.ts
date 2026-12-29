@@ -21,6 +21,7 @@ export type EditorRequest = {
   source: FlowSource;
   flowId?: string;
   revision?: number;
+  creationId?: string;
   publishAfterSave?: boolean;
   participantRenames?: ParticipantRenames;
 };
@@ -30,6 +31,8 @@ export type EditorState = Omit<EditorSnapshot, "voiceSummaries" | "validationErr
   savedKeys: ParticipantKeys;
   openedKeys: ParticipantKeys;
   submittedKeys?: ParticipantKeys;
+  uncertainCreation?: { source: FlowSource; keys: ParticipantKeys };
+  recovering?: { action: EditorRequest["action"]; version: number };
   clientIssues: SourceIssue[];
   feedback: EditorActionFeedback;
   pending?: EditorRequest;
@@ -76,6 +79,10 @@ export function editorReducer(state: EditorState, event: EditorEvent, catalog: M
         savedKeys: editedKeys(state.savedKeys, event.document.source, event.rename),
         openedKeys: editedKeys(state.openedKeys, event.document.source, event.rename),
         submittedKeys: state.submittedKeys && editedKeys(state.submittedKeys, event.document.source, event.rename),
+        uncertainCreation: state.uncertainCreation && {
+          source: state.uncertainCreation.source,
+          keys: editedKeys(state.uncertainCreation.keys, event.document.source, event.rename),
+        },
         clientIssues: validateSource(event.document.source),
         feedback: feedbackAfterEdit(state.feedback, state.document.source, event.document.source, validateSource(event.document.source)) };
     case "dismiss-toast":
@@ -85,7 +92,7 @@ export function editorReducer(state: EditorState, event: EditorEvent, catalog: M
     case "start":
       return startAction(state, event.action, catalog);
     case "complete":
-      return completeAction(state, event.id, event.result);
+      return completeAction(state, event.id, event.result, catalog);
   }
 }
 
@@ -99,6 +106,12 @@ function startAction(state: EditorState, action: EditorRequest["action"], catalo
     : issues.filter(isPublishBlockingIssue);
   if (blocking.length) return { ...state,
     feedback: applyActionResult(state.feedback, state.document.source, action, { clientIssues: blocking }) };
+  // Reconcile exactly what might have committed before appending any new edits.
+  if (state.uncertainCreation) {
+    return { ...state, nextRequestId: state.nextRequestId + 1, submittedKeys: state.uncertainCreation.keys,
+      recovering: { action, version: state.editVersion },
+      pending: { id: state.nextRequestId, action: "save", source: state.uncertainCreation.source } };
+  }
   const saving = publishAfterSave || action === "save";
   const renames = saving && participantRenames(state.savedKeys);
   return { ...state, nextRequestId: state.nextRequestId + 1, submittedKeys: saving ? snapshotKeys(state.document.source) : undefined,
@@ -108,7 +121,7 @@ function startAction(state: EditorState, action: EditorRequest["action"], catalo
       ...(renames ? {participantRenames: renames} : {}) } };
 }
 
-function completeAction(state: EditorState, id: number, received: EditorResult): EditorState {
+function completeAction(state: EditorState, id: number, received: EditorResult, catalog: ModelCatalog): EditorState {
   const request = state.pending;
   if (!request || request.id !== id) return state;
   const flowId = received.flowId ?? request.flowId;
@@ -122,8 +135,18 @@ function completeAction(state: EditorState, id: number, received: EditorResult):
   // Dismissing an error should not make a superseded revision eligible for a test.
   const unresolvedConflict = result.error?.code === "revision_conflict" ? feedback.toast ?? undefined
     : feedback.toast?.tone === "success" ? undefined : state.unresolvedConflict;
-  const next = { ...state, pending: undefined, submittedKeys: undefined, feedback, unresolvedConflict };
-  if (feedback.toast?.tone !== "success") return next;
+  const next: EditorState = { ...state, pending: undefined, submittedKeys: undefined,
+    recovering: undefined, uncertainCreation: undefined, feedback, unresolvedConflict };
+  if (feedback.toast?.tone !== "success") {
+    const ambiguous = result.status === undefined || result.status >= 500 || result.status === 408;
+    if (!request.flowId && request.action === "save" && ambiguous) {
+      next.uncertainCreation = { source: request.source, keys: state.submittedKeys ?? snapshotKeys(request.source) };
+    } else if (state.uncertainCreation && result.status !== 422) {
+      // A retry can itself be rate limited before the server sees our receipt.
+      next.uncertainCreation = state.uncertainCreation;
+    }
+    return next;
+  }
   if (request.action === "save") {
     const saved = { flowId: flowId!, revision: received.revision!,
       publishedRevision: received.publication ? received.publication.revision : state.saved?.publishedRevision ?? null,
@@ -140,7 +163,13 @@ function completeAction(state: EditorState, id: number, received: EditorResult):
     const document = received.savedSource
       ? { ...state.document, source: applySavedIds(request.source, savedSource, state.document.source) }
       : state.document;
-    return { ...next, document, savedKeys, savedSource, saved,
+    const recovered = { ...next, document, savedKeys, savedSource, saved };
+    if (state.recovering) {
+      const { action, version } = state.recovering;
+      return version === state.editVersion && (action === "publish" || isDirty(recovered))
+        ? startAction(recovered, action, catalog) : recovered;
+    }
+    return { ...recovered,
       ...(request.publishAfterSave ? {
         nextRequestId: state.nextRequestId + 1,
         feedback: { ...feedback, toast: null },

@@ -157,3 +157,102 @@ test("a spoken Entry opening with speech-to-speech defaults and a call voice sav
   expect(execute.mock.calls[0]![0].source.participants.__entry__?.opening).toEqual({ type: "text", text: "Welcome" });
   expect(result.current.state.clientIssues.filter((i) => JSON.stringify(i.path) === JSON.stringify(["participants", "__entry__", "opening"]))).toEqual([]);
 });
+
+test.each([{}, {status: 201}, {status: 503}])("an ambiguous creation retries only the first snapshot before saving newer changes %j", async failure => {
+  const execute = vi.fn<ExecuteEditorRequest>().mockResolvedValueOnce(failure)
+    .mockResolvedValueOnce({ status: 201, flowId: "42", revision: 1 })
+    .mockResolvedValueOnce({ status: 201, flowId: "42", revision: 2 });
+  const { result } = renderHook(() => useEditor({ document: snapshot.document }, execute));
+  await act(async () => result.current.publish());
+  expect(result.current.dirty).toBe(true);
+  act(() => result.current.edit({ ...snapshot.document, source: { ...snapshot.document.source, name: "Latest edit" } }));
+  await act(async () => result.current.save());
+  const requests = execute.mock.calls.map(([request]) => request);
+  expect(requests.map(request => request.action)).toEqual(["save", "save", "save"]);
+  expect(requests[0].creationId).toMatch(/^[a-f0-9-]{36}$/);
+  expect(requests[1].creationId).toBe(requests[0].creationId);
+  expect(requests[1].source).toEqual(requests[0].source);
+  expect(requests[2]).toMatchObject({flowId: "42", revision: 1, source: {name: "Latest edit"}});
+  expect(requests[2].creationId).toBeUndefined();
+  expect(result.current.state.saved).toEqual({flowId: "42", revision: 2, publishedRevision: null});
+  expect(result.current.dirty).toBe(false);
+});
+
+test("a first-save retry with no new edits does not append another revision", async () => {
+  const execute = vi.fn<ExecuteEditorRequest>().mockRejectedValueOnce(new TypeError())
+    .mockResolvedValueOnce({status: 201, revision: 1, flowId: "42"});
+  const { result } = renderHook(() => useEditor({ document: snapshot.document }, execute));
+  await act(async () => result.current.save());
+  await act(async () => result.current.save());
+  expect(execute).toHaveBeenCalledTimes(2);
+  const [first, retry] = execute.mock.calls.map(([request]) => request);
+  expect(first.creationId).toBeTruthy();
+  expect(retry.creationId).toBe(first.creationId);
+  expect(result.current.dirty).toBe(false);
+});
+
+test("a new edit during first-save recovery stays dirty and suppresses publication", async () => {
+  const recovery = deferred();
+  const execute = vi.fn<ExecuteEditorRequest>().mockResolvedValueOnce({}).mockImplementation(() => recovery.promise);
+  const { result } = renderHook(() => useEditor({ document: snapshot.document }, execute));
+  await act(async () => result.current.save());
+  act(() => result.current.publish());
+  act(() => result.current.edit({ ...snapshot.document, source: { ...snapshot.document.source, name: "Unsubmitted" } }));
+  await act(async () => recovery.resolve({status: 201, revision: 1, flowId: "42"}));
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(result.current.state.document.source.name).toBe("Unsubmitted");
+  expect(result.current.dirty).toBe(true);
+});
+
+test("first saves still work when randomUUID needs a secure browser context", async () => {
+  const values = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+  vi.stubGlobal("crypto", { getRandomValues: values });
+  try {
+    const execute = vi.fn<ExecuteEditorRequest>().mockResolvedValue({status: 201, revision: 1, flowId: "42"});
+    const { result } = renderHook(() => useEditor({ document: snapshot.document }, execute));
+    await act(async () => result.current.save());
+    expect(execute).toHaveBeenCalledOnce();
+    expect(execute.mock.calls[0][0].creationId).toMatch(/^[a-f0-9-]{14}4[a-f0-9-]{3}-[89ab][a-f0-9-]{16}$/);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test("recovery keeps participant renames and publishes the newly saved revision only on request", async () => {
+  const execute = vi.fn<ExecuteEditorRequest>().mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ status: 201, flowId: "42", revision: 1 })
+    .mockResolvedValueOnce({ status: 201, flowId: "42", revision: 2 })
+    .mockResolvedValueOnce({ status: 200, flowId: "42", revision: 2 });
+  const { result } = renderHook(() => useEditor({ document: snapshot.document }, execute));
+  await act(async () => result.current.save());
+  const { renameParticipant } = await import("./participants");
+  const old = "intake";
+  const edited = renameParticipant(snapshot.document, old, "support");
+  act(() => result.current.edit(edited, { previous: old, next: "support" }));
+  await act(async () => result.current.publish());
+  expect(execute.mock.calls.map(([request]) => request.action)).toEqual(["save", "save", "save", "publish"]);
+  expect(execute.mock.calls[2][0].participantRenames).toEqual({[old]: "support"});
+  expect(execute.mock.calls[3][0].revision).toBe(2);
+});
+
+test("Retry after editing a failed Publish only saves the new draft", async () => {
+  const execute = vi.fn<ExecuteEditorRequest>().mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ status: 201, flowId: "42", revision: 1 })
+    .mockResolvedValue({ status: 201, flowId: "42", revision: 2 });
+  const { result } = renderHook(() => useEditor({ document: snapshot.document }, execute));
+  await act(async () => result.current.publish());
+  act(() => result.current.edit({ ...snapshot.document, source: { ...snapshot.document.source, name: "Latest edit" } }));
+  expect(result.current.state.feedback.toast?.action).toBe("retry");
+  await act(async () => result.current.retry());
+  expect(execute.mock.calls.map(([request]) => request.action)).toEqual(["save", "save", "save"]);
+  expect(result.current.state.saved?.publishedRevision).toBeNull();
+  expect(result.current.dirty).toBe(false);
+});
+
+test("Retry without intervening edits can still publish the recovered draft", async () => {
+  const execute = vi.fn<ExecuteEditorRequest>().mockResolvedValueOnce({})
+    .mockResolvedValue({ status: 201, flowId: "42", revision: 1 });
+  const { result } = renderHook(() => useEditor({ document: snapshot.document }, execute));
+  await act(async () => result.current.publish());
+  await act(async () => result.current.retry());
+  expect(execute.mock.calls.map(([request]) => request.action)).toEqual(["save", "save", "publish"]);
+  expect(result.current.state.saved?.publishedRevision).toBe(1);
+});

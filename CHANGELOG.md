@@ -49,6 +49,8 @@
 
 ### Fixed
 
+- Retry a flow’s first save after a lost response without creating a duplicate
+  flow. The editor keeps newer edits and saves them against the recovered draft.
 - A caller can interrupt a pending lookup without ending the call if the
   agent restarts after the interrupted turn was already settled.
 - Normal call shutdown no longer reports the room mixer or transcript router

@@ -176,3 +176,18 @@ test("reads a literal __proto__ participant and its missing summary with exact i
   expect(snapshot.document.source.participants.__proto__).toMatchObject({ exact_integer: 9007199254740993n });
   expect(snapshot.voiceSummaries).toEqual({ '["__proto__","text_to_speech"]': null });
 });
+
+test("keeps a creation ID on browser create requests only", async () => {
+  const fetch = vi.fn(() => reply({ flow: stored }, 201));
+  const api = createEditorApi("tenant", "csrf", fetch);
+  const signal = new AbortController().signal;
+  const request = { id: 1, creationId: crypto.randomUUID(), action: "save" as const, source: editorFixture.source };
+  await api.execute(request, signal);
+  expect(fetch).toHaveBeenCalledWith("/api/tenants/tenant/flows", expect.objectContaining({
+    headers: expect.objectContaining({"x-vxpipe-creation-id": request.creationId}),
+  }));
+  await api.execute({ ...request, flowId: "42", revision: 1 }, signal);
+  expect(fetch).toHaveBeenLastCalledWith("/api/tenants/tenant/flows/42", expect.objectContaining({
+    headers: expect.not.objectContaining({"x-vxpipe-creation-id": expect.anything()}),
+  }));
+});

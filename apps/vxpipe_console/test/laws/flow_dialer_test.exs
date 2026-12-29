@@ -34,6 +34,32 @@ defmodule Vxpipe.Console.FlowDialerTest do
     law(phone(route), expects: caller_number(false, route) == :test_number)
   end
 
+  # The editor reconciles an ambiguous creation before deciding whether another
+  # write is needed. A second edit after the retry click withdraws publication.
+  def retry_action(version, submitted, action),
+    do: if(version == submitted, do: action, else: :save)
+
+  laws "a failed publication grants no publish intent to later edits" do
+    law(edited_retry(), expects: retry_action(2, 1, :publish) == :save)
+    law(same_retry(), expects: retry_action(1, 1, :publish) == :publish)
+  end
+
+  def after_recovery(current, dirty, publish) do
+    cond do
+      not current -> :hold
+      dirty -> :append
+      publish -> :publish
+      true -> :hold
+    end
+  end
+
+  laws "a recovered creation is never a new POST or an implicit publication" do
+    law(changed(dirty, publish), expects: after_recovery(false, dirty, publish) == :hold)
+    law(recovered(), expects: after_recovery(true, false, false) == :hold)
+    law(append(publish), expects: after_recovery(true, true, publish) == :append)
+    law(explicit(), expects: after_recovery(true, false, true) == :publish)
+  end
+
   # A save completion is relevant only while its start request is still pending.
   def after_save(requested, result) do
     if requested and result == :saved, do: :request_audio, else: :idle

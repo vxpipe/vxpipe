@@ -85,7 +85,8 @@ export function createEditorApi(tenant: string, csrf: string, fetch: EditorFetch
         : {}),
     };
     const response = await fetch(path, { ...options(signal), method: request.action === "save" && request.flowId ? "PUT" : "POST",
-      headers: { accept: "application/json", "content-type": "application/json", "x-csrf-token": csrf },
+      headers: { accept: "application/json", "content-type": "application/json", "x-csrf-token": csrf,
+        ...(request.creationId && !request.flowId && request.action === "save" ? { "x-vxpipe-creation-id": request.creationId } : {}) },
       body: stringifySourceJson(payload) });
     // A gateway may return an HTML login/error page. Preserve the HTTP outcome.
     const body: unknown = await response.text().then(parseSourceJson).catch(() => undefined);
