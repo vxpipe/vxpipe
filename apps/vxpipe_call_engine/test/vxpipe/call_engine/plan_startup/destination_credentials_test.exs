@@ -35,7 +35,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.DestinationCredentialsTest do
       assert voice.sample_rate == 24_000
 
       assert {:ok, listener} = PlanStartup.human_destination(plan, human, options)
-      recognition = session_configuration(listener.speech_to_text)
+      recognition = session_configuration(listener.speech_to_text, tenant)
       assert recognition.api_key == tenant <> "-listener-private-marker"
       assert recognition.encoding == :linear16
       assert recognition.sample_rate == 16_000
@@ -112,9 +112,9 @@ defmodule Vxpipe.CallEngine.PlanStartup.DestinationCredentialsTest do
              second.text_to_speech.provider_private
 
     assert voice.api_key == "new-voice-private-marker"
-    old_listener = session_configuration(first_listener.speech_to_text)
+    old_listener = session_configuration(first_listener.speech_to_text, tenant)
     assert old_listener.api_key == tenant <> "-listener-private-marker"
-    new_listener = session_configuration(second_listener.speech_to_text)
+    new_listener = session_configuration(second_listener.speech_to_text, tenant)
     assert new_listener.api_key == "new-listener-private-marker"
     refute inspect(second) =~ "private-marker"
   end
@@ -290,7 +290,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.DestinationCredentialsTest do
     ]
   end
 
-  defp session_configuration(runtime) do
+  defp session_configuration(runtime, tenant) do
     runtime = Vxpipe.CallEngine.SpeechRecognizerTestConfig.native(runtime)
     assert {FluxSession, public_config} = runtime.provider
     assert is_binary(public_config[:model])
@@ -298,8 +298,16 @@ defmodule Vxpipe.CallEngine.PlanStartup.DestinationCredentialsTest do
     assert [
              config: configuration,
              wire_module: Vxpipe.CallEngine.TestSpeechToTextTransport,
-             wire_options: wire_options
+             wire_options: wire_options,
+             stt_binding: binding
            ] = runtime.provider_private
+
+    assert %Vxpipe.CallEngine.Speech.STTBinding{
+             adapter: FluxSession,
+             tenant: ^tenant,
+             credential: %{"provider" => "deepgram", "name" => "destination-listener"},
+             config: ^configuration
+           } = binding
 
     assert Keyword.fetch!(wire_options, :observer) == self()
     configuration
