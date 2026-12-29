@@ -2,7 +2,7 @@ defmodule Vxpipe.Persistence.Integration.DialerConcurrencyTest do
   use ExUnit.Case, async: false
   import Ecto.Query
   alias Ecto.Adapters.SQL.Sandbox
-  alias Vxpipe.Calls.Dialer.{Draft, Scope}
+  alias Vxpipe.Calls.Dialer.{Control, Draft, Scope}
   alias Vxpipe.Calls.PublicId
   alias Vxpipe.Persistence.{Dialer.Store, Repo, Schema.DialerRun}
   @moduletag :integration
@@ -62,6 +62,104 @@ defmodule Vxpipe.Persistence.Integration.DialerConcurrencyTest do
              Enum.sort(race(["a", "b"], fn _ -> Store.purge(Repo, new.expires_at, 1) end))
 
     refute Repo.get(DialerRun, id)
+  end
+
+  test "a renewal blocked behind the run lock must observe access loss", ctx do
+    {scope, id, gate, options} = current_attempt(ctx.draft)
+    {:ok, run, :new} = Store.reserve(Repo, scope, id, Atom.to_string(node()), &DateTime.utc_now/0)
+    owner = self()
+
+    Repo.transaction(fn ->
+      _ = Repo.one!(from(r in DialerRun, where: r.id == ^id, lock: "FOR UPDATE"))
+      start_request(owner, fn -> Control.renew(scope, id, options) end)
+      assert_receive {:backend, backend}, 2_000
+      await_waiter(backend, System.monotonic_time(:millisecond) + 2_000)
+      :atomics.put(gate, 1, 1)
+    end)
+
+    assert_receive {:done, result}, 3_000
+    assert {:error, :forbidden} = result
+    assert {:ok, ^run} = Store.fetch(Repo, scope, id, &DateTime.utc_now/0)
+  end
+
+  test "a delayed duplicate sees the consumed request even if the draft is no longer available",
+       ctx do
+    {scope, id, _gate, options} = current_attempt(ctx.draft)
+    owner = self()
+
+    {:ok, first} =
+      Repo.transaction(fn ->
+        {:ok, run, :new} =
+          Store.reserve(Repo, scope, id, Atom.to_string(node()), &DateTime.utc_now/0)
+
+        start_request(owner, fn -> Control.reserve(scope, id, options) end)
+        assert_receive {:backend, backend}, 2_000
+        await_waiter(backend, System.monotonic_time(:millisecond) + 2_000)
+        run
+      end)
+
+    assert_receive {:done, result}, 3_000
+    assert {:ok, ^first, :existing} = result
+  end
+
+  def current(gate, scope) do
+    if :atomics.get(gate, 1) == 1 do
+      {:error, :forbidden}
+    else
+      {:ok,
+       %Vxpipe.Identity.Principal{
+         user_public_id: scope.user_id,
+         session_public_id: scope.session_id,
+         account_kind: :member,
+         grants: MapSet.new(["flows.write"]),
+         assigned_tenants: %{scope.tenant_key => :read_write},
+         all_tenant_actions: MapSet.new()
+       }}
+    end
+  end
+
+  defp current_attempt(draft) do
+    scope =
+      struct(
+        Scope,
+        Map.put(Map.from_struct(draft), :editor_digest, :crypto.strong_rand_bytes(32))
+      )
+
+    {:ok, prep} = Store.issue(Repo, scope, draft, DateTime.utc_now())
+    gate = :atomics.new(1, [])
+
+    {scope, prep.id, gate,
+     [dialer_authority: {__MODULE__, gate}, dialer_repository: {Store, Repo}]}
+  end
+
+  defp start_request(parent, operation) do
+    start_supervised!(
+      {Task,
+       fn ->
+         :ok = Sandbox.checkout(Repo, sandbox: false)
+         %{rows: [[backend]]} = Repo.query!("SELECT pg_backend_pid()")
+         send(parent, {:backend, backend})
+         result = operation.()
+         Sandbox.checkin(Repo)
+         send(parent, {:done, result})
+       end}
+    )
+  end
+
+  defp await_waiter(backend, deadline) do
+    case Repo.query!("SELECT cardinality(pg_blocking_pids($1)) > 0", [backend]) do
+      %{rows: [[true]]} ->
+        :ok
+
+      _ ->
+        assert System.monotonic_time(:millisecond) < deadline
+
+        receive do
+          {:done, result} -> flunk("request bypassed run lock: #{inspect(result)}")
+        after
+          5 -> await_waiter(backend, deadline)
+        end
+    end
   end
 
   defp issue(draft) do

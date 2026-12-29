@@ -11,6 +11,7 @@ defmodule Vxpipe.Calls.Repositories do
           | :access_key_repository
           | :credential_repository
           | :data_destination_repository
+          | :dialer_authority
           | :dialer_callback
           | :dialer_repository
           | :dialer_transfer_repository

@@ -44,12 +44,12 @@ defmodule Vxpipe.Persistence.Dialer.Store do
   end
 
   @impl true
-  def reserve(repo, scope, id, owner, clock) do
+  def reserve(repo, scope, id, owner, clock, verify \\ &trusted/1) do
     now = time(clock)
 
     with {:ok, query} <- scoped(scope, id, now),
          {:ok, {run, kind}} <-
-           locked(repo, query, clock, &reserve_row(repo, &1, owner, &2, clock)) do
+           locked(repo, query, clock, verify, &reserve_row(repo, &1, owner, &2, clock)) do
       if run.reason == :preview_in_progress,
         do: {:error, :preview_in_progress},
         else: {:ok, run, kind}
@@ -87,10 +87,10 @@ defmodule Vxpipe.Persistence.Dialer.Store do
   defp reserve_row(_repo, row, _, _, _), do: {DialerRun.project(row), :existing}
 
   @impl true
-  def activate(repo, run, room, incarnation, clock) do
+  def activate(repo, run, room, incarnation, clock, verify \\ &trusted/1) do
     now = time(clock)
 
-    locked(repo, owned(run, now), clock, fn row, now ->
+    locked(repo, owned(run, now), clock, verify, fn row, now ->
       if row.state == :starting and Run.live?(row, now),
         do: persist(repo, row, state: :active, room_id: room, incarnation_id: incarnation),
         else: repo.rollback(:cancelled)
@@ -98,11 +98,11 @@ defmodule Vxpipe.Persistence.Dialer.Store do
   end
 
   @impl true
-  def renew(repo, scope, id, clock) do
+  def renew(repo, scope, id, clock, verify \\ &trusted/1) do
     now = time(clock)
 
     with {:ok, query} <- scoped(scope, id, now) do
-      locked(repo, query, clock, fn row, now ->
+      locked(repo, query, clock, verify, fn row, now ->
         if Run.live?(row, now),
           do: persist(repo, row, lease_until: Run.lease(now, row.expires_at)),
           else: repo.rollback(:lease_expired)
@@ -111,11 +111,11 @@ defmodule Vxpipe.Persistence.Dialer.Store do
   end
 
   @impl true
-  def stop(repo, scope, id, reason, clock) do
+  def stop(repo, scope, id, reason, clock, verify \\ &trusted/1) do
     now = time(clock)
 
     with {:ok, query} <- scoped(scope, id, now) do
-      locked(repo, query, clock, fn
+      locked(repo, query, clock, verify, fn
         %{state: :prepared} = row, now ->
           end_run(repo, row, reason, now)
 
@@ -131,7 +131,7 @@ defmodule Vxpipe.Persistence.Dialer.Store do
   @impl true
   def finish(repo, run, reason, clock) do
     now = time(clock)
-    locked(repo, owned(run, now), clock, &end_run(repo, &1, reason, &2))
+    locked(repo, owned(run, now), clock, &trusted/1, &end_run(repo, &1, reason, &2))
   end
 
   defp end_run(_repo, %{state: :ended} = row, _, _), do: DialerRun.project(row)
@@ -207,12 +207,22 @@ defmodule Vxpipe.Persistence.Dialer.Store do
     if DateTime.before?(now, row.expires_at), do: now, else: repo.rollback(:not_found)
   end
 
-  defp locked(repo, query, clock, operation) do
+  # Trusted server cleanup and direct storage operations need no browser.
+  # Editor mutations recheck identity only after obtaining the run lock.
+  defp trusted(_run), do: :ok
+
+  defp locked(repo, query, clock, verify, operation) do
     repo.transaction(
       fn ->
         case repo.one(lock(query, "FOR UPDATE"), @private) do
-          nil -> repo.rollback(:not_found)
-          row -> operation.(row, fresh!(repo, row, clock))
+          nil ->
+            repo.rollback(:not_found)
+
+          row ->
+            case verify.(DialerRun.project(row)) do
+              :ok -> operation.(row, fresh!(repo, row, clock))
+              {:error, reason} -> repo.rollback(reason)
+            end
         end
       end,
       @private

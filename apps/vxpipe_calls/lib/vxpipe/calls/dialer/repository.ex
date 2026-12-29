@@ -4,14 +4,15 @@ defmodule Vxpipe.Calls.Dialer.Repository do
 
   @type context :: term()
   @type clock :: (-> DateTime.t()) | DateTime.t()
+  @type verify :: (Run.t() -> :ok | {:error, term()})
   @type result :: {:ok, Run.t()} | {:error, atom()}
   @callback issue(context(), %Scope{}, %Draft{}, DateTime.t()) :: result()
   @callback fetch(context(), %Scope{}, binary(), clock()) :: result()
-  @callback reserve(context(), %Scope{}, binary(), binary(), clock()) ::
+  @callback reserve(context(), %Scope{}, binary(), binary(), clock(), verify()) ::
               {:ok, Run.t(), :new | :existing} | {:error, atom()}
-  @callback activate(context(), Run.t(), binary(), binary(), clock()) :: result()
-  @callback renew(context(), %Scope{}, binary(), clock()) :: result()
-  @callback stop(context(), %Scope{}, binary(), atom(), clock()) :: result()
+  @callback activate(context(), Run.t(), binary(), binary(), clock(), verify()) :: result()
+  @callback renew(context(), %Scope{}, binary(), clock(), verify()) :: result()
+  @callback stop(context(), %Scope{}, binary(), atom(), clock(), verify()) :: result()
   @callback finish(context(), Run.t(), atom(), clock()) :: result()
   @callback abandoned(context(), DateTime.t(), pos_integer()) ::
               {:ok, [Run.t()]} | {:error, atom()}
