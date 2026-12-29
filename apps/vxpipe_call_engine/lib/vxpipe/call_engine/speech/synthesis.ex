@@ -17,6 +17,8 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
                 named_only: false,
                 languages: [],
                 language_default: nil,
+                language_required?: false,
+                preference: nil,
                 rate_option?: false,
                 input: __MODULE__
               ]
@@ -113,6 +115,11 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     end
   end
 
+  defp language_default?(%{language_required?: true} = result, rules),
+    do:
+      result.language_default == rules.language_default and
+        result.language_default in result.languages
+
   defp language_default?(%{language_default: value}, %{language_default: value}), do: true
   defp language_default?(%{language_default: "input_text", languages: []}, _), do: true
   defp language_default?(_, _), do: false
@@ -124,7 +131,10 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
 
   def admitted?(offer) do
     {:request, driver} = offer.protocol.speech_protocol().transport
-    RequestTTSProvider.driver?(offer.protocol, driver)
+    matcher = offer.rules.preference
+
+    (is_nil(matcher) or Offering.implements?(matcher, hints: 2)) and
+      RequestTTSProvider.driver?(offer.protocol, driver)
   end
 
   defp valid_voice?(offer, voice) do
@@ -143,14 +153,30 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   def languages(rules),
     do: %{multiple: false, default: rules.language_default, values: rules.languages}
 
-  def hints(rules, preferences),
-    do: ConversationLanguages.resolve_supported(preferences, rules.languages, false)
+  def hints(rules, preferences) do
+    matches =
+      case rules.preference do
+        nil -> ConversationLanguages.resolve_supported(preferences, rules.languages, false)
+        matcher -> matcher.hints(preferences, rules.languages)
+      end
+
+    case matches do
+      [] when rules.language_required? -> [rules.language_default]
+      _ -> matches
+    end
+  end
 
   def selection_options(offer, selection) do
     with false <- selection.vad,
          {:ok, input} <- offer.rules.input.selection(offer, selection),
          {:ok, public} <- validate(offer, input) do
-      {:ok, offer.protocol.settings(public)}
+      settings = offer.protocol.settings(public)
+
+      {:ok,
+       if(Keyword.has_key?(input, :language),
+         do: settings,
+         else: Keyword.delete(settings, :language)
+       )}
     else
       _ -> {:error, :unsupported_capability}
     end
@@ -190,16 +216,26 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     voice = rules.voice_parameter
     defaults = [model: offer.id] ++ [{voice, rules.voice_default}]
     rates = if rules.rate_option?, do: [sample_rate: rules.sample_rate], else: []
-    languages = if rules.languages == [], do: [], else: [language: nil]
+    default = if rules.language_required?, do: rules.language_default
+    languages = if rules.languages == [], do: [], else: [language: default]
 
     with {:ok, options} <- Keyword.validate(options, defaults ++ rates ++ languages),
          {code, options} = Keyword.pop(options, :language),
-         true <- is_nil(code) or code in rules.languages do
+         true <- language?(rules.language_required?, code, code in rules.languages) do
       public = Map.put_new(Map.new(options), :sample_rate, rules.sample_rate)
       {:ok, if(is_nil(code), do: public, else: Map.put(public, :language, code))}
     else
       _ -> @invalid
     end
+  end
+
+  @doc false
+  def language?(required, code, listed),
+    do: if(is_nil(code), do: not required, else: listed)
+
+  def voice_settings(config) do
+    language = Vxpipe.CallEngine.Speech.ModelLanguages.option(Map.get(config, :language))
+    language ++ [model: config.model, voice: config.voice, sample_rate: config.sample_rate]
   end
 
   def configure(offer, options) do

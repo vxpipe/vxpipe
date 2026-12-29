@@ -72,17 +72,6 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
     |> Map.put(:options, options)
   end
 
-  def resolve(preferences, :tts, "sarvam", "bulbul:v4-flash" = model) do
-    %{values: locales} = ModelLanguages.descriptor(:tts, "sarvam", model)
-    fallback = ["en-IN"]
-
-    Enum.find_value(preferences || [], fallback, fn tag ->
-      Enum.find_value(locales, fn locale ->
-        if tag == locale or tag <> "-IN" == locale, do: [locale]
-      end)
-    end)
-  end
-
   def resolve(preferences, :tts, "soniox", "tts-rt-v2" = model) do
     %{values: values} = ModelLanguages.descriptor(:tts, "soniox", model)
     preferences = Enum.map(preferences || [], &soniox_language(&1, :tts))
@@ -93,7 +82,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
     end
   end
 
-  def resolve(preferences, _, _, _) when preferences in [nil, []], do: []
+  def resolve(preferences, kind, _, _) when preferences in [nil, []] and kind != :tts, do: []
 
   def resolve(preferences, :stt, "deepgram", model) do
     case Vxpipe.Providers.Deepgram.Recognition.offering(model) do
@@ -106,20 +95,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
   # Coda voices each serve one language; hints follow the selected speaker
   # (default astra/English) instead of assuming English for every voice.
   def resolve(preferences, :tts, "rime", "coda"),
-    do: RimeSpeakerLanguages.hint(preferences, nil)
-
-  def resolve(preferences, :tts, "fish_audio", "s2.1-pro") do
-    %{values: values} = ModelLanguages.descriptor(:tts, "fish_audio", "s2.1-pro")
-
-    preferences
-    |> Enum.map(fn
-      "cmn" -> "zh"
-      "cmn-" <> region -> "zh-" <> region
-      tag -> tag
-    end)
-    |> Enum.filter(&(&1 in values))
-    |> Enum.take(1)
-  end
+    do: RimeSpeakerLanguages.hint(preferences || [], nil)
 
   def resolve(preferences, kind, provider, model) do
     alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
@@ -136,10 +112,18 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
         []
 
       %{values: values, multiple: multiple} = descriptor ->
-        preferences
+        (preferences || [])
         |> resolve_supported(values, multiple)
         |> ModelLanguages.limit_hints(descriptor)
     end
+  end
+
+  def indian_locale(preferences, locales) do
+    Enum.find_value(preferences, [], fn tag ->
+      Enum.find_value(locales, fn locale ->
+        if tag == locale or tag <> "-IN" == locale, do: [locale]
+      end)
+    end)
   end
 
   def resolve_supported(preferences, values, multiple) do

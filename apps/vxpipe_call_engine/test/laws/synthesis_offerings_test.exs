@@ -14,6 +14,15 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
     law(missing(), expects: not NativeBinding.bound?({:a, :d, :x, :driver}, {:a, :d, :x, nil}))
   end
 
+  # The resolver computes membership after intersecting provider and model languages.
+  laws "a required wire language cannot be omitted or escape the allowed set" do
+    law(automatic(), expects: Synthesis.language?(false, nil, false))
+    law(accepted(), expects: Synthesis.language?(true, :allowed, true))
+    law(required_language(), expects: not Synthesis.language?(true, nil, false))
+    law(malformed(), expects: not Synthesis.language?(true, nil, true))
+    law(unsupported(), expects: not Synthesis.language?(false, :unknown, false))
+  end
+
   # Inputs represent validated names. The driver owns the catalog and syntax check.
   laws "a named voice requirement cannot be removed by a model exception" do
     law(validated(), expects: Synthesis.voice_policy?(false, false))

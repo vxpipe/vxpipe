@@ -7,7 +7,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
-  alias Vxpipe.Providers.FishAudio.TTSSession, as: FishAudioTTSSession
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
   alias Vxpipe.Providers.MiniMax.TTSSession, as: MiniMaxTTSSession
@@ -17,7 +16,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Registry
   alias Vxpipe.Providers.Rime.TTSSession
-  alias Vxpipe.Providers.Sarvam.TTSSession, as: SarvamTTSSession
   alias Vxpipe.Providers.Soniox.TTSSession, as: SonioxTTSSession
 
   def validate(%CapabilitySelection{
@@ -120,14 +118,10 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
              "soniox",
              "cartesia",
              "inworld",
-             "sarvam",
              "mistral",
              "minimax"
            ],
       do: Registry.resolve_capability(provider, :tts)
-
-  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "fish_audio"}),
-    do: Registry.resolve_capability("fish_audio", :tts)
 
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "elevenlabs"}),
     do: Registry.resolve_capability("elevenlabs", :tts)
@@ -181,9 +175,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   defp validate_speech(%{provider: "assemblyai", kind: :text_to_speech}, options),
     do: validate_provider(AssemblyAITTSSession, options)
 
-  defp validate_speech(%{provider: "sarvam", kind: :text_to_speech}, options),
-    do: validate_provider(SarvamTTSSession, options)
-
   defp validate_speech(%{provider: "inworld", kind: :text_to_speech}, options),
     do: validate_provider(InworldTTSSession, options)
 
@@ -230,9 +221,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "cartesia", kind: :text_to_speech}, options),
     do: validate_provider(CartesiaTTSSession, options)
-
-  defp validate_speech(%{provider: "fish_audio", kind: :text_to_speech}, options),
-    do: validate_provider(FishAudioTTSSession, options)
 
   defp validate_speech(%{provider: "elevenlabs", kind: :text_to_speech}, options),
     do: validate_provider(ElevenLabsTTSSession, options)

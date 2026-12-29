@@ -14,9 +14,11 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
     TextToSpeechRuntime
   }
 
-  alias Vxpipe.Providers.{Google, Zenmux}
+  alias Vxpipe.Providers.{FishAudio, Google, Sarvam, Zenmux}
 
   @hosts [
+    {:fish_audio, "s2.1-pro", FishAudio.TTSSession, FishAudio.TTSRequest, Sarvam.TTSRequest},
+    {:sarvam, "bulbul:v4-flash", Sarvam.TTSSession, Sarvam.TTSRequest, FishAudio.TTSRequest},
     {:google, "gemini-3.1-flash-tts-preview", Google.TTSSession, Google.TTSRequest,
      Zenmux.TTSRequest},
     {:zenmux, "google/gemini-3.1-flash-tts-preview", Zenmux.TTSSession, Zenmux.TTSRequest,
@@ -223,7 +225,7 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
     assert {:error, _} = TextToSpeechRuntime.provider({STTSession, []}, [])
   end
 
-  def accepts?(protocol), do: protocol in [Google.TTS, Zenmux.TTS]
+  def accepts?(protocol), do: protocol in [FishAudio.TTS, Google.TTS, Sarvam.TTS, Zenmux.TTS]
 
   def run(config, text, consume) do
     [{pid, _}] = Registry.lookup(RoomRegistry, {__MODULE__, config.api_key})
@@ -244,7 +246,7 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
 
   defp prepare(ctx, overrides, tenant \\ "tenant", version \\ 1) do
     provider = Atom.to_string(ctx.provider)
-    input = %{provider: provider, model: ctx.model, options: %{voice: "Kore"}}
+    input = %{provider: provider, model: ctx.model}
     assert {:ok, selection} = CapabilitySelection.new(input, :text_to_speech, [])
 
     credential = %ProviderCredential{

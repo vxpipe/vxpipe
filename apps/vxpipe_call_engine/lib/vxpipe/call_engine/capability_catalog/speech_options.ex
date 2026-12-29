@@ -7,7 +7,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
-  alias Vxpipe.Providers.FishAudio.TTS, as: FishAudioTTS
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.Inworld.TTS, as: InworldTTS
   alias Vxpipe.Providers.MiniMax.TTS, as: MiniMaxTTS
@@ -15,7 +14,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Rime.TTS
-  alias Vxpipe.Providers.Sarvam.TTS, as: SarvamTTS
   alias Vxpipe.Providers.Soniox.TTS, as: SonioxTTS
 
   alias Vxpipe.CallEngine.Provider.MorseCode.Config, as: MorseConfig
@@ -37,27 +35,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
          {:ok, public} <-
            AssemblyAITTS.public_options(language ++ Keyword.put(options, :model, model)) do
-      {:ok,
-       language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "sarvam",
-          kind: :text_to_speech,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
-         {:ok, public} <-
-           SarvamTTS.public_options(language ++ Keyword.put(options, :model, model)) do
       {:ok,
        language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
     end
@@ -172,27 +149,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
          {:ok, public} <-
            adapter.public_options(language ++ Keyword.put(options, :model, model)) do
-      {:ok,
-       language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "fish_audio",
-          kind: :text_to_speech,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
-         {:ok, public} <-
-           FishAudioTTS.public_options(language ++ Keyword.put(options, :model, model)) do
       {:ok,
        language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
     end

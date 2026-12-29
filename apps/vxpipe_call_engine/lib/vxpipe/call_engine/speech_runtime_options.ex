@@ -8,14 +8,12 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
   alias Vxpipe.CallEngine.Speech.Offering
   alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
-  alias Vxpipe.Providers.Sarvam.TTSSession, as: SarvamTTSSession
   alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITTSSession
   alias Vxpipe.Providers.Soniox.TTSSession, as: SonioxTTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
 
   alias Vxpipe.Providers.MiniMax.TTSSession, as: MiniMaxTTSSession
   alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
-  alias Vxpipe.Providers.FishAudio.TTSSession, as: FishAudioTTSSession
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
@@ -88,13 +86,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
         wire_options: []
       )
 
-  defp validate_options(SarvamTTSSession, :text_to_speech, settings),
-    do:
-      Keyword.validate(settings,
-        maximum_requests: nil,
-        request_module: Vxpipe.Providers.Sarvam.TTSRequest
-      )
-
   defp validate_options(Deepgram.TTSSession, :text_to_speech, settings) do
     Keyword.validate(settings,
       maximum_requests: nil,
@@ -111,13 +102,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
       Keyword.validate(settings,
         maximum_requests: nil,
         request_module: Vxpipe.Providers.MiniMax.TTSRequest
-      )
-
-  defp validate_options(FishAudioTTSSession, :text_to_speech, settings),
-    do:
-      Keyword.validate(settings,
-        maximum_requests: nil,
-        request_module: Vxpipe.Providers.FishAudio.TTSRequest
       )
 
   defp validate_options(provider, :text_to_speech, settings)

@@ -10,7 +10,10 @@ defmodule Vxpipe.Providers.FishAudio.TTSRequest do
   def run(config, text, consume) do
     connection = %{
       url: config.endpoint,
-      headers: [{"authorization", "Bearer " <> config.api_key}, {"model", config.model}]
+      headers: [
+        {"authorization", "Bearer " <> config.api_key},
+        {"model", Vxpipe.CallEngine.Speech.Offering.upstream(TTS, config.model)}
+      ]
     }
 
     with {:ok, socket, pending} <- SocketConnection.open(connection, receive_timeout: 10_000) do

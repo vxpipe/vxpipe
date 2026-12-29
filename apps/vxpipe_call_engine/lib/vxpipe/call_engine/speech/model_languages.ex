@@ -13,10 +13,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
 
   def descriptor(:tts, "inworld", "inworld-tts-2"), do: field(false, "automatic", @inworld_tts)
 
-  def descriptor(:tts, "sarvam", "bulbul:v4-flash"),
-    do:
-      field(false, "en-IN", ~w(hi-IN bn-IN ta-IN te-IN gu-IN kn-IN ml-IN mr-IN pa-IN or-IN en-IN))
-
   def descriptor(:tts, "assemblyai", "assemblyai-tts-1"),
     do: field(false, "provider", ~w(en es de it pt fr))
 
@@ -35,15 +31,7 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
     do: field(false, "en", ~w(en zh ja es pt fr de ko))
 
   def descriptor(:sts, "fish_audio", "realtime-1-mini"),
-    do: descriptor(:tts, "fish_audio", "s2.1-pro")
-
-  def descriptor(:tts, "fish_audio", "s2.1-pro"),
-    do:
-      field(
-        false,
-        "automatic",
-        ~w(en en-US en-GB en-AU en-CA en-IE en-NZ zh zh-CN zh-Hans-CN zh-TW ja ja-JP ko ko-KR es es-ES es-MX fr fr-FR fr-CA de de-DE it it-IT pt pt-BR ru ru-RU ar ar-EG tr tr-TR tl tl-PH fil fil-PH sv sv-SE ms ms-MY)
-      )
+    do: field(false, "automatic", Vxpipe.CallEngine.Speech.Models.FishLanguages.codes())
 
   def descriptor(:sts, "google", model)
       when model in ~w(gemini-live-1 gemini-4-live gemini-live-duplex-1),

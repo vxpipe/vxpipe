@@ -113,9 +113,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   defp configure_provider(Vxpipe.Providers.Inworld.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.Inworld.TTS.new(options)
 
-  defp configure_provider(Vxpipe.Providers.Sarvam.TTSSession, options, :text_to_speech),
-    do: Vxpipe.Providers.Sarvam.TTS.new(options)
-
   defp configure_provider(Vxpipe.Providers.AssemblyAI.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.AssemblyAI.TTS.new(options)
 
@@ -127,9 +124,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
 
   defp configure_provider(Vxpipe.Providers.Cartesia.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.Cartesia.TTS.new(options)
-
-  defp configure_provider(Vxpipe.Providers.FishAudio.TTSSession, options, :text_to_speech),
-    do: Vxpipe.Providers.FishAudio.TTS.new(options)
 
   defp configure_provider(Vxpipe.Providers.ElevenLabs.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.ElevenLabs.TTS.new(options)

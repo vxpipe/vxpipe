@@ -169,13 +169,8 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
 
   def hints(%{max_hints: 0}, _), do: []
 
-  def hints(%{preference: :india, languages: locales}, prefs) do
-    Enum.find_value(prefs, [], fn tag ->
-      Enum.find_value(locales, fn locale ->
-        if tag == locale or tag <> "-IN" == locale, do: [locale]
-      end)
-    end)
-  end
+  def hints(%{preference: :india, languages: locales}, prefs),
+    do: ConversationLanguages.indian_locale(prefs, locales)
 
   def hints(rules, prefs) do
     codes =

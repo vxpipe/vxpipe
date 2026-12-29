@@ -97,11 +97,9 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   defp adapter("cartesia", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Cartesia.Voices}
   defp adapter("soniox", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Soniox.Voices}
   defp adapter("inworld", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Inworld.Voices}
-  defp adapter("sarvam", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Sarvam.Voices}
 
-  defp adapter("fish_audio", capability, _)
-       when capability in ["text_to_speech", "speech_to_speech"],
-       do: {:ok, Vxpipe.Providers.FishAudio.Voices}
+  defp adapter("fish_audio", "speech_to_speech", _),
+    do: {:ok, Vxpipe.Providers.FishAudio.Voices}
 
   defp adapter("rime", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Rime.Voices}
 
