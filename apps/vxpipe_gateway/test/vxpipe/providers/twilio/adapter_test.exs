@@ -23,6 +23,20 @@ defmodule Vxpipe.Providers.Twilio.AdapterTest do
 
   setup :verify_on_exit!
 
+  test "private dials send a bounded ring timeout and call duration" do
+    Req.Test.expect(__MODULE__, fn conn ->
+      fields = form_fields(conn)
+      assert field(fields, "Timeout") == "22"
+      assert field(fields, "TimeLimit") == "77"
+      conn |> put_status(201) |> Req.Test.json(%{sid: @call_sid, status: "queued"})
+    end)
+
+    request = Map.put(dial(), :limits, %{ring: 22, answered: 77})
+
+    assert {:ok, %Submission{status: :accepted}} =
+             Adapter.dial(TwilioAdapter, command_config(), request)
+  end
+
   test "a definitive caller-ID rejection is bounded and does not redial" do
     Req.Test.expect(__MODULE__, fn conn ->
       conn |> put_status(400) |> Req.Test.json(%{code: 21210})
@@ -45,6 +59,7 @@ defmodule Vxpipe.Providers.Twilio.AdapterTest do
 
       fields = form_fields(conn)
 
+      refute List.keymember?(fields, "TimeLimit", 0)
       assert field(fields, "From") == "+15550001000"
       assert field(fields, "To") == "+15550001001"
 

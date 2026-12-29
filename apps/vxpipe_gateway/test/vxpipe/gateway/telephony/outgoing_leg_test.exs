@@ -453,17 +453,9 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegTest do
         | adapter_options: Keyword.put(service.adapter_options, :probe_owner_monitors, self())
       }
 
-      result = start_probe_command(kind, service, context.leg_id)
-
-      observer =
-        case result do
-          {:ok, pid} -> pid
-          {:ok, pid, _monitor} -> pid
-        end
-
+      assert {:ok, observer, monitor} = start_probe_command(kind, service, context.leg_id)
       assert_receive {:command_owner_monitors, ^kind, monitors}
       assert {:process, observer} in monitors
-      assert {:ok, ^observer, monitor} = result
       assert_receive {:DOWN, ^monitor, :process, ^observer, :normal}
     end
   end
@@ -1678,6 +1670,218 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegTest do
     assert binding.provider_call_control_id == event.provider_call_control_id
     assert binding.provider_call_leg_id == event.provider_call_leg_id
     assert binding.provider_call_session_id == nil
+  end
+
+  def claim({pid, now, result}, ticket) do
+    send(pid, {:claimed, ticket})
+
+    if result == :ok,
+      do:
+        {:ok,
+         %{state: :active, lease_until: DateTime.add(now, 45), expires_at: DateTime.add(now, 120)}},
+      else: {:error, result}
+  end
+
+  defp private_leg(context, result) do
+    now = DateTime.utc_now()
+    clock = :atomics.new(1, [])
+
+    registry =
+      Vxpipe.Gateway.TestTelephonyServiceRepository.registry(
+        enabled: true,
+        services: [service_options(self())]
+      )
+
+    request =
+      request()
+      |> Map.put(:dialer_operation, :crypto.strong_rand_bytes(32))
+      |> Map.merge(%{room_owner: self(), ring_timeout_ms: 20_000})
+
+    scope = [
+      run_id: request.call_id,
+      meter: self(),
+      clock: fn -> DateTime.add(now, :atomics.get(clock, 1)) end,
+      dialer_transfer_repository: {__MODULE__, {self(), now, result}}
+    ]
+
+    opts = [
+      leg_id: fn -> context.leg_id end,
+      service_registry: registry,
+      media_admission: context.media_admission,
+      dialer: scope
+    ]
+
+    {opts, request, clock}
+  end
+
+  test "an editor transfer requires a unique active claim, also on ordinary connectors",
+       context do
+    {opts, request, _} = private_leg(context, :already_submitted)
+
+    assert {:error, _} =
+             OutgoingLegConnector.connect(Keyword.delete(opts, :dialer), request, 1_000)
+
+    assert {:error, _} =
+             OutgoingLegConnector.connect(opts, %{request | dialer_operation: nil}, 1_000)
+
+    assert {:error, _} = OutgoingLegConnector.connect(opts, request, 1_000)
+    assert_received {:claimed, %{operation: operation}}
+    assert operation == Map.fetch!(request, :dialer_operation)
+    refute_received {:test_telephony_dial, _}
+  end
+
+  test "the dialer bounds carrier duration and retires a ringing leg without awaiting confirmation",
+       context do
+    {opts, request, clock} = private_leg(context, :ok)
+    assert {:ok, %{leg: leg}} = OutgoingLegConnector.connect(opts, request, 1_000)
+    id = context.leg_id
+    assert_received {:claimed, %{leg_id: ^id, run_id: "call-outbound"}}
+
+    assert_received {:test_telephony_dial,
+                     %{leg_id: ^id, from: "+15550001000", limits: %{ring: 20, answered: 95}}}
+
+    assert_receive {:dialer_usage, _, [%{call_id: "call-outbound"} | _]}, 1_000
+    ref = Process.monitor(leg)
+    :atomics.put(clock, 1, 120)
+    send(leg, :dialer_cutoff)
+    assert_receive {:test_telephony_end_leg, %EndLeg{leg: %{leg_id: ^id}}}, 1_000
+    assert_receive {:DOWN, ^ref, :process, ^leg, :normal}, 1_000
+    assert {:error, :leg_not_found} = LegSupervisor.lookup_outgoing(id)
+    refute_received {:test_telephony_dial, _}
+  end
+
+  test "a late callback is refused even when the dialer cutoff message is still queued",
+       context do
+    {opts, request, clock} = private_leg(context, :ok)
+    assert {:ok, %{leg: leg}} = OutgoingLegConnector.connect(opts, request, 1_000)
+    ref = Process.monitor(leg)
+    :atomics.put(clock, 1, 120)
+
+    assert {:error, :telephony_leg_unavailable} =
+             OutgoingLeg.dispatch(leg, outgoing_event(context.leg_id), 1_000)
+
+    assert_receive {:DOWN, ^ref, :process, ^leg, :normal}, 1_000
+    assert_receive {:test_telephony_end_leg, _}, 1_000
+  end
+
+  test "a leg ID collision cannot return an existing private leg to another operation", context do
+    {opts, request, _} = private_leg(context, :ok)
+    assert {:ok, _} = OutgoingLegConnector.connect(opts, request, 1_000)
+
+    assert {:error, _} =
+             OutgoingLegConnector.connect(
+               opts,
+               %{request | dialer_operation: :crypto.strong_rand_bytes(32)},
+               1_000
+             )
+
+    assert {:error, _} =
+             OutgoingLegConnector.connect(Keyword.delete(opts, :dialer), request(), 1_000)
+  end
+
+  test "a bound carrier acceptance reaching the mailbox at cutoff still gets one last hangup",
+       c do
+    {opts, request, clock} = private_leg(c, :ok)
+    service = service(self(), api_key: "blocked:#{:erlang.pid_to_list(self())}")
+
+    assert {:ok, leg} =
+             LegSupervisor.start_outgoing(
+               LegSupervisor,
+               c.leg_id,
+               request,
+               service,
+               c.media_admission,
+               dialer: opts[:dialer]
+             )
+
+    assert_receive {:test_telephony_dial_pending, worker}, 1_000
+    ref = Process.monitor(leg)
+    :atomics.put(clock, 1, 120)
+    send(worker, :release_test_telephony_dial)
+    assert_receive {:DOWN, ^ref, :process, ^leg, :normal}, 1_000
+
+    assert_receive {:test_telephony_end_leg,
+                    %EndLeg{leg: %{provider_call_control_id: "outbound-call-control"}}},
+                   1_000
+
+    refute_received {:test_telephony_end_leg, _}
+  end
+
+  for cause <- [:deadline, :cancel] do
+    test "a delayed dial worker cannot submit after #{cause}", c do
+      owner = self()
+      {opts, request, _} = private_leg(c, :ok)
+      time = :atomics.new(1, [])
+      clock = opts[:dialer][:clock]
+
+      gate = fn ->
+        if match?({:ok, pid} when pid != self(), LegSupervisor.lookup_outgoing(c.leg_id)) do
+          send(owner, {:waiting_to_dial, self()})
+
+          receive do
+            :release -> :ok
+          end
+        end
+
+        clock.()
+      end
+
+      opts =
+        opts
+        |> Keyword.put(:monotonic_clock, fn -> :atomics.get(time, 1) end)
+        |> Keyword.update!(:dialer, &Keyword.put(&1, :clock, gate))
+
+      start_supervised!(
+        {Task,
+         fn ->
+           send(owner, {:result, OutgoingLegConnector.connect(opts, request, 4_000)})
+         end}
+      )
+
+      assert_receive {:waiting_to_dial, worker}, 1_000
+      assert {:ok, leg} = LegSupervisor.lookup_outgoing(c.leg_id)
+
+      case unquote(cause) do
+        :deadline -> :atomics.put(time, 1, 4_000)
+        :cancel -> assert :ok = OutgoingLeg.disconnect(leg, 1_000)
+      end
+
+      send(worker, :release)
+      assert_receive {:result, {:error, _}}, 1_000
+      refute_received {:test_telephony_dial, _}
+    end
+  end
+
+  test "the cutoff never overlaps an end command in flight", c do
+    {opts, request, clock} = private_leg(c, :ok)
+    service = service(self(), api_key: "blocked-end:#{:erlang.pid_to_list(self())}")
+
+    assert {:ok, leg} =
+             LegSupervisor.start_outgoing(
+               LegSupervisor,
+               c.leg_id,
+               request,
+               service,
+               c.media_admission, dialer: opts[:dialer])
+
+    assert :ok = OutgoingLeg.await(leg, 1_000)
+    assert :ok = OutgoingLeg.disconnect(leg, 1_000)
+    assert_receive {:test_telephony_end_leg, _}, 1_000
+    assert_receive {:test_telephony_end_pending, worker}, 1_000
+    ref = Process.monitor(leg)
+    completion = Process.monitor(worker)
+    :atomics.put(clock, 1, 120)
+    send(leg, :dialer_cutoff)
+    assert_receive {:DOWN, ^ref, :process, ^leg, :normal}, 1_000
+    assert_receive {:DOWN, ^completion, :process, ^worker, _}, 1_500
+    refute_receive {:test_telephony_end_leg, _}, 100
+  end
+
+  test "a lease expiring during setup prevents carrier dispatch", context do
+    {opts, request, clock} = private_leg(context, :ok)
+    :atomics.put(clock, 1, 45)
+    assert {:error, _} = OutgoingLegConnector.connect(opts, request, 1_000)
+    refute_received {:test_telephony_dial, _}
   end
 
   test "the engine connector resolves the tenant service and starts one supervised leg",

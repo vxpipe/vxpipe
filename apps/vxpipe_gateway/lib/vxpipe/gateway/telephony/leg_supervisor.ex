@@ -84,14 +84,23 @@ defmodule Vxpipe.Gateway.Telephony.LegSupervisor do
       usage_clock:
         Keyword.get(runtime_options, :usage_clock, fn -> DateTime.utc_now(:millisecond) end),
       usage_reporter: Keyword.get(runtime_options, :usage_reporter),
+      dialer: Keyword.get(runtime_options, :dialer),
       cleanup_scope: Keyword.get(runtime_options, :cleanup_scope),
       cleanup_options: Keyword.get(runtime_options, :cleanup_options, [])
     ]
 
     case DynamicSupervisor.start_child(supervisor, {OutgoingLeg, options}) do
-      {:ok, leg} -> {:ok, leg}
-      {:error, {:already_started, leg}} -> existing_owner(leg, service)
-      {:error, reason} -> {:error, reason}
+      {:ok, leg} ->
+        {:ok, leg}
+
+      {:error, {:already_started, leg}} ->
+        if is_nil(options[:dialer]) and is_nil(request.dialer_operation) and
+             OutgoingLeg.reusable?(leg),
+           do: existing_owner(leg, service),
+           else: {:error, :telephony_leg_mismatch}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

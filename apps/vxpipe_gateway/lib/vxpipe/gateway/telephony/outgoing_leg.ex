@@ -1,5 +1,6 @@
 defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
   @moduledoc false
+  alias Vxpipe.Gateway.Dialer.Staff
   alias Vxpipe.Gateway.Telephony.StaffRing
 
   use GenServer
@@ -39,6 +40,12 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     }
   end
 
+  def reusable?(leg) do
+    GenServer.call(leg, :reusable?, 500)
+  catch
+    :exit, _ -> false
+  end
+
   @spec await(pid(), timeout()) :: :ok | {:ok, :unknown} | {:error, term()}
   def await(leg, timeout) when is_pid(leg) do
     GenServer.call(leg, :await, timeout)
@@ -67,6 +74,7 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     {:ok,
      %{
        leg_id: Keyword.fetch!(options, :leg_id),
+       dialer: Keyword.get(options, :dialer),
        request: Keyword.fetch!(options, :request),
        initial:
          InitialLegLifecycle.new(
@@ -120,6 +128,7 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
   @impl true
   def handle_continue(:dial, state) do
     with {:ok, binding} <- OutgoingLegLifecycle.validate_cleanup(state),
+         {:ok, state} <- Staff.bind(state),
          {:ok, usage} <-
            OutgoingLegDialer.identify(
              state.leg_id,
@@ -166,7 +175,7 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
   end
 
   defp dispatch_dial(state, dial) do
-    case DialSupervisor.submit(self(), state.service, dial) do
+    case DialSupervisor.submit(self(), state.service, dial, Staff.submission(state)) do
       {:ok, worker, monitor} ->
         {:noreply, %{state | dial_worker: {worker, monitor}, dial_dispatched?: true}}
 
@@ -240,32 +249,43 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
   end
 
   @impl true
-  def handle_call(:await, _from, %{result: result} = state) when not is_nil(result) do
+  def handle_call(event, from, state) do
+    if Staff.expired?(state.dialer) do
+      Staff.retire(state, event)
+      {:stop, :normal, {:error, :telephony_leg_unavailable}, state}
+    else
+      request(event, from, state)
+    end
+  end
+
+  defp request(:reusable?, _, state), do: {:reply, is_nil(state.dialer), state}
+
+  defp request(:await, _from, %{result: result} = state) when not is_nil(result) do
     {:reply, result, state}
   end
 
-  def handle_call(:await, from, state) do
+  defp request(:await, from, state) do
     {:noreply, %{state | waiters: [from | state.waiters]}}
   end
 
-  def handle_call({:event, _}, _, %{service: %{transport: :direct}, direct_owner: nil} = state),
+  defp request({:event, _}, _, %{service: %{transport: :direct}, direct_owner: nil} = state),
     do: {:reply, {:error, :telephony_leg_mismatch}, state}
 
-  def handle_call({:event, _}, {source, _}, %{direct_owner: {owner, _}} = state)
-      when owner != source,
-      do: {:reply, {:error, :telephony_leg_mismatch}, state}
+  defp request({:event, _}, {source, _}, %{direct_owner: {owner, _}} = state)
+       when owner != source,
+       do: {:reply, {:error, :telephony_leg_mismatch}, state}
 
-  def handle_call(:disconnect, _from, state) do
+  defp request(:disconnect, _from, state) do
     {:reply, :ok,
      OutgoingLegLifecycle.cancel(state, InitialLegLifecycle.cancellation_reason(state))}
   end
 
-  def handle_call(
-        {:event, %Event{kind: kind} = event},
-        _from,
-        %{binding: %MediaBinding{} = binding, cancel_reason: reason} = state
-      )
-      when not is_nil(reason) and kind in [:media_started, :media, :dtmf] do
+  defp request(
+         {:event, %Event{kind: kind} = event},
+         _from,
+         %{binding: %MediaBinding{} = binding, cancel_reason: reason} = state
+       )
+       when not is_nil(reason) and kind in [:media_started, :media, :dtmf] do
     if MediaBinding.matches_event?(binding, event) do
       state =
         if kind == :media_started,
@@ -278,8 +298,8 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     end
   end
 
-  def handle_call({:event, %Event{kind: kind} = event}, _from, %{status: :starting} = state)
-      when kind in [:outgoing, :answered, :answering_machine, :ended] do
+  defp request({:event, %Event{kind: kind} = event}, _from, %{status: :starting} = state)
+       when kind in [:outgoing, :answered, :answering_machine, :ended] do
     case identity_from_event(state, event) do
       {:ok, binding} ->
         case register_and_bind(state, binding) do
@@ -292,12 +312,12 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     end
   end
 
-  def handle_call(
-        {:event, %Event{kind: kind} = event},
-        _from,
-        %{status: :unknown} = state
-      )
-      when kind in [:outgoing, :answered, :ended] do
+  defp request(
+         {:event, %Event{kind: kind} = event},
+         _from,
+         %{status: :unknown} = state
+       )
+       when kind in [:outgoing, :answered, :ended] do
     case identity_from_event(state, event) do
       {:ok, binding} ->
         case register_and_bind(state, binding) do
@@ -310,22 +330,22 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     end
   end
 
-  def handle_call(
-        {:event, %Event{kind: :outgoing} = event},
-        _from,
-        %{status: :accepted} = state
-      ) do
+  defp request(
+         {:event, %Event{kind: :outgoing} = event},
+         _from,
+         %{status: :accepted} = state
+       ) do
     case identity_from_event(state, event) do
       {:ok, binding} when binding == state.binding -> {:reply, :ok, state}
       _mismatch -> {:reply, {:error, :telephony_leg_mismatch}, state}
     end
   end
 
-  def handle_call(
-        {:event, %Event{kind: :media_started, stream_id: stream_id} = event},
-        {source, _tag},
-        %{binding: %MediaBinding{} = binding, status: :accepted} = state
-      ) do
+  defp request(
+         {:event, %Event{kind: :media_started, stream_id: stream_id} = event},
+         {source, _tag},
+         %{binding: %MediaBinding{} = binding, status: :accepted} = state
+       ) do
     if MediaBinding.matches_event?(binding, event) do
       state = observe_usage(state, event)
 
@@ -339,11 +359,11 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     end
   end
 
-  def handle_call(
-        {:event, %Event{kind: :media} = event},
-        {source, _tag},
-        %{binding: %MediaBinding{} = binding, status: :accepted} = state
-      ) do
+  defp request(
+         {:event, %Event{kind: :media} = event},
+         {source, _tag},
+         %{binding: %MediaBinding{} = binding, status: :accepted} = state
+       ) do
     result =
       if MediaBinding.matches_event?(binding, event) do
         if state.staff_ring != nil or InitialLegLifecycle.hold_media?(state),
@@ -356,13 +376,13 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     {:reply, result, state}
   end
 
-  def handle_call(
-        {:event, %Event{kind: :dtmf, stream_id: stream} = event},
-        {source, _tag},
-        %{binding: %MediaBinding{} = binding, status: :accepted, request: %{purpose: :transfer}} =
-          state
-      )
-      when is_binary(stream) do
+  defp request(
+         {:event, %Event{kind: :dtmf, stream_id: stream} = event},
+         {source, _tag},
+         %{binding: %MediaBinding{} = binding, status: :accepted, request: %{purpose: :transfer}} =
+           state
+       )
+       when is_binary(stream) do
     result =
       if MediaBinding.matches_event?(binding, event) do
         case MediaSupervisor.handle_event(binding.client_state_leg_id, source, event) do
@@ -377,11 +397,11 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     {:reply, result, state}
   end
 
-  def handle_call(
-        {:event, %Event{kind: :dtmf} = event},
-        _from,
-        %{binding: %MediaBinding{} = binding, status: :accepted} = state
-      ) do
+  defp request(
+         {:event, %Event{kind: :dtmf} = event},
+         _from,
+         %{binding: %MediaBinding{} = binding, status: :accepted} = state
+       ) do
     result =
       if MediaBinding.matches_event?(binding, event),
         do: KeypadInput.forward(binding, event, state.request.dtmf_source),
@@ -390,16 +410,16 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     {:reply, result, state}
   end
 
-  def handle_call(
-        {:event, %Event{kind: kind} = event},
-        _from,
-        %{binding: %MediaBinding{} = binding, status: :accepted} = state
-      )
-      when kind in [:answered, :answering_machine, :ended] do
+  defp request(
+         {:event, %Event{kind: kind} = event},
+         _from,
+         %{binding: %MediaBinding{} = binding, status: :accepted} = state
+       )
+       when kind in [:answered, :answering_machine, :ended] do
     handle_lifecycle_event(event, binding, state)
   end
 
-  def handle_call({:event, _event}, _from, state) do
+  defp request({:event, _event}, _from, state) do
     {:reply, {:error, :telephony_event_not_supported}, state}
   end
 
@@ -420,16 +440,32 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
   end
 
   @impl true
-  def handle_cast(:abandon, state) do
+  def handle_cast(:abandon, state), do: handle_info(:abandon, state)
+
+  @impl true
+  def handle_info(message, state) do
+    if Staff.expired?(state.dialer) do
+      Staff.retire(state, message)
+      {:stop, :normal, state}
+    else
+      notice(message, state)
+    end
+  end
+
+  defp notice(:abandon, state) do
     {:noreply, OutgoingLegLifecycle.cancel(state, InitialLegLifecycle.cancellation_reason(state))}
   end
 
-  @impl true
-  def handle_info(
-        {:DOWN, monitor, :process, _pid, _reason},
-        %{cleanup_room_monitor: monitor} = state
-      )
-      when is_reference(monitor) do
+  defp notice(:dialer_cutoff, %{dialer: %{}} = state) do
+    Staff.arm(state.dialer)
+    {:noreply, state}
+  end
+
+  defp notice(
+         {:DOWN, monitor, :process, _pid, _reason},
+         %{cleanup_room_monitor: monitor} = state
+       )
+       when is_reference(monitor) do
     state = %{state | cleanup_room_closed?: true}
 
     state
@@ -437,42 +473,42 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     |> continue()
   end
 
-  def handle_info(
-        {:DOWN, monitor, :process, _pid, _reason},
-        %{initial: %{room_monitor: monitor}} = state
-      ) do
+  defp notice(
+         {:DOWN, monitor, :process, _pid, _reason},
+         %{initial: %{room_monitor: monitor}} = state
+       ) do
     {:noreply, OutgoingLegLifecycle.cancel(state, InitialLegLifecycle.cancellation_reason(state))}
   end
 
-  def handle_info(
-        {:DOWN, monitor, :process, owner, _},
-        %{direct_owner: {owner, monitor}, status: :accepted} = state
-      ) do
+  defp notice(
+         {:DOWN, monitor, :process, owner, _},
+         %{direct_owner: {owner, monitor}, status: :accepted} = state
+       ) do
     InitialLegLifecycle.owner_lost(state)
     if state.cleanup, do: DirectOwner.cleanup_deadline()
     state |> fail(:connection_owner_lost, :unknown) |> continue()
   end
 
-  def handle_info(
-        {:direct_end_timeout, ref},
-        %{direct_owner: {_, ref}, status: :accepted} = state
-      ) do
+  defp notice(
+         {:direct_end_timeout, ref},
+         %{direct_owner: {_, ref}, status: :accepted} = state
+       ) do
     InitialLegLifecycle.owner_lost(state)
     {:stop, :normal, fail(state, :connection_end_timeout, :unknown)}
   end
 
-  def handle_info(:staff_ring_elapsed, state), do: {:noreply, StaffRing.expire(state)}
+  defp notice(:staff_ring_elapsed, state), do: {:noreply, StaffRing.expire(state)}
 
-  def handle_info(:direct_cleanup_timeout, state), do: {:stop, :normal, state}
+  defp notice(:direct_cleanup_timeout, state), do: {:stop, :normal, state}
 
-  def handle_info({:outgoing_dial_result, worker, result}, %{dial_worker: {worker, _}} = state) do
+  defp notice({:outgoing_dial_result, worker, result}, %{dial_worker: {worker, _}} = state) do
     submitted(result, %{state | dial_result_received?: true})
   end
 
-  def handle_info(
-        {:DOWN, monitor, :process, worker, reason},
-        %{dial_worker: {worker, monitor}} = state
-      ) do
+  defp notice(
+         {:DOWN, monitor, :process, worker, reason},
+         %{dial_worker: {worker, monitor}} = state
+       ) do
     state = %{
       state
       | dial_worker: nil,
@@ -484,24 +520,24 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
       else: submitted({:ok, %Submission{status: :unknown, provider_call_control_id: nil}}, state)
   end
 
-  def handle_info({:outgoing_end_result, worker, result}, %{end_worker: {worker, _}} = state),
+  defp notice({:outgoing_end_result, worker, result}, %{end_worker: {worker, _}} = state),
     do: {:noreply, %{state | end_accepted?: EndCommandRetry.accepted?(result)}}
 
-  def handle_info(
-        {:DOWN, monitor, :process, worker, reason},
-        %{end_worker: {worker, monitor}} = state
-      ) do
+  defp notice(
+         {:DOWN, monitor, :process, worker, reason},
+         %{end_worker: {worker, monitor}} = state
+       ) do
     state = %{state | commands_drained?: state.commands_drained? and reason == :normal}
     state |> OutgoingLegLifecycle.end_worker_down() |> continue()
   end
 
-  def handle_info({:retry_carrier_end, token}, state),
+  defp notice({:retry_carrier_end, token}, state),
     do: state |> OutgoingLegLifecycle.retry_end(token) |> continue()
 
-  def handle_info(:retire_unknown, state), do: continue(%{state | retire_unknown?: true})
-  def handle_info(:retire, state), do: continue(%{state | retire?: true})
+  defp notice(:retire_unknown, state), do: continue(%{state | retire_unknown?: true})
+  defp notice(:retire, state), do: continue(%{state | retire?: true})
 
-  def handle_info(message, state) do
+  defp notice(message, state) do
     case OutgoingLegLifecycle.cleanup_message(state, message) do
       {:handled, state} -> continue(state)
       :unhandled -> {:noreply, state}

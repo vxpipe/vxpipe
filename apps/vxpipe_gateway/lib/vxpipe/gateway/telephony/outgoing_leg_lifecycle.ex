@@ -19,6 +19,8 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegLifecycle do
   def cancel(%{status: :failed, media_reserved?: false} = state, _reason), do: state
 
   def cancel(state, reason) do
+    Vxpipe.Gateway.Dialer.Staff.cancel(state)
+
     if is_nil(state.cleanup) and is_nil(state.cancel_reason) and is_nil(state.carrier_control_id) do
       Process.send_after(self(), :retire_unknown, state.service.media_token_ttl_ms)
     end

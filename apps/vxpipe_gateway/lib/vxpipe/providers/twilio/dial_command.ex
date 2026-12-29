@@ -37,7 +37,13 @@ defmodule Vxpipe.Providers.Twilio.DialCommand do
       {"StatusCallbackEvent", "completed"}
     ]
     |> put_answering_machine_detection(request)
+    |> put_limits(request.limits)
   end
+
+  defp put_limits(form, nil), do: form
+
+  defp put_limits(form, %{ring: ring, answered: answered}),
+    do: form ++ [{"Timeout", Integer.to_string(ring)}, {"TimeLimit", Integer.to_string(answered)}]
 
   defp put_answering_machine_detection(form, %Dial{
          answering_machine_detection: :detect,

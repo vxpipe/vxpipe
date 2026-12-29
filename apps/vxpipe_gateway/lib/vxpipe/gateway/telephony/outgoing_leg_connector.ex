@@ -22,7 +22,8 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegConnector do
     clock = Keyword.get(options, :monotonic_clock, fn -> System.monotonic_time(:millisecond) end)
     deadline = clock.() + timeout
 
-    with {:ok, registry} <- service_registry(options),
+    with true <- is_nil(options[:dialer]) == is_nil(request.dialer_operation),
+         {:ok, registry} <- service_registry(options),
          {:ok, service} <-
            ServiceRegistry.fetch_for_tenant(
              registry,
@@ -64,6 +65,7 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegConnector do
       options
       |> Keyword.take([
         :media_supervisor,
+        :dialer,
         :usage_clock,
         :usage_reporter,
         :cleanup_scope,

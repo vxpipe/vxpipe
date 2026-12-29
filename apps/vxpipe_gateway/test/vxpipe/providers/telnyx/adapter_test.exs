@@ -8,6 +8,20 @@ defmodule Vxpipe.Providers.Telnyx.AdapterTest do
 
   setup :verify_on_exit!
 
+  test "private dials carry the bounded ring and answered lifetimes" do
+    Req.Test.expect(__MODULE__, fn conn ->
+      assert %{"timeout_secs" => 22, "time_limit_secs" => 77, "retry_on_timeout" => false} =
+               JSON.decode!(Req.Test.raw_body(conn))
+
+      Req.Test.json(conn, %{
+        data: %{call_control_id: "control", call_leg_id: "leg", call_session_id: "session"}
+      })
+    end)
+
+    request = Map.put(dial(), :limits, %{ring: 22, answered: 77})
+    assert {:ok, %Submission{status: :accepted}} = Adapter.dial(TelnyxAdapter, config(), request)
+  end
+
   test "a definitive caller-ID rejection is bounded and does not redial" do
     Req.Test.expect(__MODULE__, fn conn ->
       conn |> put_status(400) |> Req.Test.json(%{errors: [%{source: %{pointer: "/from"}}]})
@@ -24,6 +38,7 @@ defmodule Vxpipe.Providers.Telnyx.AdapterTest do
       assert get_req_header(conn, "authorization") == ["Bearer test-api-key"]
 
       body = JSON.decode!(Req.Test.raw_body(conn))
+      refute Map.has_key?(body, "time_limit_secs")
 
       assert %{
                "connection_id" => "voice-application-1",

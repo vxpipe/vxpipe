@@ -11,10 +11,29 @@ defmodule Vxpipe.Gateway.Telephony.DialSupervisor do
     %{id: __MODULE__, start: {__MODULE__, :start_link, [options]}, type: :supervisor}
   end
 
-  def submit(owner, service, dial) do
+  def submit(owner, service, dial, dialer \\ nil) do
     submit_command(owner, :outgoing_dial_result, fn ->
-      Adapter.dial(service.adapter, service.adapter_options, dial)
+      with {:ok, dial} <- Vxpipe.Gateway.Dialer.Staff.prepare(dialer, service, dial),
+           do: Adapter.dial(service.adapter, service.adapter_options, dial)
     end)
+  end
+
+  # The private leg exits immediately at expiry. Keep this final send
+  # independent of its monitor, without retaining a retry or awaiting a reply.
+  def final_end(service, leg_id, control) do
+    Task.Supervisor.start_child(__MODULE__, fn ->
+      task =
+        Task.Supervisor.async_nolink(__MODULE__, fn ->
+          Adapter.end_leg(service.adapter, service.adapter_options, %EndLeg{
+            leg: %LegReference{leg_id: leg_id, provider_call_control_id: control},
+            reason: :transfer_cancelled
+          })
+        end)
+
+      Task.yield(task, 1_000) || Task.shutdown(task, :brutal_kill)
+    end)
+  catch
+    :exit, _ -> :ok
   end
 
   def end_leg(owner, service, leg_id, control_id, reason) do

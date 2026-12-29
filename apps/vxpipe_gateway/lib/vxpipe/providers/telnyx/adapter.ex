@@ -48,6 +48,7 @@ defmodule Vxpipe.Providers.Telnyx.Adapter do
           "command_id" => request.leg_id,
           "client_state" => client_state(request.leg_id)
         })
+        |> put_limits(request.limits)
         |> put_answering_machine_detection(request.answering_machine_detection)
 
       VoiceClient.dial(options, payload)
@@ -197,6 +198,16 @@ defmodule Vxpipe.Providers.Telnyx.Adapter do
   end
 
   defp client_state(leg_id), do: ClientState.encode(leg_id)
+
+  defp put_limits(payload, nil), do: payload
+
+  defp put_limits(payload, %{ring: ring, answered: answered}),
+    do:
+      Map.merge(payload, %{
+        "timeout_secs" => ring,
+        "retry_on_timeout" => false,
+        "time_limit_secs" => answered
+      })
 
   defp put_answering_machine_detection(payload, :detect),
     do: Map.put(payload, "answering_machine_detection", "detect")
