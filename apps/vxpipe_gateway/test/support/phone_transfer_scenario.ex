@@ -31,7 +31,7 @@ defmodule Vxpipe.Gateway.PhoneTransferScenario do
           incoming_call: %{caller: "caller", handled_by: "reception"},
           defaults: %{
             model_type: "llm",
-            capabilities: %{speech_to_text: %{provider: "morse", model: "morse"}}
+            capabilities: %{speech_to_text: %{provider: "morse_code", model: "morse"}}
           },
           participants: %{
             "caller" => %{

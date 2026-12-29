@@ -3440,7 +3440,7 @@ defmodule Vxpipe.Console.Integration.ConfiguredLatencyDiagnosticsTest do
             credential_name: credential_name,
             vad: vad
           },
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       media_policy: %{record_audio: true, save_transcripts: true},
@@ -3543,7 +3543,7 @@ defmodule Vxpipe.Console.Integration.ConfiguredLatencyDiagnosticsTest do
           |> update_in([:defaults, :capabilities], &Map.delete(&1, :llm))
           |> put_in([:participants, "assistant", :capabilities], %{
             speech_to_speech: %{
-              provider: "morse",
+              provider: "morse_code",
               model: "morse",
               options: %{turn_control: sts_mode, unit_duration_ms: 20}
             }

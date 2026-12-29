@@ -152,7 +152,7 @@ defmodule Vxpipe.Console.ZenmuxServiceActivationTest do
         model_type: "llm",
         capabilities: %{
           llm: %{provider: "fixture", model: "echo"},
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           text_to_speech: %{
             provider: "zenmux",
             model: "google/gemini-3.1-flash-tts-preview",

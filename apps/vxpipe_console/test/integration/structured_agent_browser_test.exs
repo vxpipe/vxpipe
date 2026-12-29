@@ -414,7 +414,7 @@ defmodule Vxpipe.Console.Integration.StructuredAgentBrowserTest do
       incoming_call: %{caller: "caller", handled_by: "assistant"},
       defaults: %{
         model_type: "llm",
-        capabilities: %{speech_to_text: %{provider: "morse", model: "morse"}}
+        capabilities: %{speech_to_text: %{provider: "morse_code", model: "morse"}}
       },
       wait_sounds: nil,
       tool_visibility: "full",
