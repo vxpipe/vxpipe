@@ -495,6 +495,43 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
     end
   end
 
+  test "remote hangup seals measured recognition before the archive closes" do
+    {plan, room, _caller, _, sink, tts, stt} = start_audio_history()
+    TestSpeechToTextTransport.deliver(stt, stt_turn_message("StartOfTurn", 1, "hel", nil, 0))
+    TestSpeechToTextTransport.deliver(stt, stt_turn_message("EndOfTurn", 2, "hello", "model", 0))
+    facts = complete_audio_turn(sink, tts, "hello")
+    assert :ok = CallEngine.end_call(plan.tenant_id, plan.room_id, room.incarnation_id)
+
+    assert [start, duration, text, terminal] =
+             speech_facts(facts ++ collect_archive_facts_through(:archive_stream_closed))
+
+    assert start["outcome"] == "in_progress"
+    assert terminal["outcome"] == "succeeded"
+    assert is_nil(terminal["measurement"])
+    assert Enum.all?([duration, text, terminal], &(&1["attempt_id"] == start["attempt_id"]))
+    assert terminal["provider"]["request_id"] == "fixture-ready"
+    assert_turn_amounts([duration, text], 5)
+  end
+
+  test "API hangup cancels an acknowledged recognizer before audio" do
+    {plan, room, _, _, _, _, _} = start_audio_history()
+    {_, capability} = audio_history_capability(plan)
+    assert {:ok, _, :ready} = Vxpipe.CallEngine.Capability.SpeechToText.readiness(capability)
+    assert :ok = CallEngine.hangup_call(plan.tenant_id, plan.room_id, room.incarnation_id)
+    assert [start, terminal] = speech_facts(collect_archive_facts_through(:archive_stream_closed))
+    assert start["outcome"] == "in_progress"
+    assert terminal["outcome"] == "cancelled"
+    assert terminal["attempt_id"] == start["attempt_id"]
+    assert terminal["provider"]["request_id"] == "fixture-ready"
+    assert is_nil(terminal["measurement"])
+  end
+
+  defp speech_facts(facts) do
+    for %Fact{kind: :usage_observed, payload: %{"capability" => "speech_to_text"} = payload} <-
+          facts,
+        do: payload
+  end
+
   test "two Flux turns keep one attributed attempt and a single terminal through detach" do
     verify_audio_history(start_audio_history(), :transcripts)
   end
