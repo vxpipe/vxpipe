@@ -81,6 +81,53 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
     end
   end
 
+  test "a disconnect while the acknowledged ready event is in flight keeps usage" do
+    {capability, transport, _} = start_connection(true, true)
+    assert_receive {:loading, _}, 2_000
+    monitor = Process.monitor(capability)
+    wrapper = Session.provider(:sys.get_state(capability).session)
+    inner = :sys.get_state(wrapper).inner
+    channel = GenServer.whereis(Channel.address(inner))
+    producer = Session.provider(inner)
+
+    hook = fn
+      observer, {:in, {:DOWN, _, :process, ^producer, _}}, _ ->
+        send(observer, :recognizer_down)
+        :done
+
+      observer, _, _ ->
+        observer
+    end
+
+    :ok = :sys.install(channel, {hook, self()})
+    :ok = :sys.suspend(wrapper)
+
+    try do
+      TestSpeechToTextTransport.deliver(
+        transport,
+        ~s({"type":"Connected","request_id":"early","sequence_id":0})
+      )
+
+      TestSpeechToTextTransport.disconnect(transport, :closed)
+      assert_receive :recognizer_down, 2_000
+    after
+      :ok = :sys.resume(wrapper)
+    end
+
+    assert_receive {:DOWN, ^monitor, :process, ^capability, :provider_failed}, 2_000
+    assert_received {:vxpipe_usage_observations, ^capability, [started, failed]}
+    assert {started.outcome, failed.outcome} == {:in_progress, :failed}
+    assert started.attempt_id == failed.attempt_id
+
+    for record <- [started, failed] do
+      assert record.provider.request_id == "early"
+      assert is_nil(record.measurement)
+    end
+
+    refute_received {:vxpipe_usage_observations, ^capability, _}
+    refute_received {:vxpipe_stt_signal, ^capability, _, %{kind: :connected}}
+  end
+
   test "a stale recognizer acknowledgement cannot open an attempt" do
     {capability, transport, _} = start_connection(true, true)
     session = :sys.get_state(capability).session
