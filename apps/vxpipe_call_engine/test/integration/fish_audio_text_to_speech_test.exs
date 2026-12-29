@@ -1,9 +1,9 @@
 defmodule Vxpipe.CallEngine.Integration.FishAudioTextToSpeechTest do
   use ExUnit.Case, async: false
 
+  alias Vxpipe.CallEngine.LiveTTSProfile
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
   alias Vxpipe.Providers.FishAudio.{TTS, TTSSession}
-  alias Vxpipe.Providers.LiveModels
 
   @moduletag :live_providers
   @moduletag :live_fish_audio
@@ -11,12 +11,9 @@ defmodule Vxpipe.CallEngine.Integration.FishAudioTextToSpeechTest do
   @moduletag timeout: 60_000
 
   test "interruption and successive phrases deliver credited 24 kHz PCM" do
-    {:ok, config} =
-      TTS.new(
-        api_key: System.fetch_env!("FISHAUDIO_API_KEY"),
-        model: LiveModels.speech("fish_audio", :tts),
-        voice: LiveModels.speech("fish_audio", :tts_voice),
-        sample_rate: 24_000
+    {config, options, descriptor} =
+      LiveTTSProfile.prepare(:fish_audio, TTS, TTSSession,
+        api_key: System.fetch_env!("FISHAUDIO_API_KEY")
       )
 
     tree = start_supervised!({CapabilityTree, owner: self()})
@@ -24,11 +21,7 @@ defmodule Vxpipe.CallEngine.Integration.FishAudioTextToSpeechTest do
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
                provider: TTSSession,
-               options: [
-                 model: config.model,
-                 voice: config.voice,
-                 sample_rate: config.sample_rate
-               ],
+               options: options,
                private: [config: config]
              )
 
@@ -37,13 +30,7 @@ defmodule Vxpipe.CallEngine.Integration.FishAudioTextToSpeechTest do
                    5_000
 
     assert :ok = Session.ack(session, ready)
-    assert {:ok, descriptor} = TTSSession.configure(model: config.model, voice: config.voice)
-
-    assert descriptor.usage_identity == %{
-             provider: :fish_audio,
-             model: config.model,
-             provenance: :locally_measured
-           }
+    assert {:ok, ^descriptor} = Session.describe(session)
 
     Vxpipe.CallEngine.LiveTTSCancellation.check(session)
 

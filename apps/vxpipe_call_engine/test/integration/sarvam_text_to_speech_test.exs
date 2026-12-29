@@ -1,9 +1,9 @@
 defmodule Vxpipe.CallEngine.Integration.SarvamTextToSpeechTest do
   use ExUnit.Case, async: false
 
+  alias Vxpipe.CallEngine.LiveTTSProfile
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
   alias Vxpipe.Providers.Sarvam.{TTS, TTSSession}
-  alias Vxpipe.Providers.LiveModels
 
   @moduletag :live_providers
   @moduletag :live_sarvam
@@ -11,12 +11,9 @@ defmodule Vxpipe.CallEngine.Integration.SarvamTextToSpeechTest do
   @moduletag timeout: 60_000
 
   test "interrupted and successive phrases produce credited PCM" do
-    {:ok, config} =
-      TTS.new(
-        api_key: System.fetch_env!("SARVAM_API_KEY"),
-        model: LiveModels.speech("sarvam", :tts),
-        voice: LiveModels.speech("sarvam", :tts_voice),
-        sample_rate: 24_000
+    {config, options, descriptor} =
+      LiveTTSProfile.prepare(:sarvam, TTS, TTSSession,
+        api_key: System.fetch_env!("SARVAM_API_KEY")
       )
 
     tree = start_supervised!({CapabilityTree, owner: self()})
@@ -24,11 +21,7 @@ defmodule Vxpipe.CallEngine.Integration.SarvamTextToSpeechTest do
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
                provider: TTSSession,
-               options: [
-                 model: config.model,
-                 voice: config.voice,
-                 sample_rate: config.sample_rate
-               ],
+               options: options,
                private: [config: config]
              )
 
@@ -38,13 +31,7 @@ defmodule Vxpipe.CallEngine.Integration.SarvamTextToSpeechTest do
 
     assert :ok = Session.ack(session, ready)
 
-    assert {:ok, descriptor} = TTSSession.configure(model: config.model, voice: config.voice)
-
-    assert descriptor.usage_identity == %{
-             provider: :sarvam,
-             model: config.model,
-             provenance: :locally_measured
-           }
+    assert {:ok, ^descriptor} = Session.describe(session)
 
     Vxpipe.CallEngine.LiveTTSCancellation.check(session)
 

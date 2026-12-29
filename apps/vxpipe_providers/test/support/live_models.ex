@@ -28,6 +28,8 @@ defmodule Vxpipe.Providers.LiveModels do
     "inworld" => %{stt: "inworld/inworld-stt-1", tts: "inworld-tts-2", tts_voice: "Ashley"},
     "sarvam" => %{stt: "saaras:v4", tts: "bulbul:v4-flash", tts_voice: "simran_en_customer"},
     "minimax" => %{tts: "speech-2.8-turbo", tts_voice: "English_expressive_narrator"},
+    "mistral" => %{tts: "voxtral-mini-tts-3-0", tts_voice: "voice_447"},
+    "soniox" => %{tts: "tts-rt-v2", tts_voice: "Adrian"},
     "fish_audio" => %{
       sts: "realtime-1-mini",
       stt: "transcribe-stream-1",

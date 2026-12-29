@@ -1,6 +1,7 @@
 defmodule Vxpipe.CallEngine.Integration.MistralTextToSpeechTest do
   use ExUnit.Case, async: false
 
+  alias Vxpipe.CallEngine.LiveTTSProfile
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
   alias Vxpipe.Providers.Mistral.{TTS, TTSSession}
 
@@ -10,12 +11,9 @@ defmodule Vxpipe.CallEngine.Integration.MistralTextToSpeechTest do
   @moduletag timeout: 60_000
 
   test "successive phrases reuse one live socket with credited PCM" do
-    {:ok, config} =
-      TTS.new(
-        api_key: System.fetch_env!("MISTRAL_API_KEY"),
-        model: "voxtral-mini-tts-3-0",
-        voice: "voice_447",
-        sample_rate: 24_000
+    {config, options, descriptor} =
+      LiveTTSProfile.prepare(:mistral, TTS, TTSSession,
+        api_key: System.fetch_env!("MISTRAL_API_KEY")
       )
 
     tree = start_supervised!({CapabilityTree, owner: self()})
@@ -23,11 +21,7 @@ defmodule Vxpipe.CallEngine.Integration.MistralTextToSpeechTest do
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
                provider: TTSSession,
-               options: [
-                 model: config.model,
-                 voice: config.voice,
-                 sample_rate: config.sample_rate
-               ],
+               options: options,
                private: [config: config]
              )
 
@@ -38,13 +32,7 @@ defmodule Vxpipe.CallEngine.Integration.MistralTextToSpeechTest do
 
     assert :ok = Session.ack(session, ready)
 
-    assert {:ok, descriptor} = TTSSession.configure(model: config.model, voice: config.voice)
-
-    assert descriptor.usage_identity == %{
-             provider: :mistral,
-             model: config.model,
-             provenance: :locally_measured
-           }
+    assert {:ok, ^descriptor} = Session.describe(session)
 
     Vxpipe.CallEngine.LiveTTSCancellation.check(session)
 

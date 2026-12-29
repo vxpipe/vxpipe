@@ -1,12 +1,9 @@
 defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
   use ExUnit.Case, async: false
 
-  alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
+  alias Vxpipe.CallEngine.{LiveMiniMaxProbe, LiveTTSProfile}
+  alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session, Socket}
   alias Vxpipe.Providers.MiniMax.{TTS, TTSSession}
-  alias Vxpipe.Providers.LiveModels
-
-  @behaviour Vxpipe.CallEngine.Speech.Socket
-  alias Vxpipe.CallEngine.Speech.Socket
 
   @moduletag :integration
   @moduletag :live_minimax
@@ -14,12 +11,9 @@ defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
   @moduletag timeout: 60_000
 
   test "an interrupted international synthesis is followed by credited mono PCM" do
-    {:ok, config} =
-      TTS.new(
-        api_key: System.fetch_env!("MINIMAX_API_KEY"),
-        model: LiveModels.speech("minimax", :tts),
-        voice: LiveModels.speech("minimax", :tts_voice),
-        sample_rate: 24_000
+    {config, options, descriptor} =
+      LiveTTSProfile.prepare(:minimax, TTS, TTSSession,
+        api_key: System.fetch_env!("MINIMAX_API_KEY")
       )
 
     tree = start_supervised!({CapabilityTree, owner: self()})
@@ -27,11 +21,7 @@ defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
                provider: TTSSession,
-               options: [
-                 model: config.model,
-                 voice: config.voice,
-                 sample_rate: config.sample_rate
-               ],
+               options: options,
                private: [config: config]
              )
 
@@ -40,15 +30,7 @@ defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
                    5_000
 
     assert :ok = Session.ack(session, ready)
-    assert {:ok, descriptor} = TTSSession.configure(model: config.model, voice: config.voice)
-
-    assert %{channels: 1, sample_rate: 24_000, encoding: :linear16} = descriptor.format
-
-    assert descriptor.usage_identity == %{
-             provider: :minimax,
-             model: config.model,
-             provenance: :locally_measured
-           }
+    assert {:ok, ^descriptor} = Session.describe(session)
 
     Vxpipe.CallEngine.LiveTTSCancellation.check(session)
 
@@ -64,7 +46,10 @@ defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
   end
 
   test "international endpoint reports the negotiated PCM format and supplies audio before finish" do
-    {:ok, config} = TTS.new(api_key: System.fetch_env!("MINIMAX_API_KEY"))
+    {config, _, _} =
+      LiveTTSProfile.prepare(:minimax, TTS, TTSSession,
+        api_key: System.fetch_env!("MINIMAX_API_KEY")
+      )
 
     options = [
       connect_mode: :deferred,
@@ -78,13 +63,15 @@ defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
     socket =
       start_supervised!(%{
         id: :probe,
-        start: {Socket, :start_link, [options, __MODULE__, %{owner: self()}]},
+        start:
+          {Socket, :start_link,
+           [options, LiveMiniMaxProbe, LiveMiniMaxProbe.new(self(), config.sample_rate)]},
         restart: :temporary
       })
 
-    assert_receive {:probe_event, "connected_success"}, 10_000
+    assert "connected_success" = probe_event(10_000)
     :ok = Socket.send_frame(socket, {:text, JSON.encode!(TTS.start_message(config))})
-    assert_receive {:probe_event, "task_started"}, 10_000
+    assert "task_started" = probe_event(10_000)
     started = System.monotonic_time(:millisecond)
 
     :ok =
@@ -93,69 +80,32 @@ defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
         {:text, JSON.encode!(%{event: "task_continue", text: "Hello from Vxpipe."})}
       )
 
-    bytes =
-      receive do
-        {:probe_pcm, bytes} ->
-          bytes
-
-        {:probe_failed, status} ->
-          flunk("MiniMax rejected synthesis before audio (status: #{status})")
-      after
-        20_000 -> flunk("MiniMax returned no PCM before the deadline")
-      end
-
+    assert {:audio, bytes, at, format} = probe_event(20_000)
     assert bytes > 0 and rem(bytes, 2) == 0
-    elapsed = System.monotonic_time(:millisecond) - started
+    elapsed = at - started
 
-    assert_receive {:probe_format,
-                    %{
-                      "audio_format" => "pcm",
-                      "audio_channel" => 1,
-                      "audio_sample_rate" => 24_000
-                    }},
-                   20_000
+    assert %{
+             "audio_format" => "pcm",
+             "audio_channel" => 1,
+             "audio_sample_rate" => 24_000
+           } = format
 
     :ok = Socket.send_frame(socket, {:text, ~s({"event":"task_finish"})})
-    assert_receive {:probe_event, "task_finished"}, 10_000
+    assert "task_finished" = probe_event(10_000)
 
     IO.puts(
       "MiniMax international speech-2.8-turbo: first PCM in #{elapsed} ms, #{bytes} bytes, mono PCM 24000 Hz"
     )
   end
 
-  @impl true
-  def handle_frame({:text, body}, state) do
-    message = JSON.decode!(body)
-
-    case Vxpipe.Providers.MiniMax.TTSRequest.decode(body) do
-      {:ok, {:chunk, pcm, _}} ->
-        if byte_size(pcm) > 0, do: send(state.owner, {:probe_pcm, byte_size(pcm)})
-
-        if info = message["extra_info"],
-          do:
-            send(
-              state.owner,
-              {:probe_format, Map.take(info, ~w(audio_format audio_channel audio_sample_rate))}
-            )
-
-      {:ok, event} ->
-        send(state.owner, {:probe_event, event})
-
-      _ ->
-        status =
-          case message do
-            %{"base_resp" => %{"status_code" => code}} when is_integer(code) -> code
-            _ -> :unknown
-          end
-
-        send(state.owner, {:probe_failed, status})
+  defp probe_event(timeout) do
+    receive do
+      {:probe_event, event} -> event
+      {:probe_failed, status} -> flunk("MiniMax probe failed (status: #{status})")
+    after
+      timeout -> flunk("MiniMax did not respond before the deadline")
     end
-
-    {:ok, state}
   end
-
-  @impl true
-  def handle_disconnect(_, state), do: {:ok, state}
 
   defp await_completion(session, request, deadline, bytes) do
     remaining = deadline - System.monotonic_time(:millisecond)
