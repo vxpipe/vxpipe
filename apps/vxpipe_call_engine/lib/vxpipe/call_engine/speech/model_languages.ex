@@ -12,15 +12,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   def descriptor(:sts, "fish_audio", "realtime-1-mini"),
     do: field(false, "automatic", Vxpipe.CallEngine.Speech.Models.FishLanguages.codes())
 
-  def descriptor(:sts, "google", model)
-      when model in ~w(gemini-live-1 gemini-4-live gemini-live-duplex-1),
-      do:
-        field(
-          false,
-          "en-US",
-          ~w(af ak am ar as az be bg bn bs ca ceb cs cy da de el en en-AU en-GB en-IN en-NG en-SG en-US es et eu fa fi fil fo fr fy ga gl gu ha he hi hr hu hy id is it ja ka kk km kn ko ku ky lo lt lv mi mk ml mn mr ms mt my nb ne nl no om or pa pl ps pt-BR pt-PT qu rm ro ru rw sd si sk sl so sq sr st sv sw ta te tg th tk tn tr uk ur uz vi wo yo zh-Hans zh-Hant zu)
-        )
-
   def descriptor(:sts, "elevenlabs", model)
       when model in ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"],
       do: field(false, "en", @realtime)
@@ -39,10 +30,10 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
     end
   end
 
-  def descriptor(:tts, provider, model) do
+  def descriptor(kind, provider, model) when kind in [:tts, :sts] do
     alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
 
-    case Offerings.resolve(:tts, provider, model) do
+    case Offerings.resolve(kind, provider, model) do
       {:ok, %Offering{} = offer} -> Offering.languages(offer)
       _ -> nil
     end

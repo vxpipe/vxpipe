@@ -4,7 +4,15 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
   Only the provider declaration can supply modules, limits or a wire spelling.
   """
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.CallEngine.Speech.{LocalBinding, Offering, Offerings, Recognition, Synthesis}
+
+  alias Vxpipe.CallEngine.Speech.{
+    LocalBinding,
+    Offering,
+    Offerings,
+    Recognition,
+    Synthesis,
+    TwoWay
+  }
 
   @enforce_keys [
     :capability,
@@ -22,7 +30,7 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
 
   @invalid {:error, :invalid_offering}
   @unsupported {:error, :unsupported_capability}
-  @contracts %{stt: Recognition, tts: Synthesis}
+  @contracts %{stt: Recognition, tts: Synthesis, sts: TwoWay}
 
   def entry(id, model, variant, default, settings \\ []) do
     %{id: id, model: model, variant: variant, default: default, upstream: id, settings: settings}

@@ -13,9 +13,10 @@ defmodule Vxpipe.Providers.Google.STSSession do
 
   @behaviour Vxpipe.CallEngine.Speech.STSProvider
 
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, SessionTree, STSProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, SessionTree, STSProvider, TwoWay}
 
   alias Vxpipe.Providers.Google.{
+    Speech,
     STS,
     STSInput,
     STSOpening,
@@ -108,43 +109,34 @@ defmodule Vxpipe.Providers.Google.STSSession do
   @impl true
   defdelegate models(), to: Vxpipe.Providers.Google.STS
 
-  @impl true
-  def configure(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- length(options) == length(Enum.uniq(Keyword.keys(options))),
-         {response_start?, public_options} <- Keyword.pop(options, :response_start?, false),
-         true <- is_boolean(response_start?),
-         {:ok, public} <- STS.public_options(public_options) do
-      Descriptor.new(
-        kind: :sts,
-        response_start?: response_start?,
-        settings: public,
-        input_format: STS.pcm_format(public.input_sample_rate),
-        format: STS.pcm_format(public.output_sample_rate),
-        usage_identity: %{provider: :google, model: public.model, provenance: :provider_reported},
-        readiness: :provider_acknowledged,
-        endpointing:
-          if(public.turn_control == "external", do: :external, else: :provider_semantic),
-        speech_start?: public.turn_control != "external",
-        turn_control: public.turn_control,
-        turn_control_supported: ["provider", "external"],
-        input_transcript?: true,
-        output_transcript?: true,
-        output_settlement: :generation_boundary,
-        history_reconciliation?: false,
-        output_shape: :turns,
-        barge_in: :room,
-        continuity: :resumption_handle,
-        tool_cancellation?: true,
-        hold: :stop,
-        output_on_hold: :drain
-      )
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  defdelegate offerings(), to: STS
+
+  def profile do
+    %TwoWay.Profile{
+      protocol: STS,
+      input_rate: 16_000,
+      output_rate: 24_000,
+      continuity: :resumption_handle,
+      reasoning: :native,
+      controls: ["provider", "external"],
+      shape: :turns,
+      settlement: :generation_boundary,
+      barge_in: :room,
+      hold: :stop,
+      timing: :optional_word,
+      provenance: :provider_reported,
+      tool_cancellation?: true,
+      private_notices?: true,
+      response_start: :optional,
+      output_on_hold: :drain,
+      audio_only_opening?: true
+    }
   end
 
-  def configure(_options), do: {:error, :invalid_configuration}
+  @impl true
+  def configure(options) do
+    with {:ok, offer} <- Speech.offering(STS, options), do: TwoWay.configure(offer, options)
+  end
 
   @impl true
   def start_link(options), do: STSProvider.start_link(__MODULE__, options)

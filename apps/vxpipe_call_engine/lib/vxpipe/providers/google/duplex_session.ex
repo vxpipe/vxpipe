@@ -2,39 +2,38 @@ defmodule Vxpipe.Providers.Google.DuplexSession do
   @moduledoc "One Gemini Live Duplex interaction and its bounded WebSocket legs."
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STSProvider
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, SessionTree, STSProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, SessionTree, STSProvider, TwoWay}
   alias Vxpipe.CallEngine.Speech.Duplex.Output
-  alias Vxpipe.Providers.Google.{Duplex, DuplexMedia, DuplexSocket, LiveInteractions, STS}
+  alias Vxpipe.Providers.Google.{Duplex, DuplexMedia, DuplexSocket, LiveInteractions, Speech}
 
   @impl true
   defdelegate models(), to: Duplex
 
+  defdelegate offerings(), to: Duplex
+
+  def profile do
+    %TwoWay.Profile{
+      protocol: Duplex,
+      input_rate: 16_000,
+      output_rate: 24_000,
+      continuity: :resumption_handle,
+      reasoning: :native,
+      controls: ["provider"],
+      shape: :continuous,
+      settlement: :transcript_end,
+      barge_in: :provider,
+      hold: :mute,
+      timing: :local_burst,
+      provenance: :locally_measured,
+      tool_cancellation?: false,
+      private_notices?: false,
+      finish_usage?: true
+    }
+  end
+
   @impl true
   def configure(options) do
-    with {:ok, public} <- Duplex.public_options(options) do
-      Descriptor.new(
-        kind: :sts,
-        settings: public,
-        input_format: STS.pcm_format(16_000),
-        format: STS.pcm_format(24_000),
-        usage_identity: %{provider: :google, model: public.model, provenance: :locally_measured},
-        readiness: :provider_acknowledged,
-        endpointing: :provider_semantic,
-        speech_start?: true,
-        turn_control: "provider",
-        turn_control_supported: ["provider"],
-        response_start?: true,
-        input_transcript?: true,
-        output_transcript?: true,
-        output_settlement: :transcript_end,
-        history_reconciliation?: false,
-        output_shape: :continuous,
-        barge_in: :provider,
-        continuity: :resumption_handle,
-        tool_cancellation?: false,
-        hold: :mute
-      )
-    end
+    with {:ok, offer} <- Speech.offering(Duplex, options), do: TwoWay.configure(offer, options)
   end
 
   @impl true

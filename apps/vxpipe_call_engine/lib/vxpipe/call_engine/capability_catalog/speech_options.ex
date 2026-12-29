@@ -4,7 +4,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-  alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.OpenAI.GPTLive
 
   alias Vxpipe.CallEngine.Provider.MorseCode.Config, as: MorseConfig
@@ -34,11 +33,10 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
           options: input
         } = selection
       )
-      when provider in ["elevenlabs", "fish_audio", "google"] do
+      when provider in ["elevenlabs", "fish_audio"] do
     adapter =
       case provider do
         "fish_audio" -> Vxpipe.Providers.FishAudio.STS
-        "google" -> GoogleSpeech
         "elevenlabs" -> RealtimeSession
       end
 
@@ -92,6 +90,13 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
   def speech_options(%CapabilitySelection{kind: :speech_to_speech, provider: "morse_code"}) do
     {:error, :unsupported_capability}
+  end
+
+  def speech_options(%CapabilitySelection{kind: :speech_to_speech} = selection) do
+    alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
+
+    with {:ok, offer} <- Offerings.resolve(:sts, selection.provider, selection.model),
+         do: Offering.selection_options(offer, selection)
   end
 
   def speech_options(%CapabilitySelection{kind: :speech_to_text, provider: provider} = selection) do

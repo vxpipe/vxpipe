@@ -1,5 +1,7 @@
 defmodule Vxpipe.Providers.Google.LiveInteractions do
   @moduledoc "JSON event codec for the Live Interactions WebSocket."
+  alias Vxpipe.CallEngine.Speech.Offering
+  alias Vxpipe.Providers.Google.Duplex
   @limit 262_144
 
   def start(config, nil) do
@@ -15,7 +17,7 @@ defmodule Vxpipe.Providers.Google.LiveInteractions do
 
     JSON.encode!(%{
       event_type: "interaction.create",
-      model: config.model,
+      model: Offering.upstream(Duplex, config.model),
       store: false,
       system_instruction: instructions(config.system_prompt, config.opening),
       tools: tools,

@@ -56,6 +56,20 @@ defmodule Vxpipe.CallEngine.Flow.MorseIdentityTest do
     end
   end
 
+  test "the hidden local duplex selection cannot use a saved credential" do
+    assert {:ok, saved} =
+             CapabilitySelection.new(
+               %{provider: "morse_code", model: "morse-duplex"},
+               :speech_to_speech,
+               []
+             )
+
+    assert :ok = CapabilityCatalog.validate(saved)
+
+    assert {:error, :unsupported_capability} =
+             CapabilityCatalog.validate(%{saved | credential_name: "saved"})
+  end
+
   test "an old provider spelling only applies to speech provider fields" do
     fields = %{
       "llm" => %{"provider" => "morse"},

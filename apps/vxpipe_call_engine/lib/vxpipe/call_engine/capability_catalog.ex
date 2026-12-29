@@ -3,7 +3,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-  alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Registry
@@ -97,7 +96,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   end
 
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model})
-      when provider in ["google", "fish_audio"] do
+      when provider == "fish_audio" do
     with {:ok, catalog} <- Registry.resolve_capability(provider, :sts),
          do: {:ok, catalog.session(model)}
   end
@@ -117,6 +116,11 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "morse_code"}),
     do: Registry.resolve_capability("morse_code", :sts)
+
+  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model}) do
+    with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.resolve(:sts, provider, model),
+         do: {:ok, offer.session}
+  end
 
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: provider}) do
     with {:ok, _} <- Vxpipe.CallEngine.Speech.STTOfferings.installed(provider),
@@ -166,14 +170,17 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  defp validate_speech(%{provider: "google", kind: :speech_to_speech}, options),
-    do: validate_provider(GoogleSpeech, options)
-
   defp validate_speech(%{provider: "fish_audio", kind: :speech_to_speech}, options),
     do: validate_provider(Vxpipe.Providers.FishAudio.STS, options)
 
   defp validate_speech(%{provider: "elevenlabs", kind: :speech_to_speech}, options),
     do: validate_provider(RealtimeSession, options)
+
+  defp validate_speech(%{kind: :speech_to_speech} = selection, options) do
+    with {:ok, offer} <-
+           Vxpipe.CallEngine.Speech.Offerings.resolve(:sts, selection.provider, selection.model),
+         do: validate_provider(offer.session, options)
+  end
 
   defp validate_speech(%{kind: kind} = selection, options)
        when kind in [:speech_to_text, :text_to_speech] do

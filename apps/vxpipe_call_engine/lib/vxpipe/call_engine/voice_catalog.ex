@@ -93,14 +93,13 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   defp adapter("fish_audio", "speech_to_speech", _),
     do: {:ok, Vxpipe.Providers.FishAudio.Voices}
 
-  defp adapter("google", "speech_to_speech", %{id: model}) do
-    if Vxpipe.Providers.Google.STS.extended_voices?(model),
-      do: {:ok, Vxpipe.Providers.Google.Voices},
-      else: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
-  end
-
   defp adapter("openai", "speech_to_speech", _),
     do: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
+
+  defp adapter(provider, "speech_to_speech", %{id: model}) do
+    with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.resolve(:sts, provider, model),
+         do: {:ok, Vxpipe.CallEngine.Speech.TwoWay.voice_catalog(offer)}
+  end
 
   defp adapter(provider, "text_to_speech", %{id: model}) do
     with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.resolve(:tts, provider, model),
