@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.RoomPatchLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
   alias Vxpipe.CallEngine.RoomAuthority.{ParticipantLifecycle, VariableUpdates}
+  alias Vxpipe.CallEngine.DataRequest.DialerAuthorization
   @moduletag :laws
   # The room compares the authenticated incarnation to its immutable identity.
   laws "external commands cannot migrate between incarnations" do
@@ -29,6 +30,21 @@ defmodule Vxpipe.CallEngine.RoomPatchLawsTest do
         ParticipantLifecycle.retire_binding(%{participant_id: :next}, :old) == %{
           participant_id: :next
         }
+    )
+  end
+
+  # True means the command is still within its original private deadline
+  # after the independent authority check returned.
+  laws "a queued dialer callback requires current access and remaining time" do
+    law(valid(), expects: DialerAuthorization.outcome(:ok, true) == :ok)
+    law(late(), expects: DialerAuthorization.outcome(:ok, false) == {:error, :expired})
+
+    law(revoked(),
+      expects: DialerAuthorization.outcome({:error, :expired}, true) == {:error, :expired}
+    )
+
+    law(unavailable(),
+      expects: DialerAuthorization.outcome({:error, :unavailable}, true) == {:error, :unavailable}
     )
   end
 end

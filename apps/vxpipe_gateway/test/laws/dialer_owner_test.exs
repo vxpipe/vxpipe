@@ -3,6 +3,7 @@ defmodule Vxpipe.Gateway.DialerOwnerLawsTest do
   use Lynx.Case
 
   alias Vxpipe.Gateway.Dialer
+  alias Vxpipe.Gateway.Dialer.Callback
   @moduletag :laws
 
   # Before scheduling an owner cleanup, liveness uses both original
@@ -15,5 +16,15 @@ defmodule Vxpipe.Gateway.DialerOwnerLawsTest do
     law(connected(), expects: not Dialer.recoverable?(:active, true))
     law(ended(), expects: not Dialer.recoverable?(:ended, false))
     law(unclaimed(), expects: not Dialer.recoverable?(:prepared, false))
+  end
+
+  # The repository authenticates the destination before routing and once
+  # again before delivery. Only the local, active owner supplies its pin.
+  laws "a private callback cannot borrow a different call or a retired owner" do
+    law(valid(), expects: Callback.callback_target?(:active, :flow_editor_dialer, true))
+    law(misrouted(), expects: not Callback.callback_target?(:active, :flow_editor_dialer, false))
+    law(public(), expects: not Callback.callback_target?(:active, :ordinary, true))
+    law(stopping(), expects: not Callback.callback_target?(:stopping, :flow_editor_dialer, true))
+    law(ended(), expects: not Callback.callback_target?(:ended, :flow_editor_dialer, true))
   end
 end

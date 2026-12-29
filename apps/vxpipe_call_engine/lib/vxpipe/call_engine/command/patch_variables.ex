@@ -14,14 +14,15 @@ defmodule Vxpipe.CallEngine.Command.PatchVariables do
   end
 
   def current(%__MODULE__{deadline: deadline, principal: principal}) do
+    with :ok <- within_budget(deadline),
+         :ok <- Vxpipe.CallEngine.DataRequest.DialerAuthorization.check(principal) do
+      within_budget(deadline)
+    end
+  end
+
+  defp within_budget(deadline) do
     if is_integer(deadline) and System.monotonic_time(:millisecond) < deadline,
-      do: check_run(principal),
+      do: :ok,
       else: {:error, :unavailable}
   end
-
-  defp check_run(%{dialer_deadline: until}) do
-    if DateTime.before?(DateTime.utc_now(), until), do: :ok, else: {:error, :expired}
-  end
-
-  defp check_run(_), do: :ok
 end

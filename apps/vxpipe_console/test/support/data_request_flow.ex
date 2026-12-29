@@ -33,6 +33,7 @@ defmodule Vxpipe.Console.TestDataRequestFlow do
         usage_repository: {Vxpipe.Persistence.UsageStore, Repo},
         data_destination_repository: {DataDestinationStore, store},
         data_request_repository: repository,
+        dialer_callback: {Vxpipe.Gateway.Dialer, []},
         variable_grant_repository: {VariableGrants, Repo}
       )
 

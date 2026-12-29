@@ -3,6 +3,7 @@ defmodule Vxpipe.Console.Test.FlowDialer do
   import ExUnit.Callbacks
   import ExUnit.Assertions
 
+  alias ExWebRTC.{MediaStreamTrack, PeerConnection}
   alias Vxpipe.Calls.{Administration, Flows, PublicId}
   alias Vxpipe.Calls.Dialer.{Meter, Scope}
   alias Vxpipe.Gateway.Dialer
@@ -33,24 +34,31 @@ defmodule Vxpipe.Console.Test.FlowDialer do
     sandbox = Ecto.Adapters.SQL.Sandbox.start_owner!(Repo, shared: true)
     on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(sandbox) end)
 
-    meter = start_supervised!({Meter, name: nil, dialer_usage_repository: {UsageStore, Repo}})
-
     options = [
-      dialer_authority: {Authority, Repo},
-      dialer_repository: {Store, Repo},
-      dialer_usage_repository: {UsageStore, Repo},
-      dialer_transfer_repository: {TransferStore, Repo},
-      dialer_meter: meter,
-      dialer_check_ms: 100,
       credential_repository: {CredentialStore, Repo},
       flow_repository: {FlowStore, Repo},
-      registries: %{host_tools: %{}},
-      speech_runtime: Vxpipe.CallEngine.TestCallStartup.speech_runtime()
+      registries: %{host_tools: %{}}
     ]
 
     {:ok, tenant, _} = Administration.bootstrap_tenant("Dialer", [:admin], options)
-    actor = editor(tenant.key)
-    Map.merge(actor, %{options: options, tenant: tenant.key, tab: PublicId.uuid()})
+    with_editor(%{tenant: tenant.key, options: options})
+  end
+
+  def with_editor(ctx) do
+    meter = start_supervised!({Meter, name: nil, dialer_usage_repository: {UsageStore, Repo}})
+
+    options =
+      Keyword.merge(ctx.options,
+        dialer_authority: {Authority, Repo},
+        dialer_repository: {Store, Repo},
+        dialer_usage_repository: {UsageStore, Repo},
+        dialer_transfer_repository: {TransferStore, Repo},
+        dialer_meter: meter,
+        dialer_check_ms: 100,
+        speech_runtime: Vxpipe.CallEngine.TestCallStartup.speech_runtime()
+      )
+
+    ctx |> Map.merge(editor(ctx.tenant)) |> Map.merge(%{options: options, tab: PublicId.uuid()})
   end
 
   def editor(tenant_key, grants \\ ~w(flows.read flows.write), access \\ "read_write") do
@@ -168,6 +176,44 @@ defmodule Vxpipe.Console.Test.FlowDialer do
     assert {:ok, run} = Dialer.start(ctx.scope, attempt.id, ctx.options)
     track(run)
     await(ctx, run.id, :awaiting_offer)
+  end
+
+  def make_offer do
+    client =
+      start_supervised!({PeerConnection, [ice_servers: [], controlling_process: self()]},
+        id: make_ref()
+      )
+
+    :ok = PeerConnection.controlling_process(client, self())
+    {:ok, channel} = PeerConnection.create_data_channel(client, "chat", ordered: true)
+
+    {:ok, _} =
+      PeerConnection.add_transceiver(client, MediaStreamTrack.new(:audio), direction: :sendrecv)
+
+    {:ok, offer} = PeerConnection.create_offer(client)
+    :ok = PeerConnection.set_local_description(client, offer)
+    assert_receive {:ex_webrtc, ^client, {:ice_gathering_state_change, :complete}}, 5_000
+    {client, channel.ref, PeerConnection.get_local_description(client)}
+  end
+
+  def connect(client, channel, answer) do
+    :ok = PeerConnection.set_remote_description(client, answer)
+    assert_receive {:ex_webrtc, ^client, {:data_channel_state_change, ^channel, :open}}, 5_000
+
+    :ok =
+      PeerConnection.send_data(
+        client,
+        channel,
+        JSON.encode!(%{
+          id: "setup-ready",
+          label: "rtvi-ai",
+          type: "client-ready",
+          data: %{version: "2.1.0"}
+        })
+      )
+
+    assert_receive {:ex_webrtc, ^client, {:data, ^channel, payload}}, 8_000
+    assert %{"id" => "setup-ready", "type" => "bot-ready"} = JSON.decode!(payload)
   end
 
   def track(run) do

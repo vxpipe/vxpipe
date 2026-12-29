@@ -86,7 +86,7 @@ defmodule Vxpipe.Calls.VariablePatches do
       deadline = Enum.min([run.lease_until, run.expires_at, request.expires_at], DateTime)
 
       DataRequestResponses.submit(
-        Map.put(request, :dialer_deadline, deadline),
+        Map.merge(request, %{dialer_deadline: deadline, dialer_check: options[:dialer_check]}),
         pin,
         id,
         fields,

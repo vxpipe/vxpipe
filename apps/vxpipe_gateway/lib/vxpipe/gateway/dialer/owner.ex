@@ -7,7 +7,7 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
 
   alias Vxpipe.CallEngine.LiveInspection.Buffer
   alias Vxpipe.Calls.Dialer.{Control, Run}
-  alias Vxpipe.Gateway.Dialer.{Admission, Keypad, Media}
+  alias Vxpipe.Gateway.Dialer.{Admission, Callback, Keypad, Media}
 
   @reasons Run.reasons()
   @tasks Vxpipe.Gateway.AdmissionTaskSupervisor
@@ -63,6 +63,11 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
 
   def handle_call({:editor, scope, {:receipt, id}}, _, %{scope: scope} = state) do
     Media.key_status(state, id)
+  end
+
+  def handle_call(:callback_binding, {pid, _}, state) when node(pid) == node() do
+    state = check(state)
+    {:reply, Callback.binding(state), state}
   end
 
   def handle_call(_, _, state), do: {:reply, {:error, :not_found}, state}

@@ -19,11 +19,7 @@ defmodule Vxpipe.Calls.DataRequestResponses do
     end
   end
 
-  defp current(%{dialer_deadline: deadline}) do
-    if DateTime.before?(DateTime.utc_now(), deadline), do: :ok, else: {:error, :expired}
-  end
-
-  defp current(_), do: :ok
+  defp current(request), do: Vxpipe.CallEngine.DataRequest.DialerAuthorization.check(request)
 
   defp complete(action, request, pin, id, values, digest, options) do
     writer = Keyword.get(options, :variable_writer, Vxpipe.CallEngine)
@@ -33,7 +29,7 @@ defmodule Vxpipe.Calls.DataRequestResponses do
         auth =
           request.target
           |> Map.merge(%{source: :data_request, destination: pin})
-          |> Map.merge(Map.take(request, [:dialer_deadline]))
+          |> Map.merge(Map.take(request, [:dialer_deadline, :dialer_check]))
 
         with {:ok, %{request_id: ^id} = receipt} <- writer.patch_variables(auth, id, values) do
           with :ok <- current(request), do: persist(options, pin, digest, receipt)

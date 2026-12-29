@@ -316,6 +316,7 @@ if database_enabled? do
     data_destination_repository:
       {Vxpipe.Persistence.DataDestinationStore,
        [repo: Vxpipe.Persistence.Repo, keyring: credential_keyring]},
+    dialer_callback: {Vxpipe.Gateway.Dialer, []},
     dialer_authority: {Vxpipe.Persistence.Dialer.Authority, Vxpipe.Persistence.Repo},
     dialer_repository: {Vxpipe.Persistence.Dialer.Store, Vxpipe.Persistence.Repo},
     dialer_transfer_repository:

@@ -176,8 +176,24 @@ defmodule Vxpipe.Calls.VariablePatchesTest do
     assert {:error, _} = callback.(run, %{plan | data_requests: %{}})
     assert {:error, _} = callback.(run, %{plan | origin: :ordinary})
     refute_received :resolved
+
+    missing_check =
+      Calls.VariablePatches.respond_dialer(@response_digest, @id, @values, run, plan, options)
+
+    assert {:error, :expired} = missing_check
+    refute_received {:applied, _, _, _}
     first_deadline = DateTime.add(@registered.expires_at, -1)
-    assert {:ok, @receipt} = callback.(%{run | lease_until: first_deadline}, plan)
+    current = Keyword.put(options, :dialer_check, fn -> :ok end)
+
+    assert {:ok, @receipt} =
+             Calls.VariablePatches.respond_dialer(
+               @response_digest,
+               @id,
+               @values,
+               %{run | lease_until: first_deadline},
+               plan,
+               current
+             )
 
     assert_received {:applied,
                      %{

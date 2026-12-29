@@ -2,7 +2,7 @@ defmodule Vxpipe.Console.Integration.FlowDialerMediaTest do
   use ExUnit.Case, async: false
   import Vxpipe.Console.Test.FlowDialer
 
-  alias ExWebRTC.{MediaStreamTrack, PeerConnection, SessionDescription}
+  alias ExWebRTC.{PeerConnection, SessionDescription}
   alias Vxpipe.Calls.PublicId
   alias Vxpipe.Gateway.Dialer
   alias Vxpipe.Persistence.{Dialer.Store, Repo}
@@ -120,40 +120,6 @@ defmodule Vxpipe.Console.Integration.FlowDialerMediaTest do
       sequence: n,
       key: key
     }
-
-  defp make_offer do
-    client = start_supervised!({PeerConnection, [ice_servers: []]})
-    :ok = PeerConnection.controlling_process(client, self())
-    {:ok, channel} = PeerConnection.create_data_channel(client, "chat", ordered: true)
-
-    {:ok, _} =
-      PeerConnection.add_transceiver(client, MediaStreamTrack.new(:audio), direction: :sendrecv)
-
-    {:ok, offer} = PeerConnection.create_offer(client)
-    :ok = PeerConnection.set_local_description(client, offer)
-    assert_receive {:ex_webrtc, ^client, {:ice_gathering_state_change, :complete}}, 5_000
-    {client, channel.ref, PeerConnection.get_local_description(client)}
-  end
-
-  defp connect(client, channel, answer) do
-    :ok = PeerConnection.set_remote_description(client, answer)
-    assert_receive {:ex_webrtc, ^client, {:data_channel_state_change, ^channel, :open}}, 5_000
-
-    :ok =
-      PeerConnection.send_data(
-        client,
-        channel,
-        JSON.encode!(%{
-          id: "setup-ready",
-          label: "rtvi-ai",
-          type: "client-ready",
-          data: %{version: "2.1.0"}
-        })
-      )
-
-    assert_receive {:ex_webrtc, ^client, {:data, ^channel, payload}}, 8_000
-    assert %{"id" => "setup-ready", "type" => "bot-ready"} = JSON.decode!(payload)
-  end
 
   defp menu do
     schema = %{

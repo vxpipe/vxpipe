@@ -47,6 +47,36 @@ defmodule Vxpipe.CallEngine.DataRequest.PatchTest do
     assert {:ok, _} = CallVariables.patch(server, auth, attempt.id, values)
   end
 
+  test "a private writer requires permission at commit even if validation began earlier" do
+    {server, context, destination} = data_room([])
+    assert {:dispatch, attempt} = CallVariables.request_data(server, context)
+
+    auth =
+      Map.put(
+        callback(attempt, destination),
+        :dialer_deadline,
+        DateTime.add(DateTime.utc_now(), 60)
+      )
+
+    values = %{"customer" => %{"found" => true}}
+    original = CallVariables.briefing_values(server)
+    counter = :atomics.new(1, [])
+    verify = fn -> if :atomics.add_get(counter, 1, 1) == 1, do: :ok, else: {:error, :expired} end
+    pending = Map.put(auth, :dialer_check, verify)
+    assert {:error, :expired} = CallVariables.patch(server, pending, attempt.id, values)
+    assert :atomics.get(counter, 1) == 2
+    assert {:error, :expired} = CallVariables.patch(server, auth, attempt.id, values)
+    assert CallVariables.briefing_values(server) == original
+
+    assert {:ok, _} =
+             CallVariables.patch(
+               server,
+               %{pending | dialer_check: fn -> :ok end},
+               attempt.id,
+               values
+             )
+  end
+
   test "a response validates every section then commits one private snapshot and replays its receipt" do
     {server, context, destination} = data_room(archive_handoff: open_archive())
     assert_receive {:test_archive_write, writer, %BaselineSnapshot{}}

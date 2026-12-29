@@ -82,6 +82,22 @@ defmodule Vxpipe.Gateway.Dialer do
     end
   end
 
+  # Only the repository-authenticated callback gets here. Resolve the
+  # private writer on its own node. No browser session or plan crosses nodes.
+  def respond(_context, owner, run_id, digest, id, fields) do
+    route(owner, :respond_local, [run_id, digest, id, fields])
+  end
+
+  @doc false
+  def respond_local(run_id, digest, id, fields) do
+    with {:ok, run, pin, options} <- local(run_id, :callback_binding) do
+      Vxpipe.Calls.VariablePatches.respond_dialer(digest, id, fields, run, pin, options)
+    else
+      {:error, :owner_lost} -> {:error, :expired}
+      error -> error
+    end
+  end
+
   def status(scope, id, options) do
     with {:ok, run} <- Control.fetch(scope, id, options) do
       case run.state do
