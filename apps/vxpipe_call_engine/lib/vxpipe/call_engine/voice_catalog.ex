@@ -94,7 +94,6 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   defp adapter("mistral", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Mistral.Voices}
 
   defp adapter("cartesia", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Cartesia.Voices}
-  defp adapter("inworld", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Inworld.Voices}
 
   defp adapter("fish_audio", "speech_to_speech", _),
     do: {:ok, Vxpipe.Providers.FishAudio.Voices}

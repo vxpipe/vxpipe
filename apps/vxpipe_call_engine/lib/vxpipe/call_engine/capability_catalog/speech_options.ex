@@ -8,7 +8,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
-  alias Vxpipe.Providers.Inworld.TTS, as: InworldTTS
   alias Vxpipe.Providers.Mistral.TTS, as: MistralTTS
   alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
@@ -33,27 +32,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
          {:ok, public} <-
            AssemblyAITTS.public_options(language ++ Keyword.put(options, :model, model)) do
-      {:ok,
-       language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "inworld",
-          kind: :text_to_speech,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
-         {:ok, public} <-
-           InworldTTS.public_options(language ++ Keyword.put(options, :model, model)) do
       {:ok,
        language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
     end

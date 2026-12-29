@@ -7,7 +7,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
   alias Vxpipe.CallEngine.Speech.Offering
-  alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
   alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
 
@@ -96,7 +95,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     do: Keyword.validate(settings, maximum_requests: nil)
 
   defp validate_options(provider, :text_to_speech, settings)
-       when provider in [CartesiaTTSSession, InworldTTSSession],
+       when provider == CartesiaTTSSession,
        do:
          Keyword.validate(settings,
            maximum_requests: nil,

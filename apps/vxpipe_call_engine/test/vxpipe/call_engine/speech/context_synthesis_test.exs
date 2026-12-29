@@ -22,9 +22,10 @@ defmodule Vxpipe.CallEngine.Speech.ContextSynthesisTest do
     TextToSpeechRuntime
   }
 
-  alias Vxpipe.Providers.{AssemblyAI, Soniox}
+  alias Vxpipe.Providers.{AssemblyAI, Inworld, Soniox}
 
   @hosts [
+    {"inworld", "inworld-tts-2", Models.InworldTTS, :v2, Inworld.TTS, Inworld.TTSSession, :word},
     {"soniox", "tts-rt-v2", Models.SonioxTTS, :v2, Soniox.TTS, Soniox.TTSSession, :character}
   ]
 
@@ -97,7 +98,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextSynthesisTest do
       test "a low-level session also rejects a socket missing its send and close operations",
            ctx do
         tree = start_supervised!({CapabilityTree, owner: self()})
-        assert {:ok, config} = ctx.protocol.new(api_key: "fixture", region: "eu")
+        assert {:ok, config} = ctx.protocol.new(auth(ctx.host))
 
         assert {:ok, allocation, :starting} =
                  Session.start(CapabilityTree.scope(tree),
@@ -116,7 +117,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextSynthesisTest do
 
       test "an unbound session never silently ignores a crossed request worker", ctx do
         tree = start_supervised!({CapabilityTree, owner: self()})
-        assert {:ok, config} = ctx.protocol.new(api_key: "fixture", region: "eu")
+        assert {:ok, config} = ctx.protocol.new(auth(ctx.host))
 
         private = [
           config: config,
@@ -172,6 +173,35 @@ defmodule Vxpipe.CallEngine.Speech.ContextSynthesisTest do
         assert_receive {:DOWN, ^ref, :process, ^pid, _}, 1000
         assert_receive {:DOWN, ^owner_ref, :process, ^owner, _}, 1000
       end
+    end
+  end
+
+  test "Inworld keeps automatic omission and sends word timing with an explicit locale" do
+    assert {:ok, offer} = Offerings.resolve(:tts, "inworld", "inworld-tts-2")
+    assert Offering.hints(offer, ["fil-PH", "es-MX", "es-ES"]) == ["es-MX"]
+    assert Offering.hints(offer, []) == []
+    assert {:error, _} = Inworld.TTS.public_options(language: "fil-PH")
+
+    for language <- [nil, "es-MX"] do
+      assert {:ok, config} = Inworld.TTS.new(api_key: "fixture", language: language)
+
+      assert %{headers: [{"authorization", "Basic fixture"}]} =
+               Inworld.TTS.connection_options(config)
+
+      assert [open, text, close] = Inworld.TTS.open_utterance(config, "id", "Hola")
+
+      expected = %{
+        "timestampType" => "WORD",
+        "timestampTransportStrategy" => "ASYNC",
+        "modelId" => offer.upstream,
+        "voiceId" => "Ashley",
+        "audioConfig" => %{"audioEncoding" => "PCM", "sampleRateHertz" => 16_000}
+      }
+
+      expected = if language, do: Map.put(expected, "language", language), else: expected
+      assert JSON.decode!(open) == %{"contextId" => "id", "create" => expected}
+      assert JSON.decode!(text) == %{"contextId" => "id", "sendText" => %{"text" => "Hola"}}
+      assert JSON.decode!(close) == %{"contextId" => "id", "closeContext" => %{}}
     end
   end
 
@@ -235,9 +265,17 @@ defmodule Vxpipe.CallEngine.Speech.ContextSynthesisTest do
     {:error, :incomplete}
   end
 
+  defp auth("soniox"), do: [api_key: "fixture", region: "eu"]
+  defp auth("inworld"), do: [api_key: "fixture"]
+
   defp prepare(ctx, overrides, options \\ %{}) do
     input = %{provider: ctx.host, model: ctx.model, options: options}
-    payload = %{"api_key" => "private-test-key", "region" => "eu"}
+
+    payload =
+      auth(ctx.host)
+      |> Map.new(fn {k, v} -> {Atom.to_string(k), v} end)
+      |> Map.put("api_key", "private-test-key")
+
     source = {TestTenantCredentialSource, {self(), %{{"tenant", ctx.host, "default"} => payload}}}
 
     settings = [

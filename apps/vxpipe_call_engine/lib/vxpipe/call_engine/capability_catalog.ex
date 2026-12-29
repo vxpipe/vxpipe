@@ -8,7 +8,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
-  alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
@@ -114,7 +113,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
       when provider in [
              "assemblyai",
              "cartesia",
-             "inworld",
              "mistral"
            ],
       do: Registry.resolve_capability(provider, :tts)
@@ -170,9 +168,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "assemblyai", kind: :text_to_speech}, options),
     do: validate_provider(AssemblyAITTSSession, options)
-
-  defp validate_speech(%{provider: "inworld", kind: :text_to_speech}, options),
-    do: validate_provider(InworldTTSSession, options)
 
   defp validate_speech(
          %{
