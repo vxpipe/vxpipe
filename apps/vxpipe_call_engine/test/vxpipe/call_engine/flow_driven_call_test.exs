@@ -496,10 +496,39 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
   end
 
   test "two Flux turns keep one attributed attempt and a single terminal through detach" do
-    {plan, room, caller, _, sink, tts, stt} = start_audio_history()
+    verify_audio_history(start_audio_history(), :transcripts)
+  end
 
+  for vad <- [false, true] do
+    @vad vad
+    test "two offline turns preserve multilingual Flux attribution with VAD #{@vad}" do
+      speech = %{
+        provider: "deepgram",
+        model: "flux",
+        credential_name: "default",
+        vad: @vad,
+        options: %{encoding: "linear16", sample_rate: 16_000}
+      }
+
+      transform = fn source ->
+        source
+        |> put_in([:defaults, :capabilities, :speech_to_text], speech)
+        |> Map.put(:conversation_languages, ["es", "en"])
+      end
+
+      {_, _, caller, _, _, _, _} = history = start_audio_history(flow_transform: transform)
+      assert caller.capabilities.speech_to_text.vad == @vad
+      verify_audio_history(history, :with_pcm)
+    end
+  end
+
+  defp verify_audio_history({plan, room, caller, _, sink, tts, stt}, input) do
     usage =
       for {index, initial, final} <- [{0, "hel", "hello"}, {1, "good", "goodbye"}] do
+        if input == :with_pcm do
+          push_caller_audio(plan, room, caller, stt, index)
+        end
+
         TestSpeechToTextTransport.deliver(
           stt,
           stt_turn_message("StartOfTurn", 2 * index + 1, initial, nil, index)
@@ -610,11 +639,45 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
     collect_archive_facts_through(:agent_turn_completed)
   end
 
-  defp start_audio_history do
+  defp audio_history_capability(plan) do
+    assert [{owner, _}] =
+             Registry.lookup(Vxpipe.CallEngine.RoomRegistry, {plan.tenant_id, plan.room_id})
+
+    capability =
+      Map.fetch!(:sys.get_state(owner).connections, "conn-private-audio-history").speech_to_text.capability
+
+    {owner, capability}
+  end
+
+  defp push_caller_audio(plan, room, caller, stt, index) do
+    {_, capability} = audio_history_capability(plan)
+    samples = :binary.copy(<<0, 0>>, 320)
+
+    frame = %Vxpipe.CallEngine.Media.AudioFrame{
+      tenant_id: plan.tenant_id,
+      room_id: plan.room_id,
+      incarnation_id: room.incarnation_id,
+      participant_id: caller.participant_id,
+      connection_id: "conn-private-audio-history",
+      track_id: "offline",
+      codec: :linear16,
+      sample_rate: 16_000,
+      channels: 1,
+      sequence_number: index,
+      timestamp: index * 320,
+      received_at: System.monotonic_time(:millisecond),
+      payload: samples
+    }
+
+    assert :ok = Vxpipe.CallEngine.Capability.SpeechToText.push_audio(capability, frame)
+    assert_receive {:test_stt_audio, ^stt, ^samples}, 2_000
+  end
+
+  defp start_audio_history(options \\ []) do
     configure_agent_runtime_provider(self())
     configure_speech_runtime()
     room_id = unique_id("room-private-audio-history")
-    plan = compile_plan(room_id, speech?: true)
+    plan = compile_plan(room_id, Keyword.put(options, :speech?, true))
     caller = Map.fetch!(plan.participants, plan.entry_caller)
     receiver = Map.fetch!(plan.participants, plan.entry_receiver)
 
@@ -635,17 +698,23 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
              attach_caller(plan, room, caller, "conn-private-audio-history", sink)
 
     assert_receive {:test_tts_transport_started, tts_transport, _connection}
-    assert_receive {:test_stt_transport_started, stt_transport, _connection}
+    assert_receive {:test_stt_transport_started, stt_transport, %{url: url}}
+
+    if options != [] do
+      assert Enum.to_list(URI.query_decoder(URI.parse(url).query)) == [
+               {"encoding", "linear16"},
+               {"model", "flux-general-multi"},
+               {"sample_rate", "16000"},
+               {"language_hint", "es"},
+               {"language_hint", "en"}
+             ]
+    end
 
     {plan, room, caller, receiver, sink, tts_transport, stt_transport}
   end
 
   defp detach_audio_history(plan, room, caller) do
-    assert [{owner, _}] =
-             Registry.lookup(Vxpipe.CallEngine.RoomRegistry, {plan.tenant_id, plan.room_id})
-
-    capability =
-      Map.fetch!(:sys.get_state(owner).connections, "conn-private-audio-history").speech_to_text.capability
+    {owner, capability} = audio_history_capability(plan)
 
     assert {:ok, _, :ready} = Vxpipe.CallEngine.Capability.SpeechToText.readiness(capability)
     monitor = Process.monitor(capability)

@@ -42,6 +42,42 @@ defmodule Vxpipe.Persistence.InlineTenantVoiceTest do
     [tenant: tenant, other: other, principal: principal, options: options]
   end
 
+  for setting <- [:omitted, false, true] do
+    @setting setting
+    test "reopening a published Flux flow preserves the alias, language order and VAD #{@setting}",
+         ctx do
+      speech = %{
+        provider: "deepgram",
+        model: "flux",
+        credential_name: "default",
+        options: %{encoding: "linear16", sample_rate: 16_000}
+      }
+
+      speech = if @setting == :omitted, do: speech, else: Map.put(speech, :vad, @setting)
+
+      input =
+        source()
+        |> put_in([:defaults, :capabilities, :speech_to_text], speech)
+        |> Map.put(:conversation_languages, ["es", "en"])
+
+      assert {:ok, draft} = Calls.save_flow(ctx.tenant.key, input, ctx.options)
+      assert draft.validation_errors == []
+      assert {:ok, published} = Calls.publish_flow(ctx.tenant.key, draft.flow_id, 1, ctx.options)
+      assert {:ok, reopened} = Calls.fetch_flow(ctx.tenant.key, draft.flow_id, 1, ctx.options)
+      assert reopened.source == draft.source
+      assert reopened.source["conversation_languages"] == ["es", "en"]
+      assert reopened.source["defaults"]["capabilities"]["speech_to_text"]["model"] == "flux"
+      assert [route] = published.routes
+      assert {:ok, call, _} = Calls.prepare_call(ctx.principal, route.key, %{}, ctx.options)
+      selection = call.plan.participants["caller"].capabilities.speech_to_text
+      assert selection.provider == "deepgram"
+      assert selection.credential_name == "default"
+      assert selection.model == "flux-general-multi"
+      assert selection.languages == ["es", "en"]
+      assert selection.vad == (@setting == true)
+    end
+  end
+
   test "provisions, saves, publishes and prepares a tenant voice plan without storing secrets",
        ctx do
     assert {:ok, draft} = Calls.save_flow(ctx.tenant.key, source(), ctx.options)
