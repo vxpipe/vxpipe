@@ -17,7 +17,7 @@ test("preparation and control use private POST bodies bound to one revision and 
   expect(checked).toMatchObject({ requestId: attemptId, binding: preparation.binding, callerNumber: null });
   expect(checked.expiresAt - Date.now()).toBeCloseTo(90_000, -3);
   const state = await client.status(checked.requestId, signal);
-  expect(state).toMatchObject({ runId, state: "active", media: "connected", activationId: "menu-a", ready: false });
+  expect(state).toMatchObject({ runId, mediaConfirmed: true, state: "active", media: "connected", activationId: "menu-a", ready: false });
   expect(state.expiresAt - Date.now()).toBeCloseTo(3_600_000, -3);
   expect(state.leaseUntil! - Date.now()).toBeCloseTo(45_000, -3);
   for (const [index, [path, init]] of fetch.mock.calls.entries()) {
@@ -44,7 +44,7 @@ test("observation reads only the authorized full snapshot for the same run", asy
 
 test("a control acknowledgement must match the attempt and saved revision", async () => {
   const { fetch, client } = setup();
-  for (const invalid of [{request_id: tabId}, {revision: 2}, {lease_until: "invalid"}, {activation_id: null}, {media: "invalid"}]) {
+  for (const invalid of [{request_id: tabId}, {media_confirmed: "yes"}, {revision: 2}, {lease_until: "invalid"}, {activation_id: null}, {media: "invalid"}]) {
     fetch.mockResolvedValueOnce(Response.json({...connected, ...invalid}));
     await expect(client.status(attemptId, signal)).rejects.toBeInstanceOf(DialerError);
   }

@@ -7,12 +7,12 @@ function setup(lifetime = 3_600_000) {
   vi.useFakeTimers();
   const prepared: Prepared = {
     requestId: attemptId, runId: null, callerNumber: null, binding: "checked", state: "prepared", reason: null,
-    leaseUntil: null, expiresAt: Date.now() + 90_000,
+    mediaConfirmed: false, leaseUntil: null, expiresAt: Date.now() + 90_000,
   };
   const admitted: Run = {...prepared, state: "starting", runId, expiresAt: Date.now() + lifetime, leaseUntil: Date.now() + 45_000};
   const active: Status = {...admitted, state: "active", media: "connected", activationId: "menu", ready: false};
   const stopped: Status = {...active, media: "ended", state: "ended", activationId: null, reason: "hangup"};
-  const events = {status: vi.fn(), ending: vi.fn(), terminal: vi.fn()};
+  const events = {confirmed: vi.fn(), status: vi.fn(), ending: vi.fn(), terminal: vi.fn()};
   const api = {
     start: vi.fn<DialerApi["start"]>().mockResolvedValue(admitted),
     status: vi.fn<DialerApi["status"]>().mockResolvedValue(active),

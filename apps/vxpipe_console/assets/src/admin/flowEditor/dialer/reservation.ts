@@ -2,7 +2,9 @@ import { DialerError, type DialerApi, type Prepared, type Run, type Status, type
 
 type Control = Pick<DialerApi, "start" | "status" | "renew" | "stop" | "leave">;
 export type LiveStatus = Status & { runId: string };
+export type ReviewBinding = Pick<LiveStatus, "requestId" | "runId" | "expiresAt">;
 type Events = {
+  confirmed(binding: ReviewBinding): void;
   status(current: LiveStatus): void;
   ending(): void;
   terminal(reason: string | null): void;
@@ -21,6 +23,8 @@ export function reserveCaller(api: Control, prepared: Prepared, events: Events) 
   let failure: string | undefined;
   let transport = new AbortController();
   let checking = false;
+  let confirmed = false;
+  let connection = 0;
   let stopping = false;
   let limit: ReturnType<typeof setTimeout>;
   let refreshTimer: ReturnType<typeof setTimeout>;
@@ -69,6 +73,12 @@ export function reserveCaller(api: Control, prepared: Prepared, events: Events) 
       expiresAt = Math.min(expiresAt, run.expiresAt);
     }
     if (!available()) return false;
+    // A very short call can end without a single connected status reaching
+    // this tab. The same transaction confirms media and retires the old review.
+    if (!confirmed && runId && run.mediaConfirmed) {
+      confirmed = true;
+      events.confirmed({requestId: id, runId, expiresAt});
+    }
     if (run.state === "ended") {
       terminal(run.reason);
       return false;
@@ -107,6 +117,7 @@ export function reserveCaller(api: Control, prepared: Prepared, events: Events) 
   async function refresh() {
     if (checking || stopping || !available()) return;
     clearTimeout(refreshTimer);
+    const path = connection;
     const {signal} = transport;
     checking = true;
     try {
@@ -117,6 +128,9 @@ export function reserveCaller(api: Control, prepared: Prepared, events: Events) 
         void requestStop();
         return;
       }
+      // A brief ICE loss can be shorter than a status request. Reconfirm
+      // the binding after recovery before making input available again.
+      if (path !== connection) { schedule(0); return; }
       schedule(current.media === "connected" ? 1000 : 300);
       events.status({...current, runId: runId!, expiresAt});
     } catch (error) {
@@ -206,5 +220,10 @@ export function reserveCaller(api: Control, prepared: Prepared, events: Events) 
     void api.leave(id, reason).catch(() => undefined);
   }
 
-  return { start, stop, close, refresh, terminal, usable: () => phase === "live" && available() };
+  function reconnected() {
+    connection++;
+    void refresh();
+  }
+
+  return { start, stop, close, refresh, reconnected, terminal, usable: () => phase === "live" && available() };
 }

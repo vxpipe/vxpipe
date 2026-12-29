@@ -121,5 +121,5 @@ export function privateInspection(api: Pick<DialerApi, "observe" | "discard">, r
   }
 
   void read(true);
-  return { close, finish, refresh: () => void read(true) };
+  return { expiresAt, close, finish, refresh: () => void read(true) };
 }

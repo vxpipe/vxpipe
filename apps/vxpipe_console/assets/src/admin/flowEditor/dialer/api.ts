@@ -42,6 +42,7 @@ function outcome(value: ObjectValue): KeyResult {
 function readRun(data: ObjectValue, sent: number, draft: SavedRevision, id?: string) {
   const state = oneOf(states, data.state);
   assertValid(text(data.request_id) && data.request_id.length === 36 && (!id || data.request_id === id) &&
+    typeof data.media_confirmed === "boolean" && (!data.media_confirmed || text(data.run_id)) &&
     draft.revision === data.revision && (data.run_id === null || text(data.run_id)) &&
     (data.caller_number === null || data.caller_number === "+1234567890") &&
     (state === "ended" || (state === "prepared" ? data.run_id === null : text(data.run_id))) &&
@@ -50,6 +51,7 @@ function readRun(data: ObjectValue, sent: number, draft: SavedRevision, id?: str
   // against the remaining time prevents a delayed reply extending the lease.
   const offset = sent - instant(data.server_time);
   return {
+    mediaConfirmed: data.media_confirmed,
     requestId: data.request_id, runId: data.run_id, state, reason: data.reason, callerNumber: data.caller_number,
     leaseUntil: data.lease_until === null ? null : instant(data.lease_until) + offset,
     expiresAt: instant(data.expires_at) + offset,
