@@ -35,6 +35,28 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     {"eleven_realtime_v1_max", :v1_max, AlternateTwoWay.Realtime}
   ]
 
+  @fish [
+    {"realtime-1-mini", :mini_1, AlternateTwoWay.NarrowRealtime},
+    {"live-3", :live_3, AlternateTwoWay.Reply}
+  ]
+
+  test "a new language limit on guest Mini cannot change Live 3 or the primary host" do
+    for order <- [:forward, :reverse] do
+      assert {:ok, entries} = AlternateTwoWay.offerings(order)
+      assert {:ok, mini} = Offerings.fetch(entries, :sts, "guest", "realtime-1-mini")
+      assert {:ok, live} = Offerings.fetch(entries, :sts, "guest", "live-3")
+      assert {:ok, primary} = Offerings.resolve(:sts, "fish_audio", mini.id)
+      assert {:ok, _} = mini.session.configure(model: mini.id, language: "en-US")
+      assert {:error, _} = mini.session.configure(model: mini.id, language: "fr")
+      assert {:ok, _} = live.session.configure(model: live.id, language: "fr")
+      assert {:ok, _} = primary.session.configure(model: mini.id, language: "fr")
+      assert {:ok, _} = mini.session.configure(model: mini.id)
+      assert Offering.hints(mini, ["fr", "en-US"]) == ["en-US"]
+      assert Offering.hints(live, ["fr", "en-US"]) == ["fr"]
+      assert Offering.hints(primary, ["fr", "en-US"]) == ["fr"]
+    end
+  end
+
   test "a Realtime language limit applies only to guest Max, including direct session syntax" do
     for order <- [:forward, :reverse] do
       assert {:ok, entries} = AlternateTwoWay.offerings(order)
@@ -126,7 +148,12 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     end
   end
 
-  for {host, cases} <- [{"google", @google}, {"openai", @openai}, {"elevenlabs", @elevenlabs}],
+  for {host, cases} <- [
+        {"google", @google},
+        {"openai", @openai},
+        {"elevenlabs", @elevenlabs},
+        {"fish_audio", @fish}
+      ],
       {id, variant, protocol} <- cases do
     @tag id: id, variant: variant, protocol: protocol, host: host
     test "#{id} on a different protocol binds its own wire identity and starts under its own credential",
@@ -382,6 +409,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     credentials = %{
       {"tenant", "guest", "default"} => %{"api_key" => "guest-key"},
       {"other", "guest", "default"} => %{"api_key" => "other-key"},
+      {"tenant", "fish_audio", "default"} => %{"api_key" => "direct-key"},
       {"tenant", "elevenlabs", "default"} => %{"api_key" => "direct-key"},
       {"tenant", "openai", "default"} => %{"api_key" => "direct-key"},
       {"tenant", "google", "default"} => %{"api_key" => "direct-key"}

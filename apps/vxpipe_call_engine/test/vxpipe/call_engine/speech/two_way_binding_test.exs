@@ -21,6 +21,8 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
   alias Vxpipe.CallEngine.TestElevenLabsRealtimeTransport, as: RealtimeWire
   alias Vxpipe.CallEngine.Speech.Realtime.RealtimeOpening
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
+  alias Vxpipe.Providers.FishAudio
+  alias Vxpipe.CallEngine.TestFishLiveWire, as: LiveWire
 
   @kind :speech_to_speech
   @activation %SpeechToSpeechActivation{
@@ -48,6 +50,11 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
   ]
 
   @elevenlabs ~w(eleven_realtime_v1_mini eleven_realtime_v1_max)
+  @fish [
+    {"realtime-1-mini", FishAudio.RealtimeSession, :fish_audio, RealtimeWire},
+    {"live-3", FishAudio.LiveSession, :fish_audio, LiveWire}
+  ]
+
   @sessions Enum.map(@google, fn {model, session} ->
               {model, session, :google, TestGoogleSTSTransport}
             end) ++
@@ -56,7 +63,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
               end) ++
               Enum.map(@elevenlabs, fn model ->
                 {model, RealtimeSession, :elevenlabs, RealtimeWire}
-              end)
+              end) ++ @fish
 
   for {model, session, provider, transport} <- @sessions do
     describe model do
@@ -64,7 +71,9 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
                    session: session,
                    provider: provider,
                    host: Atom.to_string(provider),
-                   transport: transport
+                   transport: transport,
+                   activation:
+                     if(session == FishAudio.LiveSession, do: :speech_with_llm, else: @activation)
 
       test "activation preserves the exact offering and credential but keeps the prompt and tools private",
            ctx do
@@ -85,7 +94,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
                )
 
         assert {:ok, {^session, public}, private} =
-                 SpeechToSpeechRuntime.provider(prepared, settings, @activation)
+                 SpeechToSpeechRuntime.provider(prepared, settings, ctx.activation)
 
         assert {:ok, descriptor} = session.configure(public)
         assert descriptor.response_start?
@@ -95,16 +104,23 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
         refute NativeBinding.authorized?(session, %{descriptor | response_start?: false}, private)
         final = private[:config]
         assert final.speech_ref == config.speech_ref
-        assert final.system_prompt == expected_prompt(ctx)
 
-        assert [%{"name" => "echo", "parametersJsonSchema" => %{"type" => "object"}}] =
-                 final.tools
+        if ctx.activation == :speech_with_llm do
+          assert final === config
+          refute Map.has_key?(final, :system_prompt)
+          refute Map.has_key?(final, :tools)
+        else
+          assert final.system_prompt == expected_prompt(ctx)
+
+          assert [%{"name" => "echo", "parametersJsonSchema" => %{"type" => "object"}}] =
+                   final.tools
+        end
 
         assert :ok = offer.protocol.validate(final)
         altered = Keyword.put(settings, :speech_binding, private[:speech_binding])
 
         assert {:error, _} =
-                 SpeechToSpeechRuntime.provider({session, final}, altered, @activation)
+                 SpeechToSpeechRuntime.provider({session, final}, altered, ctx.activation)
 
         if session == DuplexSession, do: assert(final.opening == @activation.opening)
 
@@ -128,14 +144,14 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
           assert {:ok, {^session, other}, _} = prepare(ctx, tenant: tenant, version: version)
 
           assert {:error, :invalid_configuration} =
-                   SpeechToSpeechRuntime.provider({session, other}, settings, @activation)
+                   SpeechToSpeechRuntime.provider({session, other}, settings, ctx.activation)
         end
 
         assert {:error, :invalid_configuration} =
                  SpeechToSpeechRuntime.provider(
-                   {session, %{config | system_prompt: "other"}},
+                   {session, Map.put(config, :system_prompt, "other")},
                    settings,
-                   @activation
+                   ctx.activation
                  )
 
         for altered <- [
@@ -149,7 +165,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
               Keyword.put(settings, :system_prompt, "overridden")
             ] do
           assert {:error, :invalid_configuration} =
-                   SpeechToSpeechRuntime.provider(prepared, altered, @activation)
+                   SpeechToSpeechRuntime.provider(prepared, altered, ctx.activation)
         end
       end
 
@@ -187,7 +203,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
         assert {:ok, prepared, settings} = prepare(ctx)
 
         assert {:ok, {session, public}, private} =
-                 SpeechToSpeechRuntime.provider(prepared, settings, @activation)
+                 SpeechToSpeechRuntime.provider(prepared, settings, ctx.activation)
 
         assert {:ok, descriptor} = session.configure(public)
 
@@ -229,7 +245,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
         assert %NativeBinding{} = settings[:speech_binding]
 
         assert {:ok, {session, public}, private} =
-                 SpeechToSpeechRuntime.provider(prepared, settings, @activation)
+                 SpeechToSpeechRuntime.provider(prepared, settings, ctx.activation)
 
         assert {:ok, descriptor} = session.configure(public)
 
@@ -238,7 +254,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
 
         for bad <- [
               Keyword.delete(fixture, :speech_binding),
-              Keyword.update!(fixture, :config, &%{&1 | system_prompt: "changed"}),
+              Keyword.update!(fixture, :config, &Map.put(&1, :system_prompt, "changed")),
               options ++ private
             ] do
           # A closed notification can precede release of the allocation slot.
@@ -252,11 +268,136 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
           assert_receive {:vxpipe_speech_closed, ^allocation, :initialization_failed}, 1_000
           refute_received {:test_google_sts_started, _, _}
           refute_received {:test_gpt_live_started, _, _}
+          refute_received {:live_wire, _}
           refute_received {:realtime_wire, _}
           refute_received {:realtime_request, _}
         end
       end
     end
+  end
+
+  @tag :fish_lookup
+  test "an unchecked Fish model fails before credential lookup" do
+    for id <- ["live-4", "realtime-1", "s2.1-pro"] do
+      selection = %CapabilitySelection{
+        provider: "fish_audio",
+        model: id,
+        kind: @kind,
+        options: %{},
+        provider_options: %{},
+        credential_name: "default"
+      }
+
+      assert {:error, :unsupported_speech_to_speech_configuration} =
+               SpeechProviderResolution.resolve_provider(
+                 selection,
+                 "tenant",
+                 [credential_source: {TestTenantCredentialSource, {self(), %{}}}],
+                 @kind
+               )
+    end
+
+    refute_received {:tenant_credential_resolved, _, _, _}
+  end
+
+  for {model, session, provider, transport} <- @fish do
+    @tag id: model, host: "fish_audio", provider: provider, transport: transport, session: session
+    test "#{model} cannot accept the other reply owner or bootstrap a sibling socket", ctx do
+      assert {:ok, {session, config} = prepared, settings} = prepare(ctx)
+
+      {valid, invalid} =
+        if session == FishAudio.LiveSession,
+          do: {:speech_with_llm, @activation},
+          else: {@activation, :speech_with_llm}
+
+      for {selected, opts} <- [
+            {prepared, settings},
+            {{session, [api_key: "fixture", model: ctx.id]}, []}
+          ] do
+        assert {:ok, {^session, _}, _} = SpeechToSpeechRuntime.provider(selected, opts, valid)
+
+        assert {:error, :invalid_configuration} =
+                 SpeechToSpeechRuntime.provider(selected, opts, invalid)
+      end
+
+      sibling = Enum.find(@fish, fn {id, _, _, _} -> id != ctx.id end)
+      {_, other, _, _} = sibling
+
+      assert {:error, :invalid_configuration} =
+               SpeechToSpeechRuntime.provider({other, config}, settings, valid)
+
+      for packet <- invalid_fish_handshakes(session) do
+        assert {:ok, selected, fresh} = prepare(ctx)
+
+        assert {:ok, {^session, public}, private} =
+                 SpeechToSpeechRuntime.provider(selected, fresh, valid)
+
+        fixture = TestCallStartup.sts_transport(private, transport_options(ctx))
+        tree = start_supervised!({CapabilityTree, owner: self()}, id: make_ref())
+
+        assert {:ok, allocation, :starting} =
+                 Session.start(CapabilityTree.scope(tree),
+                   provider: session,
+                   options: public,
+                   private: fixture
+                 )
+
+        {wire, monitor} = reject_handshake(ctx, allocation, packet)
+        assert_receive {:vxpipe_speech_closed, ^allocation, _}, 1_000
+        assert_receive {:DOWN, ^monitor, :process, ^wire, _}, 1_000
+        refute_received {:vxpipe_speech, %{session: ^allocation, kind: :ready}}
+        refute_received {:live_wire, _}
+        refute_received {:realtime_wire, _}
+      end
+    end
+  end
+
+  defp invalid_fish_handshakes(FishAudio.RealtimeSession), do: [:live_model]
+
+  defp invalid_fish_handshakes(FishAudio.LiveSession) do
+    start = %{
+      "type" => "session.started",
+      "audio" => %{
+        "encoding" => "pcm_s16le",
+        "sample_rate" => 16_000,
+        "output_sample_rate" => 24_000
+      },
+      "limits" => %{
+        "max_session_s" => 1800,
+        "idle_s" => 30,
+        "max_text_bytes" => 4096,
+        "max_message_bytes" => 131_072
+      }
+    }
+
+    [
+      %{"type" => "session.updated", "session" => %{"model" => "realtime-1-mini"}},
+      put_in(start, ["audio", "sample_rate"], 24_000),
+      put_in(start, ["audio", "output_sample_rate"], 16_000),
+      put_in(start, ["audio", "encoding"], "pcm_u8"),
+      put_in(start, ["limits", "max_session_s"], 0),
+      put_in(start, ["limits", "idle_s"], -1),
+      put_in(start, ["limits", "max_text_bytes"], 3),
+      put_in(start, ["limits", "max_message_bytes"], 1023),
+      Map.delete(start, "limits")
+    ]
+  end
+
+  defp reject_handshake(%{session: FishAudio.LiveSession}, allocation, packet) do
+    {wire, monitor} = fish_live_setup(allocation)
+    LiveWire.deliver(wire, packet)
+    {wire, monitor}
+  end
+
+  defp reject_handshake(ctx, allocation, :live_model) do
+    {wire, monitor, setup} = fish_realtime_setup(ctx, allocation)
+
+    RealtimeWire.deliver(wire, %{
+      "type" => "session.updated",
+      "session" => Map.put(setup, "model", "live-3")
+    })
+
+    {wire, monitor}
   end
 
   for model <- @elevenlabs do
@@ -413,7 +554,56 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
     })
   end
 
-  defp expected_prompt(%{provider: :elevenlabs}),
+  defp fish_live_setup(allocation) do
+    assert_receive {:live_wire, wire}, 1_000
+    monitor = Process.monitor(wire)
+    assert_receive {:live_sent, ^wire, %{"type" => "session.start"} = start}, 1_000
+    assert start["language"] == "en"
+    assert start["voice"]["reference_id"] == "1c8ce946e6c847e6a3b32a88cce2a1e4"
+
+    assert start["audio"] == %{
+             "encoding" => "pcm_s16le",
+             "sample_rate" => 16_000,
+             "output_sample_rate" => 24_000
+           }
+
+    refute Map.has_key?(start, "instructions")
+    refute Map.has_key?(start, "tools")
+    refute inspect(start) =~ "private-prompt"
+    refute_received {:vxpipe_speech, %{session: ^allocation, kind: :ready}}
+
+    assert {:error, :not_ready} =
+             Session.push_audio(allocation, <<0, 0>>, response_context: make_ref())
+
+    {wire, monitor}
+  end
+
+  defp fish_realtime_setup(ctx, allocation) do
+    assert_receive {:realtime_wire, wire}, 1_000
+    monitor = Process.monitor(wire)
+
+    RealtimeWire.deliver(wire, %{
+      "type" => "session.created",
+      "session" => %{"id" => "initial", "model" => ctx.id, "type" => "realtime", "audio" => %{}}
+    })
+
+    assert_receive {:realtime_sent, ^wire, %{"type" => "session.update", "session" => setup}},
+                   1_000
+
+    assert setup["instructions"] == expected_prompt(ctx)
+    assert [%{"name" => "echo"}] = setup["tools"]
+    assert setup["audio"]["output"]["voice"] == "2321552f1b0d4120b89e59a108bfa9d7"
+    assert setup["audio"]["input"]["format"]["rate"] == 16_000
+    assert setup["audio"]["output"]["format"]["rate"] == 24_000
+    refute_received {:vxpipe_speech, %{session: ^allocation, kind: :ready}}
+
+    assert {:error, :not_ready} =
+             Session.push_audio(allocation, <<0, 0>>, response_context: make_ref())
+
+    {wire, monitor, setup}
+  end
+
+  defp expected_prompt(%{provider: provider}) when provider in [:elevenlabs, :fish_audio],
     do: RealtimeOpening.session_instructions("private-prompt", "Welcome")
 
   defp expected_prompt(_), do: "private-prompt"
@@ -438,6 +628,18 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
   end
 
   defp transport_options(ctx), do: [wire_module: ctx.transport, wire_options: [observer: self()]]
+
+  defp acknowledge(%{session: FishAudio.LiveSession}, allocation) do
+    {wire, monitor} = fish_live_setup(allocation)
+    LiveWire.ready(wire)
+    {wire, monitor}
+  end
+
+  defp acknowledge(%{session: FishAudio.RealtimeSession} = ctx, allocation) do
+    {wire, monitor, setup} = fish_realtime_setup(ctx, allocation)
+    RealtimeWire.deliver(wire, %{"type" => "session.updated", "session" => setup})
+    {wire, monitor}
+  end
 
   defp acknowledge(%{provider: :elevenlabs} = ctx, allocation) do
     assert_receive {:realtime_request, setup}, 1_000
