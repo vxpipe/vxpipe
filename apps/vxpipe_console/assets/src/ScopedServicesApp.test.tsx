@@ -431,6 +431,16 @@ test("failed card removal keeps the credentials visible and reports the error", 
   expect(screen.getByRole("article", { name: "Deepgram" })).toBeVisible();
 });
 
+async function enterRimeCredential() {
+  const connect = await screen.findByRole("button", { name: "Connect Rime" });
+  // Let the settings request and the editor's initial field reset finish before typing.
+  await act(async () => { fireEvent.click(connect); });
+  const editor = within(await screen.findByRole("dialog", { name: "Rime" }));
+  const key = await editor.findByLabelText("API key");
+  fireEvent.change(key, { target: { value: "synthetic-rime" } });
+  return editor;
+}
+
 test("platform save failure appears once in the open credential form", async () => {
   window.history.replaceState({}, "", "/platform/services/ai");
   const fetchImpl = vi.fn(async (_url: RequestInfo | URL, options?: RequestInit) =>
@@ -441,12 +451,7 @@ test("platform save failure appears once in the open credential form", async () 
 
   render(<App csrfToken="csrf-example" fetchImpl={withAdminSession(fetchImpl)} />);
   await screen.findByRole("heading", { name: "Platform Integrations" });
-  const connect = await screen.findByRole("button", { name: "Connect Rime" });
-  // Let the settings request and the editor's initial field reset finish before typing.
-  await act(async () => { fireEvent.click(connect); });
-  const editor = within(await screen.findByRole("dialog", { name: "Rime" }));
-  const key = await editor.findByLabelText("API key");
-  fireEvent.change(key, { target: { value: "synthetic-rime" } });
+  const editor = await enterRimeCredential();
   fireEvent.click(editor.getByRole("button", { name: "Save" }));
 
   expect(fetchImpl).toHaveBeenCalledWith("/api/platform/credentials", expect.objectContaining({
@@ -485,32 +490,21 @@ test("keeps Save usable when a platform credential cannot be tested", async () =
 
   render(<App csrfToken="csrf-example" fetchImpl={withAdminSession(fetchImpl)} />);
   await screen.findByRole("heading", { name: "Platform Integrations" });
-  fireEvent.click(await screen.findByRole("button", { name: "Connect Rime" }));
-  await screen.findByLabelText("API key");
-  fireEvent.change(screen.getByLabelText("API key"), {
-    target: { value: "synthetic-rime" },
+  const editor = await enterRimeCredential();
+  const request = expect.objectContaining({
+    method: "POST",
+    body: JSON.stringify({ provider: "rime", name: "rime", values: { api_key: "synthetic-rime" } }),
   });
-  fireEvent.click(screen.getByRole("button", { name: "Test credentials" }));
 
-  await waitFor(() => expect(screen.getByRole("button", { name: "Test credentials" })).toHaveAttribute("aria-disabled", "true"));
+  await act(async () => { fireEvent.click(editor.getByRole("button", { name: "Test credentials" })); });
+  expect(fetchImpl).toHaveBeenCalledWith("/api/platform/credentials/test", request);
+  expect(editor.getByRole("button", { name: "Test credentials" })).toHaveAttribute("aria-disabled", "true");
   expect(screen.queryByText(/can.t be tested|first call/)).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  expect(editor.getByRole("button", { name: "Save" })).toBeEnabled();
 
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-  );
-  expect(fetchImpl).toHaveBeenCalledWith(
-    "/api/platform/credentials",
-    expect.objectContaining({
-      method: "POST",
-      body: JSON.stringify({
-        provider: "rime",
-        name: "rime",
-        values: { api_key: "synthetic-rime" },
-      }),
-    }),
-  );
+  fireEvent.click(editor.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(fetchImpl).toHaveBeenCalledWith("/api/platform/credentials", request);
 });
 
 test("directory outage is retryable and an expired session never looks like empty setup", async () => {
