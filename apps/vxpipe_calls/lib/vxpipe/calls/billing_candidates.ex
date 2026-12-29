@@ -68,7 +68,15 @@ defmodule Vxpipe.Calls.BillingCandidates do
     )
   end
 
-  defp merge_provider_references([first | _rest] = observations) do
+  defp merge_provider_references(observations) do
+    if Enum.any?(observations, & &1.request_id_conflict?) do
+      {:error, :conflicting_provider_reference}
+    else
+      merge_external_fields(observations)
+    end
+  end
+
+  defp merge_external_fields([first | _rest] = observations) do
     values =
       Enum.reduce_while(@external_fields, {:ok, %{}}, fn field, {:ok, merged} ->
         case observations

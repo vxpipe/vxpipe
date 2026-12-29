@@ -26,6 +26,7 @@ defmodule Vxpipe.CallEngine.Usage.ArchiveProjection do
       "source_sequence" => observation.source_sequence,
       "outcome" => Atom.to_string(observation.outcome),
       "provider" => provider(observation.provider),
+      "request_id_conflict" => if(observation.request_id_conflict?, do: true),
       "attribution" => attribution(observation.attribution),
       "measurement" => measurement(observation.measurement)
     })

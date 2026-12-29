@@ -203,6 +203,69 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
     assert Repo.aggregate(UsageObservation, :count) == 0
   end
 
+  test "conflicting STT evidence survives storage and blocks billing", context do
+    alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
+    alias Vxpipe.CallEngine.Usage.SpeechToTextSession
+
+    identity = %{
+      tenant_id: @tenant_key,
+      room_id: @room_id,
+      incarnation_id: @incarnation_id,
+      participant_id: "caller"
+    }
+
+    {:ok, provider} = ProviderContext.new(name: "offline")
+
+    session =
+      SpeechToTextSession.start(identity, "stt-attempt", "interval", @call_id, nil, provider)
+
+    {session, [start]} = SpeechToTextSession.accept_input(session, @observed_at)
+
+    {session, []} =
+      SpeechToTextSession.observe_signal(
+        session,
+        %Signal{
+          kind: :turn_started,
+          provider_sequence: 1,
+          provider_turn_index: 0,
+          request_id: "r1"
+        },
+        false,
+        @observed_at
+      )
+
+    {session, []} =
+      SpeechToTextSession.observe_signal(
+        session,
+        %Signal{
+          kind: :transcript_updated,
+          provider_sequence: 2,
+          provider_turn_index: 0,
+          request_id: "r2",
+          text: "hello"
+        },
+        false,
+        @observed_at
+      )
+
+    {_, [terminal]} = SpeechToTextSession.finish(session, :failed, DateTime.add(@observed_at, 1))
+    assert :ok = EctoStorage.write(context.options, engine_fact(start, 1))
+    assert :ok = EctoStorage.write(context.options, engine_fact(terminal, 2))
+
+    options =
+      Keyword.merge(context.options,
+        billing_lookup_timeout: 100,
+        billing_lookup:
+          {TestBillingLookup,
+           %{owner: self(), release_ref: make_ref(), response: {:ok, :pending}}}
+      )
+
+    assert {:ok, %{candidate_count: 1, unavailable_count: 1, lookup_count: 0}} =
+             Vxpipe.Calls.enrich_usage_billing(context.principal, @call_id, options)
+
+    refute_received {:billing_lookup_started, _, _}
+  end
+
   test "asynchronously stored facts maintain effective amounts and tenant-safe totals", context do
     first = observation("usage-observation-1", "model-attempt-1", 100, 1, :estimate)
     final = observation("usage-observation-2", "model-attempt-1", 160, 2, :final)

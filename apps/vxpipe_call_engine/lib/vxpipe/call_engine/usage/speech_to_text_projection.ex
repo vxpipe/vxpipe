@@ -136,6 +136,7 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextProjection do
              attempt_id: session.attempt_id,
              capability: :speech_to_text,
              provider: session.provider,
+             request_id_conflict?: session.request_id_conflict?,
              attribution: attribution,
              measurement: measurement,
              outcome: outcome,

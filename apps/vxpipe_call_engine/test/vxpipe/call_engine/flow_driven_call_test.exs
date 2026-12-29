@@ -438,7 +438,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
                    caller.capabilities.speech_to_text,
                    plan.tenant_id
                  ) and
-               fact.payload["provider"]["request_id"] == "request-private-history" and
+               fact.payload["provider"]["request_id"] == "fixture-ready" and
                is_binary(fact.payload["attribution"]["service_interval_id"])
            end)
 
@@ -2384,7 +2384,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
   defp stt_turn_message(event, sequence, transcript, trigger \\ nil) do
     message = %{
       "type" => "TurnInfo",
-      "request_id" => "request-private-history",
+      "request_id" => "fixture-ready",
       "sequence_id" => sequence,
       "event" => event,
       "turn_index" => 0,

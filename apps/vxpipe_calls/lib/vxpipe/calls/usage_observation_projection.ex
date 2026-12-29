@@ -23,6 +23,7 @@ defmodule Vxpipe.Calls.UsageObservationProjection do
              attempt_id: Map.get(payload, "attempt_id"),
              capability: capability,
              provider: provider,
+             request_id_conflict?: Map.get(payload, "request_id_conflict", false),
              attribution: attribution,
              measurement: measurement,
              outcome: outcome,
