@@ -3,24 +3,13 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
   Validates declarations supplied by a trusted STT adapter. Only installed/1
   looks up providers. Callers cannot select a module through a Flow.
   """
-  alias Vxpipe.CallEngine.Speech.{Descriptor, STTOffering}
-  alias Vxpipe.Providers.Registry
+  alias Vxpipe.CallEngine.Speech.{Descriptor, Offerings, STTOffering}
 
   @settings [:protocol, :encodings, :controls, :max_hints, :vad]
-  @entry [:id, :model, :variant, :upstream, :default, :settings]
   @host [:provider, :protocols, :encodings, :controls, :max_hints, :vad]
   @invalid {:error, :invalid_offering}
 
-  def installed(provider) do
-    with {:ok, module} <- Registry.resolve_capability(provider, :stt),
-         true <- function_exported?(module, :offerings, 0),
-         {:ok, catalog} <- module.offerings(),
-         true <- Enum.all?(catalog, &(Atom.to_string(&1.provider) == provider)) do
-      {:ok, catalog}
-    else
-      _ -> {:error, :unsupported_capability}
-    end
-  end
+  def installed(provider), do: Offerings.installed(:stt, provider)
 
   # A caller can start a supervised session directly, outside Flow admission.
   # Check the resolved offering again before preparing the local detector.
@@ -65,44 +54,20 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
   end
 
   def new(host, defaults, entries) do
-    with true <-
-           fields?(host, @host) and is_atom(host.provider) and
-             Descriptor.valid_label?(host.provider),
+    with true <- fields?(host, @host),
          true <- valid_settings?(defaults),
          true <- Enum.sort(Keyword.keys(defaults)) == Enum.sort(@settings),
-         true <- valid_limits?(host, Map.new(defaults)),
-         true <- is_list(entries) and Enum.all?(entries, &fields?(&1, @entry)),
-         true <- Enum.count(entries, &(&1.default == true)) == 1,
-         true <- Enum.uniq_by(entries, & &1.id) == entries do
-      resolve_all(entries, host, defaults)
+         true <- valid_limits?(host, Map.new(defaults)) do
+      Offerings.build(:stt, host.provider, entries, &resolve(&1, host, defaults))
     else
       _ -> @invalid
     end
   end
 
-  def fetch(catalog, :stt, provider, id) do
-    case Enum.find(catalog, &(Atom.to_string(&1.provider) == provider and &1.id == id)) do
-      nil -> {:error, :unsupported_capability}
-      offer -> {:ok, offer}
-    end
-  end
-
+  def fetch(catalog, :stt, provider, id), do: Offerings.fetch(catalog, :stt, provider, id)
   def fetch(_, _, _, _), do: {:error, :unsupported_capability}
 
   def models(catalog), do: Enum.map(catalog, &STTOffering.public_model/1)
-
-  defp resolve_all(entries, host, defaults) do
-    Enum.reduce_while(entries, {:ok, []}, fn entry, {:ok, acc} ->
-      case resolve(entry, host, defaults) do
-        {:ok, offer} -> {:cont, {:ok, [offer | acc]}}
-        error -> {:halt, error}
-      end
-    end)
-    |> case do
-      {:ok, offers} -> {:ok, Enum.sort_by(offers, & &1.id)}
-      error -> error
-    end
-  end
 
   defp resolve(entry, host, defaults) do
     with true <- valid_entry?(entry),
@@ -125,9 +90,7 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
   end
 
   defp valid_entry?(entry) do
-    is_binary(entry.id) and Descriptor.valid_label?(entry.id) and is_boolean(entry.default) and
-      is_binary(entry.upstream) and String.trim(entry.upstream) != "" and
-      implements?(entry.model, variant: 1, languages: 1, encodings: 0, controls: 0) and
+    implements?(entry.model, variant: 1, languages: 1, encodings: 0, controls: 0) and
       valid_settings?(entry.settings)
   end
 

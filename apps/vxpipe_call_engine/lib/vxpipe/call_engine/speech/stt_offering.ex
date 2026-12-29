@@ -16,7 +16,7 @@ defmodule Vxpipe.CallEngine.Speech.STTOffering do
     :max_hints,
     :vad
   ]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [capability: :stt]
 
   def public_model(offer) do
     encoding = Atom.to_string(hd(offer.encodings))
