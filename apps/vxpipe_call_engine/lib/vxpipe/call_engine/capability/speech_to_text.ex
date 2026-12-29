@@ -17,6 +17,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
   alias Vxpipe.CallEngine.Capability.SpeechToText.State
 
   @call_timeout 5_000
+  @finish_timeout 1_000
 
   defguardp recovery_enabled?(state)
             when state.caller_recovery_enabled? and is_nil(state.pending_policy) and
@@ -38,9 +39,20 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
 
   @doc false
   def finish_usage(capability) do
-    GenServer.call(capability, :finish_usage, 1_000)
+    GenServer.call(capability, :finish_usage, @finish_timeout)
   catch
     :exit, _reason -> {:error, :unavailable}
+  end
+
+  # Requests must come from the room owner. A stalled recognizer cannot hold
+  # up requests to other participants or extend the budget per connection.
+  @doc false
+  def finish_all_usage(capabilities) do
+    deadline = {:abs, System.monotonic_time(:millisecond) + @finish_timeout}
+
+    capabilities
+    |> Enum.map(&:gen_server.send_request(&1, :finish_usage))
+    |> Enum.each(&:gen_server.receive_response(&1, deadline))
   end
 
   def replace_stalled(capability, session, turn, offset) do

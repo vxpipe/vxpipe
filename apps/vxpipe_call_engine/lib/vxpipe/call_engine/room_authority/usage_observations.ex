@@ -7,20 +7,36 @@ defmodule Vxpipe.CallEngine.RoomAuthority.UsageObservations do
   alias Vxpipe.CallEngine.Usage.{ArchiveProjection, Observation}
 
   def detach_speech(state, %{speech_to_text: %{capability: capability}}) do
-    # Usage messages and the call reply come from the same process, in order.
-    # Drain only this still-bound source, including measurements queued before detach.
     _ = SpeechToText.finish_usage(capability)
-    boundary = make_ref()
-    send(self(), boundary)
-    drain_speech(state, capability, boundary)
+    drain_speech(state, %{capability => true})
   end
 
   def detach_speech(state, _connection), do: state
 
-  defp drain_speech(state, capability, boundary) do
+  def finish_speech(state) do
+    sources =
+      for {_, %{speech_to_text: %{capability: pid}}} <- state.connections,
+          is_pid(pid),
+          into: %{},
+          do: {pid, true}
+
+    :ok = SpeechToText.finish_all_usage(Map.keys(sources))
+    drain_speech(state, sources)
+  end
+
+  # Each source sends its observations before replying. Drain through one
+  # local boundary while the original bindings can still authorize the facts.
+  defp drain_speech(state, sources) do
+    boundary = make_ref()
+    send(self(), boundary)
+    drain_speech(state, sources, boundary)
+  end
+
+  defp drain_speech(state, sources, boundary) do
     receive do
-      {:vxpipe_usage_observations, ^capability, observations} ->
-        state |> record(capability, observations) |> drain_speech(capability, boundary)
+      {:vxpipe_usage_observations, capability, observations}
+      when is_map_key(sources, capability) ->
+        state |> record(capability, observations) |> drain_speech(sources, boundary)
 
       ^boundary ->
         state

@@ -10,14 +10,20 @@ defmodule Vxpipe.CallEngine.RoomAuthority.EndCall do
     ParticipantTransfer,
     SpeechToSpeech,
     State,
-    TextCapability
+    TextCapability,
+    UsageObservations
   }
 
   alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Tools, as: STSTools
   alias Vxpipe.CallEngine.Tool.Context
 
   def complete(state, reason) do
-    state = state |> finish_recording() |> SpeechToSpeech.finish_usage()
+    state =
+      state
+      |> finish_recording()
+      |> SpeechToSpeech.finish_usage()
+      |> UsageObservations.finish_speech()
+
     Vxpipe.CallEngine.Archive.Recorder.ended(state.archive_recorder, reason)
     ParticipantTransfer.room_failed(:call_ended, state)
   end
