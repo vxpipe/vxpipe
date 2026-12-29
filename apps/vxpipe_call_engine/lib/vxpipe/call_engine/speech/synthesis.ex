@@ -57,7 +57,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       provenance: :locally_measured,
       cache: cache,
       sample_rates: Keyword.fetch!(limits, :sample_rates),
-      languages?: Keyword.fetch!(limits, :languages?),
+      language_source: Keyword.fetch!(limits, :language_source),
       named_only: Keyword.fetch!(limits, :named_only),
       voice_catalog: Keyword.fetch!(limits, :voice_catalog)
     }
@@ -71,7 +71,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
           provenance: :locally_measured,
           cache: {tag, version},
           sample_rates: rates,
-          languages?: languages,
+          language_source: source,
           named_only: named,
           voice_catalog: voices
         } = protocol
@@ -80,7 +80,8 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       Offering.implements?(input, selection: 2, public_options: 2) and
       Offering.implements?(voices, filters: 0, list: 4, get: 4) and
       Descriptor.valid_label?(tag) and is_integer(version) and version > 0 and
-      Offering.valid_rates?(rates) and is_boolean(languages) and is_boolean(named) and
+      Offering.valid_rates?(rates) and source in [:parameter, :input_text, :none] and
+      is_boolean(named) and
       transport?(protocol)
   end
 
@@ -123,9 +124,19 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   def voice_policy?(required, requested),
     do: is_boolean(required) and is_boolean(requested) and (not required or requested)
 
+  @doc false
+  def language_source?(source, required, listed) do
+    case source do
+      :parameter -> not required or listed
+      :input_text -> not required
+      :none -> not required and not listed
+      _ -> false
+    end
+  end
+
   def compatible?(rules, protocol) do
     rules.input == protocol.input and rules.timing == protocol.timing and
-      (protocol.languages? or rules.languages == []) and
+      language_source?(protocol.language_source, rules.language_required?, rules.languages != []) and
       voice_policy?(protocol.named_only, rules.named_only) and
       Offering.subset?(rules.sample_rates, protocol.sample_rates)
   end
@@ -226,9 +237,16 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
 
     with {:ok, options} <- Offering.normalize(selection.options, fields),
          {:ok, language} <- selected_language(rules, CapabilitySelection.languages(selection)) do
-      {:ok, [model: offer.id] ++ language ++ options}
+      # Text-driven protocols accept a catalog language but have no wire field.
+      wire = if language_parameter?(offer), do: language, else: []
+      {:ok, [model: offer.id] ++ wire ++ options}
     end
   end
+
+  defp language_parameter?(offer),
+    do:
+      offer.protocol.speech_protocol().language_source == :parameter and
+        offer.rules.languages != []
 
   defp selected_language(_, []), do: {:ok, []}
 
@@ -255,7 +273,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     defaults = [model: offer.id] ++ [{voice, rules.voice_default}]
     rates = if rules.rate_option?, do: [sample_rate: rules.sample_rate], else: []
     default = if rules.language_required?, do: rules.language_default
-    languages = if rules.languages == [], do: [], else: [language: default]
+    languages = if language_parameter?(offer), do: [language: default], else: []
 
     with {:ok, options} <- Keyword.validate(options, defaults ++ rates ++ languages),
          {code, options} = Keyword.pop(options, :language),

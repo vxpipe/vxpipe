@@ -6,8 +6,6 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
   alias Vxpipe.Providers.Deepgram.TTSSession, as: FluxSession
   alias Vxpipe.Providers.Rime.{TTS, TTSSession}
   alias Vxpipe.Providers.Cartesia.TTS, as: CartesiaTTS
-  alias Vxpipe.Providers.Mistral.TTS, as: MistralTTS
-  alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
   alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
@@ -72,24 +70,6 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
 
       with {:ok, descriptor} <- TTSSession.configure(public) do
         {:ok, {TTSSession, public},
-         [config: config, wire_module: wire_module, wire_options: wire_options], descriptor}
-      end
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
-
-  def provider({MistralTTSSession, %MistralTTS{} = config}, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         wire_module when is_atom(wire_module) <-
-           Keyword.get(settings, :wire_module, Vxpipe.Providers.Mistral.TTSSocket),
-         wire_options when is_list(wire_options) <- Keyword.get(settings, :wire_options, []),
-         true <- Keyword.keyword?(wire_options) do
-      public = MistralTTS.settings(config)
-
-      with {:ok, descriptor} <- MistralTTSSession.configure(public) do
-        {:ok, {MistralTTSSession, public},
          [config: config, wire_module: wire_module, wire_options: wire_options], descriptor}
       end
     else

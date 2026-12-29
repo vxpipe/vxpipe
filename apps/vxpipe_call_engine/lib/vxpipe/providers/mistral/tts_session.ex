@@ -2,42 +2,30 @@ defmodule Vxpipe.Providers.Mistral.TTSSession do
   @moduledoc false
   @behaviour Vxpipe.CallEngine.Speech.TTSProvider
   @behaviour Vxpipe.CallEngine.Speech.ContextTTSProvider
-  alias Vxpipe.CallEngine.Speech.{ContextTTSSession, Descriptor}
-  alias Vxpipe.Providers.Mistral.TTS
+  alias Vxpipe.CallEngine.Speech.{ContextTTSProvider, ContextTTSSession, Synthesis}
+  alias Vxpipe.Providers.Mistral.{TTS, TTSSocket}
+
+  defdelegate offerings(), to: TTS
+
+  def stream,
+    do:
+      ContextTTSProvider.stream(TTS, :untimed_socket,
+        socket: TTSSocket,
+        readiness: :provider_acknowledged,
+        interruption: :replace_socket
+      )
 
   @impl true
-  defdelegate models(), to: Vxpipe.Providers.Mistral.TTS
+  defdelegate models(), to: TTS
 
   @impl true
   def configure(options) do
-    with {:ok, public} <- TTS.public_options(options) do
-      Descriptor.new(
-        kind: :tts,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          channels: 1,
-          byte_order: :little,
-          signed?: true,
-          sample_rate: public.sample_rate
-        },
-        usage_identity: %{provider: :mistral, model: public.model, provenance: :locally_measured},
-        readiness: :provider_acknowledged,
-        endpointing: :none,
-        cache_identity: :crypto.hash(:sha256, :erlang.term_to_binary({:mistral_tts, 1, public}))
-      )
-    end
+    with {:ok, offer} <- TTS.offering(options), do: Synthesis.configure(offer, options)
   end
 
   @impl true
   def start_link(options),
-    do:
-      ContextTTSSession.start_link(
-        options,
-        __MODULE__,
-        {Vxpipe.Providers.Mistral.TTSSocket, :brutal_kill}
-      )
+    do: ContextTTSSession.start_link(options, __MODULE__, {TTSSocket, :brutal_kill})
 
   @impl true
   defdelegate speak(pid, reference, text), to: ContextTTSSession
@@ -49,8 +37,7 @@ defmodule Vxpipe.Providers.Mistral.TTSSession do
   defdelegate validate_text(text), to: TTS
 
   @impl true
-  def request_configuration(%TTS{} = config), do: configure(TTS.settings(config))
-  def request_configuration(_config), do: {:error, :invalid_configuration}
+  def request_configuration(config), do: ContextTTSProvider.configuration(__MODULE__, config)
 
   @impl true
   defdelegate connection_options(config), to: TTS

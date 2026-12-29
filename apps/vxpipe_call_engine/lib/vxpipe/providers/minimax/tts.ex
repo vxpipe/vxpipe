@@ -74,7 +74,7 @@ defmodule Vxpipe.Providers.MiniMax.TTS do
     do:
       Synthesis.request_protocol(TTSSession, TTSRequest, {:minimax_tts, 1},
         sample_rates: [16_000, 24_000],
-        languages?: true,
+        language_source: :parameter,
         named_only: false,
         auth: :optional_region,
         timing: :word,

@@ -23,7 +23,7 @@ defmodule Vxpipe.Providers.Google.TTS do
     do:
       Synthesis.request_protocol(TTSSession, TTSRequest, {:google_tts, 1},
         sample_rates: [24_000],
-        languages?: true,
+        language_source: :parameter,
         named_only: false,
         voice_catalog: NamedVoices
       )

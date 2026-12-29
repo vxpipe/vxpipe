@@ -54,7 +54,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateSynthesis do
   def profile(protocol) do
     Synthesis.request_protocol(__MODULE__, protocol, {:guest_request, 1},
       sample_rates: [16_000, 24_000],
-      languages?: true,
+      language_source: :parameter,
       named_only: false,
       timing: protocol.timing(),
       voice_catalog: __MODULE__

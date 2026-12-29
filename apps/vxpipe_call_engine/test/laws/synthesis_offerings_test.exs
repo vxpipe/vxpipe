@@ -22,6 +22,16 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
     law(other_rate(), expects: not NativeBinding.bound?({:wire, 24_000}, {:wire, 16_000}))
   end
 
+  # A model may name supported text languages without a socket language field.
+  laws "a transport cannot silently omit a mandatory language" do
+    law(selected(), expects: Synthesis.language_source?(:parameter, true, true))
+    law(in_text(), expects: Synthesis.language_source?(:input_text, false, true))
+    law(missing_input(), expects: not Synthesis.language_source?(:input_text, true, true))
+    law(unlisted(), expects: Synthesis.language_source?(:none, false, false))
+    law(crossed(), expects: not Synthesis.language_source?(:none, false, true))
+    law(absent(), expects: not Synthesis.language_source?(:none, true, false))
+  end
+
   # The resolver computes membership after intersecting provider and model languages.
   laws "a required wire language cannot be omitted or escape the allowed set" do
     law(automatic(), expects: Synthesis.language?(false, nil, false))

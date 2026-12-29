@@ -7,7 +7,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
-  alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
   alias Vxpipe.Providers.OpenAI.GPTLive
@@ -110,8 +109,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: provider})
       when provider in [
-             "cartesia",
-             "mistral"
+             "cartesia"
            ],
       do: Registry.resolve_capability(provider, :tts)
 
@@ -195,9 +193,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "rime", kind: :text_to_speech}, options),
     do: validate_provider(TTSSession, options)
-
-  defp validate_speech(%{provider: "mistral", kind: :text_to_speech}, options),
-    do: validate_provider(MistralTTSSession, options)
 
   defp validate_speech(%{provider: "cartesia", kind: :text_to_speech}, options),
     do: validate_provider(CartesiaTTSSession, options)

@@ -25,7 +25,7 @@ defmodule Vxpipe.Providers.Zenmux.TTS do
     do:
       Synthesis.request_protocol(TTSSession, TTSRequest, {:zenmux_tts, 1},
         sample_rates: [24_000],
-        languages?: false,
+        language_source: :none,
         named_only: true,
         voice_catalog: NamedVoices
       )

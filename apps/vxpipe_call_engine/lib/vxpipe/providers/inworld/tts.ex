@@ -28,7 +28,7 @@ defmodule Vxpipe.Providers.Inworld.TTS do
       Synthesis.context_protocol(TTSSession, {:inworld_tts, 1},
         auth: :api_key,
         sample_rates: [8_000, 16_000, 24_000, 48_000],
-        languages?: true,
+        language_source: :parameter,
         named_only: false,
         voice_catalog: Voices
       )

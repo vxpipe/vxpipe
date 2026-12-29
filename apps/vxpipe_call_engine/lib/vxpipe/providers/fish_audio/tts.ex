@@ -19,7 +19,7 @@ defmodule Vxpipe.Providers.FishAudio.TTS do
     do:
       Synthesis.request_protocol(TTSSession, TTSRequest, {:fish_audio_tts, 1},
         sample_rates: [16_000, 24_000],
-        languages?: true,
+        language_source: :parameter,
         named_only: false,
         voice_catalog: Voices
       )

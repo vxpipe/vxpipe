@@ -19,7 +19,7 @@ defmodule Vxpipe.Providers.Soniox.TTS do
       Synthesis.context_protocol(TTSSession, {:soniox_tts, 1},
         auth: :regional,
         sample_rates: [8_000, 16_000, 24_000, 48_000],
-        languages?: true,
+        language_source: :parameter,
         named_only: false,
         voice_catalog: Voices
       )

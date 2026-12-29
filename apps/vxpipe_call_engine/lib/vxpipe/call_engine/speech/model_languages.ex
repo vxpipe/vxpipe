@@ -8,14 +8,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   def descriptor(:stt, "deepgram", model),
     do: Vxpipe.Providers.Deepgram.Recognition.language_field(model)
 
-  def descriptor(:tts, "mistral", "voxtral-mini-tts-3-0"),
-    do:
-      field(
-        false,
-        "input_text",
-        ~w(ar ca de en es fr hi hu it ja ko nl no pl pt ro ru tr uk vi zh)
-      )
-
   def descriptor(:sts, "fish_audio", "live-3"),
     do: field(false, "en", ~w(en zh ja es pt fr de ko))
 

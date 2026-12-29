@@ -7,7 +7,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
-  alias Vxpipe.Providers.Mistral.TTS, as: MistralTTS
   alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Rime.TTS
@@ -48,18 +47,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
          {:ok, public} <- TTS.public_options(language ++ Keyword.put(options, :model, "coda")) do
       {:ok,
        language ++ [model: public.model, speaker: public.speaker, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(%CapabilitySelection{
-        provider: "mistral",
-        kind: :text_to_speech,
-        model: model,
-        options: input
-      }) do
-    with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
-         {:ok, public} <- MistralTTS.public_options(Keyword.put(options, :model, model)) do
-      {:ok, [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
     end
   end
 
