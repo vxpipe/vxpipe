@@ -169,6 +169,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanDestinationPr
              %{
                request
                | ring_timeout_ms: timeout,
+                 dialer_operation: operation(runtime.plan, transfer),
                  entry_attempt:
                    if(match?(%Vxpipe.CallEngine.EntryHandoff{}, transfer.trigger),
                      do: transfer.trigger.attempt
@@ -186,6 +187,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanDestinationPr
       _unavailable -> {:error, :destination_connection_unavailable}
     end
   end
+
+  defp operation(%{origin: :flow_editor_dialer}, transfer) do
+    {transfer.source_activation_id, transfer.command_id, transfer.tool_call_id}
+    |> :erlang.term_to_binary()
+    |> then(&:crypto.hash(:sha256, &1))
+  end
+
+  defp operation(_, _), do: nil
 
   defp remaining(deadline_ms),
     do: max(deadline_ms - System.monotonic_time(:millisecond), 0)

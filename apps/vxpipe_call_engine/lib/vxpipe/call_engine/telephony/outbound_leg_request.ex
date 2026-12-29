@@ -32,6 +32,7 @@ defmodule Vxpipe.CallEngine.Telephony.OutboundLegRequest do
                 service_reference: nil,
                 purpose: :transfer,
                 entry_attempt: nil,
+                dialer_operation: nil,
                 ring_timeout_ms: nil,
                 room_owner: nil,
                 attempt_id: nil
@@ -49,6 +50,7 @@ defmodule Vxpipe.CallEngine.Telephony.OutboundLegRequest do
           dtmf_source: :media_stream,
           purpose: :initial | :transfer,
           entry_attempt: reference() | nil,
+          dialer_operation: binary() | nil,
           ring_timeout_ms: pos_integer() | nil,
           room_owner: pid() | nil,
           attempt_id: reference() | nil,

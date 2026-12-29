@@ -160,6 +160,44 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanDestinationPr
            )
   end
 
+  test "dialer transfer preparation supplies the same opaque operation on a repeated command" do
+    plan = %{compile_plan() | origin: :flow_editor_dialer}
+    destination = Map.fetch!(plan.participants, "human-support")
+    incarnation = unique_id("rinc-dialer")
+    start_room_supervisors(incarnation)
+    request = %{request(plan, destination) | incarnation_id: incarnation}
+    connector = {Vxpipe.CallEngine.TestOutboundLegConnector, %{observer: self(), result: :failed}}
+
+    runtime = %Runtime{
+      plan: plan,
+      startup_options:
+        startup_options()
+        |> Keyword.put(:owner, self())
+        |> Keyword.put(:outbound_leg_connector, connector)
+    }
+
+    ids =
+      for id <- ["first", "first", "next"] do
+        command = %{request | command_id: id, tool_call_id: nil}
+
+        assert {:error, :destination_connection_unavailable} =
+                 HumanDestinationPreparer.prepare(
+                   command,
+                   runtime,
+                   destination,
+                   System.monotonic_time(:millisecond) + 2_000
+                 )
+
+        assert_receive {:test_outbound_leg_connect, _, %{dialer_operation: <<_::256>> = op}, _},
+                       2_000
+
+        op
+      end
+
+    assert [first, first, next] = ids
+    refute first == next
+  end
+
   test "a dial failure stops an already prepared destination voice" do
     plan = compile_plan()
     destination = Map.fetch!(plan.participants, "human-support")

@@ -13,6 +13,7 @@ defmodule Vxpipe.Calls.Repositories do
           | :data_destination_repository
           | :dialer_callback
           | :dialer_repository
+          | :dialer_transfer_repository
           | :dialer_usage_repository
           | :data_request_repository
           | :variable_grant_repository
