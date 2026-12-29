@@ -42,6 +42,9 @@
 - The first MCP flow validation after a restart no longer spends its
   timeout loading the bundled language model catalog. VxPipe prepares
   the catalog during startup.
+- Disconnecting a caller now closes speech recognition usage. Completed
+  turns keep their measured amounts once, and unused acknowledged requests
+  are cancelled without adding amounts.
 - GPT-Live can finish a reply while the call saves conversation history
   or waits for a mute acknowledgment during a transfer.
 - Phone recordings keep the last confirmed speech frame when a call ends

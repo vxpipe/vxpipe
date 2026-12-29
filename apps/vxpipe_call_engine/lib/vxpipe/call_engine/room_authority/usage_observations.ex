@@ -2,8 +2,30 @@ defmodule Vxpipe.CallEngine.RoomAuthority.UsageObservations do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Archive.Recorder
+  alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.RoomAuthority.{State, UsageSource}
   alias Vxpipe.CallEngine.Usage.{ArchiveProjection, Observation}
+
+  def detach_speech(state, %{speech_to_text: %{capability: capability}}) do
+    # Usage messages and the call reply come from the same process, in order.
+    # Drain only this still-bound source, including measurements queued before detach.
+    _ = SpeechToText.finish_usage(capability)
+    boundary = make_ref()
+    send(self(), boundary)
+    drain_speech(state, capability, boundary)
+  end
+
+  def detach_speech(state, _connection), do: state
+
+  defp drain_speech(state, capability, boundary) do
+    receive do
+      {:vxpipe_usage_observations, ^capability, observations} ->
+        state |> record(capability, observations) |> drain_speech(capability, boundary)
+
+      ^boundary ->
+        state
+    end
+  end
 
   @spec record(State.t(), pid(), [Observation.t()]) :: State.t()
   def record(%State{} = state, capability, observations)

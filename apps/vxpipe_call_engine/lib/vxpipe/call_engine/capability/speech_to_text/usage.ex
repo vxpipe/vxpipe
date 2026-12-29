@@ -76,6 +76,18 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.Usage do
 
   def observe_signal(%State{} = state, %Signal{}), do: state
 
+  def detach(%State{usage: usage} = state) do
+    completed? = usage != nil and MapSet.size(usage.finalized_turns) > 0
+    failed? = match?(%{turn: :provider_failed}, state.reported_stall)
+    outcome = detach_outcome(failed?, completed?, map_size(state.turn_indexes) > 0)
+    finish_session(%{state | usage_context: nil}, outcome)
+  end
+
+  @doc false
+  def detach_outcome(true, _, _), do: :failed
+  def detach_outcome(false, true, false), do: :succeeded
+  def detach_outcome(false, _, _), do: :cancelled
+
   @spec finish_session(State.t(), :succeeded | :failed | :cancelled) :: State.t()
   def finish_session(%State{usage: %SpeechToTextSession{} = session} = state, outcome)
       when outcome in [:succeeded, :failed, :cancelled] do
