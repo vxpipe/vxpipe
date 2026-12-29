@@ -33,7 +33,7 @@ defmodule Vxpipe.Console.Integration.STTRestartCompatibilityTest do
   end
 
   @tag :tmp_dir
-  test "fresh VMs prepare stored published onset choices and historical manual Scribe", context do
+  test "fresh VMs prepare published Scribe flows with omitted or explicit local VAD", context do
     {:ok, tenant, _} = Administration.bootstrap_tenant("STT restart", [:admin], context.options)
 
     {:ok, _credential} =
@@ -46,7 +46,7 @@ defmodule Vxpipe.Console.Integration.STTRestartCompatibilityTest do
         context.options
       )
 
-    snapshots =
+    encoded =
       for mode <- [:omitted, false, true] do
         {:ok, draft} = Vxpipe.Calls.save_flow(tenant.key, source(mode), context.options)
         assert draft.validation_errors == []
@@ -86,29 +86,11 @@ defmodule Vxpipe.Console.Integration.STTRestartCompatibilityTest do
           )
 
         {:ok, plan} = FlowCompiler.compile(spec, invocation, %{host_tools: %{}})
-        {mode, plan}
-      end
-
-    {:omitted, original} = List.keyfind(snapshots, :omitted, 0)
-    caller = Map.fetch!(original.participants, "caller")
-
-    historical = %{
-      caller
-      | capabilities: %{
-          caller.capabilities
-          | speech_to_text: Map.delete(caller.capabilities.speech_to_text, :vad)
-        }
-    }
-
-    legacy = %{original | participants: Map.put(original.participants, "caller", historical)}
-
-    encoded =
-      Enum.map([{:legacy, legacy} | snapshots], fn {mode, plan} ->
         selection = Map.fetch!(plan.participants, "caller").capabilities.speech_to_text
 
         {mode, ResolvedPlanCodec.encode(plan),
          CapabilitySelection.identity(selection, tenant.key)}
-      end)
+      end
 
     path = Path.join(context.tmp_dir, "published-stt-snapshots.bin")
     File.write!(path, :erlang.term_to_binary(encoded, [:deterministic]))
@@ -125,7 +107,7 @@ defmodule Vxpipe.Console.Integration.STTRestartCompatibilityTest do
 
       assert status == 0, "fresh-VM STT preparation failed:\n#{output}"
 
-      for mode <- [:legacy, :omitted, false, true],
+      for mode <- [:omitted, false, true],
           do: assert(output =~ "STT restart snapshot verified: #{mode}")
     end
   end

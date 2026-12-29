@@ -9,13 +9,13 @@ defmodule Vxpipe.CallEngine.Flow.STTVADSelectionTest do
   test "caller STT defaults to false and accepts booleans independently of upstream options" do
     for input <- selections() do
       assert {:ok, omitted} = CapabilitySelection.new(input, :speech_to_text, @path)
-      refute CapabilitySelection.vad?(omitted)
+      assert omitted.vad == false
 
       for enabled <- [false, true] do
         assert {:ok, configured} =
                  CapabilitySelection.new(Map.put(input, :vad, enabled), :speech_to_text, @path)
 
-        assert CapabilitySelection.vad?(configured) == enabled
+        assert configured.vad == enabled
         assert {:ok, options} = CapabilityCatalog.speech_options(configured)
         refute Keyword.has_key?(options, :vad)
         assert {:ok, provider} = CapabilityCatalog.adapter(configured)
@@ -54,7 +54,7 @@ defmodule Vxpipe.CallEngine.Flow.STTVADSelectionTest do
     end
   end
 
-  test "false preserves old pinned selection identity and true changes it" do
+  test "omitted and explicit VAD keep the selection IDs issued by v0.8.0" do
     input = %{provider: "morse", model: "morse"}
     assert {:ok, omitted} = CapabilitySelection.new(input, :speech_to_text, @path)
 
@@ -64,17 +64,13 @@ defmodule Vxpipe.CallEngine.Flow.STTVADSelectionTest do
     assert {:ok, enabled} =
              CapabilitySelection.new(Map.put(input, :vad, true), :speech_to_text, @path)
 
-    historical = Map.drop(omitted, [:vad, :languages])
+    assert omitted == disabled
 
-    expected =
-      :crypto.hash(:sha256, :erlang.term_to_binary({"tenant", historical}, [:deterministic]))
-      |> Base.encode16(case: :lower)
+    assert CapabilitySelection.identity(disabled, "tenant") ==
+             "58efe82988edc460bf6d9fb06ef53efd9e6adaa9c6bfbb3b7a6935bb09b501e0"
 
-    assert CapabilitySelection.identity(omitted, "tenant") == expected
-    assert CapabilitySelection.identity(disabled, "tenant") == expected
-    assert CapabilitySelection.identity(enabled, "tenant") != expected
-    assert :ok = CapabilitySelection.validate(historical, @path)
-    refute CapabilitySelection.vad?(historical)
+    assert CapabilitySelection.identity(enabled, "tenant") ==
+             "533e3cd58542051fff4842fd2446322aaca3a769c3a192864429dd1c5ff9f61e"
   end
 
   defp selections do
@@ -86,6 +82,9 @@ defmodule Vxpipe.CallEngine.Flow.STTVADSelectionTest do
       },
       %{provider: "google", model: "gemini-3.5-transcribe-live"},
       %{provider: "cartesia", model: "ink-2"},
+      %{provider: "assemblyai", model: "assemblyai-stt-3-7-realtime-agent"},
+      %{provider: "inworld", model: "inworld/inworld-stt-1"},
+      %{provider: "sarvam", model: "saaras:v4"},
       %{provider: "elevenlabs", model: "scribe_v2_realtime"},
       %{provider: "morse", model: "morse"}
     ]

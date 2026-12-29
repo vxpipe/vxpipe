@@ -9,7 +9,7 @@ defmodule Vxpipe.Console.Test.STTRestartProbe do
   def run(path) do
     ResolvedCallPlan.ensure_data_loaded!()
     Code.ensure_loaded!(CapabilitySelection)
-    modes = [:legacy, :omitted, false, true]
+    modes = [:omitted, false, true]
     snapshots = path |> File.read!() |> :erlang.binary_to_term([:safe])
     true = Enum.all?(snapshots, fn {mode, _encoded, _identity} -> mode in modes end)
     Enum.each(snapshots, &prepare/1)
@@ -55,17 +55,12 @@ defmodule Vxpipe.Console.Test.STTRestartProbe do
       )
 
     runtime = Map.fetch!(startup.speech_to_text_runtimes, caller.participant_id)
-    {provider, options} = runtime.provider
-
-    if mode == :legacy do
-      STTSession = provider
-      :manual = Keyword.fetch!(options, :commit_strategy)
-      false = Map.has_key?(caller.capabilities.speech_to_text, :vad)
-    else
-      ConversationalSTT = provider
-      true = Keyword.fetch!(options, :vad) == (mode == true)
-      :vad = options |> Keyword.fetch!(:options) |> Keyword.fetch!(:commit_strategy)
-    end
+    {ConversationalSTT, options} = runtime.provider
+    local_vad = mode == true
+    ^local_vad = caller.capabilities.speech_to_text.vad
+    ^local_vad = Keyword.fetch!(options, :vad)
+    STTSession = Keyword.fetch!(options, :provider)
+    :vad = options |> Keyword.fetch!(:options) |> Keyword.fetch!(:commit_strategy)
 
     {:ok, supervisor} =
       Supervisor.start_link([{CapabilityTree, owner: self()}],
@@ -77,7 +72,7 @@ defmodule Vxpipe.Console.Test.STTRestartProbe do
 
     {:ok, session, :starting} =
       Session.start(CapabilityTree.scope(tree),
-        provider: provider,
+        provider: ConversationalSTT,
         options: options,
         private: runtime.provider_private,
         start_timeout: 30_000
@@ -91,8 +86,8 @@ defmodule Vxpipe.Console.Test.STTRestartProbe do
     end
 
     {:ok, descriptor} = Session.describe(session)
-    expected_endpoint = if mode == :legacy, do: :local_gap, else: :inferred_gap
-    true = descriptor.endpointing == expected_endpoint
+    expected_endpoint = if local_vad, do: :local_gap, else: :provider_gap
+    ^expected_endpoint = descriptor.endpointing
     monitor = Process.monitor(Session.tree(session))
     :ok = Session.close(session)
 

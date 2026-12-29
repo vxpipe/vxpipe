@@ -80,8 +80,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
   defp valid_shape?(selection) do
     keys = MapSet.new(Map.keys(selection))
 
-    MapSet.difference(keys, MapSet.new([:vad, :languages])) ==
-      MapSet.new([:__struct__ | @enforce_keys]) and
+    MapSet.delete(keys, :languages) == MapSet.new([:__struct__, :vad | @enforce_keys]) and
       valid_vad?(selection) and
       selection.kind in [
         :speech_to_text,
@@ -106,9 +105,8 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
     do: is_binary(name) and Regex.match?(~r/\A[A-Za-z0-9_-]{1,128}\z/, name)
 
   def identity(%__MODULE__{} = selection, tenant_id) do
-    # False is also the meaning of old snapshots without this optional field.
-    # Preserve their identity rather than rehashing existing pinned selections.
-    selection = if vad?(selection), do: selection, else: Map.delete(selection, :vad)
+    # Released integration IDs omit default values from the hash input.
+    selection = if selection.vad, do: selection, else: Map.delete(selection, :vad)
 
     selection =
       if languages(selection) == [], do: Map.delete(selection, :languages), else: selection
@@ -160,9 +158,6 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
       )
   end
 
-  def vad?(%__MODULE__{vad: enabled}) when is_boolean(enabled), do: enabled
-  def vad?(%__MODULE__{}), do: false
-
   defp vad(input, :speech_to_text, path) do
     case Map.get(input, :vad, false) do
       value when is_boolean(value) -> {:ok, value}
@@ -172,10 +167,10 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
 
   defp vad(_input, _kind, _path), do: {:ok, false}
 
-  defp valid_vad?(%__MODULE__{kind: kind} = selection) do
-    value = Map.get(selection, :vad, false)
-    is_boolean(value) and (kind == :speech_to_text or value == false)
-  end
+  @doc false
+  def valid_vad?(%{kind: :speech_to_text, vad: value}), do: is_boolean(value)
+  def valid_vad?(%{vad: false}), do: true
+  def valid_vad?(_selection), do: false
 
   defp required_string(input, key, path) do
     with {:ok, value} <- FlowValidation.fetch(input, key, @code, @message, path) do

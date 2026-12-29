@@ -73,9 +73,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
     end
   end
 
-  # Persisted pre-change plans do not contain the common field. Preserve their
-  # existing native onset/manual Scribe behavior instead of rewriting a pin.
-  def conversation(_historical_selection, provider, private), do: {:ok, provider, private}
+  def conversation(_selection, _provider, _private), do: {:error, :invalid_configuration}
 
   def provider({AssemblyAISTTSession, %AssemblyAISTT{} = config}, settings) do
     with nil <- Keyword.get(settings, :transport),

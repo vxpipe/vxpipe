@@ -67,9 +67,14 @@ the room creates public turn/command identities.
 
 ## Input and caller turns
 
-Human STT starts on the first nonempty transcript and ends on the recognizer's
+When a Flow omits `speech_to_text.vad`, the compiler records `false`. Human STT
+then starts on the first nonempty transcript and ends on the recognizer's
 endpoint. Provider onset hints alone cannot bypass the default. Empty
 transcripts do not create model input.
+
+Both settings use `ConversationalSTT`. A compiled selection must contain a
+boolean `vad` field. Scribe uses continuous provider VAD commits in both modes,
+independently of local voice activity detection.
 
 `speech_to_text.vad: true` makes allocation-owned Silero the authority for both
 boundaries through `Speech.LocalTurnEnd`, following Pipecat's speech-timeout stop
