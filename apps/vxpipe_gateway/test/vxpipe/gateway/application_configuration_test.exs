@@ -1,8 +1,38 @@
 defmodule Vxpipe.Gateway.ApplicationConfigurationTest do
   use ExUnit.Case, async: false
 
+  alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Gateway.{Application, CallAdmission, CallCleanupReconciler, CallCreation}
   alias Vxpipe.Gateway.Telephony.CallIngress
+
+  test "Gateway prepares the language model catalog before accepting flow requests" do
+    # A fresh VM prevents earlier tests from satisfying the first lookup.
+    opts = %{connection: :standard_io, args: [~c"+S", ~c"2:2", ~c"-pa" | :code.get_path()]}
+    peer = start_supervised!(%{id: :gateway_peer, start: {:peer, :start_link, [opts]}})
+    engine = Vxpipe.CallEngine.Application
+
+    settings = [
+      vxpipe_call_engine: [{engine, Elixir.Application.fetch_env!(:vxpipe_call_engine, engine)}],
+      vxpipe_gateway: [{Application, [http: [enabled: false]]}]
+    ]
+
+    :ok = :peer.call(peer, :application, :set_env, [settings])
+    assert {:ok, _} = :peer.call(peer, :application, :ensure_all_started, [:vxpipe_calls], 30_000)
+    assert :peer.call(peer, LLMDB, :epoch, []) == 0
+
+    assert {:ok, _} =
+             :peer.call(peer, :application, :ensure_all_started, [:vxpipe_gateway], 30_000)
+
+    ready = :peer.call(peer, LLMDB, :epoch, [])
+    assert ready > 0
+
+    for model <- ["gpt-6-luna", "gpt-5"] do
+      selection = %{provider: "openai", model: model}
+
+      assert {:ok, _} = :peer.call(peer, CapabilitySelection, :new, [selection, :llm, []])
+      assert :peer.call(peer, LLMDB, :epoch, []) == ready
+    end
+  end
 
   test "one managed setting reaches default HTTP, MCP and incoming backends" do
     archive = [enabled: true, writer: {SyntheticArchive, []}]
