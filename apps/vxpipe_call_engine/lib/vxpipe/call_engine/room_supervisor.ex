@@ -453,12 +453,13 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
   end
 
   defp inspection(%ResolvedCallPlan{origin: :flow_editor_dialer} = plan, options) do
-    with {:ok, incarnation, port, expiry} <-
+    with {:ok, incarnation, port, expiry, owner} <-
            Vxpipe.CallEngine.LiveInspection.Buffer.claim(
              Keyword.get(options, :dialer_buffer),
              plan
            ),
-         meter when is_pid(meter) <- Keyword.get(options, :dialer_meter) do
+         meter when is_pid(meter) <- Keyword.get(options, :dialer_meter),
+         true <- Vxpipe.CallEngine.DialerLifetime.available?(owner, meter, expiry) do
       policy = archive_source_policy(options)
 
       private =
@@ -467,12 +468,13 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
           archive_handoff: nil,
           archive: [enabled: false, source_policy: policy],
           dialer_inspection_port: port,
+          dialer_owner: owner,
           dialer_usage: {meter, expiry}
         )
 
       {:ok, incarnation, private}
     else
-      nil -> {:error, :private_meter_required}
+      empty when empty in [nil, false] -> {:error, :private_meter_required}
       _ -> {:error, :private_inspection_required}
     end
   end
@@ -496,6 +498,7 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
       call_lifecycle: call_lifecycle_options(runtime_options),
       live_inspection: live_inspection_options(),
       dialer_inspection_port: Keyword.get(runtime_options, :dialer_inspection_port),
+      dialer_owner: Keyword.get(runtime_options, :dialer_owner),
       dialer_usage: Keyword.get(runtime_options, :dialer_usage),
       recording_configured:
         Keyword.get(Keyword.get(runtime_options, :recording, []), :enabled, false),
@@ -517,7 +520,7 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
     case DynamicSupervisor.start_child(__MODULE__, {RoomIncarnationSupervisor, options}) do
       {:ok, supervisor} ->
         source_started(archive.handoff, supervisor)
-        {:ok, RoomAuthority.snapshot(plan.tenant_id, plan.room_id)}
+        planned_snapshot(plan, incarnation_id, supervisor)
 
       {:error, {:shutdown, {:failed_to_start_child, RoomAuthority, {:already_started, _pid}}}} ->
         source_stopped(archive.handoff, :room_already_exists)
@@ -525,14 +528,30 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
 
       {:error, _reason} ->
         source_stopped(archive.handoff, :room_start_failed)
-
-        {:error,
-         Error.new(
-           :room_start_failed,
-           "The room incarnation could not be started.",
-           retryable: true
-         )}
+        start_failed()
     end
+  end
+
+  defp planned_snapshot(%{origin: :flow_editor_dialer} = plan, incarnation, supervisor) do
+    case RoomAuthority.snapshot(plan.tenant_id, plan.room_id) do
+      %{incarnation_id: ^incarnation} = snapshot -> {:ok, snapshot}
+      _ -> retire_private(supervisor)
+    end
+  catch
+    :exit, _ -> retire_private(supervisor)
+  end
+
+  defp planned_snapshot(plan, _, _),
+    do: {:ok, RoomAuthority.snapshot(plan.tenant_id, plan.room_id)}
+
+  defp retire_private(supervisor) do
+    _ = DynamicSupervisor.terminate_child(__MODULE__, supervisor)
+    start_failed()
+  end
+
+  defp start_failed do
+    {:error,
+     Error.new(:room_start_failed, "The room incarnation could not be started.", retryable: true)}
   end
 
   defp prepare_archive(runtime_options) do

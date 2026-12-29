@@ -170,7 +170,7 @@ defmodule Vxpipe.CallEngine.LiveInspection.Buffer do
          live,
          identity == Map.delete(state.identity, :incarnation_id)
        ) do
-      {:reply, {:ok, state.identity.incarnation_id, state.port, state.expires_at},
+      {:reply, {:ok, state.identity.incarnation_id, state.port, state.expires_at, state.owner},
        %{state | claimed: true}}
     else
       {:reply, {:error, :private_inspection_required}, state}

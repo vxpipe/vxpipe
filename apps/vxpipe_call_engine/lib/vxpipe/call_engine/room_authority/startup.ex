@@ -115,7 +115,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.Startup do
       text_to_speech: Keyword.get(speech_runtime, :text_to_speech)
     ]
 
-    with {:ok, entries} <- PlanStartup.entries(plan),
+    with :ok <- Vxpipe.CallEngine.DialerLifetime.check(plan, options),
+         {:ok, entries} <- PlanStartup.entries(plan),
          {:ok, _caller_snapshot, state} <-
            ParticipantLifecycle.start(entries.caller_command, state),
          {:ok, state} <- start_human_receiver(entries, state),

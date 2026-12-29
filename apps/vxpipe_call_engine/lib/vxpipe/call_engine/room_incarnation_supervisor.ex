@@ -23,9 +23,11 @@ defmodule Vxpipe.CallEngine.RoomIncarnationSupervisor do
     identity = Keyword.get(options, :plan) || Keyword.fetch!(options, :command)
     incarnation = Keyword.fetch!(options, :incarnation_id)
 
-    Supervisor.start_link(__MODULE__, {options, diagnostic_children},
-      name: via(identity.tenant_id, identity.room_id, incarnation)
-    )
+    with :ok <- Vxpipe.CallEngine.DialerLifetime.check(identity, options) do
+      Supervisor.start_link(__MODULE__, {options, diagnostic_children},
+        name: via(identity.tenant_id, identity.room_id, incarnation)
+      )
+    end
   end
 
   def monitor(tenant_id, room_id, incarnation_id) do
@@ -202,7 +204,9 @@ defmodule Vxpipe.CallEngine.RoomIncarnationSupervisor do
   defp live_inspection_child(options) do
     case Keyword.get(options, :plan) do
       %ResolvedCallPlan{origin: :flow_editor_dialer} ->
-        []
+        {meter, expiry} = Keyword.fetch!(options, :dialer_usage)
+        owner = Keyword.fetch!(options, :dialer_owner)
+        [Vxpipe.CallEngine.DialerLifetime.child_spec({owner, meter, expiry})]
 
       %ResolvedCallPlan{} = plan ->
         settings = Keyword.fetch!(options, :live_inspection)

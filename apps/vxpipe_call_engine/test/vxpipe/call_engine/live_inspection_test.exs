@@ -262,6 +262,109 @@ defmodule Vxpipe.CallEngine.LiveInspectionTest do
     assert_receive {:DOWN, ^mon, :process, ^buffer, _}, 1000
   end
 
+  test "a stopped private meter cannot open a new room" do
+    plan = dialer()
+    meter = start_supervised!({Agent, fn -> :meter end})
+    monitor = Process.monitor(meter)
+    Agent.stop(meter)
+    assert_receive {:DOWN, ^monitor, :process, ^meter, :normal}
+    buffer = start_supervised!(Buffer.dialer(plan, self(), DateTime.add(DateTime.utc_now(), 60)))
+
+    assert {:error, :private_meter_required} =
+             CallEngine.TestCallStartup.start_call(plan,
+               dialer_buffer: buffer,
+               dialer_meter: meter
+             )
+  end
+
+  test "a private room delayed in the supervisor cannot start Entry after meter loss" do
+    plan = dialer()
+    meter = start_supervised!({Agent, fn -> :meter end})
+    buffer = start_supervised!(Buffer.dialer(plan, self(), DateTime.add(DateTime.utc_now(), 60)))
+    parent = self()
+    supervisor = Process.whereis(CallEngine.RoomSupervisor)
+    :sys.suspend(supervisor)
+
+    try do
+      request =
+        start_supervised!(
+          {Task,
+           fn ->
+             result =
+               try do
+                 CallEngine.TestCallStartup.start_call_raw(plan,
+                   dialer_buffer: buffer,
+                   dialer_meter: meter
+                 )
+               catch
+                 :exit, _ -> :crash
+               end
+
+             send(parent, {:admission, result})
+           end}
+        )
+
+      await_queued(supervisor, request, System.monotonic_time(:millisecond) + 2_000)
+      Agent.stop(meter)
+    after
+      :sys.resume(supervisor)
+    end
+
+    assert_receive {:admission, result}, 2_000
+    assert {:error, %CallEngine.Error{code: :room_start_failed}} = result
+    assert {:ok, %{records: []}} = Buffer.private_snapshot(buffer)
+  end
+
+  defp await_queued(supervisor, request, deadline) do
+    {:messages, messages} = Process.info(supervisor, :messages)
+
+    unless Enum.any?(messages, &match?({:"$gen_call", {^request, _}, _}, &1)) do
+      assert System.monotonic_time(:millisecond) < deadline
+
+      receive do
+        {:admission, result} -> flunk("unexpected early admission #{inspect(result)}")
+      after
+        5 -> await_queued(supervisor, request, deadline)
+      end
+    end
+  end
+
+  for loss <- [:owner, :meter, :cutoff] do
+    @loss loss
+    test "a dialer room tree retires on #{loss} independently of the browser and cleanup worker" do
+      owner = start_supervised!({Agent, fn -> :owner end}, id: :owner)
+      meter = start_supervised!({Agent, fn -> :meter end}, id: :meter)
+      plan = dialer()
+      ttl = if @loss == :cutoff, do: 1_000, else: 60_000
+      expires_at = DateTime.add(DateTime.utc_now(), ttl, :millisecond)
+      buffer = start_supervised!(Buffer.dialer(plan, owner, expires_at))
+
+      assert {:ok, room} =
+               CallEngine.TestCallStartup.start_call(plan,
+                 dialer_buffer: buffer,
+                 dialer_meter: meter
+               )
+
+      assert {:ok, monitor} =
+               CallEngine.monitor_room_completion(
+                 plan.tenant_id,
+                 plan.room_id,
+                 room.incarnation_id
+               )
+
+      try do
+        lose(@loss, owner, meter, buffer)
+        assert_receive {:DOWN, ^monitor, :process, _, :shutdown}, 2_500
+      after
+        if @loss == :cutoff, do: :sys.resume(buffer)
+      end
+    end
+  end
+
+  defp lose(:owner, owner, _, _), do: Agent.stop(owner)
+  defp lose(:meter, _, meter, _), do: Agent.stop(meter)
+  defp lose(:cutoff, _, _, buffer), do: :sys.suspend(buffer)
+
   defp dialer do
     plan = resolved_plan()
 
