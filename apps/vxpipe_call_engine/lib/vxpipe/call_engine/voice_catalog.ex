@@ -111,8 +111,13 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
       else: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
   end
 
-  defp adapter(provider, _, _) when provider in ["google", "zenmux", "openai", "deepgram"],
+  defp adapter(provider, _, _) when provider in ["openai", "deepgram"],
     do: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
+
+  defp adapter(provider, "text_to_speech", %{id: model}) do
+    with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.resolve(:tts, provider, model),
+         do: {:ok, offer.protocol.speech_protocol().voice_catalog}
+  end
 
   defp adapter(_, _, _), do: {:error, :invalid_voice_scope}
 

@@ -1,0 +1,230 @@
+defmodule Vxpipe.CallEngine.Speech.Synthesis do
+  @moduledoc """
+  Public synthesis choices and the operations an installed TTS protocol must
+  supply. A host may narrow the model's rates, languages and voice choices.
+  Credentials and request execution stay in the selected protocol.
+  """
+
+  alias Vxpipe.CallEngine.Flow.CapabilitySelection
+  alias Vxpipe.CallEngine.Speech.{ConversationLanguages, Descriptor, LocalBinding, Model}
+  alias Vxpipe.CallEngine.Speech.{Offering, RequestTTSProvider, TTSProvider}
+
+  @enforce_keys [:name, :voice_default, :sample_rate, :sample_rates, :timing]
+  defstruct @enforce_keys ++
+              [
+                voice_parameter: :voice,
+                voice_names: [],
+                named_only: false,
+                languages: [],
+                language_default: nil,
+                rate_option?: false,
+                input: __MODULE__
+              ]
+
+  @invalid {:error, :invalid_configuration}
+  @fields [
+    :voice_default,
+    :named_only,
+    :sample_rates,
+    :sample_rate,
+    :languages,
+    :language_default
+  ]
+
+  def selection_kind, do: :text_to_speech
+
+  def request_protocol(session, driver, cache, limits) do
+    %{
+      capability: :tts,
+      session: session,
+      input: __MODULE__,
+      auth: :api_key,
+      transport: {:request, driver},
+      completion: :response_end,
+      timing: :untimed_socket,
+      interruption: :cancel,
+      readiness: :initialized,
+      provenance: :locally_measured,
+      cache: cache,
+      sample_rates: Keyword.fetch!(limits, :sample_rates),
+      languages?: Keyword.fetch!(limits, :languages?),
+      named_only: Keyword.fetch!(limits, :named_only),
+      voice_catalog: Keyword.fetch!(limits, :voice_catalog)
+    }
+  end
+
+  def protocol?(%{
+        capability: :tts,
+        session: session,
+        input: input,
+        auth: :api_key,
+        transport: {:request, request},
+        completion: completion,
+        timing: timing,
+        interruption: interruption,
+        readiness: :initialized,
+        provenance: :locally_measured,
+        cache: {tag, version},
+        sample_rates: rates,
+        languages?: languages,
+        named_only: named,
+        voice_catalog: voices
+      }) do
+    Offering.session?(session, TTSProvider) and Offering.session?(session, RequestTTSProvider) and
+      Offering.implements?(request, run: 3) and request?(completion, timing, interruption) and
+      Offering.implements?(input, selection: 2, public_options: 2) and
+      Offering.implements?(voices, filters: 0, list: 4, get: 4) and
+      Descriptor.valid_label?(tag) and is_integer(version) and version > 0 and
+      Offering.valid_rates?(rates) and is_boolean(languages) and is_boolean(named)
+  end
+
+  def protocol?(_), do: false
+
+  @doc false
+  def request?(completion, timing, interruption),
+    do: completion == :response_end and timing == :untimed_socket and interruption == :cancel
+
+  @doc false
+  def voice_policy?(required, requested),
+    do: is_boolean(required) and is_boolean(requested) and (not required or requested)
+
+  def compatible?(rules, protocol) do
+    rules.input == protocol.input and rules.timing == protocol.timing and
+      (protocol.languages? or rules.languages == []) and
+      voice_policy?(protocol.named_only, rules.named_only) and
+      Offering.subset?(rules.sample_rates, protocol.sample_rates)
+  end
+
+  def narrow(rules, options, entry) do
+    with true <- Enum.all?(Keyword.keys(options), &(&1 in @fields)),
+         result = struct!(rules, options),
+         true <- Offering.valid_rates?(result.sample_rates),
+         true <- Offering.subset?(result.sample_rates, rules.sample_rates),
+         true <- result.sample_rate in result.sample_rates,
+         true <- Offering.subset?(result.languages, rules.languages),
+         true <- language_default?(result, rules),
+         true <- voice_policy?(rules.named_only, result.named_only),
+         true <- valid_default?(entry, rules),
+         true <- valid_default?(entry, result) do
+      {:ok, result}
+    else
+      _ -> @invalid
+    end
+  end
+
+  defp language_default?(%{language_default: value}, %{language_default: value}), do: true
+  defp language_default?(%{language_default: "input_text", languages: []}, _), do: true
+  defp language_default?(_, _), do: false
+
+  defp valid_default?(entry, rules) do
+    Offering.implements?(entry.model, valid_voice?: 2) and
+      valid_voice?(Map.put(entry, :rules, rules), rules.voice_default)
+  end
+
+  def admitted?(offer), do: valid_default?(offer, offer.rules)
+
+  defp valid_voice?(offer, voice) do
+    offer.model.valid_voice?(offer.variant, voice) and
+      (not offer.rules.named_only or voice in offer.rules.voice_names)
+  end
+
+  def public_model(offer) do
+    rules = offer.rules
+    voice = Model.free_voice(rules.voice_default, Atom.to_string(rules.voice_parameter))
+    Model.new(offer.id, rules.name, offer.default, voice)
+  end
+
+  def languages(%{language_default: nil}), do: nil
+
+  def languages(rules),
+    do: %{multiple: false, default: rules.language_default, values: rules.languages}
+
+  def hints(rules, preferences),
+    do: ConversationLanguages.resolve_supported(preferences, rules.languages, false)
+
+  def selection_options(offer, selection) do
+    with false <- selection.vad,
+         {:ok, input} <- offer.rules.input.selection(offer, selection),
+         {:ok, public} <- validate(offer, input) do
+      {:ok, offer.protocol.settings(public)}
+    else
+      _ -> {:error, :unsupported_capability}
+    end
+  end
+
+  def selection(offer, selection) do
+    rules = offer.rules
+    fields = [rules.voice_parameter] ++ if(rules.rate_option?, do: [:sample_rate], else: [])
+
+    with {:ok, options} <- Offering.normalize(selection.options, fields),
+         {:ok, language} <- selected_language(rules, CapabilitySelection.languages(selection)) do
+      {:ok, [model: offer.id] ++ language ++ options}
+    end
+  end
+
+  defp selected_language(_, []), do: {:ok, []}
+
+  defp selected_language(rules, [code]) do
+    if code in rules.languages, do: {:ok, [language: code]}, else: @invalid
+  end
+
+  defp selected_language(_, _), do: @invalid
+
+  def validate(offer, options) do
+    with true <- Offering.keywords?(options),
+         {:ok, public} <- offer.rules.input.public_options(offer, options),
+         true <- public.model == offer.id and public.sample_rate in offer.rules.sample_rates,
+         true <- valid_voice?(offer, Map.fetch!(public, offer.rules.voice_parameter)) do
+      {:ok, public}
+    else
+      _ -> @invalid
+    end
+  end
+
+  def public_options(offer, options) do
+    rules = offer.rules
+    voice = rules.voice_parameter
+    defaults = [model: offer.id] ++ [{voice, rules.voice_default}]
+    rates = if rules.rate_option?, do: [sample_rate: rules.sample_rate], else: []
+    languages = if rules.languages == [], do: [], else: [language: nil]
+
+    with {:ok, options} <- Keyword.validate(options, defaults ++ rates ++ languages),
+         {code, options} = Keyword.pop(options, :language),
+         true <- is_nil(code) or code in rules.languages do
+      public = Map.put_new(Map.new(options), :sample_rate, rules.sample_rate)
+      {:ok, if(is_nil(code), do: public, else: Map.put(public, :language, code))}
+    else
+      _ -> @invalid
+    end
+  end
+
+  def configure(offer, options) do
+    with {:ok, public} <- validate(offer, options), do: describe(offer, public)
+  end
+
+  def describe(offer, public) do
+    protocol = offer.protocol.speech_protocol()
+    {tag, version} = protocol.cache
+
+    Descriptor.new(
+      kind: :tts,
+      settings: public,
+      format: %{
+        encoding: :linear16,
+        container: :raw,
+        channels: 1,
+        byte_order: :little,
+        signed?: true,
+        sample_rate: public.sample_rate
+      },
+      usage_identity: %{
+        provider: offer.provider,
+        model: LocalBinding.usage_model(offer),
+        provenance: protocol.provenance
+      },
+      readiness: protocol.readiness,
+      endpointing: :none,
+      cache_identity: :crypto.hash(:sha256, :erlang.term_to_binary({tag, version, public}))
+    )
+  end
+end

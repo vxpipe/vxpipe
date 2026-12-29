@@ -1,0 +1,25 @@
+defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
+  use ExUnit.Case, async: true
+  use Lynx.Case
+
+  alias Vxpipe.CallEngine.Speech.Synthesis
+
+  @moduletag :laws
+
+  # Inputs represent validated names. The driver owns the catalog and syntax check.
+  laws "a named voice requirement cannot be removed by a model exception" do
+    law(validated(), expects: Synthesis.voice_policy?(false, false))
+    law(allow_list(), expects: Synthesis.voice_policy?(false, true))
+    law(named(), expects: Synthesis.voice_policy?(true, true))
+    law(widened(), expects: not Synthesis.voice_policy?(true, false))
+  end
+
+  # A request task completes on response end and can be cancelled by its owner.
+  # The event-stream decoder supplies audio only.
+  laws "an untimed audio request never promises flush, receipts or uninterrupted output" do
+    law(request(), expects: Synthesis.request?(:response_end, :untimed_socket, :cancel))
+    law(receipts(), expects: not Synthesis.request?(:response_end, :receipt, :cancel))
+    law(flush(), expects: not Synthesis.request?(:flush, :untimed_socket, :cancel))
+    law(interruption(), expects: not Synthesis.request?(:response_end, :untimed_socket, :ignore))
+  end
+end

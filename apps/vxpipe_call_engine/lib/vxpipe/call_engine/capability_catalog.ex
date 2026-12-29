@@ -9,8 +9,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.FishAudio.TTSSession, as: FishAudioTTSSession
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
-  alias Vxpipe.Providers.Google.TTSSession, as: GoogleTTSSession
-  alias Vxpipe.Providers.Zenmux.TTSSession, as: ZenmuxTTSSession
   alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
   alias Vxpipe.Providers.MiniMax.TTSSession, as: MiniMaxTTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
@@ -116,12 +114,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "rime"}),
     do: Registry.resolve_capability("rime", :tts)
 
-  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "zenmux"}),
-    do: Registry.resolve_capability("zenmux", :tts)
-
-  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "google"}),
-    do: Registry.resolve_capability("google", :tts)
-
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: provider})
       when provider in [
              "assemblyai",
@@ -173,6 +165,12 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
          do: Registry.resolve_capability(provider, :stt)
   end
 
+  def adapter(%CapabilitySelection{kind: :text_to_speech} = selection) do
+    with {:ok, offer} <-
+           Vxpipe.CallEngine.Speech.Offerings.resolve(:tts, selection.provider, selection.model),
+         do: {:ok, offer.session}
+  end
+
   def adapter(_selection), do: {:error, :unsupported_capability}
 
   def credential_required?(%CapabilitySelection{provider: provider}),
@@ -221,12 +219,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   defp validate_speech(%{provider: "rime", kind: :text_to_speech}, options),
     do: validate_provider(TTSSession, options)
 
-  defp validate_speech(%{provider: "zenmux", kind: :text_to_speech}, options),
-    do: validate_provider(ZenmuxTTSSession, options)
-
-  defp validate_speech(%{provider: "google", kind: :text_to_speech}, options),
-    do: validate_provider(GoogleTTSSession, options)
-
   defp validate_speech(%{provider: "soniox", kind: :text_to_speech}, options),
     do: validate_provider(SonioxTTSSession, options)
 
@@ -264,7 +256,8 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   defp validate_speech(%{provider: "elevenlabs", kind: :speech_to_speech}, options),
     do: validate_provider(RealtimeSession, options)
 
-  defp validate_speech(%{kind: :speech_to_text} = selection, options) do
+  defp validate_speech(%{kind: kind} = selection, options)
+       when kind in [:speech_to_text, :text_to_speech] do
     with {:ok, provider} <- adapter(selection), do: validate_provider(provider, options)
   end
 

@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
   Only the provider declaration can supply modules, limits or a wire spelling.
   """
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.CallEngine.Speech.{LocalBinding, Offering, Offerings, Recognition}
+  alias Vxpipe.CallEngine.Speech.{LocalBinding, Offering, Offerings, Recognition, Synthesis}
 
   @enforce_keys [
     :capability,
@@ -22,7 +22,7 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
 
   @invalid {:error, :invalid_offering}
   @unsupported {:error, :unsupported_capability}
-  @contracts %{stt: Recognition}
+  @contracts %{stt: Recognition, tts: Synthesis}
 
   def entry(id, model, variant, default, settings \\ []) do
     %{id: id, model: model, variant: variant, default: default, upstream: id, settings: settings}
@@ -60,12 +60,12 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
   defp bind(entry, contract, host, defaults) do
     with true <- implements?(entry.model, variant: 1) and keywords?(entry.settings),
          rules when is_struct(rules, contract) <- entry.model.variant(entry.variant),
-         {:ok, allowed} <- contract.narrow(rules, host.limits),
-         {:ok, _} <- contract.narrow(allowed, Keyword.delete(defaults, :protocol)),
+         {:ok, allowed} <- contract.narrow(rules, host.limits, entry),
+         {:ok, _} <- contract.narrow(allowed, Keyword.delete(defaults, :protocol), entry),
          {protocol, overrides} <- Keyword.pop(Keyword.merge(defaults, entry.settings), :protocol),
          true <- protocol in host.protocols,
          profile = protocol.speech_protocol(),
-         {:ok, effective} <- contract.narrow(allowed, overrides),
+         {:ok, effective} <- contract.narrow(allowed, overrides, entry),
          true <- contract.compatible?(effective, profile),
          offer = resolved(entry, host, protocol, profile.session, effective),
          true <- LocalBinding.admitted?(offer, profile),
@@ -105,6 +105,11 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
     else
       _ -> {:error, :invalid_configuration}
     end
+  end
+
+  def upstream(adapter, id) do
+    {:ok, offer} = for_options(adapter, [model: id], nil)
+    offer.upstream
   end
 
   def selection_options(offer, %CapabilitySelection{provider_options: specific} = selection)

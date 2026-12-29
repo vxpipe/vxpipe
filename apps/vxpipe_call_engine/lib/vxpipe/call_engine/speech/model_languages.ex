@@ -72,17 +72,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
 
   def descriptor(:tts, "elevenlabs", "eleven_flash_v2_5"), do: field(false, "automatic", @flash)
 
-  def descriptor(:tts, "zenmux", "google/gemini-3.1-flash-tts-preview"),
-    do: field(false, "input_text", [])
-
-  def descriptor(:tts, "google", "gemini-3.1-flash-tts-preview"),
-    do:
-      field(
-        false,
-        "automatic",
-        ~w(af-ZA am-ET ar-001 ar-EG az-AZ be-BY bg-BG bn-BD ca-ES ceb-PH cmn-CN cmn-tw cs-CZ da-DK de-DE el-GR en-AU en-GB en-IN en-US es-419 es-ES es-MX et-EE eu-ES fa-IR fi-FI fil-PH fr-CA fr-FR gl-ES gu-IN he-IL hi-IN hr-HR ht-HT hu-HU hy-AM id-ID is-IS it-IT ja-JP jv-JV ka-GE kn-IN ko-KR kok-IN la-VA lb-LU lo-LA lt-LT lv-LV mai-IN mg-MG mk-MK ml-IN mn-MN mr-IN ms-MY my-MM nb-NO ne-NP nl-NL nn-NO or-IN pa-IN pl-PL ps-AF pt-BR pt-PT ro-RO ru-RU sd-IN si-LK sk-SK sl-SI sq-AL sr-RS sv-SE sw-KE ta-IN te-IN th-TH tr-TR uk-UA ur-PK vi-VN)
-      )
-
   def descriptor(:tts, "minimax", "speech-2.8-turbo"),
     do: field(false, "automatic", Vxpipe.Providers.MiniMax.TTS.languages())
 
@@ -99,6 +88,15 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
         %Offering{} -> Offering.languages(offer)
       end
     else
+      _ -> nil
+    end
+  end
+
+  def descriptor(:tts, provider, model) do
+    alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
+
+    case Offerings.resolve(:tts, provider, model) do
+      {:ok, %Offering{} = offer} -> Offering.languages(offer)
       _ -> nil
     end
   end

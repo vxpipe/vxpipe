@@ -41,6 +41,11 @@ defmodule Vxpipe.CallEngine.Flow.MorseIdentityTest do
       assert saved.provider == "morse_code"
       assert saved.model == "morse"
       assert saved.credential_name == nil
+      assert :ok = CapabilityCatalog.validate(saved)
+
+      assert {:error, :unsupported_capability} =
+               CapabilityCatalog.validate(%{saved | credential_name: "saved"})
+
       assert {:ok, unquote(session)} = CapabilityCatalog.adapter(saved)
 
       assert CapabilitySelection.identity(saved, "tenant") ==

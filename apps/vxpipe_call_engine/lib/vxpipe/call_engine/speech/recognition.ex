@@ -129,7 +129,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   def permits_vad?(allowed, requested),
     do: is_boolean(allowed) and is_boolean(requested) and (allowed or not requested)
 
-  def narrow(rules, options) do
+  def narrow(rules, options, _entry \\ nil) do
     with true <- Enum.all?(Keyword.keys(options), &(&1 in @fields)),
          result = struct!(rules, options),
          true <- Offering.subset?(result.languages, rules.languages),

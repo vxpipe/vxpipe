@@ -9,7 +9,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
   alias Vxpipe.Providers.FishAudio.TTS, as: FishAudioTTS
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
-  alias Vxpipe.Providers.Google.TTS, as: GoogleTTS
   alias Vxpipe.Providers.Inworld.TTS, as: InworldTTS
   alias Vxpipe.Providers.MiniMax.TTS, as: MiniMaxTTS
   alias Vxpipe.Providers.Mistral.TTS, as: MistralTTS
@@ -118,42 +117,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
          {:ok, public} <- TTS.public_options(language ++ Keyword.put(options, :model, "coda")) do
       {:ok,
        language ++ [model: public.model, speaker: public.speaker, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "google",
-          kind: :text_to_speech,
-          model: "gemini-3.1-flash-tts-preview",
-          options: input
-        } = selection
-      ) do
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:voice]),
-         {:ok, public} <-
-           GoogleTTS.public_options(
-             language ++ Keyword.put(options, :model, "gemini-3.1-flash-tts-preview")
-           ) do
-      {:ok, language ++ [model: public.model, voice: public.voice]}
-    end
-  end
-
-  def speech_options(%CapabilitySelection{
-        provider: "zenmux",
-        kind: :text_to_speech,
-        model: model,
-        languages: [],
-        options: input
-      }) do
-    with {:ok, options} <- normalize(input, [:voice]),
-         {:ok, public} <-
-           Vxpipe.Providers.Zenmux.TTS.public_options(Keyword.put(options, :model, model)) do
-      {:ok, [model: public.model, voice: public.voice]}
     end
   end
 
@@ -335,6 +298,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   def speech_options(%CapabilitySelection{
         kind: :text_to_speech,
         provider: "morse_code",
+        credential_name: nil,
         model: "morse",
         options: input
       }),
@@ -358,6 +322,13 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
           Offering.selection_options(offer, selection)
       end
     end
+  end
+
+  def speech_options(%CapabilitySelection{kind: :text_to_speech} = selection) do
+    alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
+
+    with {:ok, offer} <- Offerings.resolve(:tts, selection.provider, selection.model),
+         do: Offering.selection_options(offer, selection)
   end
 
   def speech_options(_selection), do: {:error, :unsupported_capability}
