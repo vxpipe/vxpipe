@@ -37,6 +37,7 @@ export type EditorHeaderProps = {
   onShowJsonDraft?: () => void;
   saveDisabled?: boolean;
   authoringDisabled?: boolean;
+  headerActions?: ReactNode;
   toolbar?: ReactNode;
 };
 
@@ -75,6 +76,7 @@ export function FlowEditorHeaderView({
   jsonDraftCount = 0,
   onShowJsonDraft,
   toolbar,
+  headerActions,
   disabled,
   draftDisabled,
   publishDisabled,
@@ -120,7 +122,8 @@ export function FlowEditorHeaderView({
           {readOnly && <Badge variant="outline">Read only</Badge>}
         </div>
         </div>
-        <div className="ml-auto flex items-stretch">
+        <div className={headerActions ? "ml-auto flex max-w-full flex-wrap items-stretch" : "ml-auto flex items-stretch"}>
+          {headerActions}
           {issueCount > 0 && <Button variant="ghost" size="sm" onClick={onShowIssues} className="h-auto min-h-10 rounded-none border-l border-border px-3 text-destructive has-[>svg]:px-3 focus-visible:ring-inset">
             <CircleAlert className="h-4 w-4" />{issueCount} {issueCount === 1 ? "issue" : "issues"}
           </Button>}

@@ -11,6 +11,8 @@ import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
 import { EditorPageState } from "./editor-page-state";
 import type { EditorResult, EditorSnapshot } from "./editor-state";
 import { EditorTheme } from "./EditorTheme";
+import { FlowDialer } from "./FlowDialer";
+import { dialerExample, useDialerFixture, type DialerScenario, type MicrophoneResponse } from "./dialerFixtures";
 import { FlowEditor } from "./flow-editor";
 import { pageSnapshot, type EditorScenario } from "./page-fixtures";
 import "../admin.css";
@@ -23,9 +25,11 @@ function storyWebhooks(dataDestinations: Webhook[]) {
 
 }
 
-type Props = { dataDestinations?: Webhook[]; manyNumbers?: boolean; initialDocument?: EditorSnapshot["document"]; transferExample?: boolean; guardrailsExample?: boolean; guardrailMode?: "llm" | "speech_to_speech"; conversationLanguages?: string[]; theme: "dark" | "light"; scenario: EditorScenario; outcome?: EditorResult; firstOutcome?: EditorResult; pageStatus?: "loading" | "flow-error" | "catalog-error" };
+type Props = { dialer?: DialerScenario; microphone?: MicrophoneResponse; dataDestinations?: Webhook[]; manyNumbers?: boolean; initialDocument?: EditorSnapshot["document"]; transferExample?: boolean; guardrailsExample?: boolean; guardrailMode?: "llm" | "speech_to_speech"; conversationLanguages?: string[]; theme: "dark" | "light"; scenario: EditorScenario; outcome?: EditorResult; firstOutcome?: EditorResult; pageStatus?: "loading" | "flow-error" | "catalog-error" };
 // Adapted from Callpipe's flow_editor.stories: whole-page fixtures and real UI actions.
-function FlowEditorStory({ dataDestinations, manyNumbers, initialDocument, theme, scenario, outcome, firstOutcome, pageStatus, conversationLanguages, transferExample, guardrailsExample, guardrailMode = "llm" }: Props) {
+function FlowEditorStory({ dialer, microphone, dataDestinations, manyNumbers, initialDocument, theme, scenario, outcome, firstOutcome, pageStatus, conversationLanguages, transferExample, guardrailsExample, guardrailMode = "llm" }: Props) {
+  const dialerDraft = useMemo(() => dialer ? initialDocument ?? dialerExample(dialer) : undefined, [dialer, initialDocument]);
+  const dialerProps = useDialerFixture(dialer, dialerDraft?.source, microphone);
   const { leaving, links } = useEditorStoryExit(demoTenant.key, theme);
   const [retried, setRetried] = useState(false);
   const [revision, setRevision] = useState(() => pageSnapshot(scenario).saved?.revision ?? 0);
@@ -35,7 +39,8 @@ function FlowEditorStory({ dataDestinations, manyNumbers, initialDocument, theme
     href: `./iframe.html?id=vxpipe-console-flow-editor-page--default&viewMode=story&args=theme:${theme}`,
   } : undefined;
   const snapshot = pageSnapshot(scenario);
-  if (initialDocument) snapshot.document = initialDocument;
+  if (dialerDraft) snapshot.document = dialerDraft;
+  else if (initialDocument) snapshot.document = initialDocument;
   if (transferExample) {
     snapshot.document = setAgentModelMode(snapshot.document, "intake", guardrailMode);
     const { participants } = snapshot.document.source;
@@ -65,20 +70,26 @@ function FlowEditorStory({ dataDestinations, manyNumbers, initialDocument, theme
     };
   }
   if (conversationLanguages) snapshot.document.source.conversation_languages = conversationLanguages;
-  return <EditorTheme theme={theme}>{pageStatus && !retried ? <EditorPageState status={pageStatus === "loading" ? "loading" : "error"} resource={pageStatus === "catalog-error" ? "catalog" : "flow"} backHref={links.backHref} onRetry={() => setRetried(true)} />
-    : <FlowEditor latestRevision={latestRevision} key={scenario} snapshot={snapshot} catalog={modelCatalogFixture} lookups={{ asteriskAccounts: [], phoneNumbers: manyNumbers ? manyStoryPhoneNumbers : storyPhoneNumbers, telephonyServices: scenario === "outgoing" ? [{ key: "office-phone", name: "Office phone", provider: "telnyx" as const }] : [storyTelnyx], credentialNames: { google: ["primary"] }, mcpIntegrations: ["calendar"], toolCatalog: { ...toolCatalogFixture, webhooks } }}
+  const preview = dialer && dialerProps(snapshot.document.source);
+  const onEndTest = preview && ["connecting", "active", "ending"].includes(preview.phase) ? preview.onStop : undefined;
+  const editor = <FlowEditor onEndTest={onEndTest} renderWorkspace={dialer ? ({ source, draft, renderEditor }) =>
+      <FlowDialer {...dialerProps(source)} draft={draft} theme={theme} flowName={source.name ?? "New flow"} renderEditor={renderEditor} />
+    : undefined} latestRevision={latestRevision} key={scenario} snapshot={snapshot} catalog={modelCatalogFixture} lookups={{ asteriskAccounts: [], phoneNumbers: manyNumbers ? manyStoryPhoneNumbers : storyPhoneNumbers, telephonyServices: scenario === "outgoing" ? [{ key: "office-phone", name: "Office phone", provider: "telnyx" as const }] : [storyTelnyx], credentialNames: { google: ["primary"] }, mcpIntegrations: ["calendar"], toolCatalog: { ...toolCatalogFixture, webhooks } }}
       {...links} onReload={async () => {
         const next = revision + 1;
         setRevision(next);
         return { ...pageSnapshot("default"), saved: { flowId: "appointments", revision: next, publishedRevision: null } };
       }}
       execute={async (request) => {
+        if (dialer && request.action === "save") await new Promise(resolve => window.setTimeout(resolve, 650));
         if (firstOutcome && request.id === 1) return firstOutcome;
         if (outcome) return outcome;
         if (request.action === "publish") return { status: 200, revision: request.revision };
         const next = revision + 1; setRevision(next);
         return { status: 201, revision: next, flowId: "appointments" };
-      }} />}</EditorTheme>;
+      }} />;
+  return <EditorTheme theme={theme}>{pageStatus && !retried ? <EditorPageState status={pageStatus === "loading" ? "loading" : "error"} resource={pageStatus === "catalog-error" ? "catalog" : "flow"} backHref={links.backHref} onRetry={() => setRetried(true)} />
+    : editor}</EditorTheme>;
 }
 const meta = { title: "Vxpipe/Console/Flow Editor/Page", component: FlowEditorStory, decorators: [withStoryVoiceCatalog], parameters: { layout: "fullscreen" }, args: { theme: "dark", scenario: "default" } } satisfies Meta<typeof FlowEditorStory>;
 export default meta;
@@ -246,5 +257,132 @@ export const HumanFirst: Story = {
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).findByText("Backup librarian · 15s")).resolves.toBeVisible();
     await waitFor(() => expect(canvasElement.querySelector('[data-id="$entry-backup"]')).toHaveAttribute("aria-label", "If unanswered, call Backup librarian"));
+  },
+};
+
+function dialerStory(dialer: DialerScenario, action: string, enabled = true, service: "web" | "telnyx" = "telnyx"): Story {
+  return {
+    args: { dialer, theme: "light", initialDocument: dialerExample(dialer, service), scenario: dialer === "unsupported" ? "outgoing" : "default" },
+    argTypes: { theme: { control: "inline-radio", options: ["light", "dark"] } },
+    parameters: { controls: { include: ["theme"] } },
+    play: async ({ canvasElement }) => {
+      const canvas = within(canvasElement);
+      const button = canvas.getByRole("button", { name: action });
+      if (enabled) await expect(button).toBeEnabled();
+      else await expect(button).toBeDisabled();
+      if (dialer === "editor") {
+        await expect(canvas.queryByRole("button", { name: /issues/ })).toBeNull();
+        const publish = canvas.getByRole("button", { name: "Publish" });
+        const firstFrame = new Promise<boolean>(resolve => {
+          button.addEventListener("click", () => requestAnimationFrame(() => {
+            resolve(publish.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+          }), { once: true });
+        });
+        await userEvent.click(button);
+        await expect(await firstFrame).toBe(false);
+        const back = await canvas.findByRole("button", { name: "Editor" });
+        await waitFor(() => expect(back).toHaveFocus());
+        await userEvent.keyboard("{Enter}");
+        await waitFor(() => expect(button).toHaveFocus());
+        button.blur();
+        return;
+      }
+      const heading = canvasElement.querySelector(".dialer-connection");
+      if (dialer === "unsupported") await expect(heading).toBeNull();
+      else await expect(heading).toHaveTextContent(service === "web" ? "WebRTC" : "+1234567890");
+      await expect(canvas.getByRole("region", { name: "Call details" })).toBeVisible();
+      const controls = canvas.getByRole("complementary", { name: "Caller controls" });
+      await expect(controls.querySelectorAll('[aria-label^="Key "]')).toHaveLength(12);
+      if (dialer === "active") {
+        await expect(canvas.getByText(/Keypad press 1 by Caller/)).toBeVisible();
+        const mute = canvas.getByRole("button", { name: "Mute microphone" });
+        await userEvent.click(mute);
+        await expect(mute).toHaveAccessibleName("Unmute microphone");
+        await userEvent.click(mute);
+      }
+      if (dialer === "incomplete") await expect(canvas.getByRole("button", { name: "Partial history" })).toBeVisible();
+      if (dialer === "previous") await expect(canvas.getByText("Previous call")).toBeVisible();
+      if (dialer === "ended") await expect(canvas.getByText("Call ended")).toBeVisible();
+    },
+  };
+}
+
+export const DialerFromEditor = dialerStory("editor", "Dialer");
+export const DialerLiveInEditor: Story = {
+  ...dialerStory("active", "End call"),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "Editor" }));
+    const dialer = await canvas.findByRole("button", { name: "Dialer" });
+    await expect(dialer).toHaveTextContent("Live");
+    await expect(canvas.getByRole("button", { name: "Mute microphone" })).toBeEnabled();
+    await expect(canvas.getByRole("button", { name: "End call" })).toBeEnabled();
+  },
+};
+export const DialerReady = dialerStory("ready", "Start call");
+export const DialerSaveAndCall: Story = {
+  ...DialerReady, args: { ...DialerReady.args, scenario: "new" },
+};
+export const DialerSaveFailed: Story = {
+  ...DialerReady, args: { ...DialerReady.args, scenario: "new", firstOutcome: { status: 503 } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "Start call" }));
+    await expect(canvas.getByRole("button", { name: "Saving draft…" })).toBeDisabled();
+    await expect(await canvas.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent("Couldn't save. Try again");
+    await expect(canvas.getByRole("button", { name: "Start call" })).toBeEnabled();
+  },
+};
+export const DialerWebRTC = dialerStory("ready", "Start call", true, "web");
+export const DialerPreviousCall = dialerStory("previous", "Start call");
+export const DialerConnecting = dialerStory("connecting", "Cancel");
+export const DialerActive = dialerStory("active", "End call");
+export const DialerEnding = dialerStory("ending", "Ending…", false);
+export const DialerEnded = dialerStory("ended", "Call again");
+export const DialerReconnecting = dialerStory("reconnecting", "End call");
+export const DialerKeyUnconfirmed = dialerStory("unconfirmed", "End call");
+export const DialerMicrophonePrompt: Story = {
+  ...DialerReady,
+  args: { ...DialerReady.args, microphone: "Waiting" },
+  argTypes: {
+    ...DialerReady.argTypes,
+    microphone: { name: "Browser response", control: "inline-radio", options: ["Waiting", "Allow", "Block"] },
+  },
+  parameters: { controls: { include: ["theme", "Browser response"] } },
+  play: async ({ canvasElement, args }) => {
+    if (args.microphone !== "Waiting") return;
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "Start call" }));
+    await expect(canvas.getByText("Waiting for microphone access")).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await expect(canvasElement.querySelectorAll('.dialer-keys button:disabled')).toHaveLength(12);
+  },
+};
+export const DialerMicrophoneBlocked = dialerStory("microphone", "Start call");
+export const DialerPermissionDenied = dialerStory("denied", "Start call", false);
+export const DialerUnsupportedFlow = dialerStory("unsupported", "Start call", false);
+export const DialerBrowserStaff = dialerStory("staff", "Start call", false);
+export const DialerMissingMicrophone = dialerStory("device", "Start call");
+export const DialerOtherTab = dialerStory("occupied", "Start call");
+export const DialerExpired = dialerStory("expired", "Start call");
+export const DialerConflict = dialerStory("conflict", "Start call", false);
+export const DialerIncomplete = dialerStory("incomplete", "Call again");
+export const DialerInterrupted = dialerStory("interrupted", "End call");
+export const DialerEnableSound: Story = {
+  ...dialerStory("playback", "End call"),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("button", { name: "Enable sound" })).toBeEnabled();
+    await expect(canvas.getByRole("button", { name: "Key 1" })).toBeEnabled();
+    await expect(canvas.getByRole("alert")).toHaveTextContent("The call continues");
+  },
+};
+export const DialerLeaveCall: Story = {
+  ...dialerStory("active", "End call"),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "Editor" }));
+    await userEvent.click(canvas.getByRole("link", { name: "Back to flows" }));
+    await expect(await within(canvasElement.ownerDocument.body).findByRole("alertdialog")).toHaveTextContent("End call and leave");
   },
 };

@@ -42,7 +42,7 @@ export function EntryKeypadView({ keypad, timing, readOnly, issues }: {
   const path = ["participants", "__entry__"];
   return <div className="space-y-3 border-t pt-4">
     {keypad}
-    <p className="text-xs text-muted-foreground">Keys pressed while the opening plays are ignored. Browser callers have no keypad and get the no-key outcome.</p>
+    <p className="text-xs text-muted-foreground">Entry ignores keys during any opening audio. Callers without a keypad get the no-key outcome. Set an agent’s keys in its Data tab.</p>
     {timing && <>
       <DurationField label="Wait for a key (seconds)" min={1} max={30} hint="1–30 seconds." path={[...path, "wait_for_key_ms"]}
         issues={issues} disabled={readOnly} value={timing.waitMs}

@@ -119,7 +119,7 @@ export function KeypadSectionView({ path, entry, human, issues, invalid, invalid
     {invalidPressers.map(presser =>
       <IssueAnchor key={presser} path={[...path, presser]} issues={issues}>Edit this presser in {entry ? "flow JSON" : "Agent JSON"}.</IssueAnchor>)}
     {!rows.length && !invalid && <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
-      {entry ? "Add a key to transfer the caller after the opening." : human ? "Assign a key to let the caller or staff member transfer the call to an agent."
+      {entry ? "Add a key to transfer the caller." : human ? "Assign a key to let the caller or staff member transfer the call to an agent."
         : "Assign a key to let the caller transfer the call or set a boolean variable."}
     </p>}
     {rows.map(row => {

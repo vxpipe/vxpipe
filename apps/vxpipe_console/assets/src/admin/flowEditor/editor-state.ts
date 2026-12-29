@@ -33,6 +33,8 @@ export type EditorState = Omit<EditorSnapshot, "voiceSummaries" | "validationErr
   clientIssues: SourceIssue[];
   feedback: EditorActionFeedback;
   pending?: EditorRequest;
+  unresolvedConflict?: ActionFeedback;
+  editVersion: number;
   nextRequestId: number;
 };
 export type EditorResult = ActionResult & { flowId?: string; savedSource?: FlowSource; questionIdsUnavailable?: boolean };
@@ -55,7 +57,7 @@ export function createEditorState(snapshot: EditorSnapshot): EditorState {
   const feedback = persisted.length ? { ...emptyActionFeedback(), backendIssues: persisted } : emptyActionFeedback();
   return { ...copy, savedSource,
     savedKeys: keys, openedKeys: keys, openedVoiceSummaries,
-    clientIssues, feedback, nextRequestId: 1 };
+    clientIssues, feedback, editVersion: 0, nextRequestId: 1 };
 }
 
 export function isDirty(state: EditorState): boolean {
@@ -70,7 +72,7 @@ export function editorReducer(state: EditorState, event: EditorEvent, catalog: M
       return { ...createEditorState(event.snapshot), nextRequestId: state.nextRequestId };
     case "edit":
       if (state.document.readOnly) return state;
-      return { ...state, document: retainParticipantFloor(event.document, state.document.participantKeyFloor),
+      return { ...state, editVersion: state.editVersion + 1, document: retainParticipantFloor(event.document, state.document.participantKeyFloor),
         savedKeys: editedKeys(state.savedKeys, event.document.source, event.rename),
         openedKeys: editedKeys(state.openedKeys, event.document.source, event.rename),
         submittedKeys: state.submittedKeys && editedKeys(state.submittedKeys, event.document.source, event.rename),
@@ -117,7 +119,10 @@ function completeAction(state: EditorState, id: number, received: EditorResult):
   // Malformed success must not clear an unsaved draft or claim a revision was saved.
   const result = success && !(validRevision && validIdentity && validPublication) ? {} : received;
   const feedback = applyActionResult(state.feedback, state.document.source, request.action, result, request.source, state.clientIssues);
-  const next = { ...state, pending: undefined, submittedKeys: undefined, feedback };
+  // Dismissing an error should not make a superseded revision eligible for a test.
+  const unresolvedConflict = result.error?.code === "revision_conflict" ? feedback.toast ?? undefined
+    : feedback.toast?.tone === "success" ? undefined : state.unresolvedConflict;
+  const next = { ...state, pending: undefined, submittedKeys: undefined, feedback, unresolvedConflict };
   if (feedback.toast?.tone !== "success") return next;
   if (request.action === "save") {
     const saved = { flowId: flowId!, revision: received.revision!,

@@ -1,0 +1,221 @@
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowLeft, ChevronDown, ChevronUp, Headphones, LoaderCircle, Mic, MicOff, Phone, PhoneOff, Volume2, VolumeX, X } from "lucide-react";
+import type { CallConsoleController, ParticipantConnection } from "@vxpipe/core";
+import { CallArchiveIndicator } from "../CallArchiveIndicator";
+import { InspectionConsole } from "../../InspectionConsole";
+import type { EditorWorkspace } from "./flow-editor";
+import { Button } from "../components/ui/button";
+import { Badge } from "../components/ui/badge";
+import type { KeypadKey } from "./keypad-actions";
+import "./flow-dialer.css";
+
+export type DialerPhase = "ready" | "requesting" | "connecting" | "active" | "ending" | "ended";
+export type DialerCaller = Extract<ParticipantConnection, { kind: "phone" | "webrtc" }>;
+export type DialerProps = {
+  draft: EditorWorkspace["draft"];
+  caller?: DialerCaller;
+  flowName: string;
+  theme: "light" | "dark";
+  phase: DialerPhase;
+  initialMode?: "editor" | "dialer";
+  inspection?: {
+    id: string;
+    controller: Pick<CallConsoleController, "details" | "history" | "latency">;
+    tenantKey?: string;
+    timeZone: string;
+    reconnecting?: boolean;
+  };
+  blocked?: string;
+  error?: string;
+  keyStatus?: string;
+  microphoneMuted: boolean;
+  speakerMuted: boolean;
+  playbackBlocked?: boolean;
+  interrupted?: boolean;
+  onEdit: () => void;
+  onStart: () => void;
+  onStop: () => void;
+  onPress: (key: KeypadKey) => void;
+  onMicrophone: () => void;
+  onSpeaker: () => void;
+  renderEditor: (actions: ReactNode) => ReactNode;
+};
+
+const keys: [KeypadKey, string][] = [
+  ["1", ""], ["2", "ABC"], ["3", "DEF"],
+  ["4", "GHI"], ["5", "JKL"], ["6", "MNO"],
+  ["7", "PQRS"], ["8", "TUV"], ["9", "WXYZ"],
+  ["*", ""], ["0", ""], ["#", ""],
+];
+
+const microphoneHint = "Allow microphone access in your browser to continue.";
+
+function DialerInspection({ inspection, phase, theme }: Pick<DialerProps, "inspection" | "phase" | "theme">) {
+  const requesting = phase === "requesting";
+  const connecting = phase === "connecting";
+  if (!inspection) return <>
+    <h2 className="dialer-row">Call details</h2>
+    <div className="dialer-empty" role="status" aria-busy={connecting}>
+      {requesting ? <Mic aria-hidden /> : connecting ? <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" /> : <Phone aria-hidden />}
+      <p>{requesting ? "Waiting for microphone access" : connecting ? "Connecting…" : "No test calls yet"}</p>
+      <span>{requesting ? microphoneHint : connecting ? "Waiting for browser audio." : "Start a call to see the transcript, keypad actions and transfers here."}</span>
+    </div>
+  </>;
+  const previous = phase === "ready" || requesting || connecting;
+  return <InspectionConsole key={inspection.id}
+    controller={inspection.controller} tenantKey={inspection.tenantKey}
+    reconnecting={inspection.reconnecting} timeZone={inspection.timeZone} theme={theme} layout="fill"
+    initialHistoryFilters={{ events: "Call events", tools: "With details" }}
+    headerContext={<>
+      <h2 className="dialer-identity">{previous ? "Previous call" : "Call details"}</h2>
+      <CallArchiveIndicator details={inspection.controller.details} />
+    </>} />;
+}
+
+function DialerControls({ phase, inspection, onPress, onStart, onStop, onMicrophone, onSpeaker, microphoneMuted, speakerMuted,
+  blocked, error, keyStatus, saving, interrupted, playbackBlocked }: DialerProps & { saving: boolean }) {
+  const padId = useId();
+  const [showKeys, setShowKeys] = useState<boolean>();
+  const active = phase === "active";
+  const keysEnabled = active && !interrupted;
+  const soundLabel = playbackBlocked ? "Enable sound" : speakerMuted ? "Turn speaker on" : "Turn speaker off";
+  const ending = phase === "ending";
+  const starting = phase === "requesting" || phase === "connecting";
+  const idle = !(active || starting || ending);
+  const alert = active && interrupted ? "Reconnecting audio. Keys will work when you’re connected."
+    : active && playbackBlocked ? "Playback blocked. The call continues. Enable sound to listen."
+    : error ?? (idle ? blocked : undefined);
+  const expanded = showKeys ?? active;
+  const action = saving ? "Saving draft…" : { ending: "Ending…", active: "End call", requesting: "Cancel", connecting: "Cancel", ended: "Call again", ready: "Start call" }[phase];
+  const spinning = saving || ending;
+  const Icon = spinning ? LoaderCircle : starting ? X : active ? PhoneOff : Phone;
+
+  // Limit shortcuts to the phone. The editor, filters and other inputs keep their own keys.
+  function press(event: KeyboardEvent<HTMLElement>) {
+    if (event.repeat && event.key === "Enter") event.preventDefault();
+    if (!keysEnabled || event.defaultPrevented || event.repeat || event.nativeEvent.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey) return;
+    const match = keys.find(([digit]) => digit === event.key);
+    if (match) {
+      event.preventDefault();
+      onPress(match[0]);
+    }
+  }
+
+  return <aside aria-label="Caller controls" className="dialer-panel" data-idle={idle} onKeyDown={press}>
+    <div className="dialer-row">
+      <h2>Keypad</h2>
+      <span>DTMF</span>
+      <Button variant="ghost" size="sm" className="dialer-toggle" aria-expanded={expanded} aria-controls={padId}
+        onClick={() => setShowKeys(!expanded)}>
+        {expanded ? <ChevronDown /> : <ChevronUp />}{expanded ? "Hide keypad" : "Show keypad"}
+      </Button>
+    </div>
+    <div className="dialer-controls">
+      <div id={padId} role="group" aria-label="Phone keypad" className="dialer-keys" data-collapsed={!expanded}>
+        {keys.map(([digit, letters]) => <button key={digit} type="button" disabled={!keysEnabled}
+          aria-label={`Key ${digit}`} onClick={() => onPress(digit)}>
+          <span>{digit}</span>{(letters || digit === "1") && <small aria-hidden>{letters || "\u00a0"}</small>}
+        </button>)}
+      </div>
+      <div className="dialer-actions">
+        <Button variant="outline" aria-pressed={microphoneMuted} disabled={!active}
+          data-muted={microphoneMuted} aria-label={microphoneMuted ? "Unmute microphone" : "Mute microphone"} onClick={onMicrophone}>
+          {microphoneMuted ? <MicOff /> : <Mic />} {microphoneMuted ? "Unmute" : "Mute"}
+        </Button>
+        <Button variant="outline" aria-pressed={!speakerMuted && !playbackBlocked} disabled={!active}
+          data-muted={speakerMuted || playbackBlocked} aria-label={soundLabel} onClick={onSpeaker}>
+          {speakerMuted || playbackBlocked ? <VolumeX /> : <Volume2 />} {playbackBlocked ? "Enable sound" : speakerMuted ? "Sound off" : "Sound on"}
+        </Button>
+        <Button className="dialer-call" variant={starting ? "outline" : "default"}
+          data-active={active || ending} aria-busy={spinning} disabled={saving || ending || (idle && !!blocked)}
+          onClick={() => { setShowKeys(undefined); if (idle) onStart(); else onStop(); }}>
+          <Icon className={spinning ? "animate-spin motion-reduce:animate-none" : ""} /> {action}
+        </Button>
+      </div>
+      {saving ? <p role="status">Saving your changes before the call.</p> :
+        alert ? <p role="alert">{alert}</p> :
+        <p role="status">{active ? keyStatus ?? "Focus the keypad to type 0–9, * or #." :
+          phase === "requesting" ? inspection ? microphoneHint : "Your call hasn’t started yet." :
+          starting ? "Connecting to the saved draft…" : ending ? "Waiting for hangup confirmation…" :
+          "Uses your microphone. Model charges may apply."}</p>}
+    </div>
+  </aside>;
+}
+
+/** Both panes stay mounted so inspecting a flow never resets a running test or scroll position. */
+export function FlowDialer(props: DialerProps) {
+  const { caller, draft, onStart } = props;
+  const blocked = draft.resolveBeforeStart ?? (draft.readOnly ? "You need edit access to test this flow." : props.blocked);
+  const [requested, setRequested] = useState<{ version: number; waiting: boolean }>();
+  const [saveError, setSaveError] = useState<string>();
+  function startCall() {
+    if (blocked || requested) return;
+    setSaveError(undefined);
+    if (!draft.dirty && !draft.busy) { onStart(); return; }
+    setRequested({ version: draft.editVersion, waiting: draft.busy });
+    if (!draft.busy) draft.save();
+  }
+  useEffect(() => {
+    if (!requested || draft.busy) return;
+    if (requested.version !== draft.editVersion || blocked) {
+      setRequested(undefined);
+      return;
+    }
+    // A previous save may cover an older edit. Submit the clicked version just once.
+    if (!draft.error && draft.dirty && requested.waiting) {
+      setRequested({ ...requested, waiting: false });
+      draft.save();
+      return;
+    }
+    setRequested(undefined);
+    if (draft.error || draft.dirty) setSaveError(draft.error ?? "Couldn’t save the latest changes. Try again.");
+    else onStart();
+  }, [requested, draft, blocked, onStart]);
+  const [editing, setEditing] = useState(props.initialMode === "editor");
+  const editorButton = useRef<HTMLButtonElement>(null);
+  const dialerButton = useRef<HTMLButtonElement>(null);
+  const active = props.phase === "active";
+  const busy = props.phase === "connecting" || props.phase === "ending";
+  function switchMode(next: boolean) {
+    if (next) {
+      // A save can finish in the editor. Returning there withdraws the request to call.
+      setRequested(undefined);
+      setSaveError(undefined);
+      draft.revisit?.();
+      props.onEdit();
+    }
+    setEditing(next);
+    requestAnimationFrame(() => (next ? dialerButton : editorButton).current?.focus());
+  }
+  const actions = <div className="dialer-return" data-active={active}>
+    <Button ref={dialerButton} aria-label="Dialer" variant="ghost" className="transition-colors" onClick={() => switchMode(false)}>
+      <Phone />Dialer{active && <span>Live</span>}{busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />}
+    </Button>
+    {active && <Button variant="ghost" aria-label={props.microphoneMuted ? "Unmute microphone" : "Mute microphone"} onClick={props.onMicrophone}>
+      {props.microphoneMuted ? <MicOff /> : <Mic />}
+    </Button>}
+    {(active || props.phase === "connecting") && <Button variant="ghost" aria-label={active ? "End call" : "Cancel"} onClick={props.onStop}>
+      <PhoneOff className="text-destructive" />
+    </Button>}
+  </div>;
+  return <div className="flow-dialer">
+    <div className="dialer-pane" inert={!editing} aria-hidden={!editing}>{props.renderEditor(actions)}</div>
+    <section className="dialer-pane dialer-workspace" aria-label="Flow dialer" inert={editing} aria-hidden={editing}>
+      <header className="dialer-heading">
+        <Button variant="ghost" ref={editorButton} className="transition-colors" onClick={() => switchMode(true)}><ArrowLeft />Editor</Button>
+        <h1 title={props.flowName}>{props.flowName}</h1>
+        <Badge variant="secondary" className="dialer-draft">{draft.dirty && !active ? "Draft" : "Saved draft"}</Badge>
+        {caller && <span className="dialer-connection">
+          {caller.kind === "phone" ? <>
+            <Phone aria-hidden /><span>Test caller</span><bdi>{caller.phoneNumber}</bdi>
+          </> : <><Headphones aria-hidden />WebRTC</>}
+        </span>}
+      </header>
+      <section aria-label="Call details" className="dialer-details" data-reconnecting={props.inspection?.reconnecting}>
+        <DialerInspection {...props} />
+      </section>
+      <DialerControls {...props} onStart={startCall} blocked={blocked} saving={!!requested} error={saveError ?? props.error} />
+    </section>
+  </div>;
+}
