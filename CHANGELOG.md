@@ -33,6 +33,8 @@
 
 ### Fixed
 
+- When room audio fails, the connection can start closing immediately even
+  if telemetry or logging is slow.
 - Recognition sessions verify that connection settings match the prepared
   model and account, even when two tenants use the same key. This covers
   AssemblyAI, Cartesia, ElevenLabs, Fish Audio, Google, Inworld, Mistral,
