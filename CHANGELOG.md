@@ -30,6 +30,9 @@
 
 ### Fixed
 
+- The Railway release job now fails if the published template uses `latest`
+  or a different version. It shows the template owner which Docker image
+  to set for new installations.
 - GPT-Live can finish a reply while the call saves conversation history
   or waits for a mute acknowledgment during a transfer.
 - Phone recordings keep the last confirmed speech frame when a call ends

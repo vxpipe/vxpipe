@@ -56,14 +56,19 @@ def sync(api, version, update):
     if not template.get("publishingAllowance"):
         raise SystemExit("The token cannot access the template owner's publishing settings.")
     print(f"Verified owner access to VxPipe {CODE} ({template['status']}).")
-    services = {s["name"]: s for s in template["serializedConfig"]["services"].values()}
-    image = f"ghcr.io/vxpipe/vxpipe:{version}"
-    if services.get("VxPipe", {}).get("source", {}).get("image") != image:
-        print(f"::warning::Pin VxPipe to {image} in Railway template {CODE} and rerun after saving.")
-        return
     if template["status"] != "PUBLISHED":
         print("Leaving the template private. First publication requires owner action.")
         return
+    services = {s["name"]: s for s in template["serializedConfig"]["services"].values()}
+    image = f"ghcr.io/vxpipe/vxpipe:{version}"
+    source = services.get("VxPipe", {}).get("source", {}).get("image")
+    if source != image:
+        raise SystemExit(
+            f"::error::Open https://railway.com/workspace/templates and edit the published "
+            f"{CODE} template. Set the VxPipe service source to {image}, save, then rerun "
+            "the Railway job. The marketplace image field only changes the listing artwork."
+        )
+    print(f"Verified the published VxPipe service uses {image}.")
     readme = (ROOT / "deploy/railway/README.md").read_text()
     if template["readme"] == readme:
         print("Overview is current.")
