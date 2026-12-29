@@ -161,6 +161,8 @@ defmodule Vxpipe.CallEngine.Telemetry do
     })
   end
 
+  @stt_labels Application.compile_env(:vxpipe_call_engine, :stt_telemetry_labels, %{})
+
   @doc "Emits one safe provider failure category."
   @spec provider_failure(:model | :stt | :tts | :sts, term(), term()) :: :ok
   def provider_failure(capability, provider, reason)
@@ -170,7 +172,7 @@ defmodule Vxpipe.CallEngine.Telemetry do
       %{count: 1},
       %{
         capability: capability,
-        provider: provider(provider),
+        provider: failure_provider(capability, provider),
         category: failure_category(reason)
       }
     )
@@ -271,6 +273,12 @@ defmodule Vxpipe.CallEngine.Telemetry do
   defp provider(MorseSTTSession), do: :morse
   defp provider(MorseCodeTTS), do: :morse
   defp provider(_other), do: :other
+
+  for {adapter, label} <- @stt_labels do
+    defp failure_provider(:stt, unquote(adapter)), do: unquote(label)
+  end
+
+  defp failure_provider(_, module), do: provider(module)
 
   defp model_outcome(:ok), do: :ok
 

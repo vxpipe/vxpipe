@@ -1,5 +1,11 @@
 import Config
 
+# Offline recognition adapters have fixed test-only labels. This grants no
+# discovery, credential or Flow admission rights.
+config :vxpipe_call_engine, :stt_telemetry_labels, %{
+  Vxpipe.CallEngine.Speech.CompatibleSTT => :fixture_flux
+}
+
 config :vxpipe_persistence, Vxpipe.Persistence.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
