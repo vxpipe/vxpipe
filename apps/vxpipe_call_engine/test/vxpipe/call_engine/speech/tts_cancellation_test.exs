@@ -65,6 +65,42 @@ defmodule Vxpipe.CallEngine.Speech.TTSCancellationTest do
     assert :ok = Session.close(allocation)
   end
 
+  test "an interrupted local tone credits played audio without guessing the spoken text" do
+    {session, request, first} = held_request([usage: true], "TEST")
+    assert byte_size(first.payload) == 320
+    assert :ok = Session.validate_audio(session, first)
+    assert :ok = Session.ack_audio(session, first)
+
+    assert_receive {:vxpipe_speech_audio, %{session: ^session, request_ref: ^request} = held},
+                   1_000
+
+    assert byte_size(held.payload) == 320
+    assert {:ok, ticket} = Session.fence_output(session, request)
+    assert {:error, :stale_audio} = Session.ack_audio(session, held)
+    assert {:error, :invalid_playback} = Session.cancel(session, ticket, 41)
+    assert {:ok, playback} = Session.cancel(session, ticket, 20)
+    assert playback.request_played_ms == 20
+    assert playback.session_played_ms == 20
+    assert %Event{request_ref: ^request, usage: usage} = event(session, :cancelled)
+
+    assert usage.usage_identity == %{
+             provider: :morse_code,
+             model: :morse_code,
+             provenance: :locally_measured
+           }
+
+    assert usage.input_characters == 4
+    assert usage.generated_bytes == 640
+    refute_received {:vxpipe_tts_timing, ^session, ^request, _}
+
+    assert :no_cut =
+             Vxpipe.CallEngine.Speech.PlaybackText.cut(nil, "TEST", playback.request_played_ms)
+
+    assert {:ok, ^playback} = Session.cancel(session, ticket, 20)
+    refute_received {:vxpipe_speech, %Event{session: ^session, request_ref: ^request}}
+    assert :ok = Session.close(session)
+  end
+
   test "abandoning a fence expires its original budget and retires its descendants" do
     tree = start_supervised!({CapabilityTree, owner: self()})
 
@@ -185,7 +221,7 @@ defmodule Vxpipe.CallEngine.Speech.TTSCancellationTest do
     assert :ok = Session.close(allocation)
   end
 
-  defp held_request(overrides \\ []) do
+  defp held_request(overrides \\ [], text \\ "E") do
     tree = start_supervised!({CapabilityTree, owner: self()})
 
     {:ok, allocation, :starting} =
@@ -202,7 +238,7 @@ defmodule Vxpipe.CallEngine.Speech.TTSCancellationTest do
       )
 
     event(allocation, :ready, 5_000)
-    assert {:ok, %{ref: request}} = Session.speak(allocation, "E")
+    assert {:ok, %{ref: request}} = Session.speak(allocation, text)
     event(allocation, :input_submitted)
     assert_receive {:vxpipe_speech_audio, %{session: ^allocation} = audio}, 500
     {allocation, request, audio}

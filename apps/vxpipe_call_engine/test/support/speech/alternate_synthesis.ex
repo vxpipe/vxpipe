@@ -30,6 +30,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateSynthesis do
      [protocol: __MODULE__.Words, sample_rates: [16_000]]},
     {"sonic-3.6", "sonic-3.6", Models.Sonic, :v3_6,
      [protocol: __MODULE__.Words, sample_rates: [16_000]]},
+    {"morse_code", "morse", Models.MorseTTS, :local,
+     [protocol: __MODULE__.Tones, sample_rates: [16_000]]},
     {"morse_code_api", "morse_v1", Models.MorseTTS, :v1,
      [protocol: __MODULE__.Controls, sample_rates: [16_000]]},
     {"rime", "coda", Models.Coda, :coda,
@@ -53,7 +55,13 @@ defmodule Vxpipe.CallEngine.Speech.AlternateSynthesis do
       provider: :guest,
       capability: :tts,
       limits: [],
-      protocols: [__MODULE__, __MODULE__.Words, __MODULE__.Estimates, __MODULE__.Controls]
+      protocols: [
+        __MODULE__,
+        __MODULE__.Words,
+        __MODULE__.Estimates,
+        __MODULE__.Controls,
+        __MODULE__.Tones
+      ]
     }
 
     Offering.new(

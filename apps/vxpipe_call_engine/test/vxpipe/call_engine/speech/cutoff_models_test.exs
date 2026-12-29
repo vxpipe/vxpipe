@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.Speech.CutoffModelsTest do
   use ExUnit.Case, async: true
 
   alias Vxpipe.CallEngine.CutoffModels
+  alias Vxpipe.CallEngine.Speech.Offerings
   alias Vxpipe.Providers.Registry
 
   test "every installed TTS and STS model has a timing profile or an explicit fallback" do
@@ -19,6 +20,15 @@ defmodule Vxpipe.CallEngine.Speech.CutoffModelsTest do
           do: {provider, kind, model}
 
     assert Enum.sort(actual) == Enum.sort(expected)
+  end
+
+  for {provider, :tts, basis, models} <- CutoffModels.profiles(), model <- models do
+    @tag provider: provider, model: model, basis: basis
+    test "#{provider} #{model} preserves its #{basis} synthesis cutoff profile", ctx do
+      assert {:ok, offer} = Offerings.resolve(:tts, ctx.provider, ctx.model)
+      assert offer.rules.timing == ctx.basis
+      assert offer.protocol.speech_protocol().timing == ctx.basis
+    end
   end
 
   test "cutoff cases have unique model selectors" do

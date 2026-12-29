@@ -19,7 +19,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
   @external_resource Path.expand("../../../fixtures/speech/installed.json", __DIR__)
   @choices for row <- @external_resource |> File.read!() |> JSON.decode!(),
                row["capability"] == "tts",
-               row["provider"] in ~w(google zenmux fish_audio sarvam minimax inworld assemblyai mistral cartesia rime morse_code_api),
+               row["provider"] in ~w(google zenmux fish_audio sarvam minimax inworld assemblyai mistral cartesia rime morse_code_api morse_code),
                row["model"] != "sonic-3.6-2026-08-27",
                do: {row["provider"], row["model"]}
 
@@ -59,10 +59,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
       assert offer.model == original.model
       assert offer.variant == original.variant
       refute offer.protocol == original.protocol
-      catalog = offer.protocol.speech_protocol().voice_catalog
-      assert {:ok, default} = catalog.get(%{model: offer.id}, offer.rules.voice_default, nil, [])
-      assert default.id == if(ctx.host == "rime", do: "abril", else: original.rules.voice_default)
-      assert {:ok, nil} = catalog.get(%{model: offer.id}, "unknown", nil, [])
+      check_voices(offer, original, ctx.host)
       assert {:error, _} = Offerings.resolve(:tts, "guest", offer.id)
       assert {:error, _} = prepare(offer, %{options: %{"protocol" => "other"}})
       assert {:error, _} = prepare(offer, %{languages: ["unknown"]})
@@ -127,6 +124,31 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
     assert Offering.hints(sarvam, ["hi"]) == ["hi-IN"]
     assert Offering.hints(guest("google"), ["en-US"]) == ["en-US"]
     assert Offering.hints(guest("zenmux"), ["en-US"]) == []
+  end
+
+  test "a second host for the local encoder uses adjustable tones without a voice" do
+    offer = guest("morse_code")
+    tuned = %{options: %{"frequency_hz" => 600, "unit_duration_ms" => 80}}
+    assert {:ok, {AlternateSynthesis, public}, _, descriptor} = prepare(offer, tuned)
+    assert public[:frequency_hz] == 600
+    assert public[:unit_duration_ms] == 80
+    assert descriptor.settings.config.frequency_hz == 600
+    assert descriptor.settings.config.unit_duration_ms == 80
+    assert descriptor.format.sample_rate == 16_000
+    assert {:error, _} = prepare(offer, %{options: %{"sample_rate" => 24_000}})
+    assert {:error, _} = prepare(offer, %{options: %{"voice" => "morse"}})
+  end
+
+  defp check_voices(offer, _, "morse_code") do
+    assert offer.protocol.speech_protocol().voice_catalog == :none
+    assert Enum.find(AlternateSynthesis.models(), &(&1.id == offer.id)).voices == nil
+  end
+
+  defp check_voices(offer, original, host) do
+    catalog = offer.protocol.speech_protocol().voice_catalog
+    assert {:ok, default} = catalog.get(%{model: offer.id}, offer.rules.voice_default, nil, [])
+    assert default.id == if(host == "rime", do: "abril", else: original.rules.voice_default)
+    assert {:ok, nil} = catalog.get(%{model: offer.id}, "unknown", nil, [])
   end
 
   defp speak(session, ctx, offer, text) do
