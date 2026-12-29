@@ -68,6 +68,7 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequestTest do
   end
 
   @tag :integration
+  @tag :timed_interruption
   test "streaming word updates precede their PCM and survive cancellation while audio drains" do
     alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, PlaybackText, Session}
     server = start_supervised!({TestSpeechWireServer, owner: self()})
@@ -79,6 +80,7 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequestTest do
              Session.start(CapabilityTree.scope(tree),
                provider: Vxpipe.Providers.MiniMax.TTSSession,
                options: TTS.settings(config),
+               usage: true,
                private: [config: config]
              )
 
@@ -136,11 +138,21 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequestTest do
     push(wire, %{event: "task_finished"})
     assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :completed} = event}, 2000
     :ok = Session.ack(session, event)
+    assert event.request_ref == ref
+    assert event.usage.usage_identity.provider == :minimax
+    assert event.usage.usage_identity.model == "speech-2.8-turbo"
+    assert event.usage.generated_bytes == 6_400
+    assert event.usage.input_characters == 15
     {:ok, ticket} = Session.fence_output(session, ref)
-    assert {:ok, %{request_played_ms: 81}} = Session.cancel(session, ticket, 81)
+    assert {:error, :invalid_playback} = Session.cancel(session, ticket, 201)
+    assert {:ok, %{request_played_ms: 81} = playback} = Session.cancel(session, ticket, 81)
     assert {:cut, "Quick", :word} = PlaybackText.cut(timing, text, 80)
-    assert {:cut, "Quick brown", :word} = PlaybackText.cut(timing, text, 81)
+
+    assert {:cut, "Quick brown", :word} =
+             PlaybackText.cut(timing, text, playback.request_played_ms)
+
     :ok = Session.close(session)
+    refute_received {:vxpipe_speech, %Event{session: ^session, request_ref: ^ref}}
   end
 
   test "malformed hex, unaligned PCM and application failures stay value-free" do
