@@ -57,6 +57,36 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
     end
   end
 
+  test "each public synthesis offering owns the required voice option at both Flow scopes" do
+    alias Vxpipe.Calls.FlowVoiceRequirements
+
+    assert {:ok, providers} = ModelCatalog.providers("text_to_speech")
+
+    for provider <- providers do
+      assert {:ok, models} = ModelCatalog.models(provider.id, "text_to_speech")
+
+      for model <- models, path <- [["defaults"], ["participants", "agent"]] do
+        selection = %{"provider" => provider.id, "model" => model.id}
+        field = path ++ ["capabilities", "text_to_speech"]
+        source = Enum.reduce(Enum.reverse(field), selection, fn key, value -> %{key => value} end)
+
+        assert :ok =
+                 FlowVoiceRequirements.validate(
+                   put_in(source, field ++ ["options"], voice_options(model))
+                 )
+
+        if model.voices do
+          expected = field ++ ["options", model.voices.parameter]
+
+          assert {:error, %{code: :invalid_flow, details: %{"path" => ^expected}}} =
+                   FlowVoiceRequirements.validate(source)
+        else
+          assert :ok = FlowVoiceRequirements.validate(source)
+        end
+      end
+    end
+  end
+
   defp voice_options(%{voices: nil} = model), do: Map.get(model, :options, %{})
 
   defp voice_options(%{voices: %{parameter: key, default: id}}), do: %{key => id}

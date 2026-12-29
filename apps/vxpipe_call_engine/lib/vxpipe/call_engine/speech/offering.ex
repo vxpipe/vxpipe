@@ -124,7 +124,7 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
 
   def models(adapter) do
     {:ok, catalog} = adapter.offerings()
-    Enum.map(catalog, & &1.rules.__struct__.public_model(&1))
+    Enum.map(catalog, &Offerings.public_model/1)
   end
 
   def for_options(adapter, options, default) do

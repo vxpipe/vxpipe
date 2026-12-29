@@ -14,6 +14,7 @@ defmodule Vxpipe.Calls.FlowVoiceSummaries do
   isolation follows the flow's tenant.
   """
 
+  alias Vxpipe.CallEngine.Speech.Offerings
   alias Vxpipe.Calls.{FlowAuthorization, FlowRevision, Repositories}
 
   @capabilities ["text_to_speech", "speech_to_speech"]
@@ -317,15 +318,14 @@ defmodule Vxpipe.Calls.FlowVoiceSummaries do
   end
 
   # The voice option key is provider/model-specific (for example "speaker" for
-  # Rime Coda, otherwise "voice"). The mapping comes from the installed adapter
+  # Rime Coda, otherwise "voice"). The mapping comes from the installed offering
   # catalog so saving performs no network calls. Unknown models fall back to
   # the common voice keys.
   defp selected_voice(provider, capability, model, options) do
     kind = if capability == "text_to_speech", do: :tts, else: :sts
 
-    with {:ok, adapter} <- Vxpipe.Providers.Registry.resolve_capability(provider, kind),
-         %{voices: %{parameter: parameter} = voices} <-
-           Enum.find(adapter.models(), &(&1.id == model)),
+    with {:ok, %{voices: %{parameter: parameter} = voices}} <-
+           Offerings.public_model(kind, provider, model),
          id when is_binary(id) and id != "" <-
            selected_or_default(options, parameter, voices) do
       id

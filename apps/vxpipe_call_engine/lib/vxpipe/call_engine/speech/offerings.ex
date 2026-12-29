@@ -7,7 +7,7 @@ defmodule Vxpipe.CallEngine.Speech.Offerings do
   list keeps the display order, independent of which entry is recommended.
   """
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.CallEngine.Speech.Descriptor
+  alias Vxpipe.CallEngine.Speech.{Descriptor, Offering, STTOffering}
   alias Vxpipe.Providers.Registry
 
   @capabilities [:stt, :tts, :sts]
@@ -20,6 +20,15 @@ defmodule Vxpipe.CallEngine.Speech.Offerings do
     with {:ok, catalog} <- installed(capability, provider),
          do: fetch(catalog, capability, provider, id)
   end
+
+  @doc "Read the exact installed descriptor without accepting saved aliases or fetching remote metadata."
+  def public_model(capability, provider, id) do
+    with {:ok, offer} <- resolve(capability, provider, id), do: {:ok, public_model(offer)}
+  end
+
+  @doc false
+  def public_model(%STTOffering{} = offer), do: STTOffering.public_model(offer)
+  def public_model(%Offering{} = offer), do: offer.rules.__struct__.public_model(offer)
 
   # Resolve the selected session once, including any saved language-dependent
   # spelling. Only an installed stream adapter can translate a recognizer ID.

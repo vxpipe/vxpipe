@@ -94,7 +94,7 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
   def fetch(catalog, :stt, provider, id), do: Offerings.fetch(catalog, :stt, provider, id)
   def fetch(_, _, _, _), do: {:error, :unsupported_capability}
 
-  def models(catalog), do: Enum.map(catalog, &STTOffering.public_model/1)
+  def models(catalog), do: Enum.map(catalog, &Offerings.public_model/1)
 
   defp resolve(entry, host, defaults) do
     with true <- valid_entry?(entry),

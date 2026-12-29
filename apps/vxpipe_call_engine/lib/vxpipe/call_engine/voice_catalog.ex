@@ -1,6 +1,7 @@
 defmodule Vxpipe.CallEngine.VoiceCatalog do
   @moduledoc "On-demand authoring catalogs. Callers must resolve and authorize credentials first."
   alias Vxpipe.CallEngine.ModelCatalog
+  alias Vxpipe.CallEngine.Speech.{Offerings, TwoWay}
   alias Vxpipe.CallEngine.VoiceCatalog.Query
 
   @preview_adapters [Vxpipe.Providers.Inworld.Voices, Vxpipe.Providers.Sarvam.Voices]
@@ -76,9 +77,9 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
               capability in ["text_to_speech", "speech_to_speech"] do
     kind = if capability == "speech_to_speech", do: :sts, else: :tts
 
-    with {:ok, speech} <- Vxpipe.Providers.Registry.resolve_capability(provider, kind),
-         %{} = model <- Enum.find(speech.models(), &(&1.id == id)),
-         {:ok, adapter} when adapter != :none <- adapter(provider, capability, model) do
+    with {:ok, offer} <- Offerings.resolve(kind, provider, id),
+         model = Offerings.public_model(offer),
+         adapter when adapter != :none <- adapter(offer, model) do
       {:ok, model, adapter}
     else
       _ -> {:error, :invalid_voice_scope}
@@ -86,19 +87,9 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   end
 
   defp resolve(_), do: {:error, :invalid_voice_scope}
-  defp adapter(_, _, %{voices: %{type: :list}}), do: {:ok, :finite}
-
-  defp adapter(provider, "speech_to_speech", %{id: model}) do
-    with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.resolve(:sts, provider, model),
-         do: {:ok, Vxpipe.CallEngine.Speech.TwoWay.voice_catalog(offer)}
-  end
-
-  defp adapter(provider, "text_to_speech", %{id: model}) do
-    with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.resolve(:tts, provider, model),
-         do: {:ok, offer.protocol.speech_protocol().voice_catalog}
-  end
-
-  defp adapter(_, _, _), do: {:error, :invalid_voice_scope}
+  defp adapter(_, %{voices: %{type: :list}}), do: :finite
+  defp adapter(%{capability: :sts} = offer, _), do: TwoWay.voice_catalog(offer)
+  defp adapter(%{capability: :tts} = offer, _), do: offer.protocol.speech_protocol().voice_catalog
 
   defp valid_id?(adapter, id) do
     if function_exported?(adapter, :valid_id?, 1),
