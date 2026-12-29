@@ -136,12 +136,15 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   @doc false
   def request?(completion, timing, interruption),
     do:
-      completion == :response_end and timing in [:untimed_socket, :word, :estimated_word] and
+      completion == :response_end and
+        timing in [:untimed_socket, :untimed_control, :word, :estimated_word] and
         interruption == :cancel
 
   @doc false
   def request_timing?(declared, measured),
-    do: declared in [:untimed_socket, :word, :estimated_word] and declared == measured
+    do:
+      declared in [:untimed_socket, :untimed_control, :word, :estimated_word] and
+        declared == measured
 
   @doc false
   def voice_policy?(required, requested),

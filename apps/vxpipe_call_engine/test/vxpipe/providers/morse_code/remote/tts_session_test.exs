@@ -46,6 +46,44 @@ defmodule Vxpipe.Providers.MorseCode.Remote.TTSSessionTest do
     refute replacement_context == context
   end
 
+  test "mid-tone cancellation preserves usage without inventing spoken text" do
+    {session, wire} = start_session()
+    text = "SOS TEST"
+    assert {:ok, %{ref: request}} = Session.speak(session, text)
+    context = assert_open(wire, text)
+    assert %Event{kind: :input_submitted, request_ref: ^request} = next_event(session)
+    pcm = :binary.copy(<<1, 0>>, 3200)
+    ref = TestTextToSpeechTransport.deliver_audio_with_result(wire, {context, pcm})
+
+    assert_receive {:vxpipe_speech_audio, %Audio{request_ref: ^request, payload: ^pcm} = audio},
+                   1_000
+
+    assert :ok = Session.ack_audio(session, audio)
+    assert_receive {:test_tts_audio_result, ^ref, :ok}, 1_000
+    assert {:ok, ticket} = Session.fence_output(session, request)
+    assert {:ok, playback} = Session.cancel(session, ticket, 100)
+    assert playback.request_played_ms == 100
+    assert {:error, :busy} = Session.speak(session, "T")
+    refute_received {:test_tts_control, ^wire, _}
+    TestTextToSpeechTransport.deliver_control(wire, {:final, context})
+    assert %Event{kind: :cancelled, request_ref: ^request, usage: usage} = next_event(session)
+
+    assert usage.usage_identity == %{
+             provider: :morse_code_api,
+             model: "morse_v1",
+             provenance: :locally_measured
+           }
+
+    assert usage.input_characters == 8
+    assert usage.generated_bytes == 6_400
+    refute_received {:vxpipe_tts_timing, ^session, ^request, _}
+
+    assert :no_cut =
+             Vxpipe.CallEngine.Speech.PlaybackText.cut(nil, text, playback.request_played_ms)
+
+    assert :ok = Session.close(session)
+  end
+
   test "stale frames from a finished context cannot leak into the next utterance" do
     {session, wire} = start_session()
     assert {:ok, %{ref: first} = handle} = Session.speak(session, "SOS")
@@ -136,6 +174,7 @@ defmodule Vxpipe.Providers.MorseCode.Remote.TTSSessionTest do
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
                provider: TTSSession,
+               usage: true,
                options: [model: "morse_v1", voice: "morse", sample_rate: 16_000],
                private: [
                  config: config,

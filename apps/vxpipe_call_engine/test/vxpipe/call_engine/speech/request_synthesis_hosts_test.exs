@@ -19,7 +19,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
   @external_resource Path.expand("../../../fixtures/speech/installed.json", __DIR__)
   @choices for row <- @external_resource |> File.read!() |> JSON.decode!(),
                row["capability"] == "tts",
-               row["provider"] in ~w(google zenmux fish_audio sarvam minimax inworld assemblyai mistral cartesia rime),
+               row["provider"] in ~w(google zenmux fish_audio sarvam minimax inworld assemblyai mistral cartesia rime morse_code_api),
                row["model"] != "sonic-3.6-2026-08-27",
                do: {row["provider"], row["model"]}
 
