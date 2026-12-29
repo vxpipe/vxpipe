@@ -1211,6 +1211,50 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechTest do
     assert List.last(transcripts) |> elem(1) == true
   end
 
+  @tag :morse_playback
+  test "an untimed Morse reply measures only played audio and ignores a retired completion during reuse" do
+    alias Vxpipe.CallEngine.Speech.TwoWayObservations, as: Observations
+
+    context = %{Observations.context() | participant_id: @agent}
+    {_tree, capability, sink} = start_capability(policy: unrestricted(), usage_context: context)
+    identity = {"morse_code", "morse_code"}
+
+    push_morse(capability, "HI")
+    assert_receive {:vxpipe_sts_turn_started, ^capability, @agent, first, _}, 1_000
+    assert_receive {:test_audio_output_finish, ^sink, token}, 5_000
+    _ = :sys.get_state(capability)
+    refute_received {:vxpipe_usage_observations, ^capability, _}
+    refute_received {:vxpipe_sts_agent_transcript, ^capability, @agent, _, ^first, _, _, _}
+    duration = delivered_morse_ms(sink, token, 0)
+    assert duration > 20
+    assert :ok = TestAudioOutputSink.playback_progress(sink, 20, duration)
+    assert {:ok, 20} = SpeechToSpeech.interrupt(capability)
+
+    assert_receive {:vxpipe_sts_interrupted, ^capability, @agent, ^first, 20, :no_prefix, _},
+                   1_000
+
+    Observations.assert_egress(capability, identity, first, :cancelled, 20, @agent)
+
+    push_morse(capability, "OK")
+    assert_receive {:vxpipe_sts_turn_started, ^capability, @agent, second, _}, 1_000
+    assert_receive {:test_audio_output_finish, ^sink, next}, 5_000
+    refute first == second
+    refute token == next
+    Observations.replay_completion(capability, sink, token, first, duration)
+    played = delivered_morse_ms(sink, next, 0)
+    assert played > 20
+    assert :ok = TestAudioOutputSink.playback_progress(sink, played, played)
+    assert :ok = TestAudioOutputSink.playback_completed(sink)
+
+    assert_receive {:vxpipe_sts_agent_transcript, ^capability, @agent, "RECEIVED OK", ^second,
+                    ^played, _, _},
+                   1_000
+
+    assert_receive {:vxpipe_sts_turn_completed, ^capability, @agent, ^second, _}, 1_000
+    Observations.assert_egress(capability, identity, second, :succeeded, played, @agent)
+    Observations.replay_completion(capability, sink, next, second, played)
+  end
+
   test "settled STS turns emit usage observations with measured egress" do
     {_tree, capability, _sink} =
       start_capability(policy: unrestricted(), usage_context: sts_usage_context())
@@ -1867,6 +1911,17 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechTest do
 
   defp reply_pcm_prefix(_text, size) do
     binary_part(input_pcm(""), 0, size)
+  end
+
+  # The sink sends each frame before the matching finish message.
+  defp delivered_morse_ms(sink, token, bytes) do
+    receive do
+      {:test_audio_output, ^sink,
+       %{correlation_id: ^token, sample_rate: 16_000, channels: 1, payload: pcm}} ->
+        delivered_morse_ms(sink, token, bytes + byte_size(pcm))
+    after
+      0 -> div(bytes * 1_000, 16_000 * 2)
+    end
   end
 
   defp complete_playback_for_turn(capability, sink) do

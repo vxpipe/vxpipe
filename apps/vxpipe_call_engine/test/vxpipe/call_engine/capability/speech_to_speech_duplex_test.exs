@@ -60,6 +60,58 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechDuplexTest do
     refute_received {:vxpipe_send_text, _, _, _}
   end
 
+  @tag :morse_playback
+  test "the duplex session measures the played word then rejects late or repeated completions" do
+    alias Vxpipe.CallEngine.Speech.TwoWayObservations, as: Observations
+
+    context = %{Observations.context() | participant_id: @agent}
+    {_tree, capability, sink} = start_capability(policy: unrestricted(), usage_context: context)
+    identity = {"morse_code_duplex", "morse_code"}
+
+    push_morse(capability, "HI")
+    turn = await_turn_started(capability)
+    advance_until_idle(capability)
+    assert_receive {:test_audio_output_finish, ^sink, token}, 5_000
+    output = :sys.get_state(capability).active_output
+
+    {_, first_end_ms, "RECEIVED"} =
+      Enum.find(output.fragments, fn {_, _, text} -> text == "RECEIVED" end)
+
+    duration = playback_duration(capability)
+    assert first_end_ms > 0 and first_end_ms < duration
+    refute_received {:vxpipe_usage_observations, ^capability, _}
+    refute_received {:vxpipe_sts_agent_transcript, ^capability, @agent, _, ^turn, _, _, _}
+
+    assert :ok = TestAudioOutputSink.playback_progress(sink, first_end_ms, duration)
+    assert {:ok, ^first_end_ms} = SpeechToSpeech.interrupt(capability)
+
+    assert_receive {:vxpipe_sts_interrupted, ^capability, @agent, ^turn, ^first_end_ms,
+                    {:aligned_prefix, "RECEIVED", _}, _},
+                   1_000
+
+    Observations.assert_egress(capability, identity, turn, :cancelled, first_end_ms, @agent)
+    Observations.replay_completion(capability, sink, token, turn, duration)
+
+    push_morse(capability, "OK")
+    second = await_turn_started(capability)
+    refute second == turn
+    advance_until_idle(capability)
+    assert_receive {:test_audio_output_finish, ^sink, next}, 5_000
+    refute token == next
+    played = playback_duration(capability)
+    Observations.replay_completion(capability, sink, token, turn, duration)
+    assert :ok = TestAudioOutputSink.playback_progress(sink, played, played)
+    assert :ok = TestAudioOutputSink.playback_completed(sink)
+
+    assert_receive {:vxpipe_sts_agent_transcript, ^capability, @agent, "RECEIVED OK", ^second,
+                    ^played, _, _},
+                   1_000
+
+    assert_receive {:vxpipe_sts_turn_completed, ^capability, @agent, ^second, _}, 1_000
+    Observations.assert_egress(capability, identity, second, :succeeded, played, @agent)
+    Observations.replay_completion(capability, sink, next, second, played)
+  end
+
   test "the Morse duplex provider fences at the last played word" do
     {_tree, capability, sink} = start_capability(policy: unrestricted())
     push_morse(capability, "HI")
