@@ -7,7 +7,7 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
 
   alias Vxpipe.CallEngine.LiveInspection.Buffer
   alias Vxpipe.Calls.Dialer.{Control, Run}
-  alias Vxpipe.Gateway.Dialer.{Admission, Callback, Keypad, Media}
+  alias Vxpipe.Gateway.Dialer.{Admission, Callback, Keypad, Media, Observer}
 
   @reasons Run.reasons()
   @tasks Vxpipe.Gateway.AdmissionTaskSupervisor
@@ -33,7 +33,9 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
       ready: false,
       peer: nil,
       connection: nil,
+      connected_once: false,
       offer_from: nil,
+      observer: %Observer{},
       keys: Keypad.new(run.run_id)
     }
 
@@ -65,6 +67,42 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
     Media.key_status(state, id)
   end
 
+  def handle_call({:editor, scope, {:listen, cursor, caller}}, _, %{scope: scope} = state) do
+    {reply, observer} = Observer.listen(state.observer, cursor, caller)
+    {:reply, reply, %{state | observer: observer}}
+  end
+
+  def handle_call({:editor, scope, :version}, _, %{scope: scope} = state),
+    do: {:reply, {:ok, {state.observer.revision, state.run.state}}, state}
+
+  def handle_call({:editor, scope, {:inspection, version, usage}}, _, %{scope: scope} = state) do
+    state = check(state)
+
+    if Observer.current?(version, state.observer.revision, state.run.state) do
+      buffer = state.admission && state.admission.buffer
+      {reply, observer} = Observer.read(state.observer, state.run, buffer, usage)
+      {:reply, reply, %{state | observer: observer}}
+    else
+      {:reply, :changed, state}
+    end
+  end
+
+  def handle_call({:retire_review, id}, _, %{run: %{id: id}, media: :ended} = state),
+    do: {:stop, :normal, :ok, state}
+
+  def handle_call({:editor, scope, :discard}, _, %{scope: scope} = state) do
+    case check(state) do
+      %{media: :ended} = ended ->
+        {:stop, :normal, :ok, ended}
+
+      %{media: :stopping} = stopping ->
+        {:reply, :ok, %{stopping | observer: Observer.discard(stopping.observer)}}
+
+      active ->
+        {:reply, {:error, :in_progress}, active}
+    end
+  end
+
   def handle_call(:callback_binding, {pid, _}, state) when node(pid) == node() do
     state = check(state)
     {:reply, Callback.binding(state), state}
@@ -74,6 +112,10 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
 
   @impl true
   def handle_cast({:reap, id}, %{run: %{id: id}} = state), do: {:noreply, check(state)}
+
+  def handle_cast({:release, ref}, state),
+    do: {:noreply, %{state | observer: Observer.release(state.observer, ref)}}
+
   def handle_cast(_, state), do: {:noreply, state}
 
   @impl true
@@ -89,6 +131,14 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
 
   def handle_info({:DOWN, ref, :process, _, _}, %{task: %Task{ref: ref}} = state),
     do: {:noreply, stopping(%{state | task: nil}, :failed)}
+
+  def handle_info({:DOWN, ref, :process, _, _}, %{observer: %{listener: {_, ref}}} = state) do
+    {:noreply, %{state | observer: Observer.release(state.observer, ref)}}
+  end
+
+  def handle_info({:dialer_changed, pid}, %{admission: %{buffer: pid}} = state) do
+    {:noreply, %{state | observer: Observer.changed(state.observer)}}
+  end
 
   def handle_info({:DOWN, ref, :process, _, reason}, state) do
     case Map.pop(state.monitors, ref) do
@@ -134,6 +184,20 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
     {:noreply, updated}
   end
 
+  def handle_info(:confirm_media, %{media: :connecting} = state),
+    do: {:noreply, confirm_media(state)}
+
+  def handle_info(:review_access, state) do
+    case Control.fetch(state.scope, state.run.id, state.options) do
+      {:error, reason} when reason in [:forbidden, :not_found] ->
+        {:stop, :normal, state}
+
+      _ ->
+        schedule_review(state)
+        {:noreply, state}
+    end
+  end
+
   def handle_info(:finish, state), do: {:noreply, finish(state)}
 
   def handle_info(:expire, state) do
@@ -173,6 +237,9 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
   defp monitor(state, pid, kind),
     do: %{state | monitors: Map.put(state.monitors, Process.monitor(pid), kind)}
 
+  defp media_event(%{connected_once: false} = state, :connected),
+    do: confirm_media(%{state | media: :connecting})
+
   defp media_event(state, :connected), do: %{state | media: :connected}
   defp media_event(state, :ready), do: %{state | ready: true}
   defp media_event(state, :disconnected), do: %{state | media: :interrupted}
@@ -182,13 +249,34 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
 
   defp media_event(state, _), do: state
 
+  # A transport can connect without a microphone. Only retire the previous
+  # result once both directions and the attached caller pass the same check
+  # used to enable input. Entry need not have answered client-ready yet.
+  defp confirm_media(state) do
+    connected = %{state | media: :connected}
+
+    if Media.activation(connected) do
+      case Control.replace_reviews(state.scope, state.run, state.options) do
+        {:ok, retired} ->
+          Enum.each(retired, &Vxpipe.Gateway.Dialer.retire_review/1)
+          %{connected | connected_once: true}
+
+        {:error, reason} ->
+          stopping(state, reason)
+      end
+    else
+      Process.send_after(self(), :confirm_media, 100)
+      state
+    end
+  end
+
   defp launch(state, {:error, reason}), do: stopping(state, reason)
 
   defp launch(state, {:ok, plan, runtime}) do
     case Admission.open(state.scope, state.run, state.options, plan, runtime) do
       {:ok, run, admission} ->
         state = watch(state, admission)
-        %{state | run: run, media: :awaiting_offer}
+        %{state | run: run, media: :awaiting_offer, observer: Observer.new(plan)}
 
       {:error, reason, admission} ->
         state |> watch(admission) |> stopping(reason)
@@ -241,6 +329,11 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
   defp schedule_check(state) do
     interval = Keyword.get(state.options, :dialer_check_ms, 2_000)
     Process.send_after(self(), :check, min(interval, max(1, remaining(state.run.lease_until))))
+  end
+
+  defp schedule_review(state) do
+    interval = Keyword.get(state.options, :dialer_check_ms, 10_000)
+    Process.send_after(self(), :review_access, interval)
   end
 
   defp remaining(date), do: max(0, DateTime.diff(date, DateTime.utc_now(), :millisecond))
@@ -306,9 +399,14 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
         admission =
           if state.admission, do: %{state.admission | plan: nil, session: nil, proof: nil}
 
+        if state.observer.discarded or run.reason == :revoked or is_nil(state.observer.metadata),
+          do: send(self(), :expire),
+          else: schedule_review(state)
+
         %{
           state
           | media: :ended,
+            observer: Observer.changed(state.observer),
             run: run,
             admission: admission,
             keys: Keypad.seal(Media.reconcile(state)),

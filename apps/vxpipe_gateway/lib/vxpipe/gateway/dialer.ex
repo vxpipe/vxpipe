@@ -4,8 +4,8 @@ defmodule Vxpipe.Gateway.Dialer do
   launches its owner. All later requests follow that original node.
   """
   alias Vxpipe.CallEngine
-  alias Vxpipe.Calls.Dialer.{Control, Run}
-  alias Vxpipe.Gateway.Dialer.Owner
+  alias Vxpipe.Calls.Dialer.{Control, Run, Usage}
+  alias Vxpipe.Gateway.Dialer.{Observer, Owner}
 
   defdelegate prepare(scope, options), to: Control
 
@@ -96,6 +96,89 @@ defmodule Vxpipe.Gateway.Dialer do
       {:error, :owner_lost} -> {:error, :expired}
       error -> error
     end
+  end
+
+  def observe(scope, id, cursor, options)
+      when is_nil(cursor) or (is_integer(cursor) and cursor >= 0) do
+    with {:ok, %{run_id: run_id} = run} when is_binary(run_id) <-
+           Control.fetch(scope, id, options),
+         interest = request(run, {:editor, scope, {:listen, cursor, self()}}),
+         :ok <- Observer.wait(interest, 10_000),
+         {:ok, view} <- inspection(scope, id, options, 1),
+         {:ok, %{run_id: ^run_id}} <- Control.fetch(scope, id, options) do
+      {:ok, view}
+    else
+      {:ok, _} ->
+        {:error, :not_connected}
+
+      {:error, :owner_lost} ->
+        {:error, :not_found}
+
+      {:error, :forbidden} = denied ->
+        revoke_review(scope, id, options)
+        denied
+
+      error ->
+        error
+    end
+  end
+
+  def observe(_, _, _, _), do: {:error, :invalid_request}
+
+  # Never block the room owner on a usage query. A delayed result must
+  # not replace a newer read or cross the seal at the end of the call.
+  defp inspection(scope, id, options, retries) do
+    with {:ok, run} <- Control.fetch(scope, id, options),
+         {:ok, version} <- request(run, {:editor, scope, :version}) do
+      case request(run, {:editor, scope, {:inspection, version, usage(run, options)}}) do
+        :changed when retries > 0 -> inspection(scope, id, options, retries - 1)
+        :changed -> {:error, :unavailable}
+        reply -> reply
+      end
+    end
+  end
+
+  defp revoke_review(scope, id, options) do
+    # Teardown still requires an exact match to the original login and tab.
+    with {:ok, %{run_id: run_id} = run} when is_binary(run_id) <-
+           Control.withdraw(scope, id, :revoked, options) do
+      request(run, {:editor, scope, :discard})
+    end
+  end
+
+  defp usage(run, options) do
+    Usage.summary(run, options)
+  rescue
+    _ -> {:error, :unavailable}
+  catch
+    :exit, _ -> {:error, :unavailable}
+  end
+
+  def discard(scope, id, options) do
+    with {:ok, run} <- Control.fetch(scope, id, options) do
+      case run.state do
+        phase when phase in [:stopping, :ended] and not is_nil(run.run_id) ->
+          case request(run, {:editor, scope, :discard}) do
+            {:error, :owner_lost} -> :ok
+            result -> result
+          end
+
+        :ended ->
+          :ok
+
+        _ ->
+          {:error, :in_progress}
+      end
+    end
+  end
+
+  @doc false
+  def retire_review(run) do
+    # The database rejects all reads immediately, even across a partition.
+    # Notify the old owner too so it can promptly drop its sealed buffer.
+    Task.Supervisor.start_child(Vxpipe.Gateway.AdmissionTaskSupervisor, fn ->
+      request(run, {:retire_review, run.id})
+    end)
   end
 
   def status(scope, id, options) do

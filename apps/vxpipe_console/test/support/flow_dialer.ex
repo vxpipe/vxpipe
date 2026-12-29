@@ -178,7 +178,7 @@ defmodule Vxpipe.Console.Test.FlowDialer do
     await(ctx, run.id, :awaiting_offer)
   end
 
-  def make_offer do
+  def make_offer(direction \\ :sendrecv) do
     client =
       start_supervised!({PeerConnection, [ice_servers: [], controlling_process: self()]},
         id: make_ref()
@@ -188,7 +188,11 @@ defmodule Vxpipe.Console.Test.FlowDialer do
     {:ok, channel} = PeerConnection.create_data_channel(client, "chat", ordered: true)
 
     {:ok, _} =
-      PeerConnection.add_transceiver(client, MediaStreamTrack.new(:audio), direction: :sendrecv)
+      PeerConnection.add_transceiver(
+        client,
+        if(direction == :recvonly, do: :audio, else: MediaStreamTrack.new(:audio)),
+        direction: direction
+      )
 
     {:ok, offer} = PeerConnection.create_offer(client)
     :ok = PeerConnection.set_local_description(client, offer)

@@ -52,6 +52,113 @@ defmodule Vxpipe.Console.FlowDialerRuntimeTest do
     await(ctx, second.id, :ended)
   end
 
+  test "slow metering cannot delay hangup or return a still-running view", c do
+    ctx = saved(c)
+    %{run: run} = ready(ctx)
+    assert {:ok, %{inspection: initial}} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+    pending = slow_read(ctx, run)
+    assert_receive {:reading, reader}, 1_000
+    assert {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
+    await(ctx, run.id, :ended)
+    send(reader, :release)
+    send(reader, :release)
+    assert {:ok, %{inspection: final}} = Task.await(pending)
+    assert final.revision > initial.revision
+    assert final.call.state == :ended
+    assert final.call.terminal_reason == :hangup
+    assert final.usage_incomplete
+    assert {:ok, %{inspection: later}} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+    assert later.revision > final.revision
+    assert later.history == final.history
+  end
+
+  test "loss of original login during an inspection read withholds even the previous result", c do
+    ctx = saved(c)
+    %{run: run} = ready(ctx)
+    assert {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
+    await(ctx, run.id, :ended)
+    pending = slow_read(ctx, run)
+    assert_receive {:reading, reader}, 1_000
+    :ok = IdentitySessionStore.revoke_one(c.digest, DateTime.utc_now())
+    send(reader, :release)
+    assert {:error, :forbidden} = Task.await(pending)
+    assert {:error, :forbidden} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+  end
+
+  test "a successful old meter read is refreshed across hangup or a newer review", c do
+    ctx = saved(c)
+    %{run: run} = ready(ctx)
+    pending = slow_read(ctx, run)
+    assert_receive {:reading, reader}, 1_000
+    assert {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
+    await(ctx, run.id, :ended)
+    assert {:ok, %{inspection: current}} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+    send(reader, :stale_success)
+    assert_receive {:reading, ^reader}, 1_000
+    send(reader, :release)
+    assert {:ok, %{inspection: refreshed}} = Task.await(pending)
+    assert refreshed.revision > current.revision
+    assert refreshed.call.state == :ended
+    assert refreshed.usage_incomplete
+  end
+
+  test "a denied observer clears the review before the next background check", c do
+    ctx = saved(%{c | options: Keyword.put(c.options, :dialer_check_ms, 30_000)})
+    %{run: run} = ready(ctx)
+    [{owner, _}] = Registry.lookup(Dialer.Registry, run.run_id)
+    monitor = Process.monitor(owner)
+    assert {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
+    await(ctx, run.id, :ended)
+    :ok = IdentitySessionStore.revoke_one(c.digest, DateTime.utc_now())
+    assert {:error, :forbidden} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+    assert_receive {:DOWN, ^monitor, :process, ^owner, :normal}, 1_000
+  end
+
+  test "an ended result is retired when write permission is revoked even without a reader", c do
+    ctx = saved(c)
+    %{run: run} = ready(ctx)
+    [{owner, _}] = Registry.lookup(Dialer.Registry, run.run_id)
+    monitor = Process.monitor(owner)
+    assert {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
+    await(ctx, run.id, :ended)
+    assert {:ok, _} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+    alias Vxpipe.Persistence.Schema.IdentityRolePermission
+    import Ecto.Query
+
+    {1, _} =
+      Repo.delete_all(
+        from(grant in IdentityRolePermission,
+          where: grant.role_id == ^ctx.role.id and grant.permission_key == "flows.write"
+        )
+      )
+
+    assert_receive {:DOWN, ^monitor, :process, ^owner, :normal}, 2_000
+    assert {:error, :forbidden} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+
+    Repo.insert_all(IdentityRolePermission, [
+      %{role_id: ctx.role.id, permission_key: "flows.write", scope: "assigned_tenants"}
+    ])
+
+    assert {:ok, _} = Control.current(ctx.scope, ctx.options)
+    assert {:error, :not_found} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+  end
+
+  defp slow_read(ctx, run) do
+    options = Keyword.put(ctx.options, :dialer_usage_repository, {__MODULE__, self()})
+    Task.async(fn -> Dialer.observe(ctx.scope, run.id, nil, options) end)
+  end
+
+  def observations(parent, _) do
+    send(parent, {:reading, self()})
+
+    receive do
+      :release -> {:error, :unavailable}
+      :stale_success -> {:ok, %{observations: [], reason: nil}}
+    after
+      5_000 -> {:error, :timeout}
+    end
+  end
+
   test "cancel before permission or before a lost start reply cannot open a room", c do
     parent = self()
 

@@ -60,6 +60,97 @@ defmodule Vxpipe.Console.Integration.FlowDialerMediaTest do
     refute_received {:ex_webrtc, ^client, {:data, ^channel, _}}
   end
 
+  test "the private observer sees variable updates and a consistent result after room teardown",
+       ctx do
+    %{scope: scope, options: opts} = ctx
+    %{run: run} = ready(ctx)
+    id = run.id
+    {client, channel, offer} = make_offer()
+    {:ok, answer} = Dialer.offer(scope, id, offer, opts)
+    connect(client, channel, answer)
+    %{activation_id: activation} = await(ctx, id, :connected)
+    other = %{scope | editor_digest: :crypto.strong_rand_bytes(32)}
+    assert {:error, :not_found} = Dialer.observe(other, id, nil, opts)
+    assert {:error, :not_found} = Dialer.discard(other, id, opts)
+    assert {:error, :in_progress} = Dialer.discard(scope, id, opts)
+    assert {:ok, %{cursor: cursor, inspection: first}} = Dialer.observe(scope, id, nil, opts)
+    assert first.call.id == run.run_id
+    assert first.call.state == :running
+    assert first.call.latest_variable_revision == 0
+    assert first.latest_fact_sequence > 0
+
+    assert {:error, :call_not_live} =
+             Vxpipe.CallEngine.LiveInspection.Buffer.snapshot(ctx.tenant, run.run_id)
+
+    watch = Task.async(fn -> Dialer.observe(scope, id, cursor, opts) end)
+    key = press(run, activation, 1, "1")
+    assert {:ok, %{status: :applied}} = Dialer.press(scope, id, key, opts)
+    assert {:ok, %{cursor: changed, inspection: updated}} = Task.await(watch, 3_000)
+    assert changed > cursor
+    assert updated.revision > first.revision
+
+    latest =
+      wait_until(
+        fn -> Dialer.observe(scope, id, nil, opts) end,
+        fn
+          {:ok, %{inspection: %{call: %{latest_variable_revision: 1}} = inspection}} -> inspection
+          _ -> nil
+        end,
+        System.monotonic_time(:millisecond) + 3_000
+      )
+
+    assert latest.history.variable_snapshots.latest.source == :dtmf
+    assert latest.history.variable_snapshots.latest.sections["order"].value["callback"] == true
+    assert {:ok, _} = Dialer.stop(scope, id, :hangup, opts)
+    await(ctx, id, :ended)
+    assert {:ok, %{inspection: result}} = Dialer.observe(scope, id, cursor, opts)
+    assert result.call.state == :ended
+    assert result.call.terminal_reason == :hangup
+    assert result.revision > latest.revision
+    assert result.latest_fact_sequence >= latest.latest_fact_sequence
+    refute result.incomplete
+    assert Enum.count(result.history.facts, &(&1.kind == :keypad_pressed)) == 1
+    assert result.history.variable_snapshots.latest == latest.history.variable_snapshots.latest
+    assert {:ok, %{inspection: same}} = Dialer.observe(scope, id, nil, opts)
+    assert result.history == same.history
+    assert :ok = Dialer.discard(scope, id, opts)
+    assert {:error, :not_found} = Dialer.observe(scope, id, nil, opts)
+    assert :ok = Dialer.discard(scope, id, opts)
+    assert {:ok, %{state: :ended}} = Store.fetch(Repo, scope, id, &DateTime.utc_now/0)
+  end
+
+  test "redial retires the prior result on connection even without a browser discard", ctx do
+    %{scope: scope, options: opts} = ctx
+    %{run: first} = ready(ctx)
+    {client, channel, offer} = make_offer()
+    {:ok, answer} = Dialer.offer(scope, first.id, offer, opts)
+    connect(client, channel, answer)
+    await(ctx, first.id, :connected)
+    assert {:ok, _} = Dialer.stop(scope, first.id, :hangup, opts)
+    await(ctx, first.id, :ended)
+    %{run: cancelled} = ready(ctx)
+    {client, channel, offer} = make_offer(:recvonly)
+    {:ok, answer} = Dialer.offer(scope, cancelled.id, offer, opts)
+    assert :ok = PeerConnection.set_remote_description(client, answer)
+    assert_receive {:ex_webrtc, ^client, {:data_channel_state_change, ^channel, :open}}, 5_000
+
+    assert {:ok, %{media: :connecting, activation_id: nil}} =
+             Dialer.status(scope, cancelled.id, opts)
+
+    assert {:ok, _} = Dialer.stop(scope, cancelled.id, :cancelled, opts)
+    await(ctx, cancelled.id, :ended)
+    %{run: second} = ready(ctx)
+    assert {:ok, _} = Dialer.observe(scope, first.id, nil, opts)
+    {client, channel, offer} = make_offer()
+    {:ok, answer} = Dialer.offer(scope, second.id, offer, opts)
+    connect(client, channel, answer)
+    await(ctx, second.id, :connected)
+    assert {:error, :not_found} = Dialer.observe(scope, first.id, nil, opts)
+    assert {:ok, _} = Dialer.observe(scope, second.id, nil, opts)
+    assert {:ok, _} = Dialer.stop(scope, second.id, :hangup, opts)
+    await(ctx, second.id, :ended)
+  end
+
   test "a committed hangup while checking the menu prevents first delivery", ctx do
     %{run: run} = ready(ctx)
     {client, channel, offer} = make_offer()
