@@ -229,7 +229,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTransferCompilerTest do
       transfer_flow()
       |> put_in([:participants, "billing", :model_type], "speech_to_speech")
       |> put_in([:participants, "billing", :capabilities], %{
-        speech_to_speech: %{provider: "morse", model: "morse"}
+        speech_to_speech: %{provider: "morse_code", model: "morse"}
       })
 
     assert {:ok, spec} = Flow.new(input, resource_id: "support", revision: 7)
@@ -241,7 +241,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTransferCompilerTest do
 
   test "a speech-to-speech call default applies only to agents following that path" do
     source = transfer_flow()
-    voice = %{provider: "morse", model: "morse"}
+    voice = %{provider: "morse_code", model: "morse"}
 
     input =
       source
@@ -571,9 +571,9 @@ defmodule Vxpipe.CallEngine.Flow.AgentTransferCompilerTest do
     input =
       transfer_flow()
       |> put_in([:defaults, :capabilities], %{
-        speech_to_text: %{provider: "morse", model: "morse"},
+        speech_to_text: %{provider: "morse_code", model: "morse"},
         llm: %{provider: "fixture", model: "default"},
-        text_to_speech: %{provider: "morse", model: "morse"}
+        text_to_speech: %{provider: "morse_code", model: "morse"}
       })
       |> Map.put(:transfer_policy, %{attempt_timeout_ms: 120_000})
 
@@ -646,9 +646,9 @@ defmodule Vxpipe.CallEngine.Flow.AgentTransferCompilerTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "default"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{

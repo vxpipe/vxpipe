@@ -366,14 +366,18 @@ defmodule Vxpipe.CallEngine.TestGuardrailDecisionsScenario do
       transfers: [],
       capabilities: %{
         llm: %{provider: "fixture", model: "default"},
-        text_to_speech: %{provider: "morse", model: "morse", options: %{unit_duration_ms: 20}}
+        text_to_speech: %{
+          provider: "morse_code",
+          model: "morse",
+          options: %{unit_duration_ms: 20}
+        }
       }
     }
 
     support =
       case kind do
         :native ->
-          %{base | capabilities: %{speech_to_speech: %{provider: "morse", model: "morse"}}}
+          %{base | capabilities: %{speech_to_speech: %{provider: "morse_code", model: "morse"}}}
           |> Map.put(:model_type, "speech_to_speech")
           |> Map.put(:guardrails, %{before_outgoing_transfer: route})
 
@@ -410,7 +414,7 @@ defmodule Vxpipe.CallEngine.TestGuardrailDecisionsScenario do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           decisions: selection
         }
       },

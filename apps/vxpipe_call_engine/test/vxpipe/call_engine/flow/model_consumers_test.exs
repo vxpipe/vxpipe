@@ -11,7 +11,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
       agent = %{
         type: "agent",
         prompt: "Help.",
-        capabilities: %{speech_to_speech: %{provider: "morse", model: "morse-duplex"}}
+        capabilities: %{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}}
       }
 
       agent = if mode, do: Map.put(agent, :model_type, mode), else: agent
@@ -280,7 +280,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
         type: "agent",
         prompt: "Help.",
         model_type: "speech_to_speech",
-        capabilities: %{speech_to_speech: %{provider: "morse", model: "morse-duplex"}}
+        capabilities: %{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}}
       })
       |> put_in([:participants, "caller", :connection], %{
         service: "phone",
@@ -364,10 +364,10 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
-          text_to_speech: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
+          text_to_speech: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "test"},
-          speech_to_speech: %{provider: "morse", model: "morse"}
+          speech_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{
@@ -427,7 +427,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
     for {turn_control, required?} <- [{"provider", false}, {"external", true}, {"hybrid", true}] do
       source =
         put_in(base, [:defaults, :capabilities, :speech_to_speech], %{
-          provider: "morse",
+          provider: "morse_code",
           model: "morse",
           options: %{turn_control: turn_control}
         })
@@ -453,7 +453,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
       flow_source()
       |> put_in([:defaults, :model_type], "speech_to_speech")
       |> put_in([:defaults, :capabilities, :speech_to_speech], %{
-        provider: "morse",
+        provider: "morse_code",
         model: "morse",
         options: %{turn_control: "provider"}
       })
@@ -476,7 +476,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
       |> put_in([:participants, "staff"], %{
         type: "human",
         connection: %{service: "web", mode: "receive", admission: "transfer"},
-        capabilities: %{speech_to_text: %{provider: "morse", model: "morse"}}
+        capabilities: %{speech_to_text: %{provider: "morse_code", model: "morse"}}
       })
 
     assert {:ok, staff_flow} = Flow.new(staff_source, resource_id: "flow", revision: 1)

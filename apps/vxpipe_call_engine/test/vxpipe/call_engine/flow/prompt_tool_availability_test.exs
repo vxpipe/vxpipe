@@ -25,7 +25,7 @@ defmodule Vxpipe.CallEngine.Flow.PromptToolAvailabilityTest do
 
     both_paths =
       put_in(text, [:defaults, :capabilities, :speech_to_speech], %{
-        provider: "morse",
+        provider: "morse_code",
         model: "morse"
       })
 

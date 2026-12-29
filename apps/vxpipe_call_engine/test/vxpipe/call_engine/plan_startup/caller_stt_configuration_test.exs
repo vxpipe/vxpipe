@@ -135,7 +135,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.CallerSTTConfigurationTest do
           model_type: "speech_to_speech",
           capabilities: %{
             speech_to_speech: %{
-              provider: "morse",
+              provider: "morse_code",
               model: "morse",
               options: %{sample_rate: 16_000}
             }

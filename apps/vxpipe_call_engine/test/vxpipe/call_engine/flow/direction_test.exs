@@ -24,8 +24,8 @@ defmodule Vxpipe.CallEngine.Flow.DirectionTest do
           model_type: "llm",
           capabilities: %{
             llm: %{provider: "fixture", model: "local"},
-            text_to_speech: %{provider: "morse", model: "morse"},
-            speech_to_text: %{provider: "morse", model: "morse"}
+            text_to_speech: %{provider: "morse_code", model: "morse"},
+            speech_to_text: %{provider: "morse_code", model: "morse"}
           }
         })
 

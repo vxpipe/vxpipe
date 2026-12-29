@@ -60,7 +60,7 @@ defmodule Vxpipe.CallEngine.Flow.ParticipantNameActivationTest do
       |> put_in([:participants, "billing"], %{
         type: "agent",
         model_type: "speech_to_speech",
-        capabilities: %{speech_to_speech: %{provider: "morse", model: "morse"}},
+        capabilities: %{speech_to_speech: %{provider: "morse_code", model: "morse"}},
         prompt: "Help with billing.",
         name: "Billing desk",
         transfers: []
@@ -101,9 +101,9 @@ defmodule Vxpipe.CallEngine.Flow.ParticipantNameActivationTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "default"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{
@@ -122,7 +122,7 @@ defmodule Vxpipe.CallEngine.Flow.ParticipantNameActivationTest do
       incoming_call: %{caller: "caller", handled_by: "reception"},
       defaults: %{
         model_type: "speech_to_speech",
-        capabilities: %{speech_to_speech: %{provider: "morse", model: "morse"}}
+        capabilities: %{speech_to_speech: %{provider: "morse_code", model: "morse"}}
       },
       participants: %{
         "caller" => %{
@@ -132,7 +132,7 @@ defmodule Vxpipe.CallEngine.Flow.ParticipantNameActivationTest do
         "reception" => %{
           type: "agent",
           model_type: "speech_to_speech",
-          capabilities: %{speech_to_speech: %{provider: "morse", model: "morse"}},
+          capabilities: %{speech_to_speech: %{provider: "morse_code", model: "morse"}},
           prompt: "Answer clearly.",
           transfers: []
         }

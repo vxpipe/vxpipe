@@ -352,7 +352,7 @@ defmodule Vxpipe.CallEngine.HumanPhoneTransferRoomTest do
           }
         })
         |> put_in([:defaults, :capabilities, :speech_to_text], %{
-          provider: "morse",
+          provider: "morse_code",
           model: "morse"
         })
       else
@@ -993,7 +993,7 @@ defmodule Vxpipe.CallEngine.HumanPhoneTransferRoomTest do
                  defaults: %{
                    model_type: "llm",
                    capabilities: %{
-                     speech_to_text: %{provider: "morse", model: "morse"},
+                     speech_to_text: %{provider: "morse_code", model: "morse"},
                      text_to_speech: %{
                        provider: "deepgram",
                        model: "flux-test-voice",

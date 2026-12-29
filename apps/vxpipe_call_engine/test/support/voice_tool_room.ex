@@ -68,7 +68,7 @@ defmodule Vxpipe.CallEngine.TestVoiceToolRoom do
         call_variables: Keyword.get(options, :call_variables, %{}),
         variable_permissions: Keyword.get(options, :variable_permissions, %{}),
         speech_to_text:
-          Keyword.get(options, :speech_to_text, %{provider: "morse", model: "morse"}),
+          Keyword.get(options, :speech_to_text, %{provider: "morse_code", model: "morse"}),
         agent_protocol: protocol,
         first_message: Keyword.get(options, :first_message, "wait_for_input"),
         billing_transfer: Keyword.get(options, :billing_transfer, false),

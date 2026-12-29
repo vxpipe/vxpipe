@@ -2942,7 +2942,7 @@ defmodule Vxpipe.CallEngine.HumanWebTransferRoomTest do
                  defaults: %{
                    model_type: "llm",
                    capabilities: %{
-                     speech_to_text: %{provider: "morse", model: "morse"},
+                     speech_to_text: %{provider: "morse_code", model: "morse"},
                      text_to_speech: %{
                        provider: "deepgram",
                        model: "flux-staff-voice",
@@ -3051,7 +3051,7 @@ defmodule Vxpipe.CallEngine.HumanWebTransferRoomTest do
         %{
           model_type: "llm",
           capabilities: %{
-            speech_to_text: %{provider: "morse", model: "morse"},
+            speech_to_text: %{provider: "morse_code", model: "morse"},
             text_to_speech: %{
               provider: "deepgram",
               model: "flux-test-voice",
@@ -3062,7 +3062,7 @@ defmodule Vxpipe.CallEngine.HumanWebTransferRoomTest do
       else
         %{
           model_type: "llm",
-          capabilities: %{speech_to_text: %{provider: "morse", model: "morse"}}
+          capabilities: %{speech_to_text: %{provider: "morse_code", model: "morse"}}
         }
       end
 
@@ -3082,7 +3082,7 @@ defmodule Vxpipe.CallEngine.HumanWebTransferRoomTest do
           prompt: "Route callers safely.",
           capabilities: %{
             llm: %{provider: "fixture", model: "test:scripted"},
-            text_to_speech: %{provider: "morse", model: "morse"}
+            text_to_speech: %{provider: "morse_code", model: "morse"}
           },
           tools: %{},
           transfers: ["human-support"]

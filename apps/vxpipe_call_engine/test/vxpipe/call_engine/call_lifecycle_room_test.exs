@@ -609,11 +609,11 @@ defmodule Vxpipe.CallEngine.CallLifecycleRoomTest do
           }
         }
       else
-        %{speech_to_text: %{provider: "morse", model: "morse"}}
+        %{speech_to_text: %{provider: "morse_code", model: "morse"}}
       end
 
     defaults_capabilities =
-      Map.put(defaults_capabilities, :text_to_speech, %{provider: "morse", model: "morse"})
+      Map.put(defaults_capabilities, :text_to_speech, %{provider: "morse_code", model: "morse"})
 
     tools =
       if Keyword.get(options, :tool?, false) do

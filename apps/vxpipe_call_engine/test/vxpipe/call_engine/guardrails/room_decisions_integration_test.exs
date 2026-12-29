@@ -20,8 +20,8 @@ defmodule Vxpipe.CallEngine.Guardrails.RoomDecisionsIntegrationTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
-          text_to_speech: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
+          text_to_speech: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "default"},
           decisions: %{provider: "openai", model: "gpt-6-luna", credential_name: "policy"}
         }
@@ -156,7 +156,7 @@ defmodule Vxpipe.CallEngine.Guardrails.RoomDecisionsIntegrationTest do
           source
           |> update_in([:defaults, :capabilities], &Map.take(&1, [:decisions, :speech_to_text]))
           |> put_in([:participants, "agent", :capabilities], %{
-            speech_to_speech: %{provider: "morse", model: "morse"}
+            speech_to_speech: %{provider: "morse_code", model: "morse"}
           })
           |> put_in([:participants, "agent", :model_type], "speech_to_speech")
           |> put_in([:participants, "agent", :guardrails], %{before_outgoing_transfer: [rule]})
@@ -169,7 +169,7 @@ defmodule Vxpipe.CallEngine.Guardrails.RoomDecisionsIntegrationTest do
             %{agent | guardrails: %{}, description: "Billing"}
             |> Map.put(:capabilities, %{
               llm: %{provider: "fixture", model: "default"},
-              text_to_speech: %{provider: "morse", model: "morse"}
+              text_to_speech: %{provider: "morse_code", model: "morse"}
             })
           )
           |> then(fn source ->

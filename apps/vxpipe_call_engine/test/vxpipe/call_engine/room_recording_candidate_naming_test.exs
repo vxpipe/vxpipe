@@ -260,7 +260,7 @@ defmodule Vxpipe.CallEngine.RoomRecordingCandidateNamingTest do
                  incoming_call: %{caller: "caller", handled_by: "joining"},
                  defaults: %{
                    model_type: "llm",
-                   capabilities: %{text_to_speech: %{provider: "morse", model: "morse"}}
+                   capabilities: %{text_to_speech: %{provider: "morse_code", model: "morse"}}
                  },
                  participants: participants,
                  limits: %{max_duration_ms: 60_000}

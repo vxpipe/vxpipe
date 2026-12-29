@@ -359,7 +359,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
   test "morse STS resolves an agent runtime without a text model" do
     plan =
       compile_plan(%{
-        speech_to_speech: %{provider: "morse", model: "morse", options: %{}}
+        speech_to_speech: %{provider: "morse_code", model: "morse", options: %{}}
       })
 
     assert {:ok, startup} = PlanStartup.new(plan, options())
@@ -380,7 +380,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
   test "compiled STS activation retains only configured host tools, without another model" do
     plan =
       compile_plan(
-        %{speech_to_speech: %{provider: "morse", model: "morse", options: %{}}},
+        %{speech_to_speech: %{provider: "morse_code", model: "morse", options: %{}}},
         %{"test_agent_tool" => %{type: "host", tool: "test_agent_tool"}}
       )
 
@@ -411,7 +411,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
   test "the morse-duplex model resolves a duplex STS and declares its facts" do
     plan =
       compile_plan(%{
-        speech_to_speech: %{provider: "morse", model: "morse-duplex", options: %{}}
+        speech_to_speech: %{provider: "morse_code", model: "morse-duplex", options: %{}}
       })
 
     assert :ok = PlanStartup.validate(plan, options())
@@ -430,7 +430,11 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
     for options <- [%{"clock" => "manual"}, %{"yield?" => false}] do
       assert {:error, error} =
                compile_result(%{
-                 speech_to_speech: %{provider: "morse", model: "morse-duplex", options: options}
+                 speech_to_speech: %{
+                   provider: "morse_code",
+                   model: "morse-duplex",
+                   options: options
+                 }
                })
 
       assert error.code in [:invalid_flow, :unsupported_call_plan]
@@ -440,7 +444,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
   test "an unknown morse speech-to-speech model is rejected" do
     assert {:error, error} =
              compile_result(%{
-               speech_to_speech: %{provider: "morse", model: "morse-realtime", options: %{}}
+               speech_to_speech: %{provider: "morse_code", model: "morse-realtime", options: %{}}
              })
 
     assert error.code in [:invalid_flow, :unsupported_call_plan]

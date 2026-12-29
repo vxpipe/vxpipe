@@ -24,7 +24,7 @@ defmodule Vxpipe.CallEngine.DataRequest.PlaybackTest do
     end
 
     Voice.start(
-      speech_to_text: tags[:recognizer] || %{provider: "morse", model: "morse"},
+      speech_to_text: tags[:recognizer] || %{provider: "morse_code", model: "morse"},
       first_message: tags[:first_message] || "wait_for_input",
       billing_transfer: tags[:transfer] || false,
       wait_sounds: if(tags[:silent], do: nil, else: %{call_setup: nil}),

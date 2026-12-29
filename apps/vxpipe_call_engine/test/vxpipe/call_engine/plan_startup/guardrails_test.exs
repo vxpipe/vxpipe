@@ -368,8 +368,8 @@ defmodule Vxpipe.CallEngine.PlanStartup.GuardrailsTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
-          text_to_speech: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
+          text_to_speech: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "default"},
           decisions: %{provider: "openai", model: "gpt-6-luna", credential_name: "policy"}
         }
@@ -397,7 +397,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.GuardrailsTest do
         source
         |> update_in([:defaults, :capabilities], &Map.take(&1, [:decisions]))
         |> put_in([:participants, "agent", :capabilities], %{
-          speech_to_speech: %{provider: "morse", model: "morse-duplex"}
+          speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}
         })
         |> put_in([:participants, "agent", :model_type], "speech_to_speech")
         |> put_in([:participants, "agent", :guardrails], %{before_outgoing_transfer: questions})

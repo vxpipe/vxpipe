@@ -1067,7 +1067,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSToolLifecycleTest do
 
   defp room(context) do
     speech = %{
-      provider: "morse",
+      provider: "morse_code",
       model: Map.get(context, :native_model, "morse"),
       options: %{unit_duration_ms: 20}
     }

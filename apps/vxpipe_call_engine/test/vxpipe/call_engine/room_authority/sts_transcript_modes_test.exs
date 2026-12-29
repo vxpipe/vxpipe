@@ -2109,7 +2109,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
          media_policy,
          morse
        ) do
-    speech = %{provider: "morse", model: "morse", options: Map.new(morse)}
+    speech = %{provider: "morse_code", model: "morse", options: Map.new(morse)}
 
     agent = %{
       speech_to_speech: put_in(speech, [:options, :turn_control], turn_control)
@@ -2121,7 +2121,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
           %{speech_to_speech: %{provider: "google", model: "gemini-3.8-live"}}
 
         provider == :duplex ->
-          duplex_speech = %{provider: "morse", model: "morse-duplex", options: Map.new(morse)}
+          duplex_speech = %{
+            provider: "morse_code",
+            model: "morse-duplex",
+            options: Map.new(morse)
+          }
 
           %{speech_to_speech: duplex_speech}
 

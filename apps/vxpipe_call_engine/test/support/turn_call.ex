@@ -6,10 +6,10 @@ defmodule Vxpipe.CallEngine.TestTurnCall do
   alias Vxpipe.CallEngine.{Flow, CallInvocation, FlowCompiler, TestCallStartup}
 
   def flow(options \\ []) do
-    morse_tts = %{provider: "morse", model: "morse", options: %{sample_rate: 48_000}}
+    morse_tts = %{provider: "morse_code", model: "morse", options: %{sample_rate: 48_000}}
 
     defaults_capabilities =
-      case Keyword.get(options, :speech_to_text, %{provider: "morse", model: "morse"}) do
+      case Keyword.get(options, :speech_to_text, %{provider: "morse_code", model: "morse"}) do
         false ->
           %{text_to_speech: morse_tts}
 

@@ -277,13 +277,13 @@ defmodule Vxpipe.CallEngine.Provider.MorseCode.RoomRoundTripTest do
         model_type: "llm",
         capabilities: %{
           speech_to_text: %{
-            provider: "morse",
+            provider: "morse_code",
             model: "morse",
             options: %{sample_rate: 16_000, unit_duration_ms: 20}
           },
           llm: %{provider: "fixture", model: "local"},
           text_to_speech: %{
-            provider: "morse",
+            provider: "morse_code",
             model: "morse",
             options: %{sample_rate: 16_000, unit_duration_ms: 20}
           }

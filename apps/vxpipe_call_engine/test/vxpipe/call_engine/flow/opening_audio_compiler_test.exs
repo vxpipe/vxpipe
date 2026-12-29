@@ -104,7 +104,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
   end
 
   test "current incoming and outgoing entry humans inherit call settings while other humans retain overrides" do
-    speech = %{provider: "morse", model: "morse"}
+    speech = %{provider: "morse_code", model: "morse"}
 
     incoming =
       current_input()
@@ -252,7 +252,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
 
   test "E3 entry allows only text_to_speech capability" do
     base = flow_input()
-    tts = %{provider: "morse", model: "morse"}
+    tts = %{provider: "morse_code", model: "morse"}
 
     ok_entry = %{type: "entry", capabilities: %{text_to_speech: tts}}
 
@@ -278,7 +278,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
 
   test "E4-E5 text opening resolves entry voice with authored path; file and none plan no voice" do
     base = flow_input()
-    tts = %{provider: "morse", model: "morse"}
+    tts = %{provider: "morse_code", model: "morse"}
 
     inherited =
       base
@@ -321,7 +321,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
 
     assert selection.credential_name == "entry-voice"
 
-    override_tts = %{provider: "morse", model: "morse"}
+    override_tts = %{provider: "morse_code", model: "morse"}
 
     overridden =
       base
@@ -376,7 +376,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
     base =
       flow_input()
       |> put_in([:defaults, :capabilities], %{
-        speech_to_text: %{provider: "morse", model: "morse"},
+        speech_to_text: %{provider: "morse_code", model: "morse"},
         llm: %{provider: "fixture", model: "test"}
       })
       |> put_in([:participants, "reception"], flow_input().participants["caller"])
@@ -400,7 +400,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
   end
 
   test "E8 STS defaults do not veto a spoken entry opening" do
-    speech = %{provider: "morse", model: "morse"}
+    speech = %{provider: "morse_code", model: "morse"}
 
     source =
       flow_input()
@@ -431,9 +431,9 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "test"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       call_variables: %{sections: %{}},

@@ -704,7 +704,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSMCPRoomTest do
   defp compile_plan(store, tenant \\ "tenant-demo", destination \\ nil, native_model \\ "morse") do
     caller_models =
       if is_binary(destination),
-        do: %{speech_to_text: %{provider: "morse", model: "morse"}},
+        do: %{speech_to_text: %{provider: "morse_code", model: "morse"}},
         else: %{}
 
     source = %{
@@ -721,7 +721,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSMCPRoomTest do
           type: "agent",
           prompt: "Look up the appointment.",
           first_message: %{mode: "wait_for_input"},
-          capabilities: %{speech_to_speech: %{provider: "morse", model: native_model}},
+          capabilities: %{speech_to_speech: %{provider: "morse_code", model: native_model}},
           tools: %{
             "customer_lookup" => %{
               type: "mcp",
@@ -740,14 +740,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSMCPRoomTest do
         {model_type, capabilities, transfers} =
           case destination do
             {:native, model} ->
-              {"speech_to_speech", %{speech_to_speech: %{provider: "morse", model: model}},
+              {"speech_to_speech", %{speech_to_speech: %{provider: "morse_code", model: model}},
                ["assistant"]}
 
             model ->
               {"llm",
                %{
                  llm: %{provider: "fixture", model: model},
-                 text_to_speech: %{provider: "morse", model: "morse"}
+                 text_to_speech: %{provider: "morse_code", model: "morse"}
                }, []}
           end
 

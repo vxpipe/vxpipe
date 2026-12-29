@@ -80,7 +80,7 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
 
     source =
       put_in(source, [:participants, "caller", :capabilities], %{
-        speech_to_text: %{provider: "morse", model: "morse"}
+        speech_to_text: %{provider: "morse_code", model: "morse"}
       })
 
     assert {:error, error} = Flow.new(source, resource_id: "inline", revision: 1)
@@ -93,7 +93,7 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
         connection: %{service: "web", mode: "receive", admission: "transfer"}
       })
       |> put_in([:participants, "support", :capabilities], %{
-        speech_to_text: %{provider: "morse", model: "morse"}
+        speech_to_text: %{provider: "morse_code", model: "morse"}
       })
 
     assert {:ok, staff_spec} = Flow.new(staff_source, resource_id: "inline", revision: 1)
@@ -207,7 +207,11 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
             model: "gemini-2.5-flash",
             options: %{temperature: 0.2}
           },
-          text_to_speech: %{provider: "morse", model: "morse", options: %{sample_rate: 48_000}}
+          text_to_speech: %{
+            provider: "morse_code",
+            model: "morse",
+            options: %{sample_rate: 48_000}
+          }
         }
       },
       participants: %{

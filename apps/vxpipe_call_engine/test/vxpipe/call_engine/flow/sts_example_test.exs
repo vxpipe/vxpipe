@@ -21,7 +21,7 @@ defmodule Vxpipe.CallEngine.Flow.STSExampleTest do
           tools: %{},
           transfers: [],
           capabilities: %{
-            speech_to_speech: %{provider: "morse", model: "morse", options: %{}}
+            speech_to_speech: %{provider: "morse_code", model: "morse", options: %{}}
           }
         }
       }

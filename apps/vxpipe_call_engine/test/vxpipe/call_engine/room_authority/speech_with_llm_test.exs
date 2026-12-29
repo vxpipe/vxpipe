@@ -202,7 +202,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
   test "Live 3 remains the turn source with a separate caller recognizer configured" do
     {wire, sink} =
       start_room(%{mode: "wait_for_input"}, %{
-        speech_to_text: %{provider: "morse", model: "morse"}
+        speech_to_text: %{provider: "morse_code", model: "morse"}
       })
 
     caller(wire, "one", "Can you help?")

@@ -15,11 +15,11 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
 
   def morse_room(destination_capabilities, options \\ []) do
     configure_provider()
-    speech = %{provider: "morse", model: "morse-duplex", options: %{}}
+    speech = %{provider: "morse_code", model: "morse-duplex", options: %{}}
 
     caller_models =
       if not Map.has_key?(destination_capabilities, :speech_to_speech),
-        do: %{speech_to_text: %{provider: "morse", model: "morse"}},
+        do: %{speech_to_text: %{provider: "morse_code", model: "morse"}},
         else: %{}
 
     source = %{

@@ -120,7 +120,7 @@ defmodule Vxpipe.CallEngine.Flow.DecisionsTest do
       decisions_input()
       |> put_in([:participants, "reception", :model_type], "speech_to_speech")
       |> put_in([:participants, "reception", :capabilities], %{
-        speech_to_speech: %{provider: "morse", model: "morse-duplex"}
+        speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}
       })
       |> put_in([:participants, "reception", :guardrails], %{
         before_turn: [%{id: "q_one", question: "Is this private?", required_answer: "yes"}]
@@ -136,8 +136,8 @@ defmodule Vxpipe.CallEngine.Flow.DecisionsTest do
     input =
       decisions_input()
       |> put_in([:defaults, :capabilities], %{
-        speech_to_text: %{provider: "morse", model: "morse"},
-        text_to_speech: %{provider: "morse", model: "morse"},
+        speech_to_text: %{provider: "morse_code", model: "morse"},
+        text_to_speech: %{provider: "morse_code", model: "morse"},
         decisions: %{
           provider: "openai",
           model: "gpt-6-luna",
@@ -248,9 +248,9 @@ defmodule Vxpipe.CallEngine.Flow.DecisionsTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "default"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{

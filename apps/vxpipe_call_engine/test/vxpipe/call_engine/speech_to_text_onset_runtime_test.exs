@@ -9,7 +9,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextOnsetRuntimeTest do
     for vad <- [false, true] do
       assert {:ok, selection} =
                CapabilitySelection.new(
-                 %{provider: "morse", model: "morse", vad: vad},
+                 %{provider: "morse_code", model: "morse", vad: vad},
                  :speech_to_text,
                  ["speech_to_text"]
                )
