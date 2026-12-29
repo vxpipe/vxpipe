@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.Usage do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Capability.SpeechToText.State
-  alias Vxpipe.CallEngine.Speech.{Event, STTBinding}
+  alias Vxpipe.CallEngine.Speech.{ConversationalSTT, Event, STTBinding}
   alias Vxpipe.CallEngine.Id
   alias Vxpipe.CallEngine.MediaPolicy.{Effective, Snapshot}
   alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
@@ -74,6 +74,22 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.Usage do
 
   def acknowledge(state, _, _), do: state
 
+  def metadata(%State{usage: nil} = state, %Event{kind: :recognition_window}), do: state
+
+  def metadata(state, %Event{kind: :recognition_window} = event) do
+    {session, observations} =
+      SpeechToTextSession.observe_window(
+        state.usage,
+        event.sequence,
+        event.audio_duration_ms,
+        event.provider_request_id,
+        DateTime.utc_now(:millisecond)
+      )
+
+    send_observations(state.owner, observations)
+    %{state | usage: session}
+  end
+
   def metadata(state, %Event{kind: :recognition_acknowledged} = event) do
     observe_signal(state, %Signal{
       kind: :connected,
@@ -117,6 +133,20 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.Usage do
     # In the shared protocol contract local initialization only opens the input
     # gate. Existing standalone recognizers keep their own readiness semantics.
     if STTBinding.shared?(state.provider_private), do: state, else: record_signal(state, signal)
+  end
+
+  def observe_signal(
+        %State{provider_module: ConversationalSTT} = state,
+        %Signal{kind: :turn_ended} = signal
+      ) do
+    # Keep the canonical duration for conversation consumers. The usage owner
+    # received each measured native window separately before settlement.
+    signal =
+      if STTBinding.shared?(state.provider_private),
+        do: %{signal | audio_duration_ms: nil},
+        else: signal
+
+    record_signal(state, signal)
   end
 
   def observe_signal(state, signal), do: record_signal(state, signal)

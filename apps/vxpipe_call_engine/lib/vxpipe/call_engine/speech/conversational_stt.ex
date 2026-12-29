@@ -422,6 +422,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
 
   defp admitted_recognition(%{local: nil} = state, event) do
     with {:ok, turns, emissions} <- STTTurnStart.native(state.turns, event),
+         :ok <- RecognitionEvidence.window(state, event),
          :ok <- publish(state.channel, emissions) do
       state = diagnostic_links(%{state | turns: turns}, emissions)
       {:ok, state |> settle_detector(emissions) |> STTEndpointTimer.update_orphan(emissions)}
@@ -429,7 +430,8 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
   end
 
   defp admitted_recognition(state, event) do
-    with {:ok, state} <- local_result(state, LocalTurnEnd.native(state.local, event)),
+    with :ok <- RecognitionEvidence.window(state, event),
+         {:ok, state} <- local_result(state, LocalTurnEnd.native(state.local, event)),
          do: {:ok, local_link(state, event.turn_ref)}
   end
 

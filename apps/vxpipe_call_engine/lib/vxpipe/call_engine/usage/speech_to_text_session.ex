@@ -30,7 +30,7 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
     :terminal?,
     :finalized_turns
   ]
-  defstruct @enforce_keys ++ [request_id_conflict?: false]
+  defstruct @enforce_keys ++ [request_id_conflict?: false, last_window_sequence: -1]
 
   @type t :: %__MODULE__{
           identity: map(),
@@ -41,6 +41,7 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
           provider: ProviderContext.t(),
           provider_evidence?: boolean(),
           request_id_conflict?: boolean(),
+          last_window_sequence: integer(),
           started_at: DateTime.t() | nil,
           started_source_sequence: non_neg_integer() | nil,
           start_emitted?: boolean(),
@@ -91,6 +92,18 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
   end
 
   def accept_input(%__MODULE__{} = session, %DateTime{}), do: {session, []}
+
+  def observe_window(%__MODULE__{terminal?: false} = session, sequence, ms, id, observed_at)
+      when is_integer(sequence) and sequence > session.last_window_sequence and is_integer(ms) and
+             ms >= 0 do
+    session = %{session | last_window_sequence: sequence}
+    signal = %Signal{kind: :connected, provider_sequence: sequence, request_id: id}
+    session = observe_provider_evidence(session, signal, observed_at)
+    {session, start} = emit_start(session)
+    {session, start ++ SpeechToTextProjection.window(session, sequence, ms, observed_at)}
+  end
+
+  def observe_window(session, _, _, _, _), do: {session, []}
 
   @spec observe_signal(t(), Signal.t(), boolean(), DateTime.t()) ::
           {t(), [Observation.t()]}

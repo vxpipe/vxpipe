@@ -318,8 +318,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
 
   def event(
         %__MODULE__{session: session} = state,
-        %Event{session: session, kind: :recognition_acknowledged} = event
-      ) do
+        %Event{session: session, kind: kind} = event
+      )
+      when kind in [:recognition_acknowledged, :recognition_window] do
     with :ok <- Session.ack(session, event), do: {:metadata, event, state}
   end
 

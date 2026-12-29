@@ -5,8 +5,18 @@ defmodule Vxpipe.CallEngine.STTAttributionTest do
   @moduletag :laws
   alias Vxpipe.CallEngine.Capability.SpeechToText.State
   alias Vxpipe.CallEngine.Capability.SpeechToText.Usage
-  alias Vxpipe.CallEngine.Speech.{ConversationalSTT, Event, LocalTurnEnd}
+  alias Vxpipe.CallEngine.Speech.{ConversationalSTT, Event, LocalTurnEnd, RecognitionWindows}
   alias Vxpipe.Providers.Deepgram.STTSession
+
+  # Decoder checks nonnegative ordered offsets. Only a new open turn can reach
+  # this check. Equal boundaries cover adjacent windows and explicit zero.
+  laws "only non-overlapping final windows contribute known audio" do
+    law(first_window(), expects: RecognitionWindows.fits?(nil, 0, 400, nil))
+    law(adjacent(), expects: RecognitionWindows.fits?(400, 400, 600, 600))
+    law(earlier(), expects: RecognitionWindows.fits?(nil, 0, 400, 400))
+    law(overlap(), expects: not RecognitionWindows.fits?(400, 300, 600, nil))
+    law(overrun(), expects: not RecognitionWindows.fits?(nil, 0, 600, 400))
+  end
 
   # The private acknowledgement is only needed after local initialization.
   # The queue and generation are exercised by the supervised session tests.

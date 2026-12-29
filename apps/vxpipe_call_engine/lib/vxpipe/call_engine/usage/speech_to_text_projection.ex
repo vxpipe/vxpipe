@@ -23,6 +23,20 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextProjection do
     )
   end
 
+  def window(session, sequence, ms, observed_at) do
+    amount = measurement!("recognized_audio_duration", :milliseconds, ms, :provider_reported)
+
+    build(
+      session,
+      "window-#{sequence}",
+      sequence,
+      amount,
+      amount.component,
+      :succeeded,
+      observed_at
+    )
+  end
+
   @spec final_turn(SpeechToTextSession.t(), Signal.t(), boolean(), DateTime.t()) ::
           [Observation.t()]
   def final_turn(

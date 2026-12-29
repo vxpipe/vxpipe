@@ -1,6 +1,24 @@
 defmodule Vxpipe.CallEngine.Speech.RecognitionEvidence do
   @moduledoc false
-  alias Vxpipe.CallEngine.Speech.{Channel, Event}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, STTBinding}
+
+  # Native finals can precede canonical delivery or arrive after a local
+  # cutoff. Publish each known duration only here, independent of turn order.
+  def window(state, %Event{kind: :turn_ended, audio_duration_ms: ms} = event)
+      when is_integer(ms) do
+    if STTBinding.shared?(state.private) do
+      fields = [audio_duration_ms: ms, provider_request_id: event.provider_request_id]
+
+      case Event.emit(state.channel, :recognition_window, fields) do
+        result when result in [:ok, :discarded] -> :ok
+        error -> error
+      end
+    else
+      :ok
+    end
+  end
+
+  def window(_, _), do: :ok
 
   # An allocation waiting for adoption has no authorized usage owner. Keep its
   # bounded session identifiers behind readiness until its own channel activates.
