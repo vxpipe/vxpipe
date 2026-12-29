@@ -2,7 +2,7 @@ defmodule Vxpipe.Providers.Sarvam.STTSession do
   @moduledoc false
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, SessionTree, STTProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, Recognition, SessionTree, STTProvider}
   alias Vxpipe.Providers.Sarvam.{STT, STTSocket}
   @setup_timeout 15_000
   @drain_timeout 15_000
@@ -29,29 +29,15 @@ defmodule Vxpipe.Providers.Sarvam.STTSession do
   @impl true
   defdelegate models(), to: Vxpipe.Providers.Sarvam.STT
 
+  defdelegate offerings(), to: STT
+
+  def wire_contract,
+    do: [start_link: 1, send_audio: 2, start_turn: 1, end_turn: 1, finish_input: 1]
+
   @impl true
   def configure(options) do
-    with {:ok, public} <- STT.public_options(options) do
-      Descriptor.new(
-        kind: :stt,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: 16_000,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{provider: :sarvam, model: public.model, provenance: :locally_measured},
-        readiness: :provider_acknowledged,
-        endpointing:
-          if(public.turn_detection == :manual, do: :local_gap, else: :provider_semantic),
-        speech_start?: true,
-        turn_finalize?: public.turn_detection == :manual,
-        finite_input?: true
-      )
-    end
+    with {:ok, offer} <- STT.offering(options),
+         do: Recognition.TurnDetection.configure(offer, options)
   end
 
   @impl true

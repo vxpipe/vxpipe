@@ -8,34 +8,14 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   def descriptor(:tts, "soniox", "tts-rt-v2"),
     do: field(false, "en", Vxpipe.CallEngine.Speech.Models.SonioxLanguages.codes())
 
-  # Inworld first-party STT and evaluated TTS-2 languages, November 2026.
-  @inworld_stt ~w(ar yue zh cs da nl en fil fi fr de el hi hu id it ja ko mk ms fa pl pt ro ru es sv th tr vi)
+  # Inworld evaluated TTS-2 languages, November 2026.
   @inworld_tts ~w(ar ar-001 ar-EG de de-DE en en-AU en-CA en-GB en-IE en-IN en-NZ en-SG en-US en-ZA es es-419 es-ES es-MX fr fr-CA fr-FR he he-IL hi hi-IN it it-IT ja ja-JP ko ko-KR nl nl-BE nl-NL pl pl-PL pt pt-BR pt-PT ru ru-RU zh zh-CN)
 
-  def descriptor(:stt, "inworld", "inworld/inworld-stt-1"),
-    do: field(false, "automatic", @inworld_stt)
-
   def descriptor(:tts, "inworld", "inworld-tts-2"), do: field(false, "automatic", @inworld_tts)
-
-  def descriptor(:stt, "sarvam", "saaras:v4"),
-    do:
-      field(
-        false,
-        "automatic",
-        ~w(en-IN hi-IN bn-IN kn-IN ml-IN mr-IN or-IN pa-IN ta-IN te-IN gu-IN ur-IN ne-IN kok-IN ks-IN sd-IN sa-IN sat-IN mni-IN brx-IN mai-IN doi-IN as-IN)
-      )
 
   def descriptor(:tts, "sarvam", "bulbul:v4-flash"),
     do:
       field(false, "en-IN", ~w(hi-IN bn-IN ta-IN te-IN gu-IN kn-IN ml-IN mr-IN pa-IN or-IN en-IN))
-
-  def descriptor(:stt, "assemblyai", "assemblyai-stt-3-7-realtime-agent"),
-    do:
-      field(
-        true,
-        "automatic",
-        ~w(af ar yue ca da nl en et fi fr gl de he hi it ja ko zh mr no nn fa pt ro ru es sv tr ur vi xh zu)
-      )
 
   def descriptor(:tts, "assemblyai", "assemblyai-tts-1"),
     do: field(false, "provider", ~w(en es de it pt fr))

@@ -9,11 +9,8 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.Zenmux.TTSSession, as: ZenmuxTTSSession
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
   alias Vxpipe.CallEngine.Speech.Offering
-  alias Vxpipe.Providers.Inworld.STTSession, as: InworldSTTSession
   alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
-  alias Vxpipe.Providers.Sarvam.STTSession, as: SarvamSTTSession
   alias Vxpipe.Providers.Sarvam.TTSSession, as: SarvamTTSSession
-  alias Vxpipe.Providers.AssemblyAI.STTSession, as: AssemblyAISTTSession
   alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITTSSession
   alias Vxpipe.Providers.Soniox.TTSSession, as: SonioxTTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
@@ -96,36 +93,12 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
         wire_options: []
       )
 
-  defp validate_options(AssemblyAISTTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Vxpipe.Providers.AssemblyAI.STTSocket,
-      wire_options: []
-    )
-  end
-
   defp validate_options(SarvamTTSSession, :text_to_speech, settings),
     do:
       Keyword.validate(settings,
         maximum_requests: nil,
         request_module: Vxpipe.Providers.Sarvam.TTSRequest
       )
-
-  defp validate_options(SarvamSTTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Vxpipe.Providers.Sarvam.STTSocket,
-      wire_options: []
-    )
-  end
-
-  defp validate_options(InworldSTTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Vxpipe.Providers.Inworld.STTSocket,
-      wire_options: []
-    )
-  end
 
   defp validate_options(MorseCodeApiSTTSession, :speech_to_text, settings) do
     Keyword.validate(settings,

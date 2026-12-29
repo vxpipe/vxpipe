@@ -4,6 +4,7 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
 
   alias Vxpipe.CallEngine.Speech.{Models.Scribe, NativeBinding, Offerings, Recognition}
 
+  alias Vxpipe.CallEngine.Speech.Recognition.TurnDetection
   @moduletag :laws
 
   # Tags stand for the exact public binaries after decoding, before credential lookup.
@@ -69,5 +70,13 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(maximum(), expects: Recognition.valid_wait?(10000))
     law(expired(), expects: not Recognition.valid_wait?(0))
     law(excessive(), expects: not Recognition.valid_wait?(10001))
+  end
+
+  laws "manual endpoint control needs a protocol with a real turn command" do
+    law(provider_mode(), expects: TurnDetection.mode(false) == :automatic)
+    law(local_mode(), expects: TurnDetection.mode(true) == :manual)
+    law(manual_control(), expects: TurnDetection.allowed_mode?(:manual, true))
+    law(unsupported_mode(), expects: not TurnDetection.allowed_mode?(:manual, false))
+    law(automatic_control(), expects: TurnDetection.allowed_mode?(:automatic, false))
   end
 end

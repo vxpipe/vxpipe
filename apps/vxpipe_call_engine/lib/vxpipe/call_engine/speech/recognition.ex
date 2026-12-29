@@ -69,7 +69,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   def valid_provenance?(source), do: source in [:locally_measured, :provider_reported]
 
   @doc false
-  def valid_auth?(auth), do: auth in [:regional, :api_key]
+  def valid_auth?(auth), do: auth in [:regional, :optional_region, :api_key]
 
   defp valid_boundary?({:direct, provider, protocol, entries}),
     do: is_atom(provider) and is_atom(protocol) and is_list(entries)
@@ -147,6 +147,14 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
 
   def hints(%{max_hints: 0}, _), do: []
 
+  def hints(%{preference: :india, languages: locales}, prefs) do
+    Enum.find_value(prefs, [], fn tag ->
+      Enum.find_value(locales, fn locale ->
+        if tag == locale or tag <> "-IN" == locale, do: [locale]
+      end)
+    end)
+  end
+
   def hints(rules, prefs) do
     codes =
       prefs
@@ -156,6 +164,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
     if rules.max_hints == :all, do: codes, else: Enum.take(codes, rules.max_hints)
   end
 
+  # These recognizers use zh for Mandarin and a separate yue code for Cantonese.
   defp language(tag, :mandarin) do
     case String.downcase(tag) do
       "cmn" -> "zh"

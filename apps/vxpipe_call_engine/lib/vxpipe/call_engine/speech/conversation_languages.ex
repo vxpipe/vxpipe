@@ -72,10 +72,9 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
     |> Map.put(:options, options)
   end
 
-  def resolve(preferences, kind, "sarvam", model)
-      when {kind, model} in [{:stt, "saaras:v4"}, {:tts, "bulbul:v4-flash"}] do
-    %{values: locales} = ModelLanguages.descriptor(kind, "sarvam", model)
-    fallback = if kind == :tts, do: ["en-IN"], else: []
+  def resolve(preferences, :tts, "sarvam", "bulbul:v4-flash" = model) do
+    %{values: locales} = ModelLanguages.descriptor(:tts, "sarvam", model)
+    fallback = ["en-IN"]
 
     Enum.find_value(preferences || [], fallback, fn tag ->
       Enum.find_value(locales, fn locale ->
@@ -108,22 +107,6 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
   # (default astra/English) instead of assuming English for every voice.
   def resolve(preferences, :tts, "rime", "coda"),
     do: RimeSpeakerLanguages.hint(preferences, nil)
-
-  def resolve(preferences, :stt, "inworld", "inworld/inworld-stt-1" = model) do
-    %{values: values} = ModelLanguages.descriptor(:stt, "inworld", model)
-    resolve_supported(Enum.map(preferences, &mandarin_base/1), values, false)
-  end
-
-  def resolve(preferences, :stt, provider, model)
-      when {provider, model} in [
-             {"assemblyai", "assemblyai-stt-3-7-realtime-agent"}
-           ] do
-    %{values: values} = ModelLanguages.descriptor(:stt, provider, model)
-
-    preferences
-    |> Enum.map(&mandarin_base/1)
-    |> resolve_supported(values, true)
-  end
 
   def resolve(preferences, :tts, "fish_audio", "s2.1-pro") do
     %{values: values} = ModelLanguages.descriptor(:tts, "fish_audio", "s2.1-pro")
@@ -195,9 +178,4 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
         base
     end
   end
-
-  # These recognizers use zh for Mandarin and a separate yue code for Cantonese.
-  defp mandarin_base("cmn"), do: "zh"
-  defp mandarin_base("cmn-" <> _), do: "zh"
-  defp mandarin_base(tag), do: tag
 end

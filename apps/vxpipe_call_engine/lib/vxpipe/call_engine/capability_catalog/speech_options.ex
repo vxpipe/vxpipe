@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.Providers.AssemblyAI.STT, as: AssemblyAISTT
   alias Vxpipe.Providers.AssemblyAI.TTS, as: AssemblyAITTS
   alias Vxpipe.Providers.Cartesia.TTS, as: CartesiaTTS
   alias Vxpipe.Providers.Deepgram
@@ -11,7 +10,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.FishAudio.TTS, as: FishAudioTTS
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.Google.TTS, as: GoogleTTS
-  alias Vxpipe.Providers.Inworld.STT, as: InworldSTT
   alias Vxpipe.Providers.Inworld.TTS, as: InworldTTS
   alias Vxpipe.Providers.MiniMax.TTS, as: MiniMaxTTS
   alias Vxpipe.Providers.Mistral.TTS, as: MistralTTS
@@ -19,7 +17,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.MorseCodeApi.TTS, as: MorseCodeApiTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Rime.TTS
-  alias Vxpipe.Providers.Sarvam.STT, as: SarvamSTT
   alias Vxpipe.Providers.Sarvam.TTS, as: SarvamTTS
   alias Vxpipe.Providers.Soniox.TTS, as: SonioxTTS
 
@@ -59,23 +56,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   end
 
   def speech_options(
-        %CapabilitySelection{provider: "assemblyai", kind: :speech_to_text} = selection
-      ) do
-    with {:ok, options} <- normalize(selection.options, [:encoding, :sample_rate]),
-         {:ok, public} <-
-           AssemblyAISTT.public_options(
-             options ++
-               [
-                 model: selection.model,
-                 language_codes: CapabilitySelection.languages(selection),
-                 mode: if(selection.vad, do: :manual, else: :automatic)
-               ]
-           ) do
-      {:ok, Map.to_list(public)}
-    end
-  end
-
-  def speech_options(
         %CapabilitySelection{
           provider: "sarvam",
           kind: :text_to_speech,
@@ -98,28 +78,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
   def speech_options(
         %CapabilitySelection{
-          provider: "sarvam",
-          kind: :speech_to_text,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    with {:ok, options} <- normalize(input, [:encoding, :sample_rate]),
-         {:ok, public} <-
-           SarvamSTT.public_options(
-             [
-               turn_detection: if(selection.vad, do: :manual, else: :automatic),
-               language: List.first(CapabilitySelection.languages(selection)),
-               model: model
-             ] ++
-               options
-           ) do
-      {:ok, Map.to_list(public)}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
           provider: "inworld",
           kind: :text_to_speech,
           model: model,
@@ -136,28 +94,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
            InworldTTS.public_options(language ++ Keyword.put(options, :model, model)) do
       {:ok,
        language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "inworld",
-          kind: :speech_to_text,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    with {:ok, options} <- normalize(input, [:encoding, :sample_rate]),
-         {:ok, public} <-
-           InworldSTT.public_options(
-             [
-               turn_detection: if(selection.vad, do: :manual, else: :automatic),
-               language: List.first(CapabilitySelection.languages(selection)),
-               model: model
-             ] ++
-               options
-           ) do
-      {:ok, Map.to_list(public)}
     end
   end
 

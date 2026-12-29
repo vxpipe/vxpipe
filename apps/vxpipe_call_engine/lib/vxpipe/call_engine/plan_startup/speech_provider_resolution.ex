@@ -76,15 +76,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
 
   defp configure_provider(provider, options, :speech_to_text) do
     case provider do
-      Vxpipe.Providers.Inworld.STTSession ->
-        Vxpipe.Providers.Inworld.STT.new(options)
-
-      Vxpipe.Providers.Sarvam.STTSession ->
-        Vxpipe.Providers.Sarvam.STT.new(options)
-
-      Vxpipe.Providers.AssemblyAI.STTSession ->
-        Vxpipe.Providers.AssemblyAI.STT.new(options)
-
       Vxpipe.Providers.MorseCodeApi.STTSession ->
         Vxpipe.Providers.MorseCodeApi.STT.new(options)
 

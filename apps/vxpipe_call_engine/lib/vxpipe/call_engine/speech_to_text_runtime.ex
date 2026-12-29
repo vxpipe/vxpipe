@@ -2,12 +2,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Speech.{NativeBinding, STTBinding, STTOfferings}
-  alias Vxpipe.Providers.Inworld.STT, as: InworldSTT
-  alias Vxpipe.Providers.Inworld.STTSession, as: InworldSTTSession
-  alias Vxpipe.Providers.Sarvam.STT, as: SarvamSTT
-  alias Vxpipe.Providers.Sarvam.STTSession, as: SarvamSTTSession
-  alias Vxpipe.Providers.AssemblyAI.STT, as: AssemblyAISTT
-  alias Vxpipe.Providers.AssemblyAI.STTSession, as: AssemblyAISTTSession
   alias Vxpipe.Providers.MorseCodeApi.STT, as: MorseCodeApiSTT
   alias Vxpipe.Providers.MorseCodeApi.STTSession, as: MorseCodeApiSTTSession
 
@@ -59,54 +53,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
 
   def conversation(_selection, _provider, _private), do: {:error, :invalid_configuration}
 
-  def provider({AssemblyAISTTSession, %AssemblyAISTT{} = config}, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         wire_module when is_atom(wire_module) <-
-           Keyword.get(settings, :wire_module, Vxpipe.Providers.AssemblyAI.STTSocket),
-         wire_options when is_list(wire_options) <- Keyword.get(settings, :wire_options, []),
-         true <- Keyword.keyword?(wire_options) do
-      public = AssemblyAISTT.settings(config)
-
-      {:ok, {AssemblyAISTTSession, public},
-       [config: config, wire_module: wire_module, wire_options: wire_options]}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
-
-  def provider({SarvamSTTSession, %SarvamSTT{} = config}, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         wire_module when is_atom(wire_module) <-
-           Keyword.get(settings, :wire_module, Vxpipe.Providers.Sarvam.STTSocket),
-         wire_options when is_list(wire_options) <- Keyword.get(settings, :wire_options, []),
-         true <- Keyword.keyword?(wire_options) do
-      public = SarvamSTT.settings(config)
-
-      {:ok, {SarvamSTTSession, public},
-       [config: config, wire_module: wire_module, wire_options: wire_options]}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
-
-  def provider({InworldSTTSession, %InworldSTT{} = config}, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         wire_module when is_atom(wire_module) <-
-           Keyword.get(settings, :wire_module, Vxpipe.Providers.Inworld.STTSocket),
-         wire_options when is_list(wire_options) <- Keyword.get(settings, :wire_options, []),
-         true <- Keyword.keyword?(wire_options) do
-      public = InworldSTT.settings(config)
-
-      {:ok, {InworldSTTSession, public},
-       [config: config, wire_module: wire_module, wire_options: wire_options]}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
-
   def provider({MorseCodeApiSTTSession, %MorseCodeApiSTT{} = config}, settings) do
     with nil <- Keyword.get(settings, :transport),
          nil <- Keyword.get(settings, :transport_options),
@@ -140,22 +86,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
     else
       _invalid -> {:error, :invalid_configuration}
     end
-  end
-
-  def usage_identity(AssemblyAISTTSession, %AssemblyAISTT{} = config) do
-    usage_identity(AssemblyAISTTSession,
-      model: config.model,
-      encoding: config.encoding,
-      sample_rate: config.sample_rate
-    )
-  end
-
-  def usage_identity(SarvamSTTSession, %SarvamSTT{} = config) do
-    usage_identity(SarvamSTTSession, SarvamSTT.settings(config))
-  end
-
-  def usage_identity(InworldSTTSession, %InworldSTT{} = config) do
-    usage_identity(InworldSTTSession, InworldSTT.settings(config))
   end
 
   def usage_identity(MorseCodeApiSTTSession, %MorseCodeApiSTT{} = config),

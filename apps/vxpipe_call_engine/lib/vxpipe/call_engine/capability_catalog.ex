@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   @moduledoc "Closed mapping from inline capability selections to internal adapters."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.Providers.AssemblyAI.STTSession, as: AssemblyAISTTSession
   alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITTSSession
   alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
   alias Vxpipe.Providers.Deepgram
@@ -12,7 +11,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.Google.TTSSession, as: GoogleTTSSession
   alias Vxpipe.Providers.Zenmux.TTSSession, as: ZenmuxTTSSession
-  alias Vxpipe.Providers.Inworld.STTSession, as: InworldSTTSession
   alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
   alias Vxpipe.Providers.MiniMax.TTSSession, as: MiniMaxTTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
@@ -22,7 +20,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Registry
   alias Vxpipe.Providers.Rime.TTSSession
-  alias Vxpipe.Providers.Sarvam.STTSession, as: SarvamSTTSession
   alias Vxpipe.Providers.Sarvam.TTSSession, as: SarvamTTSSession
   alias Vxpipe.Providers.Soniox.TTSSession, as: SonioxTTSSession
 
@@ -114,10 +111,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: provider})
-      when provider in ["assemblyai", "inworld", "sarvam"],
-      do: Registry.resolve_capability(provider, :stt)
-
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "morse_code_api"}),
     do: Registry.resolve_capability("morse_code_api", :stt)
 
@@ -197,20 +190,11 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   defp validate_speech(%{provider: "assemblyai", kind: :text_to_speech}, options),
     do: validate_provider(AssemblyAITTSSession, options)
 
-  defp validate_speech(%{provider: "assemblyai", kind: :speech_to_text}, options),
-    do: validate_provider(AssemblyAISTTSession, options)
-
   defp validate_speech(%{provider: "sarvam", kind: :text_to_speech}, options),
     do: validate_provider(SarvamTTSSession, options)
 
-  defp validate_speech(%{provider: "sarvam", kind: :speech_to_text}, options),
-    do: validate_provider(SarvamSTTSession, options)
-
   defp validate_speech(%{provider: "inworld", kind: :text_to_speech}, options),
     do: validate_provider(InworldTTSSession, options)
-
-  defp validate_speech(%{provider: "inworld", kind: :speech_to_text}, options),
-    do: validate_provider(InworldSTTSession, options)
 
   defp validate_speech(
          %{provider: "morse", credential_name: nil, kind: :speech_to_text},

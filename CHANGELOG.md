@@ -30,9 +30,10 @@
 
 ### Fixed
 
-- Soniox, Cartesia, ElevenLabs, Fish Audio, Google and Mistral recognition
-  verify that connection settings match those prepared for the session,
-  even when two tenants use the same key.
+- Recognition sessions verify that connection settings match the prepared
+  model and account, even when two tenants use the same key. This covers
+  AssemblyAI, Cartesia, ElevenLabs, Fish Audio, Google, Inworld, Mistral,
+  Sarvam and Soniox.
 - Vxpipe now acknowledges an incoming hangup that arrives just after call
   admission was cancelled, even while the room is shutting down.
 - Deepgram Flux usage keeps completed audio windows even when local voice

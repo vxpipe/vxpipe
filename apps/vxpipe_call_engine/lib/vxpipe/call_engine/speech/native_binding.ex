@@ -41,6 +41,11 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
     end
   end
 
+  defp authenticate(:optional_region, %{payload: %{"region" => _}} = credential),
+    do: authenticate(:regional, credential)
+
+  defp authenticate(:optional_region, credential), do: authenticate(:api_key, credential)
+
   defp authenticate(:regional, %{
          auth_kind: "api_key",
          payload: %{"api_key" => key, "region" => region}

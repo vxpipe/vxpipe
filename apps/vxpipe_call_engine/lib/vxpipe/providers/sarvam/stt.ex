@@ -3,18 +3,41 @@ defmodule Vxpipe.Providers.Sarvam.STT do
   @endpoint "wss://api.sarvam.ai/speech-to-text-realtime/ws"
   @enforce_keys [:api_key, :model, :encoding, :sample_rate]
   @derive {Inspect, only: [:model, :encoding, :sample_rate]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, language: nil, turn_detection: :automatic]
+  defstruct @enforce_keys ++
+              [speech_ref: nil, endpoint: @endpoint, language: nil, turn_detection: :automatic]
 
-  alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
+  alias Vxpipe.CallEngine.Speech.{Models, Offering, Recognition}
+  alias Vxpipe.Providers.Sarvam
 
-  def models do
-    [
-      Model.new("saaras:v4", "Saaras v4", true)
-    ]
-  end
+  @default "saaras:v4"
+
+  def offerings,
+    do:
+      Offering.direct(:stt, :sarvam, __MODULE__, [
+        Offering.entry(@default, Models.Saaras, :v4, true)
+      ])
+
+  def speech_protocol,
+    do: %{
+      capability: :stt,
+      session: Sarvam.STTSession,
+      auth: :api_key,
+      transport: {:wire, Sarvam.STTSocket},
+      input: Recognition.TurnDetection,
+      controls: [:finite_input, :force_end_turn],
+      max_hints: 1,
+      vad: true,
+      boundary: :forced,
+      provenance: :locally_measured,
+      readiness: :provider_acknowledged,
+      endpointing: :provider_semantic
+    }
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @default)
 
   def new(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
+    with true <- Offering.keywords?(options),
          {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
          key <- Keyword.get(options, :api_key),
          :ok <- Vxpipe.Providers.APIKeyCredential.validate("api_key", %{"api_key" => key}) do
@@ -26,36 +49,16 @@ defmodule Vxpipe.Providers.Sarvam.STT do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- length(options) == length(Enum.uniq(Keyword.keys(options))),
-         {:ok, options} <-
-           Keyword.validate(options,
-             model: "saaras:v4",
-             encoding: :linear16,
-             sample_rate: 16_000,
-             language: nil,
-             turn_detection: :automatic
-           ),
-         model <- Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         code = options[:language],
-         true <- is_nil(code) or ModelLanguages.valid?(:stt, "sarvam", model, [code]),
-         true <- options[:turn_detection] in [:automatic, :manual],
-         :linear16 <- Keyword.fetch!(options, :encoding),
-         16_000 <- Keyword.fetch!(options, :sample_rate) do
-      {:ok, Map.new(options)}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Recognition.validate(offer, options)
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
-
   def connection_options(%__MODULE__{} = config) do
+    {:ok, offer} = offering(model: config.model)
+
     query =
       URI.encode_query(%{
-        model: config.model,
+        model: offer.upstream,
         language_code: config.language || "auto",
         mode: "transcribe",
         stream_type: "fast",
