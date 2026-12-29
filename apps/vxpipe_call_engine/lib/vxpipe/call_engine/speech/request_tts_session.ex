@@ -55,7 +55,8 @@ defmodule Vxpipe.CallEngine.Speech.RequestTTSSession do
     with {:ok, expected, default_request} <- provider.request_configuration(config),
          true <- descriptor == expected,
          request_module = Keyword.get(private, :request_module, default_request),
-         true <- RequestTTSProvider.driver?(config.__struct__, request_module),
+         true <-
+           RequestTTSProvider.driver?(config.__struct__, request_module, default_request.timing()),
          :ok <- Channel.bind(channel),
          :ok <- Event.emit(channel, :ready, readiness: :initialized) do
       {:ok,

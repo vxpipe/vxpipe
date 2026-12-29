@@ -9,7 +9,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
-  alias Vxpipe.Providers.MiniMax.TTSSession, as: MiniMaxTTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
@@ -118,8 +117,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
              "soniox",
              "cartesia",
              "inworld",
-             "mistral",
-             "minimax"
+             "mistral"
            ],
       do: Registry.resolve_capability(provider, :tts)
 
@@ -215,9 +213,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "mistral", kind: :text_to_speech}, options),
     do: validate_provider(MistralTTSSession, options)
-
-  defp validate_speech(%{provider: "minimax", kind: :text_to_speech}, options),
-    do: validate_provider(MiniMaxTTSSession, options)
 
   defp validate_speech(%{provider: "cartesia", kind: :text_to_speech}, options),
     do: validate_provider(CartesiaTTSSession, options)

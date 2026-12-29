@@ -225,6 +225,7 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
     assert {:error, _} = TextToSpeechRuntime.provider({STTSession, []}, [])
   end
 
+  def timing, do: :untimed_socket
   def accepts?(protocol), do: protocol in [FishAudio.TTS, Google.TTS, Sarvam.TTS, Zenmux.TTS]
 
   def run(config, text, consume) do

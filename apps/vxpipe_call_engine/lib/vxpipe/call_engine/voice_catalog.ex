@@ -93,7 +93,6 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
 
   defp adapter("mistral", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Mistral.Voices}
 
-  defp adapter("minimax", "text_to_speech", _), do: {:ok, Vxpipe.Providers.MiniMax.Voices}
   defp adapter("cartesia", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Cartesia.Voices}
   defp adapter("soniox", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Soniox.Voices}
   defp adapter("inworld", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Inworld.Voices}
@@ -119,10 +118,12 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
 
   defp adapter(_, _, _), do: {:error, :invalid_voice_scope}
 
-  defp valid_id?(Vxpipe.Providers.MiniMax.Voices, id),
-    do: Vxpipe.Providers.MiniMax.TTS.valid_voice?(id)
+  defp valid_id?(adapter, id) do
+    if function_exported?(adapter, :valid_id?, 1),
+      do: adapter.valid_id?(id),
+      else: Query.valid_id?(id)
+  end
 
-  defp valid_id?(_, id), do: Query.valid_id?(id)
   defp filters(:finite, _scope), do: []
   defp filters(adapter, scope), do: Enum.map(adapter.filters(), &language_filter(&1, scope))
 

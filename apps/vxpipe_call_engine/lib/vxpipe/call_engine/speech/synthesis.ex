@@ -40,10 +40,10 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       capability: :tts,
       session: session,
       input: __MODULE__,
-      auth: :api_key,
+      auth: Keyword.get(limits, :auth, :api_key),
       transport: {:request, driver},
       completion: :response_end,
-      timing: :untimed_socket,
+      timing: Keyword.get(limits, :timing, :untimed_socket),
       interruption: :cancel,
       readiness: :initialized,
       provenance: :locally_measured,
@@ -59,7 +59,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
         capability: :tts,
         session: session,
         input: input,
-        auth: :api_key,
+        auth: auth,
         transport: {:request, request},
         completion: completion,
         timing: timing,
@@ -73,7 +73,9 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
         voice_catalog: voices
       }) do
     Offering.session?(session, TTSProvider) and Offering.session?(session, RequestTTSProvider) and
-      Offering.implements?(request, accepts?: 1, run: 3) and
+      auth in [:api_key, :optional_region] and
+      Offering.implements?(request, accepts?: 1, run: 3, timing: 0) and
+      request_timing?(timing, request.timing()) and
       request?(completion, timing, interruption) and
       Offering.implements?(input, selection: 2, public_options: 2) and
       Offering.implements?(voices, filters: 0, list: 4, get: 4) and
@@ -85,7 +87,13 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
 
   @doc false
   def request?(completion, timing, interruption),
-    do: completion == :response_end and timing == :untimed_socket and interruption == :cancel
+    do:
+      completion == :response_end and timing in [:untimed_socket, :word] and
+        interruption == :cancel
+
+  @doc false
+  def request_timing?(declared, measured),
+    do: declared in [:untimed_socket, :word] and declared == measured
 
   @doc false
   def voice_policy?(required, requested),
@@ -134,7 +142,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     matcher = offer.rules.preference
 
     (is_nil(matcher) or Offering.implements?(matcher, hints: 2)) and
-      RequestTTSProvider.driver?(offer.protocol, driver)
+      RequestTTSProvider.driver?(offer.protocol, driver, offer.rules.timing)
   end
 
   defp valid_voice?(offer, voice) do

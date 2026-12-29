@@ -3,6 +3,7 @@ defmodule Vxpipe.Providers.Google.TTSRequest do
 
   alias Vxpipe.Providers.Google.{TTS, TTSStream}
 
+  def timing, do: :untimed_socket
   def accepts?(protocol), do: protocol == TTS
 
   def run(%TTS{} = config, text, consume) when is_function(consume, 1) do

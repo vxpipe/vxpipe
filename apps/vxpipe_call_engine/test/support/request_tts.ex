@@ -1,6 +1,8 @@
 defmodule Vxpipe.CallEngine.TestRequestTTS do
   @moduledoc false
 
+  def timing, do: :untimed_socket
+
   def accepts?(protocol),
     do: protocol in [Vxpipe.Providers.Google.TTS, Vxpipe.Providers.Zenmux.TTS]
 

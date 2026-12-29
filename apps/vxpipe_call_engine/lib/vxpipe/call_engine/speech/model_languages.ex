@@ -60,9 +60,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
 
   def descriptor(:tts, "elevenlabs", "eleven_flash_v2_5"), do: field(false, "automatic", @flash)
 
-  def descriptor(:tts, "minimax", "speech-2.8-turbo"),
-    do: field(false, "automatic", Vxpipe.Providers.MiniMax.TTS.languages())
-
   def descriptor(:tts, "rime", "coda"), do: field(false, "en", ~w(en es fr pt de ja ar hi it nl))
   def descriptor(:tts, "deepgram", "flux"), do: field(false, "en", ["en"])
 

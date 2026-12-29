@@ -119,9 +119,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   defp configure_provider(Vxpipe.Providers.Mistral.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.Mistral.TTS.new(options)
 
-  defp configure_provider(Vxpipe.Providers.MiniMax.TTSSession, options, :text_to_speech),
-    do: Vxpipe.Providers.MiniMax.TTS.new(options)
-
   defp configure_provider(Vxpipe.Providers.Cartesia.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.Cartesia.TTS.new(options)
 
@@ -172,7 +169,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
          auth_kind: "api_key",
          payload: %{"api_key" => key, "region" => region}
        })
-       when provider in ["soniox", "assemblyai", "minimax"],
+       when provider in ["soniox", "assemblyai"],
        do: {:ok, [api_key: key, region: region] ++ options}
 
   defp authenticate_speech(options, %Vxpipe.CallEngine.ProviderCredential{

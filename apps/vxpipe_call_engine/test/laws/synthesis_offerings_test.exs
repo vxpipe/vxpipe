@@ -31,6 +31,15 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
     law(widened(), expects: not Synthesis.voice_policy?(true, false))
   end
 
+  # The worker must emit the timing evidence promised by the offering.
+  laws "a request can promise only its own validated timing profile" do
+    law(word(), expects: Synthesis.request_timing?(:word, :word))
+    law(untimed(), expects: Synthesis.request_timing?(:untimed_socket, :untimed_socket))
+    law(invented_words(), expects: not Synthesis.request_timing?(:word, :untimed_socket))
+    law(lost_words(), expects: not Synthesis.request_timing?(:untimed_socket, :word))
+    law(unsupported_basis(), expects: not Synthesis.request_timing?(:receipt, :receipt))
+  end
+
   # A request task completes on response end and can be cancelled by its owner.
   # The event-stream decoder supplies audio only.
   laws "an untimed audio request never promises flush, receipts or uninterrupted output" do

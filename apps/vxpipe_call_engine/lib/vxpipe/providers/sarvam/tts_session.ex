@@ -3,8 +3,8 @@ defmodule Vxpipe.Providers.Sarvam.TTSSession do
   @behaviour Vxpipe.CallEngine.Speech.TTSProvider
   @behaviour Vxpipe.CallEngine.Speech.RequestTTSProvider
 
-  alias Vxpipe.CallEngine.Speech.{RequestTTSSession, Synthesis}
-  alias Vxpipe.Providers.Sarvam.{TTS, TTSRequest}
+  alias Vxpipe.CallEngine.Speech.{RequestTTSProvider, RequestTTSSession, Synthesis}
+  alias Vxpipe.Providers.Sarvam.TTS
 
   defdelegate offerings(), to: TTS
 
@@ -29,11 +29,5 @@ defmodule Vxpipe.Providers.Sarvam.TTSSession do
   defdelegate validate_text(text), to: TTS
 
   @impl true
-  def request_configuration(%TTS{} = config) do
-    with {:ok, descriptor} <- configure(TTS.settings(config)) do
-      {:ok, descriptor, TTSRequest}
-    end
-  end
-
-  def request_configuration(_config), do: {:error, :invalid_configuration}
+  def request_configuration(config), do: RequestTTSProvider.configuration(__MODULE__, config)
 end

@@ -9,7 +9,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.Inworld.TTS, as: InworldTTS
-  alias Vxpipe.Providers.MiniMax.TTS, as: MiniMaxTTS
   alias Vxpipe.Providers.Mistral.TTS, as: MistralTTS
   alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
@@ -132,15 +131,12 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
   def speech_options(
         %CapabilitySelection{
-          provider: provider,
+          provider: "cartesia",
           kind: :text_to_speech,
           model: model,
           options: input
         } = selection
-      )
-      when provider in ["minimax", "cartesia"] do
-    adapter = if provider == "minimax", do: MiniMaxTTS, else: CartesiaTTS
-
+      ) do
     language =
       Vxpipe.CallEngine.Speech.ModelLanguages.option(
         List.first(CapabilitySelection.languages(selection))
@@ -148,7 +144,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
     with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
          {:ok, public} <-
-           adapter.public_options(language ++ Keyword.put(options, :model, model)) do
+           CartesiaTTS.public_options(language ++ Keyword.put(options, :model, model)) do
       {:ok,
        language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
     end

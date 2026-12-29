@@ -2,6 +2,7 @@ defmodule Vxpipe.Providers.Zenmux.TTSRequest do
   @moduledoc false
   alias Vxpipe.Providers.Zenmux.{TTS, TTSStream}
 
+  def timing, do: :untimed_socket
   def accepts?(protocol), do: protocol == TTS
 
   def run(%TTS{} = config, text, consume) do

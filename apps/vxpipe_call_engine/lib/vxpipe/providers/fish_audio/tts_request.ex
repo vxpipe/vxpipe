@@ -3,6 +3,7 @@ defmodule Vxpipe.Providers.FishAudio.TTSRequest do
   alias Vxpipe.CallEngine.Speech.SocketConnection
   alias Vxpipe.Providers.FishAudio.{Protocol, TTS}
 
+  def timing, do: :untimed_socket
   def accepts?(protocol), do: protocol == TTS
 
   # The supervised utterance task owns the TCP socket, so cancellation closes

@@ -3,6 +3,7 @@ defmodule Vxpipe.Providers.Sarvam.TTSRequest do
   alias Vxpipe.CallEngine.Speech.SocketConnection
   alias Vxpipe.Providers.Sarvam.TTS
 
+  def timing, do: :untimed_socket
   def accepts?(protocol), do: protocol == TTS
 
   def run(config, text, consume) do
