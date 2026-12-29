@@ -247,7 +247,6 @@ defmodule Vxpipe.Gateway.Telephony.TelnyxCallHarnessTest do
     assert {:ok, {^ip, _, ack}} = :gen_udp.recv(phone, 0, 2000)
     assert %{method: "ACK"} = Message.parse!(ack)
     await_transfer_preparation(plan, System.monotonic_time(:millisecond) + 2000)
-    assert_receive {:test_tts_control, ^briefing, _}, 3000
     finish_private_briefing(briefing)
     assert {:ok, {^ip, local, _}} = :gen_udp.recv(media, 0, 2000)
     assert {:ok, _} = await_transfer_state(:acceptance_ready)
@@ -2633,6 +2632,12 @@ defmodule Vxpipe.Gateway.Telephony.TelnyxCallHarnessTest do
   end
 
   defp finish_private_briefing(briefing_tts) do
+    assert_receive {:test_tts_control, ^briefing_tts, speak}, 2_000
+    assert %{"type" => "Speak", "text" => text} = JSON.decode!(speak)
+    assert text =~ "Please press 1 to connect the call"
+    assert_receive {:test_tts_control, ^briefing_tts, flush}, 2_000
+    assert %{"type" => "Flush"} = JSON.decode!(flush)
+
     TestTextToSpeechTransport.deliver_control(
       briefing_tts,
       ~s({"type":"SpeechStarted","request_id":"req","speech_id":"private-briefing"})

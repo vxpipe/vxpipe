@@ -30,6 +30,8 @@
 
 ### Fixed
 
+- Vxpipe now acknowledges an incoming hangup that arrives just after call
+  admission was cancelled, even while the room is shutting down.
 - Deepgram Flux usage keeps completed audio windows even when local voice
   detection ends the turn first or the recognizer disconnects. Replayed
   and overlapping windows no longer inflate the reported duration.

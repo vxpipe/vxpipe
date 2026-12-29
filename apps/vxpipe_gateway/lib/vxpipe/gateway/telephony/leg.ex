@@ -111,6 +111,7 @@ defmodule Vxpipe.Gateway.Telephony.Leg do
       service: service,
       initial_event: Keyword.fetch!(options, :event),
       incarnation_id: nil,
+      cancelled_incarnation_id: nil,
       room_monitor: nil,
       room_closed?: false,
       result: nil,
@@ -220,24 +221,12 @@ defmodule Vxpipe.Gateway.Telephony.Leg do
         |> observe_usage(event)
         |> revoke_media()
 
-      result =
+      {result, state} =
         if state.activation do
-          call_backend(state.backend, :handle_live_event, [
-            state.claim,
-            state.activation,
-            source,
-            event
-          ])
+          args = [state.claim, state.activation, source, event]
+          {call_backend(state.backend, :handle_live_event, args), state}
         else
-          if state.incarnation_id && not state.room_closed? do
-            call_backend(state.backend, :cancel_incoming, [
-              state.claim,
-              state.token,
-              :carrier_ended
-            ])
-          else
-            :ok
-          end
+          cancel_admission(state, :carrier_ended)
         end
 
       status = if result == :ok, do: :ended, else: :closing
@@ -695,12 +684,32 @@ defmodule Vxpipe.Gateway.Telephony.Leg do
   defp close(state, reason) do
     state = state |> CallerRecovery.cancel() |> revoke_media()
 
-    if state.incarnation_id do
-      _cancel = call_backend(state.backend, :cancel_incoming, [state.claim, state.token, reason])
-    end
+    {_result, state} = cancel_admission(state, reason)
 
     state = %{state | status: :closing, end_reason: state.end_reason || reason}
     state |> request_end() |> reply_waiters(:ok)
+  end
+
+  # One leg owns one admission token. Its cancellation can finish before the
+  # room monitor fires. Only DOWN proves that the room has actually stopped.
+  defp cancel_admission(state, reason) do
+    if cancellation_required?(
+         state.incarnation_id,
+         state.cancelled_incarnation_id,
+         state.room_closed?
+       ) do
+      case call_backend(state.backend, :cancel_incoming, [state.claim, state.token, reason]) do
+        :ok -> {:ok, %{state | cancelled_incarnation_id: state.incarnation_id}}
+        error -> {error, state}
+      end
+    else
+      {:ok, state}
+    end
+  end
+
+  @doc false
+  def cancellation_required?(incarnation, cancelled, closed?) do
+    not closed? and not is_nil(incarnation) and incarnation !== cancelled
   end
 
   # During recovery the original owner may issue one same-ID end command after

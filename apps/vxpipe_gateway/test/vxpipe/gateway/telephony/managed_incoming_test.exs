@@ -51,6 +51,7 @@ defmodule Vxpipe.Gateway.Telephony.ManagedIncomingTest do
                :nil_usage?,
                :bind_error?,
                :reservation,
+               :cancel_mode,
                :block_end?
              ])
            )}
@@ -247,6 +248,47 @@ defmodule Vxpipe.Gateway.Telephony.ManagedIncomingTest do
     assert_receive {:DOWN, ^monitor, :process, ^leg, :normal}, 1_000
     assert {:error, :not_found} = CallCleanupSupervisor.lookup(binding)
     refute_received {:incoming_cleanup_completed, _, _}
+  end
+
+  @tag reservation: :existing, cancel_mode: :queue
+  test "a queued carrier hangup acknowledges a cancelled admission before room DOWN", c do
+    leg = start_leg(c)
+    monitor = Process.monitor(leg)
+    assert_receive {:identifying_incoming, ^leg, binding, {:error, :not_found}}, 1_000
+    assert_receive {:cancel_incoming, ^leg, :admission_failed}, 1_000
+
+    request = Leg.dispatch_async(leg, %{c.event | kind: :ended, end_reason: :hangup})
+    send(leg, :perform_cancel)
+    assert {:reply, :ok} = :gen_server.receive_response(request, 1_000)
+    assert_receive {:incoming_end, _, "inbound-call-control"}, 1_000
+    store_final_batch()
+    assert_receive {:DOWN, ^monitor, :process, ^leg, :normal}, 1_000
+    refute_received {:cancel_incoming, ^leg, _}
+    refute_received {:incoming_usage_store, _, _}
+    assert {:error, :not_found} = CallCleanupSupervisor.lookup(binding)
+    refute_received {:incoming_cleanup_completed, _, _}
+  end
+
+  @tag reservation: :existing, cancel_mode: :control
+  test "a failed admission cancellation remains retryable and reports a carrier error", c do
+    leg = start_leg(c)
+    monitor = Process.monitor(leg)
+    assert_receive {:cancel_incoming, ^leg, :admission_failed}, 1_000
+    send(leg, :fail_cancel)
+
+    event = %{c.event | kind: :ended, end_reason: :hangup}
+    request = Leg.dispatch_async(leg, event)
+    assert_receive {:cancel_incoming, ^leg, :carrier_ended}, 1_000
+    send(leg, :fail_cancel)
+    assert {:reply, {:error, :room_unavailable}} = :gen_server.receive_response(request, 1_000)
+
+    retry = Leg.dispatch_async(leg, event)
+    assert_receive {:cancel_incoming, ^leg, :carrier_ended}, 1_000
+    send(leg, :perform_cancel)
+    assert {:reply, :ok} = :gen_server.receive_response(retry, 1_000)
+    store_final_batch()
+    assert_receive {:DOWN, ^monitor, :process, ^leg, :normal}, 1_000
+    refute_received {:incoming_usage_store, _, _}
   end
 
   defp human_claim(scenario) do
