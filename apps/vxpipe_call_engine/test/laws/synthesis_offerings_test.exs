@@ -87,6 +87,9 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
 
   # The worker must emit the timing evidence promised by the offering.
   laws "a request can promise only its own validated timing profile" do
+    law(estimate(), expects: Synthesis.request_timing?(:estimated_word, :estimated_word))
+    law(not_a_word(), expects: not Synthesis.request_timing?(:estimated_word, :word))
+    law(not_an_estimate(), expects: not Synthesis.request_timing?(:word, :estimated_word))
     law(word(), expects: Synthesis.request_timing?(:word, :word))
     law(untimed(), expects: Synthesis.request_timing?(:untimed_socket, :untimed_socket))
     law(invented_words(), expects: not Synthesis.request_timing?(:word, :untimed_socket))

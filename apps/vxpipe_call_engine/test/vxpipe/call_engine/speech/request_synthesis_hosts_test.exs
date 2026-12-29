@@ -19,7 +19,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
   @external_resource Path.expand("../../../fixtures/speech/installed.json", __DIR__)
   @choices for row <- @external_resource |> File.read!() |> JSON.decode!(),
                row["capability"] == "tts",
-               row["provider"] in ~w(google zenmux fish_audio sarvam minimax inworld assemblyai mistral cartesia),
+               row["provider"] in ~w(google zenmux fish_audio sarvam minimax inworld assemblyai mistral cartesia rime),
                row["model"] != "sonic-3.6-2026-08-27",
                do: {row["provider"], row["model"]}
 
@@ -61,7 +61,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
       refute offer.protocol == original.protocol
       catalog = offer.protocol.speech_protocol().voice_catalog
       assert {:ok, default} = catalog.get(%{model: offer.id}, offer.rules.voice_default, nil, [])
-      assert default.id == original.rules.voice_default
+      assert default.id == if(ctx.host == "rime", do: "abril", else: original.rules.voice_default)
       assert {:ok, nil} = catalog.get(%{model: offer.id}, "unknown", nil, [])
       assert {:error, _} = Offerings.resolve(:tts, "guest", offer.id)
       assert {:error, _} = prepare(offer, %{options: %{"protocol" => "other"}})
@@ -91,6 +91,18 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
       assert_receive {:DOWN, ^ref, :process, ^pid, _}, 1_000
       assert {:ok, ^original} = Offerings.resolve(:tts, ctx.host, ctx.model)
     end
+  end
+
+  test "the alternate Coda speaker narrows preferences and keeps estimated timing" do
+    offer = guest("rime")
+    assert {:ok, direct} = Offerings.resolve(:tts, "rime", "coda")
+    assert Offering.hints(direct, ["es-MX", "en-US"]) == ["en"]
+    assert Offering.hints(offer, ["es-MX", "en-US"]) == ["es"]
+    assert Offering.hints(offer, ["es-MX", "en-US"], %{"speaker" => "astra"}) == ["en"]
+    assert {:ok, {AlternateSynthesis, public}, _, descriptor} = prepare(offer)
+    assert public[:speaker] == "abril"
+    assert descriptor.usage_identity.provenance == :locally_measured
+    assert {:error, _} = prepare(offer, %{options: %{"voice" => "astra"}})
   end
 
   test "a text-driven direct session can use an explicit language on a second protocol" do
@@ -134,10 +146,17 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
     assert :ok = Session.ack_audio(session, audio)
     assert %Event{request_ref: ^request} = event(session, :completed)
 
-    if ctx.host in ["minimax", "assemblyai", "inworld", "cartesia"] do
-      assert_receive {:vxpipe_tts_timing, ^session, ^request, {:word, [{^text, 0, 1}]}}, 1000
-    else
-      refute_received {:vxpipe_tts_timing, ^session, ^request, _}
+    case ctx.host do
+      "rime" ->
+        assert_receive {:vxpipe_tts_timing, ^session, ^request,
+                        {:estimated_word, [{^text, 0, 1}]}},
+                       1000
+
+      host when host in ["minimax", "assemblyai", "inworld", "cartesia"] ->
+        assert_receive {:vxpipe_tts_timing, ^session, ^request, {:word, [{^text, 0, 1}]}}, 1000
+
+      _ ->
+        refute_received {:vxpipe_tts_timing, ^session, ^request, _}
     end
 
     assert :ok = Session.settle_output(session, handle, 1)

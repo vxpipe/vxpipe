@@ -30,6 +30,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateSynthesis do
      [protocol: __MODULE__.Words, sample_rates: [16_000]]},
     {"sonic-3.6", "sonic-3.6", Models.Sonic, :v3_6,
      [protocol: __MODULE__.Words, sample_rates: [16_000]]},
+    {"rime", "coda", Models.Coda, :coda,
+     [protocol: __MODULE__.Estimates, sample_rates: [16_000], voice_default: "abril"]},
     {"inworld", "inworld-tts-2", Models.InworldTTS, :v2,
      [protocol: __MODULE__.Words, sample_rates: [16_000, 24_000]]},
     {"assemblyai", "assemblyai-tts-1", Models.AssemblyAITTS, :v1, [protocol: __MODULE__.Words]},
@@ -49,7 +51,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateSynthesis do
       provider: :guest,
       capability: :tts,
       limits: [],
-      protocols: [__MODULE__, __MODULE__.Words]
+      protocols: [__MODULE__, __MODULE__.Words, __MODULE__.Estimates]
     }
 
     Offering.new(
@@ -139,8 +141,10 @@ defmodule Vxpipe.CallEngine.Speech.AlternateSynthesis do
         {:guest_synthesis, Offering.upstream(__MODULE__, config.model), text, :credential_matched}
       )
 
-      if config.__struct__.timing() == :word,
-        do: :ok = consume.({:timing, {:word, [{text, 0, 1}]}})
+      timing = config.__struct__.timing()
+
+      if timing in [:word, :estimated_word],
+        do: :ok = consume.({:timing, {timing, [{text, 0, 1}]}})
 
       consume.(<<1, 0>>)
     else
