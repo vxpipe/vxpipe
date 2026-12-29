@@ -20,6 +20,7 @@ export type PhoneNumberPage = { numbers: PhoneNumber[]; nextPage: string | null 
 export type PhoneNumberLoader = (service: string, search: string, page: string | null, signal: AbortSignal) => Promise<PhoneNumberPage>;
 export type AsteriskAccount = {id:string; name:string; service:string; extension:string|null};
 export type EditorLookups = {
+  canEdit?: boolean;
   asteriskAccounts?: AsteriskAccount[];
   renderConnection?: (props: InspectorProps & { participantKey: string }) => ReactNode;
   phoneNumbers?: PhoneNumberLoader;

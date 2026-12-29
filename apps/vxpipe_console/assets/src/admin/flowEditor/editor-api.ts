@@ -111,18 +111,28 @@ export function createEditorApi(tenant: string, csrf: string, fetch: EditorFetch
     const validationErrors = decodeValidationErrors(saved.validation_errors);
     let savedSource;
     let questionIdsUnavailable = false;
+    let sessionExpired = false;
     if (request.action === "save" && hasUnsavedQuestions(request.source)) {
       try {
         const source = record(saved.flow_definition) ? parseSource(stringifySourceJson(saved.flow_definition)!).source
           : (await read(saved.flow_id, signal, saved.revision)).document.source;
         if (savedIdsMatch(request.source, source)) savedSource = source;
         else questionIdsUnavailable = true;
-      } catch {
+      } catch (error) {
         // The write committed even if its revision cannot be read back.
+        sessionExpired = error instanceof EditorReadError && error.status === 401;
         questionIdsUnavailable = true;
       }
     }
-    return { status: response.status, flowId: saved.flow_id, revision: saved.revision, ...(savedSource ? { savedSource } : {}), ...(questionIdsUnavailable ? { questionIdsUnavailable } : {}), ...(publication ? { publication } : {}), ...(validationWarnings ? { validationWarnings } : {}), ...(validationErrors?.length ? { validationErrors } : {}) };
+    return {
+      status: response.status, flowId: saved.flow_id, revision: saved.revision,
+      ...(savedSource ? { savedSource } : {}),
+      ...(questionIdsUnavailable ? { questionIdsUnavailable } : {}),
+      ...(sessionExpired ? { sessionExpired } : {}),
+      ...(publication ? { publication } : {}),
+      ...(validationWarnings ? { validationWarnings } : {}),
+      ...(validationErrors?.length ? { validationErrors } : {}),
+    };
   };
   async function lookups(signal: AbortSignal): Promise<EditorLookups> {
     const value = await get(`${browserBase}/flow-editor-lookups`, signal);
@@ -139,7 +149,7 @@ export function createEditorApi(tenant: string, csrf: string, fetch: EditorFetch
     if (labels !== undefined && (!record(labels) || !Object.values(labels).every((label) => typeof label === "string"))) throw new Error("Invalid MCP integration labels");
     const catalog = value.tool_catalog;
     if (!record(catalog) || !Array.isArray(catalog.tools) || !catalog.tools.every(availableTool) || typeof catalog.mcp_available !== "boolean") throw new Error("Invalid tool catalog");
-    return { asteriskAccounts: accounts, credentialNames: value.credential_names as Record<string, string[]>, telephonyServices: value.telephony_services, mcpIntegrations: value.mcp_integrations,
+    return { canEdit: value.can_edit === true, asteriskAccounts: accounts, credentialNames: value.credential_names as Record<string, string[]>, telephonyServices: value.telephony_services, mcpIntegrations: value.mcp_integrations,
       toolCatalog: { ...(Array.isArray(catalog.destinations) && catalog.destinations.every(isWebhook) ? { webhooks: createWebhookClient(tenant, csrf, fetch, catalog.destinations) } : {}), tools: catalog.tools, mcpAvailable: catalog.mcp_available, ...(labels ? { integrationLabels: labels as Record<string, string> } : {}) } };
   }
   async function phoneNumbers(service: string, search: string, page: string | null, signal: AbortSignal, flowId?: string): Promise<PhoneNumberPage> {

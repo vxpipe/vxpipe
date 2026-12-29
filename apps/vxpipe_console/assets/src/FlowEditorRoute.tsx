@@ -9,10 +9,13 @@ import { EditorPageState, EditorSessionExpired } from "./admin/flowEditor/editor
 import type { EditorSnapshot, SavedRevision } from "./admin/flowEditor/editor-state";
 import { EditorTheme } from "./admin/flowEditor/EditorTheme";
 import { FlowEditor } from "./admin/flowEditor/flow-editor";
+import { DialerWorkspace } from "./admin/flowEditor/dialer/DialerWorkspace";
+import { useEditorDialer } from "./admin/flowEditor/dialer/use-editor-dialer";
 import type { EditorLookups } from "./admin/flowEditor/inspectorTypes";
 import { LeaveEditorDialog } from "./admin/flowEditor/leave-editor-dialog";
 import { loadIncomingDraft } from "./admin/flowEditor/new-flow";
 
+const theme = "dark";
 const defaultFetch: EditorFetch = (input, init) => window.fetch(input, init);
 type Page = { status: "loading" } | { status: "error"; resource: "flow" | "catalog"; expired: boolean } |
   { status: "ready"; tenant: string; snapshot: EditorSnapshot; lookups: EditorLookups; key: string };
@@ -32,7 +35,7 @@ export function FlowEditorRoute({ csrfToken, fetchImpl = defaultFetch }: { csrfT
   const latestRevision = { href: useHref(latestPath), onClick: useLinkClickHandler(latestPath) };
   const [page, setPage] = useState<Page>({ status: "loading" });
   const editorKey = page.status === "ready" ? page.key : undefined;
-  const voices = useMemo(() => createVoiceCatalogClient(tenantKey, fetchImpl, csrfToken), [editorKey, tenantKey, fetchImpl, csrfToken]);
+  const voices = useMemo(() => editorKey ? createVoiceCatalogClient(tenantKey, fetchImpl, csrfToken) : null, [editorKey, tenantKey, fetchImpl, csrfToken]);
   const catalog = useSyncExternalStore(models.subscribe, models.getSnapshot);
   useEffect(() => {
     if (page.status === "ready") {
@@ -41,6 +44,8 @@ export function FlowEditorRoute({ csrfToken, fetchImpl = defaultFetch }: { csrfT
       return () => controller.abort();
     }
   }, [page, models]);
+  const {session, testing} = useEditorDialer(editorKey, tenantKey, csrfToken, fetchImpl);
+  const [unsaved, setUnsaved] = useState(false);
   const guarded = useRef(false);
   const proceeding = useRef(false);
   const allowed = useRef<string | undefined>(undefined);
@@ -50,7 +55,10 @@ export function FlowEditorRoute({ csrfToken, fetchImpl = defaultFetch }: { csrfT
     return guarded.current;
   });
   useEffect(() => { if (blocker.state === "blocked") proceeding.current = false; }, [blocker.state]);
-  const onGuardChange = useCallback((value: boolean) => { guarded.current = value; }, []);
+  const onGuardChange = useCallback((value: boolean, dirty: boolean) => {
+    guarded.current = value;
+    setUnsaved(dirty);
+  }, []);
   const approvedNavigate = useCallback((href: string) => { allowed.current = href; void navigate(href); }, [navigate]);
   const onSaved = useCallback((saved: SavedRevision) => {
     if (flowId !== "new") return;
@@ -88,15 +96,25 @@ export function FlowEditorRoute({ csrfToken, fetchImpl = defaultFetch }: { csrfT
   }, [api, models, tenantKey, flowId, revisionQuery, attempt]);
   const reload = useCallback((signal: AbortSignal) => api.read(created.current ?? flowId, signal), [api, flowId]);
   const phoneNumbers = useCallback((service: string, search: string, page: string | null, signal: AbortSignal) => api.phoneNumbers(service, search, page, signal, created.current ?? flowId), [api, flowId]);
-  return <EditorTheme><VoiceCatalogContext value={voices}><ModelCatalogClientContext value={models}>
+  return <EditorTheme theme={theme}><VoiceCatalogContext value={voices}><ModelCatalogClientContext value={models}>
     {page.status === "ready" ?
-      <FlowEditor latestRevision={revisionQuery !== null ? latestRevision : undefined} key={page.key} snapshot={page.snapshot} catalog={catalog} lookups={{ ...page.lookups, phoneNumbers }} execute={api.execute}
+      session && <FlowEditor
+        renderWorkspace={workspace => <DialerWorkspace {...workspace} session={session} canEdit={!!page.lookups.canEdit} theme={theme} />}
+        onEndTest={testing ? session.leave : undefined} onSessionExpired={session.revoke}
+        latestRevision={revisionQuery !== null ? latestRevision : undefined} key={page.key} snapshot={page.snapshot} catalog={catalog} lookups={{ ...page.lookups, phoneNumbers }} execute={api.execute}
         backHref={backHref} servicesHref={`${base}/services`} onNavigate={approvedNavigate} onReload={reload} onGuardChange={onGuardChange} onSaved={onSaved}
         voiceSummaryTransport={{ tenant: page.tenant, fetchImpl }} /> : page.status === "error" && page.expired ? <EditorSessionExpired loginHref="/auth/login" /> :
       <EditorPageState status={page.status} resource={page.status === "error" ? page.resource : undefined} backHref={backHref} onRetry={() => {
         if (page.status === "error" && page.resource === "catalog") models.close();
         setAttempt((value) => value + 1);
       }} />}
-    <LeaveEditorDialog intent={blocker.state === "blocked" ? "leave" : null} onCancel={() => { if (blocker.state === "blocked" && !proceeding.current) blocker.reset(); }} onConfirm={() => { if (blocker.state === "blocked") { proceeding.current = true; blocker.proceed(); } }} />
+    <LeaveEditorDialog testing={testing} dirty={unsaved} intent={blocker.state === "blocked" ? "leave" : null}
+      onCancel={() => { if (blocker.state === "blocked" && !proceeding.current) blocker.reset(); }}
+      onConfirm={() => {
+        if (blocker.state !== "blocked") return;
+        proceeding.current = true;
+        session?.leave();
+        blocker.proceed();
+      }} />
   </ModelCatalogClientContext></VoiceCatalogContext></EditorTheme>;
 }

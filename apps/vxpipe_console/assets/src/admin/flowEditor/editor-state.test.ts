@@ -170,6 +170,16 @@ test("a committed new draft with unavailable IDs can be reloaded without repeati
   expect(editorReducer(completed, { type: "start", action: "save" }).pending).toBeUndefined();
 });
 
+test("a 401 reading assigned IDs retains the committed creation identity and blocks more saves", () => {
+  const pending = editorReducer(createEditorState({ document }), { type: "start", action: "publish" });
+  const result = { status: 201, revision: 1, flowId: "created", questionIdsUnavailable: true, sessionExpired: true };
+  const completed = editorReducer(pending, { type: "complete", id: 1, result });
+  expect(completed.saved).toMatchObject({ flowId: "created", revision: 1 });
+  expect(completed.feedback.sessionExpired).toBe(true);
+  expect(completed.pending).toBeUndefined();
+  expect(editorReducer(completed, { type: "start", action: "save" }).pending).toBeUndefined();
+});
+
 test.each([
   { storedFloor: 0, watermark: undefined, expected: "p8" },
   { storedFloor: 10, watermark: undefined, expected: "p11" },

@@ -689,6 +689,17 @@ defmodule Vxpipe.Console.AdminFlowsEndpointTest do
       data = json_response(response, 200)
       assert data["tenant"]["key"] == tenant.key
       assert data["credential_names"]["google"] == ["primary", "shared"]
+      assert data["can_edit"] == true
+
+      grants = MapSet.new(["flows.read"])
+      reader = %{FakeUserIdentity.principal() | grants: grants, all_tenant_actions: grants}
+
+      read_only =
+        Plug.Test.conn(:get, "/flow-editor-lookups")
+        |> Plug.Conn.assign(:user_principal, reader)
+        |> Vxpipe.Console.AdminFlowLookupsController.index(%{"tenant_key" => tenant.key})
+
+      assert json_response(read_only, 200)["can_edit"] == false
 
       assert data["telephony_services"] == [
                %{"key" => "telnyx", "name" => "Telnyx", "provider" => "telnyx"},

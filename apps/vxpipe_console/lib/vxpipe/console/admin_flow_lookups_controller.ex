@@ -3,9 +3,12 @@ defmodule Vxpipe.Console.AdminFlowLookupsController do
   use Phoenix.Controller, formats: [:json]
 
   def index(conn, %{"tenant_key" => tenant}) do
-    case Vxpipe.Calls.list_flow_editor_lookups(conn.assigns.user_principal, tenant) do
+    actor = conn.assigns.user_principal
+
+    case Vxpipe.Calls.list_flow_editor_lookups(actor, tenant) do
       {:ok, lookups} ->
-        json(conn, lookups)
+        can_edit = Vxpipe.Calls.authorize_flows(actor, :write, tenant) == :ok
+        json(conn, Map.put(lookups, :can_edit, can_edit))
 
       {:error, :tenant_not_found} ->
         conn |> put_status(404) |> json(%{error: %{code: "tenant_not_found"}})

@@ -4,49 +4,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "./test/ResourceApp";
 import { modelCatalogFixture } from "./admin/modelCatalogFixtures";
-import type { CatalogCapability } from "./admin/modelCatalog";
 import { capabilityProviderName } from "./admin/setupCatalog";
-import { newFlow } from "./admin/flowEditor/seed";
+import { rename, reply, saveDraft, source, stored, transport, writeInitialPrompt } from "./test/flowEditorHttp";
 import type { FlowCanvasProps } from "./admin/flowEditor/flow-canvas";
 
 vi.mock("./admin/flowEditor/flow-canvas", () => ({ FlowCanvas: ({ onSelectNode }: FlowCanvasProps) => <div>Flow canvas<button onClick={() => onSelectNode("p2")}>Select Agent</button><button onClick={() => onSelectNode("$entry")}>Select entry</button></div> }));
 afterEach(() => { cleanup(); window.history.replaceState({}, "", "/admin"); });
-const source = { ...newFlow(modelCatalogFixture, { direction: "incoming" }).source, name: "Original" };
-if (source.participants.p2?.type === "agent") source.participants.p2.prompt = "Handle appointment requests. Ask for the preferred date and time, confirm the caller’s details, and explain the next step clearly.";
-const stored = { flow_id: "1c94f0f7-05d5-4919-a7d5-01d7250e4caf", revision: 2, latest_revision: 2, published_revision: 1, flow_definition: source };
-const reply = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
-function transport() {
-  return vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const url = new URL(String(input), "https://console.test");
-    if (url.pathname === "/admin/api/session") return reply({
-      user: { id: "owner", email: "owner@example.test", roleId: "admin", enabled: true, memberships: [] },
-      role: { id: "admin", name: "Admin", description: "", kind: "admin", grants: [] },
-    });
-    if (url.pathname.endsWith("/flow-editor-lookups")) return reply({ credential_names: {}, telephony_services: [], mcp_integrations: [], tool_catalog: { tools: [], mcp_available: true } });
-    if (url.pathname.includes("/providers")) {
-      const models = modelCatalogFixture[url.searchParams.get("capability") as CatalogCapability] ?? {};
-      return url.pathname.endsWith("/models") ? reply({ models: models[url.pathname.split("/").at(-2)!] }) : reply({ providers: Object.keys(models).map((id) => ({ id, credential_available: true })) });
-    }
-    if (url.pathname.endsWith("/voice-summaries")) return reply({ summaries: {} });
-    if (init?.method === "POST" || init?.method === "PUT") return reply({ flow: stored }, 201);
-    if (url.pathname.endsWith("/1c94f0f7-05d5-4919-a7d5-01d7250e4caf")) return reply({ flow: stored });
-    if (url.pathname.endsWith("/flows")) return reply({ tenant: { key: "AAAAAAAAAAAAAAAA", name: "Demo" }, flows: [], pagination: { page: 1, page_size: 25, total: 0, total_pages: 0 } });
-    return reply({}, 404);
-  });
-}
-const saveDraft = () => {
-  fireEvent.keyDown(screen.getByRole("button", { name: "More actions" }), { key: "ArrowDown" });
-  fireEvent.click(screen.getByRole("menuitem", { name: "Save as draft" }));
-};
-const rename = (value: string) => {
-  fireEvent.click(screen.getByRole("button", { name: "Edit flow name" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Flow name" }), { target: { value } });
-  fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-};
-const writeInitialPrompt = () => {
-  fireEvent.click(screen.getByRole("button", { name: "Select Agent" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Prompt" }), { target: { value: "Handle appointment requests. Ask for the preferred date and time, confirm the caller’s details, and explain the next step clearly." } });
-};
 
 test("new route creates a flow, replaces its URL without losing edits, and publishes saved identity", async () => {
   window.history.replaceState({}, "", "/admin/tenants/AAAAAAAAAAAAAAAA/flows/new");

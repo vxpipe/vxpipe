@@ -60,10 +60,17 @@ test("a rejected publish decodes every draft issue while a save decodes its flow
 });
 
 test("loads safe named lookups without live discovery", async () => {
-  const fetch = vi.fn(() => reply({ credential_names: { google: ["primary"] }, telephony_services: [{ key: "phone", name: "phone" }], mcp_integrations: ["help"], mcp_integration_labels: { help: "Help desk" }, tool_catalog: { mcp_available: true, tools: [{ type: "platform", tool: "hangup", description: "End the call." }] } }));
+  const fetch = vi.fn(() => reply({ can_edit: true, credential_names: { google: ["primary"] }, telephony_services: [{ key: "phone", name: "phone" }], mcp_integrations: ["help"], mcp_integration_labels: { help: "Help desk" }, tool_catalog: { mcp_available: true, tools: [{ type: "platform", tool: "hangup", description: "End the call." }] } }));
   const api = createEditorApi("tenant", "csrf", fetch);
   const signal = new AbortController().signal;
-  expect(await api.lookups(signal)).toEqual({ asteriskAccounts: [], credentialNames: { google: ["primary"] }, telephonyServices: [{ key: "phone", name: "phone" }], mcpIntegrations: ["help"], toolCatalog: { integrationLabels: { help: "Help desk" }, mcpAvailable: true, tools: [{ type: "platform", tool: "hangup", description: "End the call." }] } });
+  expect(await api.lookups(signal)).toEqual({ canEdit: true, asteriskAccounts: [], credentialNames: { google: ["primary"] }, telephonyServices: [{ key: "phone", name: "phone" }], mcpIntegrations: ["help"], toolCatalog: { integrationLabels: { help: "Help desk" }, mcpAvailable: true, tools: [{ type: "platform", tool: "hangup", description: "End the call." }] } });
+});
+
+test.each([false, undefined, "true"])("only an explicit grant enables test calls, got %j", async grant => {
+  const fetch = vi.fn(() => reply({ can_edit: grant, credential_names: {}, telephony_services: [], mcp_integrations: [],
+    tool_catalog: { mcp_available: false, tools: [] } }));
+  const api = createEditorApi("tenant", "csrf", fetch);
+  expect((await api.lookups(new AbortController().signal)).canEdit).toBe(false);
 });
 
 test("a no-op editor save preserves an API-authored integer enum beyond Number precision", async () => {

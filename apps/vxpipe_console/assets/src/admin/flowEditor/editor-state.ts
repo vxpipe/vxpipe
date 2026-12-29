@@ -37,10 +37,11 @@ export type EditorState = Omit<EditorSnapshot, "voiceSummaries" | "validationErr
   feedback: EditorActionFeedback;
   pending?: EditorRequest;
   unresolvedConflict?: ActionFeedback;
+  reloadRequired?: ActionFeedback;
   editVersion: number;
   nextRequestId: number;
 };
-export type EditorResult = ActionResult & { flowId?: string; savedSource?: FlowSource; questionIdsUnavailable?: boolean };
+export type EditorResult = ActionResult & { flowId?: string; savedSource?: FlowSource; questionIdsUnavailable?: boolean; sessionExpired?: boolean };
 export type EditorEvent =
   | { type: "edit"; document: SourceDocument; rename?: { previous: string; next: string } }
   | { type: "start"; action: "save" | "publish" }
@@ -98,7 +99,7 @@ export function editorReducer(state: EditorState, event: EditorEvent, catalog: M
 
 function startAction(state: EditorState, action: EditorRequest["action"], catalog: ModelCatalog): EditorState {
   const publishAfterSave = action === "publish" && (!state.saved || isDirty(state));
-  if (state.pending || state.document.readOnly || state.feedback.authoringDisabled || state.feedback.sessionExpired ||
+  if (state.pending || state.document.readOnly || state.reloadRequired || state.feedback.authoringDisabled || state.feedback.sessionExpired ||
     ((action === "save" || publishAfterSave) && state.feedback.saveDisabled)) return state;
   const issues = [...state.clientIssues, ...voiceSelectionIssues(state.document.source, catalog)];
   const blocking = action === "save"
@@ -154,9 +155,13 @@ function completeAction(state: EditorState, id: number, received: EditorResult, 
     };
     const savedKeys = state.submittedKeys ?? snapshotKeys(request.source);
     if (received.questionIdsUnavailable) {
-      return { ...next, saved, savedKeys, savedSource: request.source, feedback: { ...feedback, authoringDisabled: true,
-        toast: { tone: "error", persistent: true, action: "reload",
-          message: "Draft saved. Reload to get the assigned guardrail question IDs before saving or publishing again." } } };
+      if (received.sessionExpired) {
+        const expired = applyActionResult(feedback, request.source, "save", {status: 401});
+        return { ...next, saved, savedKeys, savedSource: request.source, feedback: expired };
+      }
+      const reloadRequired: ActionFeedback = { tone: "error", persistent: true, action: "reload",
+        message: "Draft saved. Reload to get the assigned guardrail question IDs before saving or publishing again." };
+      return { ...next, saved, savedKeys, savedSource: request.source, reloadRequired, feedback: { ...feedback, toast: reloadRequired } };
     }
     // Publish the clicked snapshot, even if the user has edited again while saving.
     const savedSource = received.savedSource ? applySavedIds(request.source, received.savedSource, request.source) : request.source;

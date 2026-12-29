@@ -151,6 +151,13 @@ export function FlowDialer(props: DialerProps) {
   const blocked = draft.resolveBeforeStart ?? (draft.readOnly ? "You need edit access to test this flow." : props.blocked);
   const [requested, setRequested] = useState<{ version: number; waiting: boolean }>();
   const [saveError, setSaveError] = useState<string>();
+  useEffect(() => {
+    // A cached page can resume with the editor save still in flight. Let
+    // the save finish without carrying the call request across departure.
+    const withdraw = () => setRequested(undefined);
+    window.addEventListener("pagehide", withdraw);
+    return () => window.removeEventListener("pagehide", withdraw);
+  }, []);
   function startCall() {
     if (blocked || requested) return;
     setSaveError(undefined);

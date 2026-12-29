@@ -55,7 +55,7 @@ export type FlowEditorProps = {
   onReload: (signal: AbortSignal) => Promise<EditorSnapshot>;
   voiceSummaryTransport?: VoiceSummaryTransport;
   onSessionExpired?: () => void;
-  onGuardChange?: (guarded: boolean) => void;
+  onGuardChange?: (guarded: boolean, unsaved: boolean) => void;
   onSaved?: (saved: SavedRevision) => void;
 };
 type Departure = { kind: "leave"; href: string } | { kind: "reload" };
@@ -77,7 +77,11 @@ export function FlowEditor({ snapshot, renderWorkspace, onEndTest, catalog, look
   const [reloading, setReloading] = useState(false);
   const reloadController = useRef<AbortController | undefined>(undefined);
   const dirty = (editor.dirty || hasJsonDrafts) && !state.document.readOnly;
-  const guarded = dirty || !!state.pending || !!onEndTest;
+  const unsaved = dirty || !!state.pending;
+  const guarded = unsaved || !!onEndTest;
+  const resolve = state.reloadRequired ?? state.unresolvedConflict;
+  const accessLost = state.feedback.authoringDisabled || state.feedback.sessionExpired;
+  const authoringDisabled = accessLost || !!state.reloadRequired;
   const backendList = state.feedback.backendIssues ?? (state.feedback.backend ? [state.feedback.backend] : []);
   const issues = mergeBackendIssues(editor.issues, backendList);
   const invalidModel = editor.issues.some(issue => issue.path.includes("capabilities") && isSaveBlockingIssue(issue));
@@ -85,7 +89,7 @@ export function FlowEditor({ snapshot, renderWorkspace, onEndTest, catalog, look
   const document = reloading ? { ...state.document, readOnly: true } : state.document;
 
   useEffect(() => () => reloadController.current?.abort(), []);
-  useEffect(() => { onGuardChange?.(guarded); return () => onGuardChange?.(false); }, [guarded, onGuardChange]);
+  useEffect(() => { onGuardChange?.(guarded, unsaved); return () => onGuardChange?.(false, false); }, [guarded, unsaved, onGuardChange]);
   useEffect(() => { if (state.saved) onSaved?.(state.saved); }, [state.saved, onSaved]);
   useEffect(() => {
     if (!guarded) return;
@@ -174,13 +178,13 @@ export function FlowEditor({ snapshot, renderWorkspace, onEndTest, catalog, look
       backHref={backHref} onBack={() => depart({ kind: "leave", href: backHref })} revision={state.saved?.revision} publishedRevision={state.saved?.publishedRevision ?? undefined} publication={state.saved?.publication}
       dirty={dirty} issueCount={issues.length} allIssues={issues} saving={state.pending?.action === "save"} publishing={state.pending?.action === "publish"} loading={reloading}
       saveDisabled={state.feedback.saveDisabled || hasJsonDrafts || invalidModel} jsonDraftCount={Object.keys(jsonDrafts).length} onShowJsonDraft={reviewJsonDraft}
-      authoringDisabled={state.feedback.authoringDisabled || state.feedback.sessionExpired}
+      authoringDisabled={authoringDisabled}
       onEditFlowName={() => setNameDraft(state.document.source.name ?? "")} onSaveDraft={editor.save} onPublish={editor.publish} onShowIssues={() => setIssuesOpen(true)} onShowSource={() => setSourceOpen(true)} />
     <FlowNameDialog open={nameDraft !== null} value={nameDraft ?? ""} issues={nameDraft === (state.document.source.name ?? "") ? issues : []} onValueChange={setNameDraft} onCancel={() => setNameDraft(null)} onSubmit={(event) => {
       event.preventDefault(); if (change((document) => editSource(document, (source) => { source.name = nameDraft ?? ""; }), "Couldn't change the flow name.")) setNameDraft(null);
     }} />
     <IssuesDrawer open={issuesOpen} onOpenChange={setIssuesOpen} source={state.document.source} issues={issues} onShow={show} />
-    <SourceView open={sourceOpen} onOpenChange={setSourceOpen} source={state.document.source} catalog={catalog} readOnly={document.readOnly || !!state.pending || state.feedback.authoringDisabled || state.feedback.sessionExpired} onChange={editor.edit} onFeedback={reportFeedback} />
+    <SourceView open={sourceOpen} onOpenChange={setSourceOpen} source={state.document.source} catalog={catalog} readOnly={document.readOnly || !!state.pending || authoringDisabled} onChange={editor.edit} onFeedback={reportFeedback} />
     <EditorToast feedback={state.feedback.toast} onDismiss={editor.dismissToast} onAction={toastAction} busy={!!state.pending || reloading} />
     <LeaveEditorDialog testing={!!onEndTest} dirty={dirty} intent={departure?.kind ?? null} onCancel={() => setDeparture(null)} onConfirm={() => {
       const next = departure;
@@ -195,9 +199,9 @@ export function FlowEditor({ snapshot, renderWorkspace, onEndTest, catalog, look
     draft: {
       editVersion: state.editVersion,
       saved: state.saved,
-      readOnly: state.document.readOnly || !!latestRevision || state.feedback.authoringDisabled || state.feedback.sessionExpired,
-      resolveBeforeStart: state.unresolvedConflict?.message,
-      revisit: () => { if (state.unresolvedConflict && !state.feedback.toast) reportFeedback(state.unresolvedConflict); },
+      readOnly: state.document.readOnly || !!latestRevision || accessLost,
+      resolveBeforeStart: resolve?.message,
+      revisit: () => { if (resolve && !state.feedback.toast) reportFeedback(resolve); },
       dirty,
       busy: !!state.pending || reloading,
       error: hasJsonDrafts ? "Apply your JSON edits in the editor before saving."

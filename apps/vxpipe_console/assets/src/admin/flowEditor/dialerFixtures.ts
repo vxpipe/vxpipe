@@ -5,22 +5,16 @@ import type { DialerCaller, DialerPhase, DialerProps } from "./FlowDialer";
 import type { KeypadKey } from "./keypad-actions";
 import type { FlowSource, SourceDocument } from "./types";
 import { pageSnapshot } from "./page-fixtures";
+import { previewCaller, restriction } from "./dialer/caller";
+import { conflict, denied, expired, microphoneBlocked, missingDevice, occupied } from "./dialer/messages";
 
 export type DialerScenario = Exclude<DialerPhase, "requesting"> | "editor" | "previous" | "denied" | "microphone" | "reconnecting" | "unconfirmed" | "unsupported"
   | "loading" | "staff" | "playback" | "occupied" | "device" | "expired" | "conflict" | "interrupted" | "incomplete";
 export type MicrophoneResponse = "Waiting" | "Allow" | "Block";
-const microphoneBlocked = "Microphone blocked. Allow microphone access in your browser, then try again.";
-
 const initialErrors: Partial<Record<DialerScenario, string>> = {
-  microphone: microphoneBlocked,
-  device: "No microphone found. Check that it’s connected and try again.",
-  occupied: "You already have a test call in this workspace. End it before starting another.",
-  expired: "Your previous test call has expired. Start a new call to test this draft.",
+  microphone: microphoneBlocked, device: missingDevice, occupied, expired,
 };
-const restrictions: Partial<Record<DialerScenario, string>> = {
-  denied: "You need edit access to test this flow.",
-  conflict: "Someone saved a newer revision. Review the changes in the editor before trying again.",
-};
+const restrictions: Partial<Record<DialerScenario, string>> = {denied, conflict};
 
 export function dialerExample(scenario: DialerScenario, service: "web" | "telnyx" = "telnyx") {
   if (scenario === "unsupported") return pageSnapshot("outgoing").document;
@@ -32,16 +26,6 @@ export function dialerExample(scenario: DialerScenario, service: "web" | "telnyx
     document.source.incoming_call!.handled_by = "desk";
   }
   return document;
-}
-
-const phoneCaller = { kind: "phone", phoneNumber: "+1234567890" } as const;
-const webCaller = { kind: "webrtc" } as const;
-
-function previewCaller(source?: FlowSource): DialerCaller | undefined {
-  const id = source?.incoming_call?.caller ?? source?.entry_caller;
-  const participant = id && source?.participants[id];
-  if (!participant || participant.type !== "human" || participant.connection.mode !== "receive") return;
-  return participant.connection.service === "web" ? webCaller : phoneCaller;
 }
 
 export function dialerDocument(service: "web" | "telnyx" = "telnyx"): SourceDocument {
@@ -214,11 +198,6 @@ export function useDialerFixture(scenario?: DialerScenario, source?: FlowSource,
   }
   return (draft: FlowSource): Omit<DialerProps, "renderEditor" | "theme" | "flowName" | "draft"> => {
     const caller = previewCaller(draft);
-    const handler = draft.incoming_call && draft.participants[draft.incoming_call.handled_by];
-    const restriction = draft.outgoing_call ? "The dialer supports incoming flows only."
-      : handler?.type === "human" && handler.connection.service === "web"
-        ? "Browser calls to staff aren’t supported in the dialer. Choose a phone or SIP destination."
-        : scenario && restrictions[scenario];
     const nextCaller = pending && pending !== "stop" ? pending : caller;
     return {
       caller: phase === "ready" || phase === "requesting" || phase === "connecting" ? nextCaller : call?.caller,
@@ -227,7 +206,7 @@ export function useDialerFixture(scenario?: DialerScenario, source?: FlowSource,
         usageIncomplete: scenario === "incomplete" && call.id === "test-000001", reconnecting: scenario === "reconnecting" && phase === "active" },
       interrupted: scenario === "interrupted" && phase === "active" && call?.id === "test-000001",
       playbackBlocked: phase === "active" && playbackBlocked,
-      blocked: restriction || (!caller ? "Choose an incoming connection in the editor." : undefined),
+      blocked: restriction(draft) ?? (scenario && restrictions[scenario]),
       onEdit() {
         if (phase === "requesting") cancelStart();
         if (phase === "ended") setPhase("ready");

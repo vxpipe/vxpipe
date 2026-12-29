@@ -16,6 +16,34 @@ defmodule Vxpipe.Console.FlowDialerSessionLawsTest do
     law(assistant(), expects: controls(true, true, true, true))
   end
 
+  # can_edit is a hint from Console. Server authorization remains mandatory
+  # for every action and is exercised separately against a database session.
+  def may_start(grant, read_only, pending), do: grant == true and not read_only and not pending
+
+  laws "only a writable idle editor enables Start" do
+    law(reader(read_only, pending), expects: not may_start(false, read_only, pending))
+    law(unknown(read_only, pending), expects: not may_start(nil, read_only, pending))
+    law(historical(pending), expects: not may_start(true, true, pending))
+    law(running(), expects: not may_start(true, false, true))
+    law(editor(), expects: may_start(true, false, false))
+  end
+
+  def departure(live, unsaved, own_save) do
+    cond do
+      own_save -> :preserve
+      live -> :confirm_end
+      unsaved -> :confirm_discard
+      true -> :leave
+    end
+  end
+
+  laws "replacing /new preserves a test, genuine departure requires confirmation" do
+    law(replace(live, unsaved), expects: departure(live, unsaved, true) == :preserve)
+    law(in_call(unsaved), expects: departure(true, unsaved, false) == :confirm_end)
+    law(changes(), expects: departure(false, true, false) == :confirm_discard)
+    law(idle(), expects: departure(false, false, false) == :leave)
+  end
+
   def review(authorized, departed, attached) do
     cond do
       not authorized or departed -> :discard
