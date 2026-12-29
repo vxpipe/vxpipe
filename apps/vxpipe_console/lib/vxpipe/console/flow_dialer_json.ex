@@ -8,6 +8,7 @@ defmodule Vxpipe.Console.FlowDialerJSON do
   def render(%Run{} = run) do
     %{
       request_id: run.id,
+      binding: if(run.state == :prepared, do: comparison_tag(run.draft)),
       run_id: run.run_id,
       state: run.state,
       reason: run.reason,
@@ -42,6 +43,14 @@ defmodule Vxpipe.Console.FlowDialerJSON do
       rejected: view.rejected,
       snapshot: CallInspectionPresenter.present_dialer(view)
     }
+  end
+
+  # Stable only for the same editor login, revision, effective services and
+  # limits. This value confers no authority. The server rechecks the full draft.
+  defp comparison_tag(draft) do
+    :sha256
+    |> :crypto.hash(:erlang.term_to_binary(draft, [:deterministic]))
+    |> Base.url_encode64(padding: false)
   end
 
   def error(:forbidden), do: {403, %{code: :forbidden}}

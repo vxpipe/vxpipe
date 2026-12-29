@@ -49,6 +49,40 @@ defmodule Vxpipe.Console.FlowDialerEndpointTest do
     refute Repo.exists?(Call)
   end
 
+  defdelegate definition(), to: Vxpipe.CallEngine.Tool.DelayedReport
+  defdelegate execute(args, context), to: Vxpipe.CallEngine.Tool.DelayedReport
+
+  test "a second preparation can detect a change of binding while permission is pending", c do
+    name = "prepare_background_report"
+
+    source =
+      put_in(c.source, [:participants, "agent", :tools], %{name => %{type: "host", tool: name}})
+
+    bind = fn implementation ->
+      Keyword.put(c.options, :registries, %{host_tools: %{name => implementation}})
+    end
+
+    ctx =
+      %{c | options: bind.(Vxpipe.CallEngine.Tool.DelayedReport)} |> saved(source) |> mounted()
+
+    first = action(ctx, :prepare)
+    second = action(ctx, :prepare)
+    assert is_binary(first["binding"])
+    assert first["request_id"] != second["request_id"]
+    assert first["binding"] == second["binding"]
+    refute Map.has_key?(first, "binding_digest")
+
+    changed = mounted(%{ctx | options: bind.(__MODULE__)})
+    third = action(changed, :prepare)
+    assert third["binding"] != first["binding"]
+    assert third["revision"] == first["revision"]
+
+    assert action(changed, :start, %{request_id: first["request_id"]}, 409)["error"]["code"] ==
+             "stale_bindings"
+
+    refute Repo.exists?(Call)
+  end
+
   test "unknown fields cannot change the call, supply another identity, or leak through errors or logs",
        c do
     import ExUnit.CaptureLog
