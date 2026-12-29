@@ -9,6 +9,9 @@
   `latest`, Railway and the documentation website unchanged.
 - Check the latest stable VxPipe release at `https://vxpipe.com/latest-version.txt`.
   The documentation workflow publishes the version as one line of plain text.
+- Superadmins and users who can create tenants now see a sidebar notice
+  when a newer stable VxPipe release is available. Select **How to update**
+  to open the [upgrade guide](docs/en/usage/upgrade.md).
 - When a caller interrupts an agent, Call Details can show the spoken part
   of the reply. Vxpipe uses the model's timing or interruption receipt and
   the confirmed playback position to keep the next reply in context.

@@ -2,6 +2,7 @@ import { signingKeys, type SigningAction, type SigningKeys } from "../webhookSig
 import { parseCallDirectoryItem, parseTenantPage, type TenantDirectoryPage } from "../adminApi";
 import type { CallDirectoryItem } from "../callTypes";
 import type { NavigationItem } from "./navigationPolicy";
+import type { AvailableUpdate } from "./UpdateNotice";
 
 export type NavigationFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 export type Capability = { read: boolean; write: boolean };
@@ -14,7 +15,12 @@ export type NavigationTenant = {
   canEdit?: boolean;
   capabilities: Record<"calls" | "flows" | "services" | "api_keys", Capability>;
 };
+export type ReleaseProjection = {
+  latest_version: string;
+  update_available: boolean;
+};
 export type NavigationData = {
+  availableUpdate?: AvailableUpdate;
   actor: { id: string; kind: "member" | "admin" | "superadmin" };
   scope: "all" | "assigned";
   directoryAccess: boolean;
@@ -136,7 +142,17 @@ function parseNavigation(value: unknown, tenantKey?: string): NavigationData {
   return {
     actor: { id: actor.id, kind: actor.kind }, scope: data.tenant_scope, directoryAccess: data.directory_access,
     directoryPath, landingPath: data.landing_path, tenant, platform,
+    availableUpdate: parseAvailableUpdate(data.release),
   };
+}
+
+// Release metadata is optional. A bad update response must never disable navigation.
+export function parseAvailableUpdate(value: unknown): AvailableUpdate | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const { latest_version: version, update_available: available } = value as Record<string, unknown>;
+  if (available !== true) return;
+  if (typeof version !== "string" || version.length > 96 || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) return;
+  return { version };
 }
 
 function parseTenantDetail(value: unknown): TenantDetail {

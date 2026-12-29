@@ -32,6 +32,51 @@ defmodule Vxpipe.Console.NavigationEndpointTest do
     :ok
   end
 
+  test "navigation shares a cached release only with tenant creators and superadmins" do
+    owner = self()
+
+    fetch = fn _ ->
+      send(owner, :checked)
+      {:ok, "99.0.0", nil}
+    end
+
+    cache = start_supervised!({Vxpipe.Console.ReleaseUpdates, fetch: fetch})
+    assert_receive :checked
+    _ = :sys.get_state(cache)
+
+    member(["tenants.write"], %{})
+    conn = login()
+    release = %{"latest_version" => "99.0.0", "update_available" => true}
+
+    assert %{"release" => ^release} =
+             conn |> recycle() |> get("/admin/api/navigation") |> json_response(200)
+
+    member(["tenants.read", "tenant_services.read", "tenant_services.write"], %{
+      @key => :read_write
+    })
+
+    restricted =
+      conn |> recycle() |> get("/admin/api/navigation?tenant=#{@key}") |> json_response(200)
+
+    refute Map.has_key?(restricted, "release")
+
+    principal = %{FakeUserIdentity.principal() | account_kind: :superadmin, grants: MapSet.new()}
+    Application.put_env(:vxpipe_console, :navigation_test_principal, {:ok, principal})
+
+    assert %{"release" => ^release} =
+             conn |> recycle() |> get("/admin/api/navigation") |> json_response(200)
+
+    refute_received :checked
+  end
+
+  test "an offline release check never blocks or breaks navigation" do
+    member(["tenants.write"], %{})
+    conn = login()
+    navigation = conn |> recycle() |> get("/admin/api/navigation") |> json_response(200)
+    refute Map.has_key?(navigation, "release")
+    assert navigation["directory_path"] == "/tenants"
+  end
+
   test "Installation is offered to admins and superadmins but not members" do
     for kind <- [:admin, :superadmin, :member] do
       principal = %{FakeUserIdentity.principal() | account_kind: kind}

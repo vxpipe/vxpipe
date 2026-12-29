@@ -90,3 +90,17 @@ test("HTTP failures keep status without reflecting arbitrary server details", as
     await expect(api.navigation()).rejects.toMatchObject({ status, message: "Navigation request failed" });
   }
 });
+
+test("only a confirmed update with a stable version becomes a sidebar link", async () => {
+  const release = { latest_version: "0.8.10", update_available: true };
+  const load = (value: unknown) =>
+    new NavigationApi(vi.fn().mockResolvedValue(response({ ...navigation, release: value }))).navigation(key);
+  expect((await load(release)).availableUpdate).toEqual({ version: "0.8.10" });
+  for (const invalid of [null, {}, "0.8.10", { ...release, update_available: false }, { ...release, update_available: "true" },
+    { ...release, latest_version: "0.9.0-rc.1" },
+    { ...release, latest_version: "0.9.0\n0.9.1" }]) {
+    const data = await load(invalid);
+    expect(data.availableUpdate).toBeUndefined();
+    expect(data.tenant?.key).toBe(key);
+  }
+});

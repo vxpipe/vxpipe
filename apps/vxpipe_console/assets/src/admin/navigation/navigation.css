@@ -113,3 +113,24 @@
 .navigation-settings-title { padding: 0 12px; font-size: 21px; font-weight: 650; letter-spacing: -.025em; }
 .navigation-settings-groups { margin-top: 24px; }
 .navigation-drawer .navigation-back { margin-right: 32px; }
+
+.navigation-update {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 3px 8px;
+  align-items: start;
+  margin-top: 20px;
+  padding: 10px 12px;
+  background: var(--admin-blue-soft);
+  color: var(--admin-ink);
+  text-decoration: none;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.navigation-update > svg { margin-top: 1px; color: var(--admin-blue); }
+.navigation-update span:last-child { grid-column: 2; display: flex; gap: 3px; align-items: center; text-decoration: underline; text-underline-offset: 3px; }
+.navigation-update:hover span:last-child { text-decoration-thickness: 2px; }
+.navigation-update + :is(.navigation-workspace-settings, .navigation-account) { margin-top: 12px; }

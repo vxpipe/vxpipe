@@ -31,11 +31,7 @@ Sign in to Railway, then follow these steps.
 
 </section>
 
-## Upgrade VxPipe
-
-1. In Railway, open **VxPipe → Settings → Source**.
-2. Change only the version after `ghcr.io/vxpipe/vxpipe:` to the [new release version](https://github.com/vxpipe/vxpipe/releases/latest).
-3. Let active calls finish, then review and deploy the change.
+For an existing installation, see [Upgrade VxPipe](../upgrade.md#railway).
 
 ## Optional resource limits
 

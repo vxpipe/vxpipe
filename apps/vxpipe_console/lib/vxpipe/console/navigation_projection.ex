@@ -2,20 +2,31 @@ defmodule Vxpipe.Console.NavigationProjection do
   @moduledoc "Public destinations and exact capabilities for the authenticated Console shell."
 
   alias Vxpipe.Calls.UserAuthorization
+  alias Vxpipe.Console.ReleaseUpdates
 
   def build(principal, selected_key, options \\ []) do
     with {:ok, navigation} <- Vxpipe.Calls.tenant_navigation(principal, options),
          {:ok, tenant} <- selected_tenant(principal, selected_key, options) do
-      {:ok,
-       %{
-         actor: %{id: principal.user_public_id, kind: principal.account_kind},
-         tenant_scope: navigation.scope,
-         directory_access: navigation.directory_access,
-         directory_path: "/tenants",
-         landing_path: landing_path(navigation),
-         platform_destinations: platform_destinations(principal),
-         tenant: tenant
-       }}
+      projection = %{
+        actor: %{id: principal.user_public_id, kind: principal.account_kind},
+        tenant_scope: navigation.scope,
+        directory_access: navigation.directory_access,
+        directory_path: "/tenants",
+        landing_path: landing_path(navigation),
+        platform_destinations: platform_destinations(principal),
+        tenant: tenant
+      }
+
+      {:ok, with_release(projection, principal)}
+    end
+  end
+
+  defp with_release(navigation, principal) do
+    with true <- principal.account_kind == :superadmin or installed?(principal, "tenants.write"),
+         %{} = release <- ReleaseUpdates.cached() do
+      Map.put(navigation, :release, release)
+    else
+      _ -> navigation
     end
   end
 

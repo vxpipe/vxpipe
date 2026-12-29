@@ -174,7 +174,7 @@ and edit the published **VxPipe** template. Select the **VxPipe** service,
 set its Docker source to `ghcr.io/vxpipe/vxpipe:X.Y.Z` using the exact version
 from `VERSION`, and save. This sets the default for new installations.
 Existing installations stay on their chosen version until the operator
-[upgrades manually](../usage/install/railway.md#upgrade-vxpipe).
+[upgrades manually](../usage/upgrade.md#railway).
 
 The `railway` job checks the published source before refreshing the marketplace
 overview. If it ran before you saved the new version, rerun that job in the

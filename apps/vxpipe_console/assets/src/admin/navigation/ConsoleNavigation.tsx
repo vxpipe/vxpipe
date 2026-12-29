@@ -76,7 +76,7 @@ export function ConsoleNavigation({ csrfToken, fetchImpl, onSessionExpired = exp
   }, [auth, revision, fail]);
   const data = result?.key === selectedKey ? result?.data : undefined;
   const tenant = data?.tenant;
-  return <NavigationShell external={external} tenants={[]} selected={tenant ? { ...tenant, id: tenant.key } : undefined} email={session?.user.email}
+  return <NavigationShell external={external} availableUpdate={data?.availableUpdate} tenants={[]} selected={tenant ? { ...tenant, id: tenant.key } : undefined} email={session?.user.email}
     projectedItems={{ tenant: tenantItems(tenant ?? null), platform: data?.platform ?? [] }} path={location.pathname}
     realLinks onNavigate={go} onLogout={() => {
       setLogoutError(false);
