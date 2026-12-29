@@ -14,6 +14,8 @@ defmodule Vxpipe.CallEngine.TestSpeechToTextTransport do
 
   def send_audio(transport, audio), do: GenServer.call(transport, {:send_audio, audio})
 
+  def begin_stream(transport, payload), do: GenServer.call(transport, {:control, payload}, 5_000)
+
   def force_end_turn(transport),
     do: GenServer.call(transport, {:control, JSON.encode!(%{"type" => "ForceEndTurn"})})
 

@@ -3,7 +3,8 @@ import Config
 # Offline recognition adapters have fixed test-only labels. This grants no
 # discovery, credential or Flow admission rights.
 config :vxpipe_call_engine, :stt_telemetry_labels, %{
-  Vxpipe.CallEngine.Speech.CompatibleSTT => :fixture_flux
+  Vxpipe.CallEngine.Speech.CompatibleSTT => :fixture_flux,
+  Vxpipe.CallEngine.Speech.SegmentSTT => :fixture_segments
 }
 
 config :vxpipe_persistence, Vxpipe.Persistence.Repo,

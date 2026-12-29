@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
   @moduledoc "Runs one configured recognition protocol in the existing supervised provider process."
   use GenServer
   alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
-  alias Vxpipe.CallEngine.Speech.{Channel, Event, STTBinding, STTProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, STTBinding, STTProvider, STTSegments}
 
   @derive {Inspect, only: [:last_sequence]}
   defstruct [
@@ -12,6 +12,7 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
     :protocol,
     :decoder,
     :descriptor,
+    :segments,
     last_sequence: -1,
     turns: %{}
   ]
@@ -48,19 +49,28 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
         channel: channel,
         descriptor: descriptor,
         protocol: offer.protocol,
+        segments: segments(offer.protocol.features(), private),
         wire: wire,
         wire_module: module
       }
 
-      initialize(state)
+      initialize(state, offer.upstream)
     else
       _ -> {:stop, :initialization_failed}
     end
   end
 
-  defp initialize(state) do
+  defp segments(%{boundary: :independent_segments, endpointing: :provider_gap}, private) do
+    %STTSegments{local?: Keyword.get(private, :local_endpointing, false)}
+  end
+
+  defp segments(_, _), do: nil
+
+  defp initialize(state, upstream) do
+    settings = Map.put(state.descriptor.settings, :upstream, upstream)
+
     with {:ok, decoder} <-
-           state.protocol.init(state.wire_module, state.wire, state.descriptor.settings),
+           state.protocol.init(state.wire_module, state.wire, settings),
          {:ok, state} <- initialized(%{state | decoder: decoder}) do
       {:ok, state}
     else
@@ -152,7 +162,20 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
     end
   end
 
+  defp deliver([input | rest], %{segments: %STTSegments{} = segments} = state) do
+    with {:ok, next, events} <- STTSegments.accept(segments, input),
+         :ok <- publish_segments(state, events) do
+      deliver(rest, %{state | segments: next})
+    end
+  end
+
   defp deliver(_, _), do: {:error, :invalid_message}
+
+  defp publish_segments(_, []), do: :ok
+
+  defp publish_segments(state, [{kind, fields} | rest]) do
+    with {:ok, _} <- emit(state, kind, fields), do: publish_segments(state, rest)
+  end
 
   defp publish(%Signal{kind: :connected} = signal, state) do
     emit(state, :ready,

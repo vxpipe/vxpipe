@@ -24,14 +24,28 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
 
   # A caller can start a supervised session directly, outside Flow admission.
   # Check the resolved offering again before preparing the local detector.
-  def validate_conversation(adapter, descriptor, vad) do
+  def conversation(adapter, descriptor, vad) do
     with :ok <- Descriptor.validate_conversational_stt(descriptor),
          true <- supports_vad?(adapter, descriptor, vad) do
-      :ok
+      {:ok,
+       %{
+         descriptor
+         | settings: Map.put(descriptor.settings, :vad, vad),
+           finite_input?: false,
+           frame_input?: true,
+           turn_finalize?: false,
+           speech_start_evidence: if(vad, do: :local_acoustic, else: :transcript)
+       }
+       |> local_endpointing(vad)}
     else
       _ -> {:error, :invalid_configuration}
     end
   end
+
+  defp local_endpointing(descriptor, false), do: descriptor
+
+  defp local_endpointing(descriptor, true),
+    do: %{descriptor | endpointing: :local_gap, eager_end?: false, resume?: false}
 
   defp supports_vad?(_adapter, _descriptor, false), do: true
 
