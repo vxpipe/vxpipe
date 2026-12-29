@@ -3,9 +3,9 @@ defmodule Vxpipe.Persistence.Integration.DestinationCredentialActivationTest do
 
   import Ecto.Query
 
-  alias Vxpipe.AgentRuntime.{ModelResponse, ToolCall}
+  alias Vxpipe.AgentRuntime.{ModelResponse, TestDialogue, ToolCall}
   alias Vxpipe.CallEngine.Archive.Fact
-  alias Vxpipe.CallEngine.Command.{AttachConnection, SendText}
+  alias Vxpipe.CallEngine.Command.SendText
   alias Vxpipe.CallEngine.Event.{TextOutput, ToolCallCompleted, ToolCallFailed}
   alias Vxpipe.CallEngine.{TestCallStartup, TestTransferConnection, TestTurnCall}
   alias Vxpipe.Calls
@@ -68,13 +68,6 @@ defmodule Vxpipe.Persistence.Integration.DestinationCredentialActivationTest do
     assert [route] = published.routes
     assert {:ok, prepared, _token} = Calls.prepare_call(principal, route.key, %{}, options)
     plan = prepared.plan
-    before = room_supervisors()
-
-    on_exit(fn ->
-      for supervisor <- MapSet.difference(room_supervisors(), before) do
-        DynamicSupervisor.terminate_child(Vxpipe.CallEngine.RoomSupervisor, supervisor)
-      end
-    end)
 
     assert {:ok, room} =
              TestCallStartup.start_call(plan,
@@ -91,19 +84,13 @@ defmodule Vxpipe.Persistence.Integration.DestinationCredentialActivationTest do
     caller = Map.fetch!(plan.participants, plan.entry_caller)
     sink = start_supervised!({Vxpipe.CallEngine.TestAudioOutputSink, observer: self()})
 
-    assert {:ok, attach} =
-             AttachConnection.new(
-               tenant_id: plan.tenant_id,
-               actor_id: plan.actor_id,
-               room_id: plan.room_id,
-               incarnation_id: room.incarnation_id,
-               participant_id: caller.participant_id,
-               connection_id: "destination-connection",
-               deadline: future_deadline()
+    assert {:ok, _attachment} =
+             TestCallStartup.attach_caller(plan, room, sink,
+               connection_id: "destination-connection"
              )
 
-    assert {:ok, _attachment} = TestTransferConnection.attach(attach, sink)
-    TestCallStartup.await_ready(plan.room_id)
+    TestCallStartup.await_ready(plan.room_id, sink)
+    TestCallStartup.await_entry_transfer(room)
 
     refute :erlang.term_to_binary({draft, prepared}) =~ "private-marker"
     [plan: plan, room: room, caller: caller, credentials: credentials, keyring: keyring]
@@ -136,7 +123,20 @@ defmodule Vxpipe.Persistence.Integration.DestinationCredentialActivationTest do
                     %TextOutput{participant_id: ^destination_id, text: "Hello back."}},
                    5_000
 
-    assert_receive {:test_archive_fact, %Fact{kind: :participant_transfer_completed} = fact},
+    assert_receive {:test_archive_fact,
+                    %Fact{
+                      kind: :participant_transfer_completed,
+                      tool_call_id: "destination-credentials",
+                      payload: %{
+                        "source_flow_key" => "receiver",
+                        "destination_flow_key" => "destination",
+                        "destination_participant_id" => ^destination_id,
+                        "trigger" => %{
+                          "type" => "model",
+                          "tool_call_id" => "destination-credentials"
+                        }
+                      }
+                    } = fact},
                    2_000
 
     refute :erlang.term_to_binary(fact) =~ "private-marker"
@@ -174,7 +174,10 @@ defmodule Vxpipe.Persistence.Integration.DestinationCredentialActivationTest do
       refute_receive {:tenant_google_request, _}
 
       assert_receive {:test_agent_runtime_stream, source, _continuation}, 2_000
-      assert {:ok, response} = ModelResponse.new(text: "The source remains available.")
+
+      assert {:ok, response} =
+               ModelResponse.new(text: TestDialogue.speaker("The source remains available."))
+
       send(source, {:test_agent_runtime_response, {:ok, response}})
       source_id = Map.fetch!(ctx.plan.participants, ctx.plan.entry_receiver).participant_id
 
@@ -314,13 +317,6 @@ defmodule Vxpipe.Persistence.Integration.DestinationCredentialActivationTest do
       tools: %{},
       transfers: []
     })
-  end
-
-  defp room_supervisors do
-    Vxpipe.CallEngine.RoomSupervisor
-    |> DynamicSupervisor.which_children()
-    |> Enum.map(fn {_id, pid, _type, _modules} -> pid end)
-    |> MapSet.new()
   end
 
   defp future_deadline, do: DateTime.add(DateTime.utc_now(), 10, :second)

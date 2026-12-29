@@ -122,6 +122,7 @@ defmodule Vxpipe.Persistence.TenantOpeningAudioTest do
 
       if cached? do
         assert_receive {:test_audio_output, ^sink, frame}, 1_000
+        assert frame.sample_rate == 16_000
         assert frame.payload == <<1, 0, 2, 0, 3, 0, 4, 0>>
         assert frame.audio_scope == :private
         assert_receive {:test_audio_output_finish, ^sink, _turn}, 1_000
@@ -268,6 +269,7 @@ defmodule Vxpipe.Persistence.TenantOpeningAudioTest do
     for pcm <- [<<1, 0, 2, 0>>, <<3, 0, 4, 0>>] do
       reference = TestTextToSpeechTransport.deliver_audio_with_result(tts, pcm)
       assert_receive {:test_audio_output, ^sink, frame}, 1_000
+      assert frame.sample_rate == 16_000
       assert frame.payload == pcm
       assert frame.audio_scope == :private
       assert_receive {:test_tts_audio_result, ^reference, :ok}, 1_000
@@ -287,6 +289,7 @@ defmodule Vxpipe.Persistence.TenantOpeningAudioTest do
 
     settings =
       original
+      |> Keyword.update!(:room_mixer, &Keyword.merge(&1, sample_rate: 16_000, frame_samples: 320))
       |> Keyword.update!(:opening_audio, &Keyword.put(&1, :cache, cache))
       |> Keyword.put(:speech_to_text,
         providers: %{
