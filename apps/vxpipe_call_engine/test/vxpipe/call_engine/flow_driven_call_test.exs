@@ -350,37 +350,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
       stt_turn_message("EndOfTurn", 2, "Hello there", "model")
     )
 
-    assert_receive {:test_agent_runtime_stream, provider, request}
-    assert JSON.decode!(List.last(request.messages).content)["message"] == "Hello there"
-    assert {:ok, response} = ModelResponse.new(text: TestDialogue.speaker("Hello back."))
-    send(provider, {:test_agent_runtime_response, {:ok, response}})
-
-    assert_receive {:test_tts_control, ^tts_transport, speak}, 2_000
-    assert JSON.decode!(speak) == %{"text" => "Hello back.", "type" => "Speak"}
-    assert_receive {:test_tts_control, ^tts_transport, _flush}, 2_000
-
-    TestTextToSpeechTransport.deliver_control(
-      tts_transport,
-      ~s({"type":"SpeechStarted","request_id":"req","speech_id":"speech-private"})
-    )
-
-    TestTextToSpeechTransport.deliver_audio(tts_transport, <<1, 0, 2, 0>>)
-
-    assert_receive {:test_audio_output, ^sink,
-                    %{audio_scope: :conversation, correlation_id: spoken}},
-                   2_000
-
-    TestTextToSpeechTransport.deliver_control(
-      tts_transport,
-      ~s({"type":"SpeechMetadata","request_id":"req","speech_id":"speech-private"})
-    )
-
-    assert_receive {:test_audio_output_finish, ^sink, ^spoken}, 2_000
-    :ok = TestAudioOutputSink.playback_started(sink)
-    :ok = TestAudioOutputSink.playback_progress(sink, 20, 100)
-    :ok = TestAudioOutputSink.playback_completed(sink)
-
-    facts = collect_archive_facts_through(:agent_turn_completed)
+    facts = complete_audio_turn(sink, tts_transport, "Hello there")
 
     refute Enum.any?(facts, &(&1.kind == :participant_transcription_partial))
 
@@ -523,6 +493,121 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
       assert payload["provider"]["request_id"] == "fixture-ready"
       assert is_nil(payload["measurement"])
     end
+  end
+
+  test "two Flux turns keep one attributed attempt and a single terminal through detach" do
+    {plan, room, caller, _, sink, tts, stt} = start_audio_history()
+
+    usage =
+      for {index, initial, final} <- [{0, "hel", "hello"}, {1, "good", "goodbye"}] do
+        TestSpeechToTextTransport.deliver(
+          stt,
+          stt_turn_message("StartOfTurn", 2 * index + 1, initial, nil, index)
+        )
+
+        TestSpeechToTextTransport.deliver(
+          stt,
+          stt_turn_message("EndOfTurn", 2 * index + 2, final, "model", index)
+        )
+
+        facts = complete_audio_turn(sink, tts, final)
+
+        assert [^final] =
+                 for(
+                   %Fact{kind: :participant_transcription_final, payload: payload} <- facts,
+                   do: payload["text"]
+                 )
+
+        for %Fact{kind: :usage_observed, payload: %{"capability" => "speech_to_text"} = payload} <-
+              facts,
+            do: payload
+      end
+
+    [first, second] = usage
+    [start | first_amounts] = first
+    [terminal] = detach_audio_history(plan, room, caller)
+    assert start["outcome"] == "in_progress"
+    assert terminal["outcome"] == "succeeded"
+    assert is_nil(start["measurement"]) and is_nil(terminal["measurement"])
+    assert_turn_amounts(first_amounts, 5)
+    assert_turn_amounts(second, 7)
+
+    attempt = start["attempt_id"]
+    interval = start["attribution"]["service_interval_id"]
+    assert is_binary(attempt) and is_binary(interval)
+
+    integration =
+      Vxpipe.CallEngine.Flow.CapabilitySelection.identity(
+        caller.capabilities.speech_to_text,
+        plan.tenant_id
+      )
+
+    for record <- first ++ second ++ [terminal] do
+      assert record["attempt_id"] == attempt
+      assert record["attribution"]["service_interval_id"] == interval
+
+      assert %{
+               "name" => "deepgram",
+               "model" => "flux-general-multi",
+               "request_id" => "fixture-ready",
+               "integration_id" => ^integration
+             } = record["provider"]
+    end
+  end
+
+  defp assert_turn_amounts(records, characters) do
+    assert Enum.sort_by(Enum.map(records, & &1["measurement"]), & &1["component"]) == [
+             %{
+               "component" => "recognized_audio_duration",
+               "unit" => "milliseconds",
+               "quantity" => 1_000,
+               "mode" => "delta",
+               "status" => "final",
+               "provenance" => "provider_reported"
+             },
+             %{
+               "component" => "recognized_text_characters",
+               "unit" => "characters",
+               "quantity" => characters,
+               "mode" => "delta",
+               "status" => "final",
+               "provenance" => "locally_measured"
+             }
+           ]
+  end
+
+  defp complete_audio_turn(sink, tts_transport, expected) do
+    assert_receive {:test_agent_runtime_stream, provider, request}, 2_000
+    assert JSON.decode!(List.last(request.messages).content)["message"] == expected
+    assert {:ok, response} = ModelResponse.new(text: TestDialogue.speaker("Hello back."))
+    send(provider, {:test_agent_runtime_response, {:ok, response}})
+
+    assert_receive {:test_tts_control, ^tts_transport, speak}, 2_000
+    assert JSON.decode!(speak) == %{"text" => "Hello back.", "type" => "Speak"}
+    assert_receive {:test_tts_control, ^tts_transport, _flush}, 2_000
+
+    TestTextToSpeechTransport.deliver_control(
+      tts_transport,
+      ~s({"type":"SpeechStarted","request_id":"req","speech_id":"speech-private"})
+    )
+
+    TestTextToSpeechTransport.deliver_audio(tts_transport, <<1, 0, 2, 0>>)
+
+    assert_receive {:test_audio_output, ^sink,
+                    %{audio_scope: :conversation, correlation_id: spoken}},
+                   2_000
+
+    TestTextToSpeechTransport.deliver_control(
+      tts_transport,
+      ~s({"type":"SpeechMetadata","request_id":"req","speech_id":"speech-private"})
+    )
+
+    assert_receive {:test_audio_output_finish, ^sink, ^spoken}, 2_000
+    :ok = TestAudioOutputSink.playback_started(sink)
+    :ok = TestAudioOutputSink.playback_progress(sink, 20, 100)
+    :ok = TestAudioOutputSink.playback_completed(sink)
+
+    collect_archive_facts_through(:agent_turn_completed)
   end
 
   defp start_audio_history do
@@ -2381,15 +2466,15 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
     command
   end
 
-  defp stt_turn_message(event, sequence, transcript, trigger \\ nil) do
+  defp stt_turn_message(event, sequence, transcript, trigger \\ nil, index \\ 0) do
     message = %{
       "type" => "TurnInfo",
       "request_id" => "fixture-ready",
       "sequence_id" => sequence,
       "event" => event,
-      "turn_index" => 0,
-      "audio_window_start" => 0.0,
-      "audio_window_end" => 1.0,
+      "turn_index" => index,
+      "audio_window_start" => index * 1.0,
+      "audio_window_end" => index + 1.0,
       "transcript" => transcript,
       "words" => [],
       "end_of_turn_confidence" => 0.8
