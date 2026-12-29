@@ -42,6 +42,7 @@ defmodule Vxpipe.Providers.Cartesia.STT do
            {@default, @default, Models.Ink, :v2},
            {@preview, @preview, Models.Ink, :preview}
          ]},
+      provenance: :locally_measured,
       readiness: :provider_acknowledged,
       endpointing: :provider_semantic
     }

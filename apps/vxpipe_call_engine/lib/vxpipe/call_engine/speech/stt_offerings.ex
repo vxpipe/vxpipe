@@ -36,16 +36,33 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
   defp local_endpointing(descriptor, true),
     do: %{descriptor | endpointing: :local_gap, eager_end?: false, resume?: false}
 
+  # Only a locally timed conversation needs the native protocol's drain window.
+  def final_wait(adapter, %{settings: %{vad: true}} = descriptor) do
+    with {:ok, %Offering{protocol: protocol}} <- selected(adapter, descriptor),
+         %{final_wait_ms: ms} when is_integer(ms) <- protocol.speech_protocol() do
+      [final_wait_ms: ms]
+    else
+      _ -> []
+    end
+  end
+
+  def final_wait(_adapter, _descriptor), do: []
+
+  defp selected(adapter, descriptor) do
+    identity = descriptor.usage_identity
+
+    with true <- function_exported?(adapter, :offerings, 0),
+         {:ok, catalog} <- adapter.offerings() do
+      fetch(catalog, :stt, Atom.to_string(identity.provider), identity.model)
+    end
+  end
+
   defp supports_vad?(_adapter, _descriptor, false), do: true
 
   defp supports_vad?(adapter, descriptor, true) do
     if function_exported?(adapter, :offerings, 0) do
-      identity = descriptor.usage_identity
-
-      with {:ok, catalog} <- adapter.offerings(),
-           {:ok, offer} <- fetch(catalog, :stt, Atom.to_string(identity.provider), identity.model) do
-        permits_vad?(offer, descriptor)
-      else
+      case selected(adapter, descriptor) do
+        {:ok, offer} -> permits_vad?(offer, descriptor)
         _ -> false
       end
     else

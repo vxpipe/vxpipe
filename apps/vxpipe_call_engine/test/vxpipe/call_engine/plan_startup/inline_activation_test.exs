@@ -362,9 +362,16 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     assert public[:encoding] == :linear16
     assert public[:sample_rate] == 16_000
 
-    assert [config: config, wire_module: Vxpipe.Providers.Google.STTSocket, wire_options: []] =
-             runtime.provider_private
+    assert [
+             config: config,
+             speech_binding: binding,
+             wire_module: Vxpipe.Providers.Google.STTSocket,
+             wire_options: []
+           ] = runtime.provider_private
 
+    assert binding.tenant == plan.tenant_id
+    assert binding.config == config
+    assert binding.offer.id == "gemini-3.5-transcribe-live"
     assert config.api_key == "google-tenant-private-marker"
     refute inspect(startup) =~ "google-tenant-private-marker"
   end

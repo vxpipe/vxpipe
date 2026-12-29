@@ -8,15 +8,12 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
-  alias Vxpipe.Providers.FishAudio.STT, as: FishAudioSTT
   alias Vxpipe.Providers.FishAudio.TTS, as: FishAudioTTS
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
-  alias Vxpipe.Providers.Google.STT, as: GoogleSTT
   alias Vxpipe.Providers.Google.TTS, as: GoogleTTS
   alias Vxpipe.Providers.Inworld.STT, as: InworldSTT
   alias Vxpipe.Providers.Inworld.TTS, as: InworldTTS
   alias Vxpipe.Providers.MiniMax.TTS, as: MiniMaxTTS
-  alias Vxpipe.Providers.Mistral.STT, as: MistralSTT
   alias Vxpipe.Providers.Mistral.TTS, as: MistralTTS
   alias Vxpipe.Providers.MorseCodeApi.STT, as: MorseCodeApiSTT
   alias Vxpipe.Providers.MorseCodeApi.TTS, as: MorseCodeApiTTS
@@ -182,27 +179,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
   def speech_options(
         %CapabilitySelection{
-          provider: "google",
-          kind: :speech_to_text,
-          model: "gemini-3.5-transcribe-live",
-          options: input
-        } = selection
-      ) do
-    languages = GoogleSTT.settings_options(CapabilitySelection.languages(selection))
-
-    with {:ok, options} <- normalize(input, [:encoding, :sample_rate]),
-         {:ok, public} <-
-           GoogleSTT.public_options(
-             languages ++ Keyword.put(options, :model, "gemini-3.5-transcribe-live")
-           ) do
-      {:ok,
-       languages ++
-         [model: public.model, encoding: public.encoding, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
           provider: "rime",
           kind: :text_to_speech,
           model: "coda",
@@ -218,41 +194,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
          {:ok, public} <- TTS.public_options(language ++ Keyword.put(options, :model, "coda")) do
       {:ok,
        language ++ [model: public.model, speaker: public.speaker, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "mistral",
-          kind: :speech_to_text,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    language = List.first(CapabilitySelection.languages(selection))
-
-    with {:ok, options} <- normalize(input, [:encoding, :sample_rate]),
-         {:ok, public} <-
-           MistralSTT.public_options(Keyword.merge(options, model: model, language: language)) do
-      {:ok,
-       [
-         language: public.language,
-         model: public.model,
-         encoding: public.encoding,
-         sample_rate: public.sample_rate
-       ]}
-    end
-  end
-
-  def speech_options(%CapabilitySelection{
-        provider: "fish_audio",
-        kind: :speech_to_text,
-        model: model,
-        options: input
-      }) do
-    with {:ok, options} <- normalize(input, [:encoding, :sample_rate]),
-         {:ok, public} <- FishAudioSTT.public_options(Keyword.put(options, :model, model)) do
-      {:ok, [model: public.model, encoding: public.encoding, sample_rate: public.sample_rate]}
     end
   end
 

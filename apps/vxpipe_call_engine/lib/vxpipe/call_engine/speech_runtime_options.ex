@@ -5,7 +5,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.CallEngine.Speech.STTBinding
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.Deepgram
-  alias Vxpipe.Providers.Google.STTSession, as: GoogleSTTSession
   alias Vxpipe.Providers.Google.TTSSession, as: GoogleTTSSession
   alias Vxpipe.Providers.Zenmux.TTSSession, as: ZenmuxTTSSession
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
@@ -17,11 +16,9 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.AssemblyAI.STTSession, as: AssemblyAISTTSession
   alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITTSSession
   alias Vxpipe.Providers.Soniox.TTSSession, as: SonioxTTSSession
-  alias Vxpipe.Providers.Mistral.STTSession, as: MistralSTTSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
 
   alias Vxpipe.Providers.MiniMax.TTSSession, as: MiniMaxTTSSession
-  alias Vxpipe.Providers.FishAudio.STTSession, as: FishAudioSTTSession
   alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
   alias Vxpipe.Providers.FishAudio.TTSSession, as: FishAudioTTSSession
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
@@ -126,30 +123,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     Keyword.validate(settings,
       media_ingress: nil,
       wire_module: Vxpipe.Providers.Inworld.STTSocket,
-      wire_options: []
-    )
-  end
-
-  defp validate_options(GoogleSTTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Vxpipe.Providers.Google.STTSocket,
-      wire_options: []
-    )
-  end
-
-  defp validate_options(MistralSTTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Vxpipe.Providers.Mistral.STTSocket,
-      wire_options: []
-    )
-  end
-
-  defp validate_options(FishAudioSTTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Vxpipe.Providers.FishAudio.STTSocket,
       wire_options: []
     )
   end

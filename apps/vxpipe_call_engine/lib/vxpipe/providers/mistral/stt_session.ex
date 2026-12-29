@@ -2,7 +2,7 @@ defmodule Vxpipe.Providers.Mistral.STTSession do
   @moduledoc false
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, SessionTree, STTProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, Recognition, SessionTree, STTProvider}
   alias Vxpipe.Providers.Mistral.{STT, STTSocket}
   @setup_timeout 15_000
   @drain_timeout 15_000
@@ -30,29 +30,12 @@ defmodule Vxpipe.Providers.Mistral.STTSession do
   @impl true
   defdelegate models(), to: Vxpipe.Providers.Mistral.STT
 
+  defdelegate offerings(), to: STT
+  def wire_contract, do: [start_link: 1, configure: 2, send_audio: 2, finish_input: 1]
+
   @impl true
   def configure(options) do
-    with {:ok, public} <- STT.public_options(options) do
-      Descriptor.new(
-        kind: :stt,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: 16_000,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{provider: :mistral, model: public.model, provenance: :locally_measured},
-        readiness: :provider_acknowledged,
-        endpointing: :provider_semantic,
-        speech_start?: true,
-        eager_end?: true,
-        resume?: true,
-        finite_input?: true
-      )
-    end
+    with {:ok, offer} <- STT.offering(options), do: Recognition.configure(offer, options)
   end
 
   @impl true
@@ -80,12 +63,7 @@ defmodule Vxpipe.Providers.Mistral.STTSession do
 
     with %STT{} <- config,
          {:ok, descriptor} <-
-           configure(
-             model: config.model,
-             encoding: config.encoding,
-             sample_rate: config.sample_rate,
-             language: config.language
-           ),
+           configure(STT.settings(config)),
          true <- descriptor == Keyword.fetch!(options, :descriptor),
          true <- is_atom(wire_module) and Keyword.keyword?(wire_options),
          :ok <- Channel.bind(channel) do

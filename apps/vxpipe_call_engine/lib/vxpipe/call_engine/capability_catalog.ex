@@ -8,16 +8,13 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
-  alias Vxpipe.Providers.FishAudio.STTSession, as: FishAudioSTTSession
   alias Vxpipe.Providers.FishAudio.TTSSession, as: FishAudioTTSSession
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
-  alias Vxpipe.Providers.Google.STTSession, as: GoogleSTTSession
   alias Vxpipe.Providers.Google.TTSSession, as: GoogleTTSSession
   alias Vxpipe.Providers.Zenmux.TTSSession, as: ZenmuxTTSSession
   alias Vxpipe.Providers.Inworld.STTSession, as: InworldSTTSession
   alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
   alias Vxpipe.Providers.MiniMax.TTSSession, as: MiniMaxTTSSession
-  alias Vxpipe.Providers.Mistral.STTSession, as: MistralSTTSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.MorseCodeApi.STTSession, as: MorseCodeApiSTTSession
@@ -117,15 +114,9 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "google"}),
-    do: Registry.resolve_capability("google", :stt)
-
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: provider})
-      when provider in ["assemblyai", "inworld", "sarvam", "mistral"],
+      when provider in ["assemblyai", "inworld", "sarvam"],
       do: Registry.resolve_capability(provider, :stt)
-
-  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "fish_audio"}),
-    do: Registry.resolve_capability("fish_audio", :stt)
 
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "morse_code_api"}),
     do: Registry.resolve_capability("morse_code_api", :stt)
@@ -249,15 +240,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   defp validate_speech(%{provider: "morse", credential_name: nil, kind: :text_to_speech}, options) do
     validate_provider(Vxpipe.Providers.MorseCode.TTSSession, options)
   end
-
-  defp validate_speech(%{provider: "google", kind: :speech_to_text}, options),
-    do: validate_provider(GoogleSTTSession, options)
-
-  defp validate_speech(%{provider: "mistral", kind: :speech_to_text}, options),
-    do: validate_provider(MistralSTTSession, options)
-
-  defp validate_speech(%{provider: "fish_audio", kind: :speech_to_text}, options),
-    do: validate_provider(FishAudioSTTSession, options)
 
   defp validate_speech(%{provider: "deepgram", kind: :text_to_speech}, options),
     do: validate_provider(Deepgram.TTSSession, options)

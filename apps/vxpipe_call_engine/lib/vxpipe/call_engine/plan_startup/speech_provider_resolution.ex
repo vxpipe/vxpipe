@@ -76,9 +76,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
 
   defp configure_provider(provider, options, :speech_to_text) do
     case provider do
-      Vxpipe.Providers.Google.STTSession ->
-        Vxpipe.Providers.Google.STT.new(options)
-
       Vxpipe.Providers.Inworld.STTSession ->
         Vxpipe.Providers.Inworld.STT.new(options)
 
@@ -87,12 +84,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
 
       Vxpipe.Providers.AssemblyAI.STTSession ->
         Vxpipe.Providers.AssemblyAI.STT.new(options)
-
-      Vxpipe.Providers.Mistral.STTSession ->
-        Vxpipe.Providers.Mistral.STT.new(options)
-
-      Vxpipe.Providers.FishAudio.STTSession ->
-        Vxpipe.Providers.FishAudio.STT.new(options)
 
       Vxpipe.Providers.MorseCodeApi.STTSession ->
         Vxpipe.Providers.MorseCodeApi.STT.new(options)

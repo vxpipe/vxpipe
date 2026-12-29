@@ -29,20 +29,25 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
 
   def selection_kind, do: :speech_to_text
 
-  def protocol?(%{
-        capability: :stt,
-        session: session,
-        auth: auth,
-        input: input,
-        transport: {:wire, wire},
-        controls: controls,
-        vad: vad,
-        max_hints: max_hints,
-        boundary: boundary,
-        readiness: readiness,
-        endpointing: endpointing
-      }) do
-    valid_auth?(auth) and Offering.implements?(input, selection: 2, public_options: 2) and
+  def protocol?(
+        %{
+          capability: :stt,
+          session: session,
+          auth: auth,
+          input: input,
+          transport: {:wire, wire},
+          controls: controls,
+          vad: vad,
+          max_hints: max_hints,
+          boundary: boundary,
+          provenance: provenance,
+          readiness: readiness,
+          endpointing: endpointing
+        } = profile
+      ) do
+    valid_wait?(Map.get(profile, :final_wait_ms)) and valid_provenance?(provenance) and
+      valid_auth?(auth) and
+      Offering.implements?(input, selection: 2, public_options: 2) and
       Offering.wire?(session, wire) and
       is_boolean(vad) and allowed_hints?(max_hints, :all) and
       Offering.subset?(controls, @controls) and
@@ -55,6 +60,13 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   end
 
   def protocol?(_), do: false
+
+  @doc false
+  def valid_wait?(nil), do: true
+  def valid_wait?(ms), do: is_integer(ms) and ms in 1..10_000
+
+  @doc false
+  def valid_provenance?(source), do: source in [:locally_measured, :provider_reported]
 
   @doc false
   def valid_auth?(auth), do: auth in [:regional, :api_key]
@@ -122,6 +134,9 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
 
   def languages(%{max_hints: 0, detected: [_ | _] = codes}),
     do: %{multiple: false, default: "automatic", values: [], detected: codes}
+
+  def languages(%{max_hints: 0, input: __MODULE__.Automatic, languages: []}),
+    do: %{multiple: false, default: "automatic", values: []}
 
   def languages(%{max_hints: 0}), do: nil
 
@@ -227,7 +242,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
       usage_identity: %{
         provider: offer.provider,
         model: offer.id,
-        provenance: :locally_measured
+        provenance: protocol.provenance
       },
       readiness: protocol.readiness,
       endpointing: Keyword.get(overrides, :endpointing, protocol.endpointing),

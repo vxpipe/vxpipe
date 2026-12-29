@@ -57,4 +57,17 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(wrong_list(), expects: not Recognition.same_input?(:primary, :hints))
     law(wrong_code(), expects: not Recognition.same_input?(:hints, :primary))
   end
+
+  laws "a recognition protocol must identify an available usage source" do
+    law(measured(), expects: Recognition.valid_provenance?(:locally_measured))
+    law(reported(), expects: Recognition.valid_provenance?(:provider_reported))
+    law(guessed(), expects: not Recognition.valid_provenance?(:estimated))
+  end
+
+  laws "the protocol wait stays within the conversational session budget" do
+    law(delayed(), expects: Recognition.valid_wait?(4000))
+    law(maximum(), expects: Recognition.valid_wait?(10000))
+    law(expired(), expects: not Recognition.valid_wait?(0))
+    law(excessive(), expects: not Recognition.valid_wait?(10001))
+  end
 end

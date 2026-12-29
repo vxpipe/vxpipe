@@ -31,6 +31,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateRecognition do
       max_hints: 0,
       vad: false,
       boundary: :cumulative,
+      provenance: :locally_measured,
       readiness: :initialized,
       endpointing: :provider_gap
     }

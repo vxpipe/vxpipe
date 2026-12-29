@@ -41,6 +41,7 @@ defmodule Vxpipe.Providers.ElevenLabs.Scribe do
       max_hints: :all,
       vad: true,
       boundary: :forced,
+      provenance: :locally_measured,
       readiness: :provider_acknowledged,
       endpointing: :provider_gap,
       speech_start_evidence: :transcript

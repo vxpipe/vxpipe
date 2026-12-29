@@ -4,7 +4,7 @@ defmodule Vxpipe.Providers.Google.STTSession do
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
 
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, SessionTree, STTProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, Recognition, SessionTree, STTProvider}
   alias Vxpipe.Providers.Google.{STT, STTSocket}
 
   @setup_timeout 15_000
@@ -37,31 +37,12 @@ defmodule Vxpipe.Providers.Google.STTSession do
   @impl true
   defdelegate models(), to: Vxpipe.Providers.Google.STT
 
+  defdelegate offerings(), to: STT
+  def wire_contract, do: [start_link: 1, send_audio: 2, send_control: 2, close: 1]
+
   @impl true
   def configure(options) do
-    with {:ok, public} <- STT.public_options(options) do
-      Descriptor.new(
-        kind: :stt,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: 16_000,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{
-          provider: :google,
-          model: public.model,
-          provenance: :provider_reported
-        },
-        readiness: :provider_acknowledged,
-        endpointing: :provider_semantic,
-        turn_finalize?: true,
-        speech_start?: true
-      )
-    end
+    with {:ok, offer} <- STT.offering(options), do: Recognition.configure(offer, options)
   end
 
   @impl true
@@ -95,10 +76,7 @@ defmodule Vxpipe.Providers.Google.STTSession do
 
     with %STT{} <- config,
          {:ok, expected} <-
-           configure(
-             STT.settings_options(config.languages) ++
-               [model: config.model, encoding: config.encoding, sample_rate: config.sample_rate]
-           ),
+           configure(STT.settings(config)),
          true <- descriptor == expected,
          true <- is_atom(wire_module) and is_list(wire_options) and Keyword.keyword?(wire_options),
          :ok <- Channel.bind(channel) do

@@ -25,6 +25,7 @@ defmodule Vxpipe.Providers.Soniox.STT do
       vad: true,
       boundary: {:direct, :soniox, __MODULE__, [{@default, @default, Models.SonioxSTT, :v6}]},
       speech_start_evidence: :transcript,
+      provenance: :locally_measured,
       readiness: :initialized,
       endpointing: :provider_semantic
     }
