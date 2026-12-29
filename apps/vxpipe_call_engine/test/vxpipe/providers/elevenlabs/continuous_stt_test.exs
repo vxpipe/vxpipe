@@ -285,7 +285,10 @@ defmodule Vxpipe.Providers.ElevenLabs.ContinuousSTTTest do
 
     assert_receive {:scribe_started, wire}, 1_000
     Wire.deliver(wire, {:ready, "synthetic"})
-    _ = event(session, :ready)
+
+    assert %Event{readiness: :provider_acknowledged, provider_request_id: "synthetic"} =
+             event(session, :ready)
+
     {session, wire}
   end
 

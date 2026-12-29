@@ -17,7 +17,7 @@ defmodule Vxpipe.Providers.ElevenLabs.ContinuousSTT do
   @behaviour Vxpipe.CallEngine.Speech.DiagnosticSubscription
   alias Vxpipe.CallEngine.Diagnostics.{CaptureHandoff, ProviderSamples, ProviderTiming}
   alias Vxpipe.CallEngine.Speech.{Channel, Event, SessionTree, STTProvider}
-  alias Vxpipe.Providers.ElevenLabs.{Scribe, ScribeSocket}
+  alias Vxpipe.Providers.ElevenLabs.{Scribe, ScribeSocket, STTProtocol}
 
   @maximum_audio_bytes 96_000
   @maximum_text_bytes 65_536
@@ -213,7 +213,7 @@ defmodule Vxpipe.Providers.ElevenLabs.ContinuousSTT do
         {:vxpipe_scribe_transport, wire, {:event, {:ready, request_id}}},
         %{wire: wire, ready?: false} = state
       ) do
-    case Event.emit(state.channel, :ready, readiness: :provider_acknowledged) do
+    case Event.emit(state.channel, :ready, STTProtocol.ready_fields(request_id)) do
       result when result in [:ok, :discarded] ->
         {:noreply, %{state | ready?: true, request_id: request_id}}
 

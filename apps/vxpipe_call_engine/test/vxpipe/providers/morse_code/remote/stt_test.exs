@@ -89,6 +89,9 @@ defmodule Vxpipe.Providers.MorseCode.Remote.STTTest do
 
     assert {:ok, {:ready, "morse-session"}} = STT.decode(JSON.encode!(ready))
 
+    assert {:error, :invalid_message} =
+             STT.decode(JSON.encode!(%{ready | "session_id" => " \t"}))
+
     for key <- Map.keys(ready["config"]) do
       assert {:error, :invalid_message} =
                STT.decode(JSON.encode!(update_in(ready, ["config"], &Map.delete(&1, key))))

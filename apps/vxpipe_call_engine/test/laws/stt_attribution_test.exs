@@ -7,6 +7,7 @@ defmodule Vxpipe.CallEngine.STTAttributionTest do
   alias Vxpipe.CallEngine.Capability.SpeechToText.Usage
   alias Vxpipe.CallEngine.Speech.{ConversationalSTT, Event, LocalTurnEnd, RecognitionWindows}
   alias Vxpipe.Providers.Deepgram.STTSession
+  alias Vxpipe.Providers.ElevenLabs.STTProtocol
 
   # Decoder checks nonnegative ordered offsets. Only a new open turn can reach
   # this check. Equal boundaries cover adjacent windows and explicit zero.
@@ -71,6 +72,26 @@ defmodule Vxpipe.CallEngine.STTAttributionTest do
       provider_module: ConversationalSTT,
       provider_options: [provider: STTSession, options: [], vad: vad]
     }
+  end
+
+  # The session_started decoder validates the session ID. The supervised room
+  # tests check both protocol users through detach and hangup before audio.
+  laws "a Scribe or Morse acknowledgement identifies that attempt before any transcript" do
+    law(initial_session(),
+      expects:
+        STTProtocol.ready_fields("one") == [
+          readiness: :provider_acknowledged,
+          provider_request_id: "one"
+        ]
+    )
+
+    law(replacement_session(),
+      expects:
+        STTProtocol.ready_fields("two") == [
+          readiness: :provider_acknowledged,
+          provider_request_id: "two"
+        ]
+    )
   end
 
   # Each allocation starts with no recognizer event. The session acknowledges

@@ -3,6 +3,10 @@ defmodule Vxpipe.CallEngine.Speech.NativeWire do
   use GenServer
 
   def start_link(options), do: GenServer.start_link(__MODULE__, options)
+  def configure(pid), do: GenServer.call(pid, :configure)
+  def finalize(pid), do: GenServer.call(pid, :finalize)
+  def start_turn(pid), do: GenServer.call(pid, :start_turn)
+  def end_turn(pid), do: GenServer.call(pid, :end_turn)
   def configure(pid, message), do: GenServer.call(pid, {:configure, message})
   def send_audio(pid, audio), do: GenServer.call(pid, {:audio, audio})
   def finish_input(pid), do: GenServer.call(pid, :finish_input)

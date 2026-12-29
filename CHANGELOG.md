@@ -51,10 +51,11 @@
 - Billing lookups keep the final speech recognition outcome when a session
   ends in the same millisecond it starts or completes a turn.
 - Speech recognition disconnects now identify the selected provider in
-  failure telemetry with voice activity detection on or off. If a recognizer
-  disconnects before audio arrives, both usage records keep the request ID
-  it supplied at connection. Recovery now reports a disconnected recognizer
-  once even when its replacement succeeds.
+  failure telemetry with voice activity detection on or off. If a session
+  ends before audio arrives, both usage records keep the ID the recognizer
+  supplied at connection. This includes ElevenLabs Scribe and the MorseCode
+  API when the caller disconnects or hangs up. Recovery reports a disconnected
+  recognizer once even when its replacement succeeds.
 - With local voice activity detection, an empty result between turns no
   longer adds its duration or request ID to the next turn.
 - Billing skips a speech recognition attempt when the recognizer supplies

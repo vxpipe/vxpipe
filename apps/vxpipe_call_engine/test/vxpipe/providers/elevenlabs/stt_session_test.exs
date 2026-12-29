@@ -634,7 +634,13 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSessionTest do
 
   defp ready(session, wire) do
     Wire.deliver(wire, {:ready, "synthetic-request"})
-    assert %Event{kind: :ready} = next_event(session)
+
+    assert %Event{
+             kind: :ready,
+             readiness: :provider_acknowledged,
+             provider_request_id: "synthetic-request"
+           } =
+             next_event(session)
   end
 
   defp next_event(session) do

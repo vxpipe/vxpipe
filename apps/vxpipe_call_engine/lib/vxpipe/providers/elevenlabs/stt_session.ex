@@ -13,7 +13,7 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
     STTProvider
   }
 
-  alias Vxpipe.Providers.ElevenLabs.{Scribe, ScribeInput, ScribeSocket, ScribeTurn}
+  alias Vxpipe.Providers.ElevenLabs.{Scribe, ScribeInput, ScribeSocket, ScribeTurn, STTProtocol}
   @maximum_buffer_bytes 96_000
   @maximum_turns 4
   @timeout_ms 15_000
@@ -332,11 +332,7 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
     result =
       if state.ready?,
         do: :ok,
-        else:
-          Event.emit(state.channel, :ready,
-            readiness: :provider_acknowledged,
-            provider_request_id: request
-          )
+        else: Event.emit(state.channel, :ready, STTProtocol.ready_fields(request))
 
     case result do
       result when result in [:ok, :discarded] ->

@@ -16,7 +16,9 @@ defmodule Vxpipe.Providers.MorseCode.Remote.STTSessionTest do
     assert :ok = Descriptor.validate_conversational_stt(descriptor)
     refute_received {:vxpipe_speech, %Event{kind: :ready}}
     Wire.deliver(wire, {:ready, "morse-session"})
-    assert event(session, :ready).readiness == :provider_acknowledged
+
+    assert %Event{readiness: :provider_acknowledged, provider_request_id: "morse-session"} =
+             event(session, :ready)
   end
 
   test "only committed Morse silence ends a turn; revisions and keepalives do not" do

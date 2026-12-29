@@ -7,6 +7,7 @@ defmodule Vxpipe.Providers.MorseCode.Remote.STTSession do
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
   alias Vxpipe.CallEngine.Speech.{Channel, Event, Recognition, SessionTree, STTProvider}
+  alias Vxpipe.Providers.ElevenLabs.STTProtocol
   alias Vxpipe.Providers.MorseCode.Remote.{STT, STTSocket}
   @maximum_audio_bytes 96_000
   @setup_timeout_ms 15_000
@@ -122,7 +123,7 @@ defmodule Vxpipe.Providers.MorseCode.Remote.STTSession do
         {:vxpipe_scribe_transport, wire, {:event, {:ready, request_id}}},
         %{wire: wire, ready?: false} = state
       ) do
-    case Event.emit(state.channel, :ready, readiness: :provider_acknowledged) do
+    case Event.emit(state.channel, :ready, STTProtocol.ready_fields(request_id)) do
       result when result in [:ok, :discarded] ->
         Process.cancel_timer(state.setup_timer)
         {:noreply, %{state | ready?: true, request_id: request_id, setup_timer: nil}}
