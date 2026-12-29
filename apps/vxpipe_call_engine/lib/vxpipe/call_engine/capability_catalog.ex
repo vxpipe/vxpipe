@@ -120,9 +120,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "deepgram"}),
-    do: Registry.resolve_capability("deepgram", :stt)
-
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "google"}),
     do: Registry.resolve_capability("google", :stt)
 
@@ -200,6 +197,11 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "morse"}),
     do: Registry.resolve_capability("morse", :tts)
 
+  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: provider}) do
+    with {:ok, _} <- Vxpipe.CallEngine.Speech.STTOfferings.installed(provider),
+         do: Registry.resolve_capability(provider, :stt)
+  end
+
   def adapter(_selection), do: {:error, :unsupported_capability}
 
   def credential_required?(%CapabilitySelection{provider: provider}),
@@ -253,9 +255,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   defp validate_speech(%{provider: "morse", credential_name: nil, kind: :text_to_speech}, options) do
     validate_provider(Vxpipe.Providers.MorseCode.TTSSession, options)
   end
-
-  defp validate_speech(%{provider: "deepgram", kind: :speech_to_text}, options),
-    do: Deepgram.Flux.validate_options(options)
 
   defp validate_speech(%{provider: "google", kind: :speech_to_text}, options),
     do: validate_provider(GoogleSTTSession, options)
@@ -326,6 +325,10 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "elevenlabs", kind: :speech_to_speech}, options),
     do: validate_provider(RealtimeSession, options)
+
+  defp validate_speech(%{kind: :speech_to_text} = selection, options) do
+    with {:ok, provider} <- adapter(selection), do: validate_provider(provider, options)
+  end
 
   defp validate_speech(_selection, _options), do: {:error, :unsupported_capability}
 

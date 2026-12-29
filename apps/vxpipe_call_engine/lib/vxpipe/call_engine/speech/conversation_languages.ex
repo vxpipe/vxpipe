@@ -47,8 +47,8 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
 
   defp pin_selection(%CapabilitySelection{} = selection, kind, preferences) do
     model =
-      if {kind, selection.provider, selection.model} == {:stt, "deepgram", "flux"},
-        do: "flux-general-multi",
+      if {kind, selection.provider} == {:stt, "deepgram"},
+        do: Vxpipe.Providers.Deepgram.Recognition.pinned_model(selection.model),
         else: selection.model
 
     options =
@@ -95,7 +95,14 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
   end
 
   def resolve(preferences, _, _, _) when preferences in [nil, []], do: []
-  def resolve(_, :stt, "deepgram", "flux-general-en"), do: []
+
+  def resolve(preferences, :stt, "deepgram", model) do
+    case Vxpipe.Providers.Deepgram.Recognition.offering(model) do
+      {:ok, offer} -> Vxpipe.CallEngine.Speech.STTOffering.hints(offer, preferences)
+      _ -> []
+    end
+  end
+
   def resolve(_, :tts, "deepgram", "flux"), do: []
   # Coda voices each serve one language; hints follow the selected speaker
   # (default astra/English) instead of assuming English for every voice.

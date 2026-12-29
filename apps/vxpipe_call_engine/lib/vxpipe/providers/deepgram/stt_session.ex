@@ -5,9 +5,9 @@ defmodule Vxpipe.Providers.Deepgram.STTSession do
 
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
 
-  alias Vxpipe.Providers.Deepgram.{Flux, STTSocket}
+  alias Vxpipe.Providers.Deepgram.{Flux, Recognition, STTSocket}
   alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event}
 
   @derive {Inspect, only: [:last_sequence]}
   defstruct [
@@ -18,38 +18,13 @@ defmodule Vxpipe.Providers.Deepgram.STTSession do
     turns: %{}
   ]
 
-  @impl true
-  defdelegate models(), to: Vxpipe.Providers.Deepgram.Flux
+  defdelegate offerings(), to: Recognition
 
   @impl true
-  def configure(options) do
-    with {:ok, options} <-
-           Keyword.validate(options, [:model, :encoding, :sample_rate, :language_hints]),
-         :ok <- Flux.validate_options(options) do
-      model = Flux.wire_model(options)
-      encoding = Keyword.fetch!(options, :encoding)
-      sample_rate = Keyword.fetch!(options, :sample_rate)
+  defdelegate models(), to: Recognition
 
-      Descriptor.new(
-        kind: :stt,
-        settings: Map.new(Keyword.put(options, :model, model)),
-        format: provider_format(%{codec: encoding, sample_rate: sample_rate}),
-        usage_identity: %{
-          provider: :deepgram,
-          model: model,
-          provenance: :provider_reported
-        },
-        readiness: :provider_acknowledged,
-        endpointing: :provider_semantic,
-        turn_finalize?: true,
-        speech_start?: true,
-        eager_end?: true,
-        resume?: true
-      )
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
+  @impl true
+  defdelegate configure(options), to: Recognition
 
   @impl true
   def start_link(options),
