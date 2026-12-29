@@ -1,8 +1,74 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { NavigationJourney } from "./NavigationJourney";
+import { tenants } from "../authentication/fixtures";
 
 afterEach(cleanup);
+
+const namedSetup = `/t/${tenants[0].key}/getting-started`;
+
+test("pending platform setup keeps the effective checklist and tenant tab usable", async () => {
+  render(<NavigationJourney initialPath={namedSetup} state="loading"
+    initialSetup={[{ provider: "deepgram", tenantKey: tenants[0].key }]} />);
+  await act(async () => { fireEvent.mouseDown(screen.getByRole("tab", { name: "Platform" }), { button: 0 }); });
+  expect(screen.getByRole("status", { name: "Loading platform services" })).toHaveAttribute("aria-busy", "true");
+  expect(screen.getByRole("complementary", { name: "Capabilities" })).toHaveTextContent("Speech-to-textCovered");
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "This tenant" }), { button: 0 });
+  expect(screen.getByRole("button", { name: "Review Deepgram" })).toBeVisible();
+});
+
+test("the unavailable platform preview retries without leaving setup", async () => {
+  render(<NavigationJourney initialPath={namedSetup} state="unavailable" />);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Platform" }), { button: 0 });
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByRole("button", { name: "Add Deepgram" })).toBeEnabled();
+  expect(screen.getByRole("tab", { name: "Platform", selected: true })).toBeVisible();
+});
+
+test("platform writers add shared services without changing the tenant's own connections", async () => {
+  render(<NavigationJourney initialPath={namedSetup} />);
+  const tenant = screen.getByRole("tab", { name: "This tenant", selected: true });
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Platform" }), { button: 0 });
+  await openConnection("Add Deepgram");
+  expect(await screen.findByText("Platform connection")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "fixture" } });
+  await saveConnection();
+  expect(screen.getByRole("button", { name: "Review Deepgram" })).toBeVisible();
+  fireEvent.mouseDown(tenant, { button: 0 });
+  expect(screen.getByRole("button", { name: "Add Deepgram" })).toBeVisible();
+  const checklist = screen.getByRole("complementary", { name: "Capabilities" });
+  expect(checklist).toHaveTextContent("Checklist to help preview capabilities provided by services connected.");
+  expect(checklist).not.toHaveTextContent(/Deepgram|Platform|Tenant/);
+  expect(screen.queryByText(/Using .* from the platform/)).toBeNull();
+  expect(screen.queryByText("No services connected yet.")).toBeNull();
+  expect(within(checklist).getByText("Speech-to-text").closest("li")).toHaveTextContent("Covered");
+  expect(within(checklist).getByText("Text-to-speech").closest("li")).toHaveTextContent("Covered");
+  expect(within(checklist).getByText("Language model").closest("li")).toHaveTextContent("Missing");
+});
+
+test("platform read permission leaves a tenant editor with only tenant actions", async () => {
+  render(<NavigationJourney persona="multiple" initialPath={namedSetup}
+    initialSetup={[{ provider: "google" }, { provider: "google", tenantKey: tenants[0].key, status: "invalid" }]} />);
+  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(screen.getByRole("button", { name: "Add Deepgram" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Review Google AI Studio" })).toHaveTextContent("Needs attention");
+  expect(within(screen.getByRole("complementary", { name: "Capabilities" })).getByText("Speech-to-speech").closest("li")).toHaveTextContent("Missing");
+  expect(screen.queryByText(/Voice services ready/)).toBeNull();
+});
+
+test("a read-only tenant can see speech-to-speech readiness independently of optional services", () => {
+  render(<NavigationJourney persona="service-reader" initialPath={namedSetup}
+    initialSetup={[{ provider: "elevenlabs" }, { provider: "jev" }, { provider: "twilio" }]} />);
+  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Add / })).toBeNull();
+  expect(screen.getByRole("list", { name: "Setup progress" })).toHaveTextContent("ServicesConnected");
+  expect(screen.queryByText(/Voice services ready/)).toBeNull();
+  expect(screen.getByRole("complementary", { name: "Capabilities" })).not.toHaveTextContent(/ElevenLabs|TypeSafe|Twilio/);
+  expect(screen.queryByText(/Using .* from the platform/)).toBeNull();
+  expect(screen.getByText("Language model").closest("li")).toHaveTextContent("Missing");
+  expect(screen.getByText("Decision models").closest("li")).toHaveTextContent("Covered");
+  expect(screen.getByText("Telephony").closest("li")).toHaveTextContent("Covered");
+});
 
 async function openConnection(name: string) {
   const button = await screen.findByRole("button", { name });
@@ -45,8 +111,8 @@ test("tenant Telnyx application ID survives saving and reviewing onboarding cred
 
 test("Platform MCP setup explains authoring and keeps the dashboard accessible", async () => {
   render(<NavigationJourney initialPath="/getting-started" />);
-  const setup = await screen.findByRole("button", { name: "Connect MCP" });
-  expect(screen.queryByRole("tablist")).toBeNull();
+  const setup = await screen.findByRole("button", { name: "Continue to MCP (optional)" });
+  expect(screen.queryByRole("tablist", { name: "Coding agent" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Go to dashboard" })).toBeNull();
   fireEvent.click(setup);
   expect(screen.queryByRole("heading", { name: "Connect your services" })).toBeNull();
@@ -72,8 +138,8 @@ test("Platform MCP setup explains authoring and keeps the dashboard accessible",
   expect(screen.getByRole("heading", { name: /Use a coding agent/ })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Back to services" }));
   expect(screen.getByRole("heading", { name: "Connect your services" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Connect MCP" })).toHaveFocus();
-  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(screen.getByRole("button", { name: "Continue to MCP (optional)" })).toHaveFocus();
+  expect(screen.queryByRole("tablist", { name: "Coding agent" })).toBeNull();
 });
 
 test("both setup tasks can be skipped from the progress list", async () => {
@@ -83,4 +149,62 @@ test("both setup tasks can be skipped from the progress list", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Platform MCP" }));
   fireEvent.click(screen.getByRole("button", { name: "Go to dashboard" }));
   expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeVisible();
+});
+
+test("the compact checklist expands without changing the selected scope", () => {
+  render(<NavigationJourney initialPath={namedSetup} />);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Platform" }), { button: 0 });
+  const button = screen.getByRole("button", { name: /Show capabilities/ });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(button);
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("tab", { name: "Platform" })).toHaveAttribute("aria-selected", "true");
+});
+
+test("the sidebar shows coverage without naming the provider or scope and leaves the footer for navigation", () => {
+  render(<NavigationJourney initialPath={namedSetup}
+    initialSetup={[{ provider: "deepgram", tenantKey: tenants[0].key }, { provider: "jev" }]} />);
+  const checklist = screen.getByRole("complementary", { name: "Capabilities" });
+  expect(checklist).not.toHaveTextContent(/Deepgram|TypeSafe|Tenant|Platform/);
+  expect(screen.queryByText("Using TypeSafe from the platform.")).toBeNull();
+  expect(within(checklist).getAllByRole("listitem")).toHaveLength(6);
+  for (const name of ["Speech-to-text", "Text-to-speech", "Decision models"]) {
+    expect(within(checklist).getByText(name).closest("li")).toHaveTextContent("Covered");
+  }
+  for (const name of ["Language model", "Speech-to-speech", "Telephony"]) {
+    expect(within(checklist).getByText(name).closest("li")).toHaveTextContent("Missing");
+  }
+  const footer = within(screen.getByRole("contentinfo", { name: "Onboarding actions" }));
+  expect(footer.queryByRole("complementary")).toBeNull();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Platform" }), { button: 0 });
+  fireEvent.click(footer.getByRole("button", { name: "Continue to MCP (optional)" }));
+  expect(footer.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(footer.getByRole("button", { name: "Back to services" }));
+  expect(screen.getByRole("tab", { name: "Platform", selected: true })).toBeVisible();
+});
+
+test("a service badge lists each capability separately on keyboard focus", async () => {
+  render(<NavigationJourney initialPath={namedSetup} />);
+  const deepgram = screen.getByRole("button", { name: "Add Deepgram" });
+  act(() => deepgram.focus());
+  const tooltip = within(await screen.findByRole("tooltip"));
+  expect(tooltip.getByText("Capabilities:")).toBeInTheDocument();
+  expect(tooltip.getAllByRole("listitem").map(item => item.textContent)).toEqual([
+    "Text-to-Speech", "Speech-to-Text",
+  ]);
+  fireEvent.keyDown(deepgram, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+});
+
+test("tabbing to a badge that scrolls into view still reveals its capabilities", async () => {
+  render(<NavigationJourney initialPath={namedSetup} />);
+  const twilio = screen.getByRole("button", { name: "Add Twilio" });
+  act(() => twilio.focus());
+  fireEvent.scroll(screen.getByRole("main", { name: "Onboarding setup" }));
+  const tooltip = await screen.findByRole("tooltip");
+  expect(within(tooltip).getByRole("listitem")).toHaveTextContent("Telephony");
+  expect(twilio).toHaveAttribute("aria-describedby", tooltip.id);
+  fireEvent.keyDown(twilio, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  expect(twilio).toHaveFocus();
 });

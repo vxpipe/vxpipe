@@ -29,10 +29,23 @@ takes you to `/getting-started` and creates a **Demo** tenant. An empty
 search or an empty list of assigned tenants won’t create a Demo tenant.
 
 After you create a tenant by name, the guide opens for that tenant at
-`/t/<tenant-key>/getting-started`. You can connect services, review the MCP
-connection instructions, or select **Go to dashboard** and configure services
-later. Tenant creators without permission to view services go directly to the
-dashboard.
+`/t/<tenant-key>/getting-started`. Tenant creators without permission to view
+services go directly to the dashboard.
+
+Under **Connect your services**, hover over a service or focus it with the
+keyboard to see what it provides. Select a service to add credentials for the
+current tenant. If you can manage platform services, you can switch from
+**This tenant** to **Platform** to share a connection across tenants.
+
+The **Capabilities** checklist shows what the current tenant can use, even
+when the Platform tab is open. Green checks include inherited services.
+A tenant connection overrides a platform connection with the same provider
+and name, even if the tenant connection needs attention.
+
+For voice calls, connect speech-to-text, a language model and text-to-speech,
+or use a speech-to-speech service. Decision models and telephony are optional.
+You can review the [Platform MCP instructions](platform-mcp.md#connect-a-client)
+and select **Go to dashboard** without connecting any services.
 
 ## Roles and tenant assignments
 

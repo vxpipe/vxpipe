@@ -22,8 +22,10 @@ export const GuidedSetup: Story = {
     const canvas = within(canvasElement);
     await userEvent.type(canvas.getByLabelText("Give your tenant a name"), "Customer Support");
     await userEvent.click(canvas.getByRole("button", { name: "Create tenant" }));
-    await expect(await canvas.findByRole("heading", { name: "Customer Support is ready" })).toBeVisible();
+    await expect(await canvas.findByRole("list", { name: "Setup progress" })).toHaveTextContent("Tenant createdCustomer Support");
     await expect(canvas.queryByText("Demo tenant")).not.toBeInTheDocument();
-    await expect(canvas.getByRole("button", { name: "Connect MCP" })).toBeEnabled();
+    await expect(canvas.getByRole("tab", { name: "This tenant", selected: true })).toBeVisible();
+    await expect(canvas.getByRole("complementary", { name: "Capabilities" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Continue to MCP (optional)" })).toBeEnabled();
   },
 };

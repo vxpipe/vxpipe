@@ -9,6 +9,10 @@
   `latest`, Railway and the documentation website unchanged.
 - Check the latest stable VxPipe release at `https://vxpipe.com/latest-version.txt`.
   The documentation workflow publishes the version as one line of plain text.
+- During tenant setup, see which voice, decision model and telephony
+  capabilities your services cover. Hover over a service or focus it with the
+  keyboard to see what it provides. Platform service managers can also
+  connect a service for all tenants from the same screen.
 - Superadmins and users who can create tenants now see a sidebar notice
   when a newer stable VxPipe release is available. Select **How to update**
   to open the [upgrade guide](docs/en/usage/upgrade.md).

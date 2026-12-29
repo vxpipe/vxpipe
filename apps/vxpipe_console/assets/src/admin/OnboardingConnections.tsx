@@ -1,11 +1,28 @@
 import { Check, Plus } from "lucide-react";
+import { useRef, useState } from "react";
 import { ServiceLogo } from "./ServiceLogo";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./components/ui/tooltip";
-import { capabilityLabels, type SetupConnection, type SetupProvider, type SetupProviderId } from "./setupCatalog";
+import {
+  onboardingLabels, type ServiceCapability, type SetupConnection, type SetupProvider, type SetupProviderId,
+} from "./setupCatalog";
 
-export function OnboardingConnections({ providers, connections, onManage }: {
-  providers: Pick<SetupProvider, "id" | "name" | "capabilities">[];
-  connections: (SetupConnection & { name: string })[];
+type ServiceOption = Pick<SetupProvider, "id" | "name" | "capabilities">;
+export type OnboardingConnection = Pick<SetupConnection, "provider" | "status"> & { name: string };
+
+const tooltipLabels: Record<ServiceCapability, string> = {
+  tts: "Text-to-Speech",
+  stt: "Speech-to-Text",
+  llm: onboardingLabels.llm,
+  s2s: "Speech-to-Speech",
+  decisions: onboardingLabels.decisions,
+  telephony: onboardingLabels.telephony,
+};
+const tooltipOrder = Object.keys(tooltipLabels) as ServiceCapability[];
+
+export function OnboardingConnections({ providers, connections, onManage, scope }: {
+  scope: "tenant" | "platform";
+  providers: ServiceOption[];
+  connections: OnboardingConnection[];
   onManage?: (provider: SetupProviderId, bindingName?: string) => void;
 }) {
   const available = providers.filter(provider =>
@@ -13,30 +30,17 @@ export function OnboardingConnections({ providers, connections, onManage }: {
   return <>
     {onManage && available.length > 0 && <div className="onboarding-chips" aria-label="Add services">
       <TooltipProvider delayDuration={180}>
-        {available.map(provider => (
-          <Tooltip key={provider.id}>
-            <TooltipTrigger asChild>
-              <button type="button" className="onboarding-chip"
-                aria-label={`Add ${provider.name}`} onClick={() => onManage(provider.id)}>
-                <ServiceLogo name={provider.name} provider={provider.id} />
-                {provider.name}<Plus size={14} aria-hidden />
-              </button>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6} className="setup-service-tooltip">
-              {provider.capabilities.map(capability => capabilityLabels[capability]).join(" · ")}
-            </TooltipContent>
-          </Tooltip>
-        ))}
+        {available.map(provider => <ServiceBadge key={provider.id} provider={provider} onAdd={onManage} />)}
       </TooltipProvider>
     </div>}
-    <section aria-label="Connected services" className="onboarding-connections">
-      <h3>Connected services</h3>
-      {connections.length === 0 ? <p>No services connected yet.</p> : <ul>
+    {connections.length > 0 && <section aria-label="Connected services" className="onboarding-connections">
+      <h3>{scope === "platform" ? "Platform connections" : "Tenant connections"}</h3>
+      <ul>
         {connections.map(binding => {
           const provider = providers.find(item => item.id === binding.provider);
           const name = provider?.name ?? binding.provider;
           const label = binding.name === binding.provider ? name : `${name} · ${binding.name}`;
-          const capabilities = provider?.capabilities.map(capability => capabilityLabels[capability]) ?? [];
+          const capabilities = provider?.capabilities.map(capability => onboardingLabels[capability]) ?? [];
           return <li key={`${binding.provider}:${binding.name}`}>
             <button type="button" aria-description={capabilities.join(", ")} disabled={!onManage} aria-label={`Review ${label}`}
               onClick={() => onManage?.(binding.provider, binding.name)}>
@@ -47,7 +51,44 @@ export function OnboardingConnections({ providers, connections, onManage }: {
             </button>
           </li>;
         })}
-      </ul>}
-    </section>
+      </ul>
+    </section>}
   </>;
+}
+
+function ServiceBadge({ provider, onAdd }: { provider: ServiceOption; onAdd: (id: SetupProviderId) => void }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+
+  function changeOpen(next: boolean) {
+    const button = trigger.current;
+    if (next && button && button.ownerDocument.activeElement === button) {
+      // Wait for keyboard focus to scroll the button into view. Radix dismisses tooltips on scroll.
+      requestAnimationFrame(() => {
+        if (button.ownerDocument.activeElement === button) setOpen(true);
+      });
+    } else {
+      setOpen(next);
+    }
+  }
+
+  return (
+    <Tooltip open={open} onOpenChange={changeOpen}>
+      <TooltipTrigger asChild>
+        <button ref={trigger} type="button" className="onboarding-chip"
+          aria-label={`Add ${provider.name}`} onClick={() => onAdd(provider.id)}>
+          <ServiceLogo name={provider.name} provider={provider.id} />
+          {provider.name}<Plus size={14} aria-hidden />
+        </button>
+      </TooltipTrigger>
+      {provider.capabilities.length > 0 && <TooltipContent side="top" sideOffset={6} collisionPadding={12}
+        className="setup-service-tooltip onboarding-service-tooltip">
+        <strong>Capabilities:</strong>
+        <ul>
+          {tooltipOrder.filter(key => provider.capabilities.includes(key)).map(key =>
+            <li key={key}>{tooltipLabels[key]}</li>)}
+        </ul>
+      </TooltipContent>}
+    </Tooltip>
+  );
 }

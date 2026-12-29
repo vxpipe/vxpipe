@@ -3,6 +3,7 @@ import catalog from "./setupCatalog.json";
 import type { ServiceProvider, CredentialField } from "./serviceTypes";
 
 export type VoiceCapability = "stt" | "llm" | "tts" | "s2s";
+export type ServiceCapability = VoiceCapability | "telephony" | "decisions";
 export type SetupProviderId = ServiceProvider;
 export type SetupConnection = {
   provider: SetupProviderId;
@@ -36,7 +37,7 @@ export type SetupProvider = {
   id: SetupProviderId;
   name: string;
   description: string;
-  capabilities: Array<VoiceCapability | "telephony" | "decisions">;
+  capabilities: ServiceCapability[];
   defaultModels: Partial<Record<VoiceCapability, string>>;
   recommendedModels: Partial<Record<VoiceCapability, ModelDescriptor>>;
   sampleCapabilities: VoiceCapability[];
@@ -114,6 +115,12 @@ export const capabilityLabels = {
   s2s: "Speech-to-speech",
 };
 
+export const onboardingLabels = {
+  ...capabilityLabels,
+  llm: "Language model",
+  decisions: "Decision models",
+};
+
 export function setupProvider(
   id: SetupProviderId,
   providers = setupProviders,
@@ -159,9 +166,20 @@ export function voiceSetupReady(
   );
 }
 
-export function voiceServicesReady(connections: SetupConnection[], providers: SetupProvider[]) {
+export function coveredCapabilities(connections: SetupConnection[], providers: SetupProvider[], models: ModelCatalog) {
   const connected = new Set(connections.filter(item => item.status === "connected").map(item => item.provider));
-  const models = providers.filter(provider => connected.has(provider.id)).map(provider => provider.defaultModels);
-  const capabilities = (["llm", "tts", "stt", "s2s"] as const).filter(capability => models.some(model => model[capability]));
-  return capabilities.includes("s2s") || voiceCapabilities.every(capability => capabilities.includes(capability));
+  const covered = new Set<ServiceCapability>();
+  for (const provider of providers) {
+    if (!connected.has(provider.id)) continue;
+    for (const capability of provider.capabilities) {
+      if (capability === "telephony" || (capability === "decisions"
+        ? models.decisions?.[provider.id]?.some(model => model.default)
+        : provider.defaultModels[capability])) covered.add(capability);
+    }
+  }
+  return covered;
+}
+
+export function voiceServicesReady(covered: ReadonlySet<ServiceCapability>) {
+  return covered.has("s2s") || voiceCapabilities.every(capability => covered.has(capability));
 }

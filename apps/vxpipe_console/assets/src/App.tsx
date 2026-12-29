@@ -54,9 +54,6 @@ import {
 import { shouldInterceptNavigation } from "./admin/shouldInterceptNavigation";
 import { FlowCallsPage } from "./admin/FlowCallsPage";
 import { OnboardingPage } from "./admin/OnboardingPage";
-import {
-  onboardingProvider,
-} from "./admin/onboardingFixtures";
 import type { OnboardingPageState } from "./admin/onboardingTypes";
 import { CallDetailsPage } from "./admin/CallDetailsPage";
 import {
@@ -79,9 +76,8 @@ import {
 import { TenantServicesPage } from "./admin/TenantServicesPage";
 import { TenantsPage } from "./admin/TenantsPage";
 import { FlowEditorRoute } from "./FlowEditorRoute";
-import { OnboardingConnections } from "./admin/OnboardingConnections";
-import { ScopedServicesApp } from "./ScopedServicesApp";
-import { installedSetupProviders, voiceServicesReady } from "./admin/setupCatalog";
+import { OnboardingServiceControls } from "./OnboardingServiceControls";
+import { coveredCapabilities, installedSetupProviders } from "./admin/setupCatalog";
 import { IntegrationsApp } from "./IntegrationsApp";
 import { parseBindingDirectory } from "./admin/serviceBindingsApi";
 import { accountLinks } from "./admin/authentication/accountLinks";
@@ -1474,11 +1470,13 @@ function RoutedApp({
   if (route.kind === "onboarding") {
     const tenant = onboarding.tenant;
     const directory = onboarding.directory;
-    const canEdit = tenant.status === "ready" && !!principal && canWriteTenantCredentials(principal.role, membershipAccess(principal.user, tenant.key));
+    const providers = directory ? installedSetupProviders(directory.providerCapabilities, directory.modelCatalog) : [];
+    const access = tenant.status === "ready" && principal ? membershipAccess(principal.user, tenant.key) : undefined;
+    const reloadSetup = () => setOnboardingReload(version => version + 1);
     return (
       <OnboardingPage
         mcpEndpoint={onboarding.mcpEndpoint}
-        onRetry={() => setOnboardingReload((version) => version + 1)}
+        onRetry={reloadSetup}
         onDashboard={tenant.status === "ready" ? async () => {
           if (!route.tenantKey) {
             const response = await fetchImpl("/api/onboarding/demo-tenant/complete", {
@@ -1491,14 +1489,14 @@ function RoutedApp({
           }
           routerNavigate(`/t/${encodeURIComponent(tenant.key)}/dashboard`, { replace: true });
         } : undefined}
-        serviceControls={tenant.status === "ready" && directory ? <ScopedServicesApp inline
-          scope={{ kind: "tenant", tenantKey: tenant.key, tenantName: tenant.name }}
+        serviceChecklist={directory && coveredCapabilities(directory.bindings, providers, directory.modelCatalog)}
+        serviceControls={tenant.status === "ready" && directory ? <OnboardingServiceControls
+          tenant={tenant} providers={providers} connections={directory.bindings.filter(item => item.source === "tenant")}
           csrfToken={csrfToken} fetchImpl={fetchImpl} onSessionExpired={onSessionExpired}
-          canEdit={canEdit} canEditApplications={!!principal && effectiveAccess(principal.role, "tenant_services", membershipAccess(principal.user, tenant.key)) === "write"}
-          onNavigate={routerNavigate} onConnectionsChanged={() => setOnboardingReload(version => version + 1)}
-          renderInventory={({ onManage }) => <OnboardingConnections
-            providers={installedSetupProviders(directory.providerCapabilities, directory.modelCatalog)}
-            connections={directory.bindings} onManage={canEdit ? onManage : undefined} />}
+          canEdit={!!principal && canWriteTenantCredentials(principal.role, access)}
+          canEditApplications={!!principal && effectiveAccess(principal.role, "tenant_services", access) === "write"}
+          canEditPlatform={!!principal && canWritePlatformServices(principal.role)}
+          onNavigate={routerNavigate} onConnectionsChanged={reloadSetup}
         /> : undefined}
         state={onboarding}
       />
@@ -1759,35 +1757,12 @@ async function loadOnboarding(
     tenantName: tenant.name,
   });
 
-  const providers = directory.bindings.flatMap((service) =>
-    service.provider === "vertex_ai" || service.name !== service.provider
-      ? []
-      : [
-          onboardingProvider(
-            service.provider,
-            service.status === "connected" ? "valid" : service.status,
-            {
-              lastValidatedAt: service.lastValidatedAt,
-              source: service.source,
-              message:
-                service.status === "unavailable"
-                  ? "Service unavailable."
-                  : undefined,
-            },
-          ),
-        ],
-  );
-
-  const servicesReady = voiceServicesReady(
-    directory.bindings, installedSetupProviders(directory.providerCapabilities, directory.modelCatalog),
-  );
   return {
     tenant: { status: "ready", key: tenant.key, name: tenant.name },
     namedTenant: !!tenantKey,
     mcpEndpoint: tenant.mcpEndpoint,
     directory,
-    providers,
-    servicesReady,
+    providers: [],
   };
 }
 

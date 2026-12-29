@@ -49,7 +49,7 @@ test("creating a named tenant opens setup for that tenant without introducing De
   render(<NavigationJourney initialPath="/tenants/new" />);
   fireEvent.change(screen.getByLabelText("Give your tenant a name"), { target: { value: "Support" } });
   fireEvent.click(screen.getByRole("button", { name: "Create tenant" }));
-  expect(await screen.findByRole("heading", { name: "Support is ready" })).toBeVisible();
+  expect(await screen.findByRole("list", { name: "Setup progress" })).toHaveTextContent("Tenant createdSupport");
   expect(screen.getByRole("heading", { name: "Connect your services" })).toBeVisible();
   expect(screen.queryByText("Demo tenant")).toBeNull();
 });

@@ -21,6 +21,7 @@ export function PageToast({
 
   return (
     <div
+      data-slot="page-toast"
       aria-label="Notification"
       className="fixed bottom-4 right-4 z-[60] flex max-w-[min(24rem,calc(100vw-2rem))] items-start gap-3 rounded-md border border-[var(--admin-line)] bg-[var(--admin-panel)] px-4 py-3 text-sm text-[var(--admin-ink)] shadow-lg sm:bottom-6 sm:right-6"
       role={kind === "error" ? "alert" : "status"}
