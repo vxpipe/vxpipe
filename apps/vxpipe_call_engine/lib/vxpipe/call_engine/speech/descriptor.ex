@@ -293,13 +293,14 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
 
   defp valid_model?(model), do: valid_label?(model)
 
-  defp valid_label?(value) when is_atom(value) and value not in [nil, true, false],
+  @doc false
+  def valid_label?(value) when is_atom(value) and value not in [nil, true, false],
     do: valid_label?(Atom.to_string(value))
 
-  defp valid_label?(value) when is_binary(value),
+  def valid_label?(value) when is_binary(value),
     do:
       byte_size(value) in 1..256 and String.valid?(value) and
         Regex.match?(@identity_pattern, value)
 
-  defp valid_label?(_value), do: false
+  def valid_label?(_value), do: false
 end

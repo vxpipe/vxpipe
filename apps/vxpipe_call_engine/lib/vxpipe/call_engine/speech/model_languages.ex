@@ -1,7 +1,6 @@
 defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   @moduledoc "Language selection contracts for installed speech models."
 
-  @flux ~w(en es fr de hi ru pt ja it nl)
   @scribe ~w(af am ar as ast az be bg bn bs ca ceb cs cy da de el en es et fa ff fi fil fr ga gl gu ha he hi hr hu hy id ig is it ja jv ka kea kk km kn ko ku ky lb lg ln lo lt luo lv mi mk ml mn mr ms mt my ne nl no nso ny oc or pa pl ps pt ro ru sd si sk sl sn so sr sv sw ta te tg th tr uk umb ur uz vi wo xh yue zh zu)
   @aliases ~w(afr amh ara asm aze bel ben bos bul cat ces cym dan deu ell eng est fas fin fra ful gle glg guj hau heb hin hrv hun hye ibo ind isl ita jav jpn kan kat kaz khm kir kor kur lao lav lin lit ltz lug mal mar mkd mlt mon mri msa mya nep nld nor nya oci ori pan pol por pus ron rus sin slk slv sna snd som spa srp swa swe tam tel tgk tha tur ukr urd uzb vie wol xho zho zul)
   @realtime ~w(af am ar as ast az be bg bn bs ca ceb ckb cs cy da de el en es et fa ff fi fil fr gl gu ha he hi hr hu hy id is it ja jv ka kam kk kn ko ky lb lg ln lo lt lv mi mk ml mn mr ms mt my ne nl no oc or pa pl ps pt pt-br ro ru sd sk sl sn so sr sv sw ta te tg th tr uk ur uz vi wo yue zh zu)
@@ -45,17 +44,8 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   def descriptor(:tts, "assemblyai", "assemblyai-tts-1"),
     do: field(false, "provider", ~w(en es de it pt fr))
 
-  def descriptor(:stt, "deepgram", "flux-general-en"), do: field(false, "en", ["en"])
-
-  def descriptor(:stt, "deepgram", model) when model in ["flux", "flux-general-multi"],
-    do:
-      field(
-        true,
-        "automatic",
-        Enum.filter(Vxpipe.CallEngine.Speech.ConversationLanguages.supported_tags(), fn tag ->
-          hd(String.split(tag, "-", parts: 2)) in @flux
-        end)
-      )
+  def descriptor(:stt, "deepgram", model),
+    do: Vxpipe.Providers.Deepgram.Recognition.language_field(model)
 
   def descriptor(:stt, "google", "gemini-3.5-transcribe-live"),
     do: field(true, "automatic", Vxpipe.Providers.Google.STT.languages())
@@ -146,6 +136,18 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
 
   def descriptor(:tts, "rime", "coda"), do: field(false, "en", ~w(en es fr pt de ja ar hi it nl))
   def descriptor(:tts, "deepgram", "flux"), do: field(false, "en", ["en"])
+
+  def descriptor(:stt, provider, model) do
+    alias Vxpipe.CallEngine.Speech.{STTOffering, STTOfferings}
+
+    with {:ok, catalog} <- STTOfferings.installed(provider),
+         {:ok, offer} <- STTOfferings.fetch(catalog, :stt, provider, model) do
+      STTOffering.languages(offer)
+    else
+      _ -> nil
+    end
+  end
+
   def descriptor(_kind, _provider, _model), do: nil
 
   def valid?(_kind, _provider, _model, []), do: true

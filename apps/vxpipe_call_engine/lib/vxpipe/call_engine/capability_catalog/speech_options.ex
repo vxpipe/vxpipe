@@ -558,6 +558,16 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     {:error, :unsupported_capability}
   end
 
+  def speech_options(%CapabilitySelection{kind: :speech_to_text, provider: provider} = selection) do
+    alias Vxpipe.CallEngine.Speech.{STTOffering, STTOfferings}
+    languages = CapabilitySelection.languages(selection)
+
+    with {:ok, catalog} <- STTOfferings.installed(provider),
+         {:ok, offer} <- STTOfferings.fetch(catalog, :stt, provider, selection.model) do
+      STTOffering.selection_options(offer, selection.options, languages, selection.vad)
+    end
+  end
+
   def speech_options(_selection), do: {:error, :unsupported_capability}
 
   defp validate_turn_control(options) do

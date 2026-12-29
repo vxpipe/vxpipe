@@ -8,7 +8,6 @@ defmodule Vxpipe.Providers.Deepgram.Flux do
   @maximum_request_id_bytes 128
   @maximum_transcript_bytes 65_536
   @maximum_trigger_bytes 64
-  @encodings [:linear16, :opus]
 
   @derive {Inspect, only: [:model, :encoding, :sample_rate]}
   @enforce_keys [:api_key, :model, :encoding, :sample_rate]
@@ -22,15 +21,9 @@ defmodule Vxpipe.Providers.Deepgram.Flux do
           sample_rate: pos_integer()
         }
 
-  alias Vxpipe.CallEngine.Speech.Model
+  alias Vxpipe.Providers.Deepgram.Recognition
 
-  def models do
-    [
-      Model.new("flux-general-en", "Flux General English", false),
-      Model.new("flux-general-multi", "Flux General Multilingual", true)
-    ]
-    |> Enum.map(&Map.put(&1, :options, %{"encoding" => "linear16", "sample_rate" => 16_000}))
-  end
+  defdelegate models(), to: Recognition
 
   def new(options) when is_list(options) do
     api_key = Keyword.get(options, :api_key)
@@ -54,33 +47,17 @@ defmodule Vxpipe.Providers.Deepgram.Flux do
 
   @doc false
   def validate_options(options) do
-    model = wire_model(options)
-    encoding = Keyword.get(options, :encoding)
-    sample_rate = Keyword.get(options, :sample_rate)
-
-    if model in ["flux-general-en", "flux-general-multi"] and
-         valid_languages?(model, Keyword.get(options, :language_hints, [])) and
-         encoding in @encodings and
-         is_integer(sample_rate) and sample_rate > 0,
-       do: :ok,
-       else: {:error, :invalid_configuration}
+    with {:ok, _} <- Recognition.configure(Keyword.delete(options, :api_key)), do: :ok
   end
 
-  def wire_model(options) do
-    case Keyword.get(options, :model, "flux-general-en") do
-      "flux" -> "flux-general-multi"
-      model -> model
+  defdelegate wire_model(options), to: Recognition
+
+  def valid_languages?(model, codes) do
+    case Recognition.offering(model) do
+      {:ok, offer} -> Vxpipe.CallEngine.Speech.STTOffering.valid_hints?(offer, codes)
+      _ -> false
     end
   end
-
-  def valid_languages?("flux-general-en", languages), do: languages == []
-
-  def valid_languages?(model, codes)
-      when model in ["flux", "flux-general-multi"] and is_list(codes) do
-    Vxpipe.CallEngine.Speech.ModelLanguages.valid?(:stt, "deepgram", model, codes)
-  end
-
-  def valid_languages?(_model, _codes), do: false
 
   def public_options(config) do
     options = [model: config.model, encoding: config.encoding, sample_rate: config.sample_rate]

@@ -3,34 +3,24 @@ defmodule Vxpipe.Providers.Deepgram.Speech do
 
   alias Vxpipe.Providers.Deepgram
 
-  def selection_options(kind, model, input, []), do: selection_options(kind, model, input)
+  def selection_options(:text_to_speech, model, input, []),
+    do: selection_options(:text_to_speech, model, input)
 
   def selection_options(:text_to_speech, "flux", input, ["en"]),
     do: selection_options(:text_to_speech, "flux", input)
 
   def selection_options(:speech_to_text, model, input, languages) do
-    {wire_model, hints} =
-      case {model, languages} do
-        {"flux", ["en"]} -> {"flux-general-en", []}
-        {"flux-general-en", ["en"]} -> {"flux-general-en", []}
-        {"flux", codes} -> {"flux-general-multi", codes}
-        {id, codes} -> {id, codes}
-      end
+    {id, hints} = Deepgram.Recognition.selection(model, languages)
 
-    with {:ok, options} <- selection_options(:speech_to_text, wire_model, input) do
-      {:ok, if(hints == [], do: options, else: Keyword.put(options, :language_hints, hints))}
+    with {:ok, offer} <- Deepgram.Recognition.offering(id) do
+      Vxpipe.CallEngine.Speech.STTOffering.selection_options(offer, input, hints, false)
     end
   end
 
-  def selection_options(:speech_to_text, "flux", input),
-    do: selection_options(:speech_to_text, "flux-general-multi", input)
+  def selection_options(_kind, _model, _input, _languages), do: {:error, :unsupported_capability}
 
-  def selection_options(:speech_to_text, model, input) when is_map(input) do
-    with {:ok, options} <- normalize(input),
-         {:ok, encoding} <- encoding(Keyword.get(options, :encoding)) do
-      {:ok, options |> Keyword.put(:encoding, encoding) |> Keyword.put(:model, model)}
-    end
-  end
+  def selection_options(:speech_to_text, model, input),
+    do: selection_options(:speech_to_text, model, input, [])
 
   def selection_options(:text_to_speech, "flux", input) when is_map(input) do
     with {:ok, options} <- normalize(input, [:voice]),
