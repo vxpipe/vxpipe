@@ -33,6 +33,10 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
                 audio_only_opening?: false
               ]
 
+  def supports?(%{private_notices?: true}, :private_notice), do: true
+  def supports?(%{audio_only_opening?: true}, :audio_only_opening), do: true
+  def supports?(_, _), do: false
+
   def valid_rates?(%__MODULE__{input_rate: input, output_rate: output}),
     do: is_integer(input) and input > 0 and is_integer(output) and output > 0
 

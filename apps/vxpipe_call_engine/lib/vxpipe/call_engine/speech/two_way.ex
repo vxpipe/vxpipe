@@ -108,7 +108,12 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   def voice_catalog(offer),
     do: Map.fetch!(offer.protocol.speech_protocol().voices, offer.rules.voice_source)
 
-  def accepts_notices?(offer), do: offer.session.profile().private_notices?
+  def accepts_notices?(offer), do: Profile.supports?(offer.session.profile(), :private_notice)
+
+  def audio_only_opening?(session) do
+    Offering.implements?(session, profile: 0) and
+      Profile.supports?(session.profile(), :audio_only_opening)
+  end
 
   def public_model(offer),
     do:

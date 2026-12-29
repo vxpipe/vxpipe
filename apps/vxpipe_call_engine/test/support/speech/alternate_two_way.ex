@@ -1,0 +1,109 @@
+defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
+  @moduledoc "Unregistered test host with its own wire dialect and one restricted Live model."
+  use GenServer
+
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, Models, Offering, TwoWay}
+  alias Vxpipe.CallEngine.Speech.AlternateTwoWay.{Continuous, Turns}
+  alias Vxpipe.CallEngine.VoiceCatalog.Query
+
+  def offerings(order \\ :forward) do
+    host = %{provider: :guest, capability: :sts, limits: [], protocols: [Turns, Continuous]}
+
+    entries = [
+      entry("gemini-live-1", Models.GeminiLive, :live_1, []),
+      entry("gemini-4-live", Models.GeminiLive, :live_4,
+        controls: ["provider"],
+        languages: ["en-US"]
+      ),
+      entry("gemini-3.8-live", Models.GeminiLive, :live_3_8, []),
+      entry("gemini-live-duplex-1", Models.GeminiLive, :duplex_1, protocol: Continuous)
+    ]
+
+    Offering.new(
+      host,
+      [protocol: Turns],
+      if(order == :reverse, do: Enum.reverse(entries), else: entries)
+    )
+  end
+
+  defp entry(id, model, variant, settings) do
+    choice = Offering.entry(id, model, variant, id == "gemini-live-1", settings)
+    %{choice | upstream: "alternate/" <> id}
+  end
+
+  def entries(session) do
+    with {:ok, all} <- offerings(), do: {:ok, Enum.filter(all, &(&1.session == session))}
+  end
+
+  def filters, do: []
+  def list(scope, query, _, _), do: Query.page([voice(scope)], query)
+  def get(scope, id, _, _), do: {:ok, Enum.find([voice(scope)], &(&1.id == id))}
+
+  defp voice(%{model: id}) do
+    {:ok, offer} = Offering.for_options(__MODULE__, [model: id], nil)
+    %{id: offer.rules.voice_default, name: "Guest", attributes: []}
+  end
+
+  def configure(session, options) do
+    with {:ok, offer} <- Offering.for_options(session, options, nil),
+         do: TwoWay.configure(offer, options)
+  end
+
+  def prepare(protocol, options) do
+    with true <- Offering.keywords?(options),
+         {key, public} when is_binary(key) <- Keyword.pop(options, :api_key),
+         {:ok, offer} <- Offering.for_options(protocol, public, nil),
+         {:ok, _settings} <- TwoWay.validate(offer, public) do
+      {:ok,
+       struct!(protocol, model: offer.id, public: public, api_key: key, wire: offer.upstream)}
+    else
+      _ -> {:error, :invalid_configuration}
+    end
+  end
+
+  @impl true
+  def init(options) do
+    channel = options |> Keyword.fetch!(:channel) |> GenServer.whereis()
+    private = Keyword.fetch!(options, :private)
+    config = Keyword.fetch!(private, :config)
+    observer = private |> Keyword.fetch!(:wire_options) |> Keyword.fetch!(:observer)
+    :ok = config.__struct__.validate(config)
+    :ok = Channel.bind(channel)
+    send(observer, {:alternate_setup, self(), config.wire, config.system_prompt})
+
+    {:ok,
+     %{
+       channel: channel,
+       observer: observer,
+       wire: config.wire,
+       protocol: config.__struct__,
+       control: config.public[:turn_control]
+     }}
+  end
+
+  @impl true
+  def handle_info({:accepted, wire}, %{wire: wire} = state) do
+    :ok = Event.emit(state.channel, :ready, readiness: :provider_acknowledged)
+    {:noreply, state}
+  end
+
+  @impl true
+  def handle_call({:input, ctx, {:activity, boundary}}, _, %{control: "external"} = state),
+    do: notify(state, :alternate_activity, ctx, boundary)
+
+  def handle_call({:input, ctx, {:opening, _, opening}}, _, state),
+    do: notify(state, :alternate_opening, ctx, opening)
+
+  def handle_call({:input, ctx, {:platform_event, _, event}}, _, %{protocol: Turns} = state),
+    do: notify(state, :alternate_notice, ctx, event.event)
+
+  def handle_call({:input, ctx, {:audio, pcm}}, _, state),
+    do: notify(state, :alternate_input, ctx, pcm)
+
+  def handle_call({:input, _, _}, _, state), do: {:reply, {:error, :unsupported_operation}, state}
+
+  defp notify(state, kind, context, payload) do
+    send(state.observer, {kind, self(), context, payload})
+    {:reply, :ok, state}
+  end
+end
