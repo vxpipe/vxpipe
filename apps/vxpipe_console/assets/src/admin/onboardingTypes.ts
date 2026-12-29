@@ -30,7 +30,6 @@ export type OnboardingPageState = {
     | { status: "ready"; key: string; name: string }
     | { status: "unavailable"; name: string; message: string };
   providers: OnboardingProvider[];
-  servicesReady?: boolean;
 };
 
 export type OnboardingCredentialSubmit = (draft: CredentialDraft) => void;

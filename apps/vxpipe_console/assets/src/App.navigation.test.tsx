@@ -108,7 +108,7 @@ test("Demo reopens onboarding until dashboard completion succeeds", async () => 
     return base(input);
   });
   const first = render(<App csrfToken="csrf" fetchImpl={fetchImpl} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Connect MCP" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Continue to MCP (optional)" }));
   fireEvent.click(await screen.findByRole("button", { name: "Go to dashboard" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not finish onboarding");
   expect(window.location.pathname).toBe("/getting-started");
@@ -341,13 +341,19 @@ test.each([true, false])("named tenant creation skips Demo and respects service 
   fireEvent.change(await screen.findByRole("textbox", { name: "Give your tenant a name" }), { target: { value: "Beta" } });
   fireEvent.click(screen.getByRole("button", { name: "Create tenant" }));
   if (serviceAccess) {
-    expect(await screen.findByRole("heading", { name: "Beta is ready" })).toBeVisible();
+    const checklist = await screen.findByRole("complementary", { name: "Capabilities" });
+    expect(within(checklist).getAllByText("Missing")).toHaveLength(6);
+    expect(screen.getByLabelText("Setup progress")).toHaveTextContent("Tenant createdBeta");
+    expect(screen.queryByRole("tablist", { name: "Connect services to" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Add / })).toBeNull();
+    expect(screen.getByText("Ask an administrator to connect services for this tenant.")).toBeVisible();
     expect(window.location.pathname).toBe(`/t/${other}/getting-started`);
     expect(screen.queryByText("Demo tenant")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Connect MCP" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue to MCP (optional)" }));
     fireEvent.click(await screen.findByRole("button", { name: "Go to dashboard" }));
   }
   expect(fetchImpl.mock.calls.some(([url]) => String(url).includes("/demo-tenant"))).toBe(false);
+  expect(fetchImpl.mock.calls.some(([url]) => String(url).startsWith("/api/platform/"))).toBe(false);
   await waitFor(() => expect(window.location.pathname).toBe(`/t/${other}/dashboard`));
   if (!serviceAccess) expect(fetchImpl.mock.calls.some(([url]) => String(url).includes("/onboarding/"))).toBe(false);
   expect(fetchImpl).toHaveBeenCalledWith("/api/tenants", expect.objectContaining({ method: "POST", body: JSON.stringify({ name: "Beta" }), headers: expect.objectContaining({ "x-csrf-token": "csrf" }) }));

@@ -1,5 +1,5 @@
 import type { BreadcrumbItem } from "./admin/Breadcrumbs";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ConnectionLoadingDialog } from "./admin/ConnectionLoadingDialog";
 import { RemoveCredentialsDialog } from "./admin/RemoveCredentialsDialog";
 import { AdminShell } from "./admin/AdminShell";
@@ -116,6 +116,12 @@ export function ScopedServicesApp({
       ? "/api/platform"
       : `/api/tenants/${encodeURIComponent(tenantKey)}`;
   const directoryUrl = `${prefix}/${tenantKey === null ? "services" : "service-bindings"}`;
+
+  // The Add button disappears on save. Focus the stable group after React
+  // removes inert from it, even when the directory is still refreshing.
+  useLayoutEffect(() => {
+    if (inline && !dialogOpen && notice?.kind === "success") main.current?.focus();
+  }, [inline, dialogOpen, notice]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -357,7 +363,7 @@ export function ScopedServicesApp({
         setRetry(value => value + 1);
         if (activeModal) setModal(null);
         setNotice({ message: operation === "removal" ? "Credentials removed." : "Service saved.", kind: "success" });
-        requestAnimationFrame(() => cardProvider ? main.current?.focus() : trigger.current?.focus());
+        if (!inline) requestAnimationFrame(() => cardProvider ? main.current?.focus() : trigger.current?.focus());
         return;
       }
       const reloaded = await fetchImpl(directoryUrl, {
@@ -442,7 +448,7 @@ export function ScopedServicesApp({
           onSessionExpired={onSessionExpired} onSaved={() => {
             setModal(null); setRetry(value => value + 1); onConnectionsChanged?.();
             setNotice({ kind: "success", message: "Telnyx connection saved." });
-            requestAnimationFrame(() => trigger.current?.focus());
+            if (!inline) requestAnimationFrame(() => trigger.current?.focus());
           }} />
       ) : modal ? (
         <ServiceSetupModal
@@ -470,7 +476,7 @@ export function ScopedServicesApp({
                 message: undefined,
               });
           }}
-          onManagePlatform={() => onNavigate("/admin/platform/services")}
+          onManagePlatform={inline ? undefined : () => onNavigate("/admin/platform/services")}
           onOverride={
             tenantKey
               ? () => {
@@ -493,6 +499,7 @@ export function ScopedServicesApp({
   return (
     <ScopedServicesView
       inline={inline} dialogOpen={dialogOpen} loading={phase === "loading"} denied={accessDenied}
+      inlineLabel={tenantKey === null ? "Platform services" : "Tenant services"}
       onMain={element => { main.current = element; }} overlay={overlay}
       notice={notice ? { ...notice, onDismiss: () => setNotice(null) } : undefined}
       bindings={!renderInventory && canEdit && phase === "ready" ? named.map(binding => ({
@@ -524,7 +531,12 @@ export function ScopedServicesApp({
               onManage={(provider, bindingName) => {
                 const next = { provider, bindingName, status: "idle" as const };
                 if (provider === "telnyx" && (!bindingName || bindingName === "telnyx")) open(next);
-                else void withNativeSettings({ provider, bindingName, operation: "manage" }, () => open(next));
+                else void withNativeSettings({ provider, bindingName, operation: "manage" }, settings => {
+                  // Add on the tenant tab explicitly requests a local credential, even when inherited.
+                  const overriding = inline && tenantKey !== null && !bindingName &&
+                    settings.bindings.some(item => item.provider === provider && item.name === provider && item.source === "platform");
+                  open({ ...next, overriding });
+                });
               }} />
           </>
         ) : phase === "loading" ? (
@@ -557,10 +569,11 @@ export function ScopedServicesApp({
 }
 
 export function ScopedServicesView({
-  inline, dialogOpen, loading, denied, onMain, children, bindings, footer, notice, overlay,
+  inline, inlineLabel, dialogOpen, loading, denied, onMain, children, bindings, footer, notice, overlay,
   breadcrumbs, back, headerActions,
 }: {
   inline: boolean;
+  inlineLabel?: string;
   dialogOpen: boolean;
   loading: boolean;
   denied?: boolean;
@@ -578,6 +591,7 @@ export function ScopedServicesView({
   const content = (
     <>
       <Container ref={onMain} className={inline ? undefined : "tenant-setup"} tabIndex={-1}
+        role={inline ? "group" : undefined} aria-label={inline ? inlineLabel : undefined}
         inert={dialogOpen || undefined} aria-hidden={dialogOpen || undefined} aria-busy={loading}>
         {denied ? <PageNotice kind="unavailable" title="Access unavailable"
           message="Your role does not allow this action." /> : children}

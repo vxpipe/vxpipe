@@ -35,8 +35,7 @@ import { navigationFixture, type Persona } from "./navigationFixtures";
 import { parseAvailableUpdate, type ReleaseProjection } from "./navigationApi";
 import { NavigationShell } from "./NavigationShell";
 import { NavigationEditor } from "./NavigationEditor";
-import { OnboardingPreview } from "./OnboardingPreview";
-import type { SetupProviderId } from "../setupCatalog";
+import { OnboardingPreview, type SetupFixture } from "./OnboardingPreview";
 import { NavigationServices } from "./NavigationServices";
 import { landingPath, navigationItems, tenantAccess, visibleTenants } from "./navigationPolicy";
 import "./navigation.css";
@@ -59,7 +58,8 @@ function WebhookKeysFixture({ outcome }: { outcome: WebhookOutcome }) {
 }
 
 export type NavigationState = "ready" | "loading" | "unavailable" | "empty";
-export function NavigationJourney({ persona = "all", initialPath = "/", theme = "dark", state = "ready", pickerState = "ready", initialTenants = tenants, release, directoryPageSize = 25, creationOutcome = "ready", tenantEditOutcome = "ready", initialTenantDetails = {}, identity, recentCallsUnavailable = false, webhookOutcome = "ready" }: {
+export function NavigationJourney({ persona = "all", initialPath = "/", theme = "dark", state = "ready", pickerState = "ready", initialTenants = tenants, initialSetup = [], release, directoryPageSize = 25, creationOutcome = "ready", tenantEditOutcome = "ready", initialTenantDetails = {}, identity, recentCallsUnavailable = false, webhookOutcome = "ready" }: {
+  initialSetup?: SetupFixture[];
   release?: ReleaseProjection;
   webhookOutcome?: WebhookOutcome;
   recentCallsUnavailable?: boolean;
@@ -85,7 +85,7 @@ export function NavigationJourney({ persona = "all", initialPath = "/", theme = 
   const [path, setPath] = useState(firstRun ? "/getting-started" : entryPath);
   const demo = directoryTenants[0];
   const [onboardingPending, setOnboardingPending] = useState(firstRun || initialPath === "/getting-started");
-  const [setupServices, setSetupServices] = useState<SetupProviderId[]>([]);
+  const [setupServices, setSetupServices] = useState(initialSetup);
   const [selection, setSelection] = useState<string>();
   const [signedOut, setSignedOut] = useState(false);
   const [loginNotice, setLoginNotice] = useState<string>();
@@ -184,9 +184,14 @@ export function NavigationJourney({ persona = "all", initialPath = "/", theme = 
   const setupTenant = namedSetup ? tenant : demo;
   if (setupTenant && (namedSetup || path === "/getting-started" || (onboardingPending && path === `/t/${setupTenant.key}/dashboard`))) {
     return shell(<OnboardingPreview key={setupTenant.key} tenant={setupTenant} namedTenant={namedSetup}
+      platformState={phase === "loading" || phase === "unavailable" ? phase : "ready"}
       canEdit={tenantAccess(role, user, setupTenant, "tenant_api_keys") === "write"}
       canEditApplications={tenantAccess(role, user, setupTenant, "tenant_services") === "write"} connected={setupServices}
-      onConnect={id => setSetupServices(current => current.includes(id) ? current : [...current, id])}
+      canEditPlatform={canWritePlatformServices(role)}
+      onChange={(tenantKey, services) => setSetupServices(current => [
+        ...current.filter(row => row.tenantKey !== tenantKey),
+        ...services.map(row => ({ ...row, tenantKey })),
+      ])}
       onDashboard={async () => { if (!namedSetup) setOnboardingPending(false); navigate(`/t/${setupTenant.key}/dashboard`); }} />);
   }
   const back = link("/tenants", "Back to tenants");
@@ -195,7 +200,6 @@ export function NavigationJourney({ persona = "all", initialPath = "/", theme = 
     if (creationOutcome === "pending") await new Promise<void>(() => {});
     const next = { id: `example-${directoryTenants.length}`, key: `example_tenant_${directoryTenants.length}`, createdAt: new Date().toISOString(), name };
     setDirectoryTenants(current => [...current, next]);
-    setSetupServices([]);
     const setup = hasTenantServiceRead(role, membershipAccess(user, next.key));
     navigate(`/t/${next.key}/${setup ? "getting-started" : "dashboard"}`);
   }} /> : <TenantFormError reason="creation" back={back} />);

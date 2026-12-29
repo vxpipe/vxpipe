@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AdminShell } from "./AdminShell";
 import { Button } from "./Button";
+import { OnboardingCapabilities } from "./OnboardingCapabilities";
+import { voiceServicesReady, type ServiceCapability } from "./setupCatalog";
 import "./onboarding.css";
 import type {
   OnboardingCredentialSubmit,
@@ -60,6 +62,7 @@ export function OnboardingPage({
   onTestCredential,
   onRetry,
   serviceControls,
+  serviceChecklist,
   onDashboard,
   mcpEndpoint,
 }: {
@@ -70,6 +73,7 @@ export function OnboardingPage({
   onTestCredential?: OnboardingCredentialTest;
   onRetry?: () => void;
   serviceControls?: ReactNode;
+  serviceChecklist?: ReadonlySet<ServiceCapability>;
   mcpEndpoint?: string;
   onDashboard?: () => Promise<void>;
 }) {
@@ -79,14 +83,15 @@ export function OnboardingPage({
   const [leaving, setLeaving] = useState(false);
   const [exitFailed, setExitFailed] = useState(false);
   const tenantReady = state.tenant.status === "ready";
+  const tenantCreated = Boolean(serviceChecklist && state.namedTenant && tenantReady);
   const [mcpSelected, setMcpSelected] = useState(false);
   const activeEndpoint = tenantReady && mcpSelected ? mcpEndpoint : undefined;
   const scrollArea = useRef<HTMLElement>(null);
   const mcpHeading = useRef<HTMLHeadingElement>(null);
   const connectButton = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
-  const providersValid = serviceControls
-    ? state.servicesReady === true
+  const providersValid = serviceChecklist
+    ? voiceServicesReady(serviceChecklist)
     : state.providers.length > 0 &&
       state.providers.every((provider) => provider.status === "valid");
 
@@ -111,7 +116,7 @@ export function OnboardingPage({
 
   return (
     <AdminShell breadcrumbs={[{ label: "Getting started" }]} theme={theme}>
-      <div className="onboarding-page">
+      <div className="onboarding-page" data-checklist={serviceChecklist ? true : undefined}>
       <main ref={scrollArea} className="onboarding-scroll" aria-label="Onboarding setup" tabIndex={0}>
         <div className="onboarding-inner">
         <header className="mb-6 max-w-[70ch]">
@@ -122,12 +127,12 @@ export function OnboardingPage({
 
         <ol
           aria-label="Setup progress"
-          className={`mb-6 grid border-y border-[var(--admin-line)] sm:divide-x sm:divide-[var(--admin-line)] ${mcpEndpoint ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}
+          className={`onboarding-progress mb-6 grid border-y border-[var(--admin-line)] sm:divide-x sm:divide-[var(--admin-line)] ${mcpEndpoint ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}
         >
           <ProgressStep
             complete={tenantReady}
-            label={state.namedTenant ? "Tenant" : "Demo tenant"}
-            value={tenantReady ? "Ready" : state.namedTenant ? "Loading" : "Creating"}
+            label={tenantCreated ? "Tenant created" : state.namedTenant ? "Tenant" : "Demo tenant"}
+            value={tenantCreated ? state.tenant.name : tenantReady ? "Ready" : state.namedTenant ? "Loading" : "Creating"}
           />
           <ProgressStep
             complete={providersValid}
@@ -151,33 +156,34 @@ export function OnboardingPage({
 
         <div className="overflow-hidden rounded-sm border border-[var(--admin-line)] bg-[var(--admin-panel)]">
           <div hidden={!!activeEndpoint}>
-            <TenantSection namedTenant={state.namedTenant} tenant={state.tenant} onRetry={onRetry} />
+            {!tenantCreated && <TenantSection namedTenant={state.namedTenant} tenant={state.tenant} onRetry={onRetry} />}
 
             {tenantReady ? (
-              <section aria-labelledby="services-heading" className="border-t border-[var(--admin-line)] p-4 sm:p-6">
-                <div className="mb-5 max-w-[70ch]">
-                  <h2 className="text-lg font-bold" id="services-heading">Connect your services</h2>
-                </div>
-                {serviceControls ?? (
-                  state.providers.length === 0 && onSelectProviders ? (
-                  <ProviderSelection
-                    onChange={setSelectedProviders}
-                    onContinue={() => onSelectProviders(selectedProviders)}
-                    selected={selectedProviders}
-                  />
-                ) : (
-                  <div className="divide-y divide-[var(--admin-row-line)] border-y border-[var(--admin-line)]">
-                    {state.providers.map((provider) => (
-                      <ProviderSetup
-                        key={provider.provider}
-                        onSubmit={onSubmitCredential}
-                        onTest={onTestCredential}
-                        provider={provider}
-                      />
-                    ))}
-                  </div>
-                ))}
-              </section>
+              <div className={serviceChecklist ? "onboarding-services" : undefined}>
+                {serviceChecklist && <OnboardingCapabilities covered={serviceChecklist} />}
+                <section aria-labelledby="services-heading" className="border-t border-[var(--admin-line)] p-4 sm:p-6">
+                  <h2 className="mb-5 text-lg font-bold" id="services-heading">Connect your services</h2>
+                  {serviceControls ?? (
+                    state.providers.length === 0 && onSelectProviders ? (
+                    <ProviderSelection
+                      onChange={setSelectedProviders}
+                      onContinue={() => onSelectProviders(selectedProviders)}
+                      selected={selectedProviders}
+                    />
+                  ) : (
+                    <div className="divide-y divide-[var(--admin-row-line)] border-y border-[var(--admin-line)]">
+                      {state.providers.map((provider) => (
+                        <ProviderSetup
+                          key={provider.provider}
+                          onSubmit={onSubmitCredential}
+                          onTest={onTestCredential}
+                          provider={provider}
+                        />
+                      ))}
+                    </div>
+                  ))}
+                </section>
+              </div>
             ) : null}
           </div>
           {activeEndpoint && <PlatformMcpSetup endpoint={activeEndpoint} />}
@@ -189,7 +195,10 @@ export function OnboardingPage({
           {activeEndpoint && <Button disabled={leaving} onClick={backToServices}>Back to services</Button>}
           <div className={mcpEndpoint ? "ml-auto max-[760px]:w-full" : "onboarding-dashboard"}>
             {mcpEndpoint && !activeEndpoint ? (
-              <Button ref={connectButton} className="max-[760px]:w-full" variant="primary" onClick={showMcp}>Connect MCP<ArrowRight size={16} aria-hidden /></Button>
+              <Button ref={connectButton} className="max-[760px]:w-full"
+                variant={serviceChecklist && !providersValid ? "default" : "primary"} onClick={showMcp}>
+                {serviceChecklist ? "Continue to MCP (optional)" : "Connect MCP"}<ArrowRight size={16} aria-hidden />
+              </Button>
             ) : (
               <>
                 {exitFailed && <p role="alert">Could not finish onboarding. Try again.</p>}
@@ -226,7 +235,7 @@ function ProgressStep({
   const content = (
     <>
       <span
-        className={`flex size-6 shrink-0 items-center justify-center rounded-full border ${complete ? "border-[var(--admin-green)] text-[var(--admin-green)]" : "border-[var(--admin-line)] text-[var(--admin-muted)]"}`}
+        className={`onboarding-marker flex size-6 shrink-0 items-center justify-center rounded-full border ${complete ? "border-[var(--admin-green)] text-[var(--admin-green)]" : "border-[var(--admin-line)] text-[var(--admin-muted)]"}`}
       >
         {complete ? (
           <Check aria-hidden="true" size={14} />
@@ -236,11 +245,11 @@ function ProgressStep({
       </span>
       <span className="min-w-0">
         <span className={`block font-mono text-xs font-bold uppercase tracking-[0.05em] ${onSelect ? "underline underline-offset-4" : ""}`}>{label}</span>
-        <span className="block text-xs text-[var(--admin-muted)]">{value}</span>
+        <span className="onboarding-step-value block text-xs text-[var(--admin-muted)]">{value}</span>
       </span>
     </>
   );
-  const layout = "flex w-full items-center gap-3 px-4 py-3 text-left";
+  const layout = "onboarding-step flex w-full items-center gap-3 px-4 py-3 text-left";
   return (
     <li aria-current={current ? "step" : undefined} className="aria-[current=step]:bg-[var(--admin-soft)]">
       {onSelect ? (

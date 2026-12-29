@@ -83,7 +83,7 @@ test("retries a failed effective directory read without treating it as empty set
   expect(screen.queryByText("Inherited from platform")).not.toBeInTheDocument();
 });
 
-test("onboarding shows inherited services without sending users to the inventory", async () => {
+test("inherited services count without appearing in tenant connections", async () => {
   window.history.replaceState({}, "", "/admin/onboarding");
   const fetchImpl = vi.fn((url: RequestInfo | URL) => {
     if (url === "/api/onboarding/demo-tenant")
@@ -113,7 +113,12 @@ test("onboarding shows inherited services without sending users to the inventory
   expect(
     screen.queryByRole("heading", { name: "Deepgram" }),
   ).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Review Google AI Studio" })).toHaveTextContent("LLM");
+  expect(screen.queryByRole("button", { name: "Review Google AI Studio" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Add Google AI Studio" })).toBeEnabled();
+  const checklist = screen.getByRole("complementary", { name: "Capabilities" });
+  expect(checklist).toHaveTextContent("Language modelCovered");
+  expect(checklist).toHaveTextContent("Speech-to-textCovered");
+  expect(checklist).not.toHaveTextContent(/Deepgram|Google|Platform/);
   expect(screen.queryByLabelText("API key")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Manage services" })).not.toBeInTheDocument();
 });
@@ -129,7 +134,7 @@ test("a connected named binding can supply speech capabilities", async () => {
           bindings: [
             binding("google"),
             binding("deepgram", "unavailable"),
-            binding("deepgram", "connected", "another-speech"),
+            { ...binding("deepgram", "connected", "another-speech"), source: "tenant" },
           ],
         }),
   );
@@ -171,7 +176,7 @@ test("adds a missing onboarding service through its logo button", async () => {
       connected = true;
       return response({}, 201);
     }
-    return response({ tenant, bindings: connected ? [binding("deepgram"), binding("google")] : [binding("deepgram")],
+    return response({ tenant, bindings: connected ? [binding("deepgram"), { ...binding("google"), source: "tenant" }] : [binding("deepgram")],
       model_catalog: modelCatalogFixture, provider_capabilities: providerCapabilities });
   });
   render(<App csrfToken="csrf" fetchImpl={withSession(fetchImpl)} />);
@@ -179,6 +184,7 @@ test("adds a missing onboarding service through its logo button", async () => {
   fireEvent.change(await screen.findByLabelText("API key"), { target: { value: "example-google-key" } });
   fireEvent.click(within(screen.getByRole("dialog", { name: "Google AI Studio" })).getByRole("button", { name: "Save" }));
   expect(await screen.findByRole("button", { name: "Review Google AI Studio" })).toBeVisible();
+  expect(screen.getByRole("complementary", { name: "Capabilities" })).toHaveTextContent("Language modelCovered");
   expect(screen.getByLabelText("Setup progress")).toHaveTextContent("Connected");
   expect(screen.queryByRole("button", { name: "Create sample" })).toBeNull();
 });
@@ -197,7 +203,7 @@ test("uses the trusted MCP resource and allows skipping services and OAuth", asy
       : response({ tenant, model_catalog: modelCatalogFixture, provider_capabilities: providerCapabilities, bindings: [binding("google"), binding("deepgram"), binding("telnyx", "unavailable")] }),
   );
   render(<App csrfToken="csrf" fetchImpl={withSession(fetchImpl)} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Connect MCP" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Continue to MCP (optional)" }));
   expect(screen.getByText("https://install.example.com/mcp")).toBeVisible();
   expect(screen.getByText(/Installing the skill grants no access/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Go to dashboard" })).toBeEnabled();
@@ -214,7 +220,7 @@ test.each(["https://[::1]:4000/mcp+v1", "http://[::1]:4000/mcp"])("quotes the sh
     url === "/api/onboarding/demo-tenant" ? response({ tenant, mcp_endpoint: endpoint }) :
       response({ tenant, model_catalog: modelCatalogFixture, provider_capabilities: {}, bindings: [] }));
   render(<App csrfToken="csrf" fetchImpl={withSession(fetchImpl)} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Connect MCP" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Continue to MCP (optional)" }));
   expect(screen.getByText(endpoint)).toBeVisible();
   fireEvent.mouseDown(screen.getByRole("tab", {name: "Codex"}), {button: 0});
   expect(screen.getByRole("tabpanel")).toHaveTextContent(`--url '${endpoint}'`);
