@@ -54,7 +54,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
 
   defp resolve_adapter(%Offering{} = offer, selection, tenant, options, _kind) do
     case offer.protocol.speech_protocol().transport do
-      :local -> LocalBinding.resolve(offer, selection, tenant, options)
+      :local -> LocalBinding.resolve(offer, selection, options)
       _ -> NativeBinding.resolve(offer, selection, tenant, options)
     end
   end

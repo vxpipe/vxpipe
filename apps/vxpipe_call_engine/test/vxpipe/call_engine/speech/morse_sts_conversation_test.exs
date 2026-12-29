@@ -74,6 +74,61 @@ defmodule Vxpipe.CallEngine.Speech.MorseSTSConversationTest do
     end
   end
 
+  test "a second local host shares the codec without requesting credentials or changing the installed offering" do
+    alias Vxpipe.CallEngine.{SpeechToSpeechRuntime, TestTenantCredentialSource}
+    alias Vxpipe.CallEngine.Flow.CapabilitySelection
+    alias Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation
+    alias Vxpipe.CallEngine.Speech.{AlternateTwoWay.Tones, LocalBinding, Offering, Offerings}
+
+    assert {:ok, [guest]} = Tones.offerings()
+    assert {:ok, installed} = Offerings.resolve(:sts, "morse_code", "morse")
+    assert {:error, _} = Offerings.resolve(:sts, "guest", "morse")
+    assert guest.model == installed.model and guest.variant == installed.variant
+    assert {:error, _} = Tones.configure(sample_rate: 48_000)
+    assert {:error, _} = Tones.configure(turn_control: "hybrid")
+    assert {:ok, _} = installed.session.configure(sample_rate: 48_000, turn_control: "hybrid")
+
+    selection = %CapabilitySelection{
+      provider: "guest",
+      model: "morse",
+      kind: :speech_to_speech,
+      credential_name: nil,
+      options: %{},
+      provider_options: %{}
+    }
+
+    options = [credential_source: {TestTenantCredentialSource, {self(), %{}}}]
+    assert {:error, _} = Offering.selection_options(installed, selection)
+
+    assert {:error, _} =
+             LocalBinding.resolve(guest, %{selection | credential_name: "default"}, options)
+
+    refute_received {:tenant_credential_resolved, _, _, _}
+    resolved = LocalBinding.resolve(guest, selection, options)
+    refute_received {:tenant_credential_resolved, _, _, _}
+    assert {:ok, {Tones, []} = selected, []} = resolved
+
+    activation = %SpeechToSpeechActivation{system_prompt: "guest", tools: []}
+    assert {:ok, ^selected, private} = SpeechToSpeechRuntime.provider(selected, [], activation)
+
+    assert {:ok, [name: "guest", model: "morse"]} =
+             SpeechToSpeechRuntime.usage_identity(Tones, [])
+
+    assert {:ok, descriptor} = Tones.configure([])
+    assert {:error, _} = LocalBinding.fetch([installed], descriptor)
+    assert {:ok, ^guest} = LocalBinding.fetch([installed, guest], descriptor)
+
+    session = start_session(provider: Tones, owner: self(), private: private)
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :ready} = ready}
+    assert :ok = Session.ack(session, ready)
+    provider = Session.provider(session)
+    monitor = Process.monitor(provider)
+    first = exchange(session, "HI")
+    refute first == exchange(session, "OK")
+    assert :ok = Session.close(session)
+    assert_receive {:DOWN, ^monitor, :process, ^provider, _}, 1_000
+  end
+
   test "a single Morse session delivers and settles two independent exchanges" do
     session = start_session(provider: MorseSTS, owner: self())
     assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :ready} = ready}

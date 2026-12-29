@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.Speech.LocalBinding do
   A credential-free protocol is pinned to one local implementation. A hosted
   protocol cannot inherit its permission to run without credentials.
   """
-  alias Vxpipe.CallEngine.{CredentialSource, SpeechRuntimeOptions}
+  alias Vxpipe.CallEngine.SpeechRuntimeOptions
   alias Vxpipe.CallEngine.Speech.{Descriptor, Offering}
 
   @enforce_keys [:key, :usage_model, :implementation]
@@ -56,13 +56,14 @@ defmodule Vxpipe.CallEngine.Speech.LocalBinding do
     end
   end
 
-  def resolve(offer, selection, tenant, options) do
+  # The exact local key and a nil credential are checked by selection_options/2.
+  # A local declaration never needs a tenant credential lookup.
+  def resolve(offer, selection, options) do
     kind = selection.kind
 
     with %{auth: %__MODULE__{} = local, transport: :local} <- offer.protocol.speech_protocol(),
          {:ok, public} <- Offering.selection_options(offer, selection),
          {:ok, settings} <- SpeechRuntimeOptions.resolve(Keyword.get(options, kind), offer, kind),
-         {:ok, nil} <- CredentialSource.resolve(tenant, selection, options),
          {:ok, descriptor} <- offer.session.configure(public),
          true <- descriptor.kind == offer.capability,
          true <- descriptor.usage_identity.provider == usage_provider(offer),

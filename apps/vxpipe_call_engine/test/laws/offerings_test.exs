@@ -23,6 +23,44 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(named(), expects: not LocalBinding.permits?(:local, :local, :saved))
   end
 
+  laws "a second local host can reuse a model but cannot borrow another binding" do
+    law(guest_binding(),
+      expects:
+        LocalBinding.permits?(
+          {:guest, :tones, :morse_sts, :local},
+          {:guest, :tones, :morse_sts, :local},
+          nil
+        )
+    )
+
+    law(wrong_local_owner(),
+      expects:
+        not LocalBinding.permits?(
+          {:guest, :tones, :morse_sts, :local},
+          {:direct, :tones, :morse_sts, :local},
+          nil
+        )
+    )
+
+    law(wrong_local_variant(),
+      expects:
+        not LocalBinding.permits?(
+          {:guest, :tones, :morse_sts, :local},
+          {:guest, :tones, :morse_sts, :duplex},
+          nil
+        )
+    )
+
+    law(named_local_selection(),
+      expects:
+        not LocalBinding.permits?(
+          {:guest, :tones, :morse_sts, :local},
+          {:guest, :tones, :morse_sts, :local},
+          :named
+        )
+    )
+  end
+
   laws "a recognizer may narrow but never restore prohibited local VAD" do
     law(enabled(), expects: Recognition.permits_vad?(true, true))
     law(restricted(), expects: Recognition.permits_vad?(true, false))
