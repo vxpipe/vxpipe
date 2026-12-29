@@ -17,7 +17,7 @@ git remote add origin "$work"
 bin/release >/dev/null
 git show-ref --verify --quiet "refs/tags/$tag"
 reject() {
-  if "$check" "$1" 2>/dev/null; then
+  if "$check" "$@" 2>/dev/null; then
     echo "Expected rejection for $1" >&2
     exit 1
   fi
@@ -33,5 +33,41 @@ git show HEAD:packages/react/package.json > packages/react/package.json
 sed -i 's/"@vxpipe\/core": ".*"/"@vxpipe\/core": "9.99.999"/' packages/react/package.json
 reject "$tag"
 git show HEAD:packages/react/package.json > packages/react/package.json
+
+# Give each tag a matching set of SDK and lockfile versions in the fixture.
+set_version() {
+  local replace="s/\"(version|@vxpipe\/core)\": \"[^\"]+\"/\"\1\": \"$1\"/"
+  sed -i -E "$replace" packages/{core,react}/package.json
+  sed -i -E "/\"packages\/(core|react)\": \{/,/^    \}/$replace" package-lock.json
+  printf '%s\n' "$1" > VERSION
+}
+if [[ "$tag" != v1.2.3-rc.1 ]]; then
+  set_version 1.2.3-rc.1
+  git add VERSION packages package-lock.json
+  git -c user.name=test -c user.email=test@example.invalid commit -qm candidate
+  git update-ref refs/remotes/origin/main HEAD
+  bin/release >/dev/null
+fi
+git show-ref --verify --quiet refs/tags/v1.2.3-rc.1
+"$check" v1.2.3-rc.1 --prerelease true
+reject v1.2.3-rc.1 --prerelease false
+reject v1.2.3-rc.2 --prerelease true
+reject v1.2.3
+for version in 1.2.3-alpha 1.2.3-beta.2 1.2.3-0 1.2.3-rc-test.07x; do
+  set_version "$version"
+  "$check" "v$version" --prerelease true
+done
+for version in 1.2.3-rc.01 1.2.3- 1.2.3-rc..2 1.2.3-rc_1 1.2.3-rc.2+build 1.02.3; do
+  set_version "$version"
+  reject "v$version"
+done
+oversize="1.2.3-$(printf 'a%.0s' {1..123})"
+set_version "$oversize"
+reject "v$oversize"
+set_version 1.2.3
+"$check" v1.2.3 --prerelease false
+reject v1.2.3 --prerelease true
 git -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m unmerged
-reject "$tag"
+reject v1.2.3
+set_version 1.2.3-rc.2
+reject v1.2.3-rc.2 --prerelease true

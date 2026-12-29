@@ -9,6 +9,12 @@ image="$repo:$version"
 docker push "$image"
 docker image inspect --format '{{index .RepoDigests 0}}' "$image" >> "$GITHUB_STEP_SUMMARY"
 
+# The validated SemVer suffix identifies prereleases independently of GitHub's latest pointer.
+if [[ "$version" == *-* ]]; then
+  echo "Published prerelease $image. Left latest unchanged." >> "$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
+
 # Re-running a previous release must not roll back the floating tag.
 latest=$(gh api repos/vxpipe/vxpipe/releases/latest --jq .tag_name)
 if [[ "$latest" == "v$version" ]]; then

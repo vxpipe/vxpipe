@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Read the published release even when the handbook branch is ahead of it.
+set -euo pipefail
+
+output=${1:?expected the path to public/latest-version.txt}
+release_tag=${2:-}
+tag=$(gh api repos/vxpipe/vxpipe/releases/latest --jq .tag_name)
+if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]]; then
+  echo "Expected a stable VxPipe release tag in vX.Y.Z format" >&2
+  exit 1
+fi
+if [[ -n "$release_tag" && "$release_tag" != "$tag" ]]; then
+  echo "This release no longer matches the latest stable version. Skipping publication." >&2
+  exit 1
+fi
+printf '%s\n' "${tag#v}" > "$output"
