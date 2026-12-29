@@ -1170,6 +1170,86 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
     refute Map.has_key?(CallInspectionPresenter.present(result()), "audio_quality")
   end
 
+  test "dialer results retain permitted activity and report lost evidence without archive or recording" do
+    ordinary = result()
+
+    snapshot = %{
+      variable_snapshot()
+      | source: :data_request,
+        request_id: Vxpipe.Calls.PublicId.uuid(),
+        success: nil,
+        changed_paths_by_section: %{"order" => [["status"]]}
+    }
+
+    history =
+      CallHistory.new([], %VariableSnapshotHistory{snapshots: [snapshot], latest: snapshot})
+
+    update = %Vxpipe.Calls.VariableActivity{
+      id: snapshot.id,
+      event_id: snapshot.event_id,
+      global_revision: snapshot.global_revision,
+      source: :data_request,
+      occurred_at: snapshot.occurred_at,
+      action: :response,
+      payload: %{
+        "request_id" => snapshot.request_id,
+        "source" => "data_request",
+        "event_id" => snapshot.event_id,
+        "global_revision" => snapshot.global_revision,
+        "changes" => %{"order" => [%{"path" => ["status"], "value" => "ready"}]}
+      }
+    }
+
+    view = %Vxpipe.Calls.Dialer.Inspection{
+      call: ordinary.call,
+      prepared_call: ordinary.prepared_call,
+      history: history,
+      updates: [update],
+      usage: ordinary.usage,
+      revision: 71,
+      latest_fact_sequence: 110,
+      incomplete: true,
+      dropped: 3,
+      rejected: 2,
+      usage_incomplete: true
+    }
+
+    response = CallInspectionPresenter.present_dialer(view)
+    assert response["call"]["recording"] == "not_requested"
+    assert response["call"]["terminal_reason"] == "completed"
+    assert response["completeness"]["state"] == "incomplete"
+    assert response["completeness"]["dropped_live_records"] == 5
+    assert response["metrics_availability"]["state"] == "available"
+    assert response["metrics"] != []
+    assert response["usage_incomplete"]
+    partial = CallInspectionPresenter.present_dialer(%{view | usage: {:unavailable, :not_loaded}})
+    assert partial["metrics_availability"]["state"] == "unavailable"
+    assert response["variables"]["value"]["sections"]["order"]["value"] == %{"status" => "ready"}
+
+    assert [%{"value" => %{"text" => "Data request response", "variable_update" => changes}}] =
+             response["timeline"]
+
+    assert changes == update.payload
+    refute Map.has_key?(changes, "decision_cleared")
+
+    complete =
+      CallInspectionPresenter.present_dialer(%{
+        view
+        | dropped: 0,
+          rejected: 0,
+          incomplete: false,
+          usage_incomplete: false
+      })
+
+    assert complete["completeness"]["state"] == "complete"
+
+    uncounted =
+      CallInspectionPresenter.present_dialer(%{view | dropped: 0, rejected: 1, incomplete: false})
+
+    assert uncounted["completeness"]["state"] == "incomplete"
+    assert complete["metrics_availability"]["state"] == "available"
+  end
+
   defp result do
     snapshot = variable_snapshot()
 

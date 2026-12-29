@@ -1,5 +1,5 @@
 defmodule Vxpipe.Console.CallInspectionPresenter do
-  @moduledoc "Converts database call-inspection records into the versioned JSON response."
+  @moduledoc "Converts permitted call-inspection records into the versioned JSON response."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Archive.MessagePayload
@@ -22,6 +22,7 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
     VariableSnapshot
   }
 
+  alias Vxpipe.Calls.Dialer.Inspection
   alias Vxpipe.Console.{CallInspectionGuardrails, CallInspectionResult}
 
   @tool_kinds [
@@ -34,11 +35,50 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
 
   @spec present(CallInspectionResult.t()) :: map()
   def present(%CallInspectionResult{} = result) do
+    variables =
+      VariableActivity.project(
+        result.history.variable_snapshots,
+        result.prepared_call.plan.call_variables
+      )
+
+    render(result, variables, recording(result))
+  end
+
+  def present_dialer(%Inspection{} = view) do
+    result = %CallInspectionResult{
+      call: view.call,
+      prepared_call: view.prepared_call,
+      history: view.history,
+      usage: view.usage,
+      audio_quality: :unavailable
+    }
+
+    # The private projection already applied field policy and classified each
+    # external write while it still knew the unfiltered decision.
+    variables = %{history: view.history.variable_snapshots, updates: view.updates}
+    response = render(result, variables, "not_requested")
+    missing = view.dropped + view.rejected
+
+    completeness = %{
+      response["completeness"]
+      | "state" =>
+          if(dialer_complete?(view.incomplete, missing), do: "complete", else: "incomplete"),
+        "dropped_live_records" => missing
+    }
+
+    Map.merge(response, %{
+      "completeness" => completeness,
+      "usage_incomplete" => view.usage_incomplete
+    })
+  end
+
+  @doc false
+  def dialer_complete?(incomplete, lost), do: not incomplete and lost == 0
+
+  defp render(result, variables, status) do
     plan = result.prepared_call.plan
-    status = recording(result)
     finals = Vxpipe.Console.CompletedSpeech.index(result.history.facts)
     offsets = Vxpipe.Console.RecordingOffsets.for_call(result, status, finals)
-    variables = VariableActivity.project(result.history.variable_snapshots, plan.call_variables)
     targets = CallTimeline.targets(result.history.facts, variables.updates)
     participants = participants(result.prepared_call, result.history)
     sequences = usage_observation_sequences(result.history)
