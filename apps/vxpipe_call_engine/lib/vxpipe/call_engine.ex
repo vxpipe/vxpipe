@@ -141,6 +141,11 @@ defmodule Vxpipe.CallEngine do
       when is_binary(tenant_id) and is_binary(room_id) and is_binary(incarnation_id),
       do: Vxpipe.CallEngine.RoomIncarnationSupervisor.monitor(tenant_id, room_id, incarnation_id)
 
+  @doc "Arm bounded teardown of an exact private room by its bound owner."
+  defdelegate retire_dialer(tenant, room, incarnation),
+    to: Vxpipe.CallEngine.DialerLifetime,
+    as: :retire
+
   @doc "Read the current keypad binding for the attached editor caller."
   defdelegate dialer_activation(tenant, room, incarnation, caller, connection), to: RoomSupervisor
 

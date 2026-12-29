@@ -218,7 +218,10 @@ if database_enabled? do
     diagnostics_settings_loader: &Vxpipe.Persistence.DiagnosticsSettingsStore.snapshot/0
 
   config :vxpipe_calls, Vxpipe.Calls.Application,
-    dialer: [repository: {Vxpipe.Persistence.Dialer.Store, Vxpipe.Persistence.Repo}],
+    dialer: [
+      repository: {Vxpipe.Persistence.Dialer.Store, Vxpipe.Persistence.Repo},
+      recover: &Vxpipe.Gateway.Dialer.recover/1
+    ],
     diagnostics: [
       repository: {Vxpipe.Persistence.LatencyStore, Vxpipe.Persistence.Repo},
       source_options: [

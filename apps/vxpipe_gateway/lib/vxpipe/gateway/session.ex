@@ -161,6 +161,14 @@ defmodule Vxpipe.Gateway.Session do
   def handle_info({:DOWN, monitor, :process, _pid, _reason}, %{cleanup_monitor: monitor} = state),
     do: release_later(%{state | cleanup_tracker: nil, cleanup_monitor: nil})
 
+  def handle_info(
+        {:DOWN, monitor, :process, _, reason},
+        %{room_monitor: monitor, snapshot: %{dialer: {owner, proof}}} = state
+      ) do
+    send(owner, {:dialer_room_ended, proof, self(), reason})
+    release_later(state)
+  end
+
   def handle_info({:DOWN, monitor, :process, _pid, _reason}, state)
       when monitor == state.claimant_monitor or monitor == state.connection_monitor or
              monitor == state.room_monitor or monitor == state.owner_monitor,

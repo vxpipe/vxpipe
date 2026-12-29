@@ -192,6 +192,24 @@ defmodule Vxpipe.CallEngine.TestCallStartup do
     end
   end
 
+  @doc "Hold one test room's authority while the rest of the supervision tree keeps running."
+  def hold_room(tenant, room, operation) do
+    authority = room_authority(%{tenant_id: tenant, room_id: room})
+    :ok = :sys.suspend(authority)
+
+    try do
+      operation.()
+    after
+      release_if_present(authority)
+    end
+  end
+
+  defp release_if_present(authority) do
+    :sys.resume(authority)
+  catch
+    :exit, _ -> :ok
+  end
+
   defp room_authority(plan) do
     [{authority, _}] =
       Registry.lookup(Vxpipe.CallEngine.RoomRegistry, {plan.tenant_id, plan.room_id})

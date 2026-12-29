@@ -332,7 +332,17 @@ defmodule Vxpipe.CallEngine.LiveInspectionTest do
   for loss <- [:owner, :meter, :cutoff] do
     @loss loss
     test "a dialer room tree retires on #{loss} independently of the browser and cleanup worker" do
-      owner = start_supervised!({Agent, fn -> :owner end}, id: :owner)
+      owner =
+        start_supervised!(
+          {Task,
+           fn ->
+             receive do
+               :close -> :ok
+             end
+           end},
+          id: :owner
+        )
+
       meter = start_supervised!({Agent, fn -> :meter end}, id: :meter)
       plan = dialer()
       ttl = if @loss == :cutoff, do: 1_000, else: 60_000
@@ -361,7 +371,41 @@ defmodule Vxpipe.CallEngine.LiveInspectionTest do
     end
   end
 
-  defp lose(:owner, owner, _, _), do: Agent.stop(owner)
+  test "only the bound editor can arm teardown for the exact incarnation" do
+    plan = dialer()
+    buffer = start_supervised!(Buffer.dialer(plan, self(), DateTime.add(DateTime.utc_now(), 60)))
+
+    assert {:ok, room} =
+             CallEngine.TestCallStartup.start_call(plan,
+               dialer_buffer: buffer,
+               dialer_meter: self()
+             )
+
+    assert {:ok, monitor} =
+             CallEngine.monitor_room_completion(plan.tenant_id, plan.room_id, room.incarnation_id)
+
+    parent = self()
+
+    start_supervised!(
+      {Task,
+       fn ->
+         send(
+           parent,
+           {:other, CallEngine.retire_dialer(plan.tenant_id, plan.room_id, room.incarnation_id)}
+         )
+       end}
+    )
+
+    assert_receive {:other, {:error, :room_unavailable}}, 1_000
+
+    assert {:error, :room_unavailable} =
+             CallEngine.retire_dialer(plan.tenant_id, plan.room_id, "stale")
+
+    assert :ok = CallEngine.retire_dialer(plan.tenant_id, plan.room_id, room.incarnation_id)
+    assert_receive {:DOWN, ^monitor, :process, _, :shutdown}, 3_000
+  end
+
+  defp lose(:owner, owner, _, _), do: send(owner, :close)
   defp lose(:meter, _, meter, _), do: Agent.stop(meter)
   defp lose(:cutoff, _, _, buffer), do: :sys.suspend(buffer)
 

@@ -203,10 +203,16 @@ defmodule Vxpipe.CallEngine.RoomIncarnationSupervisor do
 
   defp live_inspection_child(options) do
     case Keyword.get(options, :plan) do
-      %ResolvedCallPlan{origin: :flow_editor_dialer} ->
+      %ResolvedCallPlan{origin: :flow_editor_dialer} = plan ->
         {meter, expiry} = Keyword.fetch!(options, :dialer_usage)
         owner = Keyword.fetch!(options, :dialer_owner)
-        [Vxpipe.CallEngine.DialerLifetime.child_spec({owner, meter, expiry})]
+
+        key =
+          {:dialer_lifetime, plan.tenant_id, plan.room_id,
+           Keyword.fetch!(options, :incarnation_id)}
+
+        child = {Vxpipe.CallEngine.DialerLifetime, {key, owner, meter, expiry}}
+        [Supervisor.child_spec(child, significant: true)]
 
       %ResolvedCallPlan{} = plan ->
         settings = Keyword.fetch!(options, :live_inspection)
