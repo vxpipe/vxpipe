@@ -1,7 +1,7 @@
 defmodule Vxpipe.Providers.FishAudio.Voices do
   @moduledoc false
   alias Vxpipe.CallEngine.VoiceCatalog.{HTTP, Query}
-  alias Vxpipe.Providers.FishAudio.TTS
+  alias Vxpipe.CallEngine.Speech.Offerings
   @endpoint "https://api.fish.audio/model"
 
   def catalog_policy, do: :live
@@ -15,6 +15,7 @@ defmodule Vxpipe.Providers.FishAudio.Voices do
 
   def list(scope, query, payload, options) do
     with {:ok, headers} <- headers(payload),
+         {:ok, offer} <- offering(scope),
          {:ok, page} <- page(query.cursor),
          params =
            Map.merge(query.filters, %{
@@ -25,7 +26,7 @@ defmodule Vxpipe.Providers.FishAudio.Voices do
          {:ok, body} <- HTTP.get(@endpoint, headers, params, options),
          %{"items" => rows, "total" => total}
          when is_list(rows) and length(rows) <= 50 and is_integer(total) and total >= 0 <- body,
-         {:ok, voices} <- entries(rows, scope.model) do
+         {:ok, voices} <- entries(rows, offer) do
       more = Map.get(body, "has_more")
 
       next =
@@ -41,9 +42,10 @@ defmodule Vxpipe.Providers.FishAudio.Voices do
 
   def get(scope, id, payload, options) do
     with {:ok, headers} <- headers(payload),
+         {:ok, offer} <- offering(scope),
          {:ok, body} <- HTTP.get(@endpoint <> "/" <> id, headers, %{}, options) do
       case body do
-        %{"_id" => ^id} = row -> entry(row, scope.model)
+        %{"_id" => ^id} = row -> entry(row, offer)
         _ -> {:error, :invalid_voice_catalog_response}
       end
     else
@@ -51,6 +53,12 @@ defmodule Vxpipe.Providers.FishAudio.Voices do
       error -> error
     end
   end
+
+  defp offering(%{capability: "speech_to_speech"} = scope),
+    do: Offerings.resolve(:sts, scope.provider, scope.model)
+
+  defp offering(%{capability: "text_to_speech"} = scope),
+    do: Offerings.resolve(:tts, scope.provider, scope.model)
 
   defp headers(payload) do
     case Vxpipe.Providers.APIKeyCredential.validate("api_key", payload) do
@@ -68,9 +76,9 @@ defmodule Vxpipe.Providers.FishAudio.Voices do
     end
   end
 
-  defp entries(rows, model) do
+  defp entries(rows, offer) do
     Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, voices} ->
-      case entry(row, model) do
+      case entry(row, offer) do
         {:ok, nil} -> {:cont, {:ok, voices}}
         {:ok, voice} -> {:cont, {:ok, [voice | voices]}}
         error -> {:halt, error}
@@ -89,18 +97,11 @@ defmodule Vxpipe.Providers.FishAudio.Voices do
   defp entry(%{"state" => state}, _) when state in ["training", "failed", "created"],
     do: {:ok, nil}
 
-  defp entry(%{"type" => "tts", "state" => "trained", "_id" => id, "title" => name} = row, model) do
+  defp entry(%{"type" => "tts", "state" => "trained", "_id" => id, "title" => name} = row, offer) do
     languages = Map.get(row, "languages", [])
     description = Map.get(row, "description", "")
 
-    adapter =
-      case model do
-        "realtime-1-mini" -> Vxpipe.Providers.FishAudio.Realtime
-        "live-3" -> Vxpipe.Providers.FishAudio.Live
-        _ -> TTS
-      end
-
-    with {:ok, _} <- adapter.public_options(model: model, voice: id),
+    with true <- offer.model.valid_voice?(offer.variant, id),
          true <-
            Query.text?(name, 256) and String.trim(name) != "" and Query.text?(description, 4096),
          true <-

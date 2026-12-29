@@ -137,6 +137,14 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   end
 
   defp valid_language_default?(%{language_default: nil, languages: []}), do: true
+
+  defp valid_language_default?(%{
+         language_default: "automatic",
+         language_required?: false,
+         languages: [_ | _]
+       }),
+       do: true
+
   defp valid_language_default?(rules), do: rules.language_default in rules.languages
 
   def voice_catalog(offer),

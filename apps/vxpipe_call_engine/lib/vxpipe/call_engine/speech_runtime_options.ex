@@ -76,13 +76,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   defp validate_options(%Offering{capability: :sts}, :speech_to_speech, settings),
     do: Keyword.validate(settings, [])
 
-  defp validate_options(adapter, :speech_to_speech, settings)
-       when adapter in [
-              Vxpipe.Providers.FishAudio.RealtimeSession,
-              Vxpipe.Providers.FishAudio.LiveSession
-            ],
-       do: Keyword.validate(settings, [])
-
   defp validate_options(provider, :speech_to_speech, settings) when is_atom(provider) do
     with true <- Offering.implements?(provider, offerings: 0),
          {:ok, all} <- provider.offerings(),

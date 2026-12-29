@@ -2,7 +2,7 @@ defmodule Vxpipe.Providers.FishAudio.LiveSession do
   @moduledoc "Live 3 speech with provider turns and host-authored replies."
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STSProvider
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, SessionTree, STSProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, SessionTree, STSProvider, TwoWay}
   alias Vxpipe.Providers.FishAudio.{LiveOutput, LiveSocket, LiveTurns, Protocol}
   @silence :binary.copy(<<0, 0>>, 320)
 
@@ -11,40 +11,30 @@ defmodule Vxpipe.Providers.FishAudio.LiveSession do
   @impl true
   defdelegate models(), to: Live
 
+  defdelegate offerings(), to: Live
+
+  def profile do
+    %TwoWay.Profile{
+      protocol: Live,
+      input_rate: 16_000,
+      output_rate: 24_000,
+      reasoning: :agent,
+      controls: ["provider"],
+      timing: :receipt,
+      settlement: :generation_boundary,
+      shape: :continuous,
+      barge_in: :provider,
+      continuity: :none,
+      tool_cancellation?: false,
+      hold: :mute,
+      provenance: :locally_measured,
+      private_notices?: false
+    }
+  end
+
   @impl true
   def configure(options) do
-    with {:ok, settings} <- Live.public_options(options) do
-      pcm = Vxpipe.CallEngine.Speech.Realtime.Protocol.pcm_format()
-
-      Descriptor.new(
-        kind: :sts,
-        settings: settings,
-        input_format: %{pcm | sample_rate: 16_000},
-        format: pcm,
-        usage_identity: %{
-          provider: :fish_audio,
-          model: settings.model,
-          provenance: :locally_measured
-        },
-        readiness: :provider_acknowledged,
-        endpointing: :provider_semantic,
-        speech_start?: true,
-        turn_control: "provider",
-        turn_control_supported: ["provider"],
-        input_transcript?: true,
-        output_transcript?: true,
-        response_start?: true,
-        llm_reply?: true,
-        output_timing: :receipt,
-        output_settlement: :generation_boundary,
-        history_reconciliation?: false,
-        output_shape: :continuous,
-        barge_in: :provider,
-        continuity: :none,
-        tool_cancellation?: false,
-        hold: :mute
-      )
-    end
+    with {:ok, offer} <- Live.offering(options), do: TwoWay.configure(offer, options)
   end
 
   @impl true
@@ -79,10 +69,8 @@ defmodule Vxpipe.Providers.FishAudio.LiveSession do
     config = Keyword.fetch!(private, :config)
     descriptor = Keyword.fetch!(options, :descriptor)
 
-    with %Live{} <- config,
-         {:ok, ^config} <- Live.new(Map.to_list(Map.from_struct(config))),
-         {:ok, ^descriptor} <-
-           configure(model: config.model, voice: config.voice, language: config.language),
+    with :ok <- Live.validate(config),
+         {:ok, ^descriptor} <- configure(Live.settings(config)),
          :ok <- Channel.bind(channel) do
       {:ok,
        %{

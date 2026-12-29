@@ -1,62 +1,39 @@
 defmodule Vxpipe.Providers.FishAudio.Realtime do
   @moduledoc "Pure configuration and bounded wire codec for FishAudio Realtime models."
 
-  alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
-  alias Vxpipe.Providers.FishAudio.RealtimeConnection
-  alias Vxpipe.CallEngine.Speech.Realtime.Protocol
+  alias Vxpipe.CallEngine.Speech.{Offering, TwoWay}
+  alias Vxpipe.Providers.FishAudio.{RealtimeConnection, RealtimeSession, STS, Voices}
+  alias Vxpipe.CallEngine.Speech.Realtime.{Configuration, Protocol}
   alias Vxpipe.Providers.APIKeyCredential
 
   @enforce_keys [:api_key, :model, :voice]
   @derive {Inspect, only: [:model, :voice]}
-  defstruct @enforce_keys ++ [system_prompt: "", tools: [], language: nil]
+  defstruct @enforce_keys ++ [:speech_ref, system_prompt: "", tools: [], language: nil]
 
-  @model "realtime-1-mini"
-  @voice "2321552f1b0d4120b89e59a108bfa9d7"
   @pcm %{"type" => "audio/pcm", "rate" => 24_000}
 
-  def models, do: [Model.new(@model, "Realtime1-Mini", true, Model.free_voice(@voice))]
+  def offerings, do: STS.offerings(__MODULE__)
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: STS.offering(__MODULE__, options)
+  def speech_protocol, do: TwoWay.protocol(RealtimeSession, %{account: Voices})
+
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: TwoWay.validate(offer, options)
+  end
+
+  defdelegate public_settings(offer, public), to: Configuration
+  defdelegate settings(config), to: Configuration
+  defdelegate activate(config, activation, tools), to: Configuration
 
   def connect(config, _options) do
     with :ok <- validate(config) do
       {:ok,
        %RealtimeConnection{
-         url: "wss://api.fish.audio/v1/realtime?model=" <> @model,
+         url: "wss://api.fish.audio/v1/realtime?model=" <> config.model,
          headers: [{"authorization", "Bearer " <> config.api_key}]
        }}
     end
   end
-
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- length(options) == length(Enum.uniq(Keyword.keys(options))),
-         {:ok, options} <-
-           Keyword.validate(options,
-             model: @model,
-             voice: @voice,
-             language: nil,
-             turn_control: "provider"
-           ),
-         model = Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         language = Keyword.fetch!(options, :language),
-         true <- is_nil(language) or ModelLanguages.valid?(:sts, "fish_audio", model, [language]),
-         voice = Keyword.fetch!(options, :voice),
-         true <- is_binary(voice) and Regex.match?(~r/\A[0-9a-f]{32}\z/, voice),
-         "provider" <- Keyword.fetch!(options, :turn_control) do
-      {:ok,
-       Map.merge(Map.new(language_options(language)), %{
-         model: model,
-         voice: voice,
-         turn_control: "provider",
-         input_sample_rate: 16_000,
-         output_sample_rate: 24_000
-       })}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
-
-  def public_options(_options), do: {:error, :invalid_configuration}
 
   def new(options) when is_list(options) do
     with true <- Keyword.keyword?(options),
@@ -85,16 +62,16 @@ defmodule Vxpipe.Providers.FishAudio.Realtime do
   def new(_options), do: {:error, :invalid_configuration}
 
   def validate(%__MODULE__{} = config) do
-    case new(Map.to_list(Map.from_struct(config))) do
+    config = %{config | speech_ref: nil}
+    options = config |> Map.from_struct() |> Map.delete(:speech_ref) |> Map.to_list()
+
+    case new(options) do
       {:ok, ^config} -> :ok
       _invalid -> {:error, :invalid_configuration}
     end
   end
 
   def validate(_config), do: {:error, :invalid_configuration}
-
-  def language_options(nil), do: []
-  def language_options(code), do: [language: code]
 
   def session(config) do
     %{
@@ -136,7 +113,7 @@ defmodule Vxpipe.Providers.FishAudio.Realtime do
   end
 
   @doc false
-  def selected_model?(model), do: model == @model or model == :omitted
+  def selected_model?(model), do: model == STS.realtime_id() or model == :omitted
 
   def acknowledged?(config, actual) do
     selected_model?(Map.get(actual, "model", :omitted)) and matches?(session(config), actual)

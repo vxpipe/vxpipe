@@ -1,19 +1,32 @@
 defmodule Vxpipe.Providers.FishAudio.Live do
   @moduledoc "Pure Live 3 configuration and Duplex Converse negotiation."
-  alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
+  alias Vxpipe.CallEngine.Speech.{Offering, TwoWay}
   alias Vxpipe.Providers.APIKeyCredential
-  alias Vxpipe.Providers.FishAudio.{Protocol, RealtimeConnection}
+  alias Vxpipe.Providers.FishAudio.{LiveSession, Protocol, RealtimeConnection, STS, Voices}
 
-  @model "live-3"
-  @voice "1c8ce946e6c847e6a3b32a88cce2a1e4"
   @endpoint "wss://api.fish.audio/v1/duplex/converse"
   @audio %{"encoding" => "pcm_s16le", "sample_rate" => 16_000, "output_sample_rate" => 24_000}
   @enforce_keys [:api_key, :model, :voice, :language]
   @derive {Inspect, only: [:model, :language]}
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [:speech_ref]
 
-  def models do
-    [Model.new(@model, "Live 3", false, Model.free_voice(@voice)) |> Map.put(:requires_llm, true)]
+  def offerings, do: STS.offerings(__MODULE__)
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: STS.offering(__MODULE__, options)
+  def speech_protocol, do: TwoWay.protocol(LiveSession, %{account: Voices})
+
+  def public_settings(_offer, public), do: public
+
+  def settings(config),
+    do: [
+      model: config.model,
+      voice: config.voice,
+      language: config.language,
+      turn_control: "provider"
+    ]
+
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: TwoWay.validate(offer, options)
   end
 
   def new(options) do
@@ -22,32 +35,28 @@ defmodule Vxpipe.Providers.FishAudio.Live do
          :ok <- APIKeyCredential.validate("api_key", %{"api_key" => key}),
          {:ok, public} <- public_options(Keyword.delete(options, :api_key)) do
       {:ok,
-       %__MODULE__{model: @model, api_key: key, voice: public.voice, language: public.language}}
+       %__MODULE__{
+         model: public.model,
+         api_key: key,
+         voice: public.voice,
+         language: public.language
+       }}
     else
       _ -> {:error, :invalid_configuration}
     end
   end
 
-  def public_options(options) do
-    with true <- Keyword.keyword?(options),
-         true <- length(options) == length(Enum.uniq(Keyword.keys(options))),
-         {:ok, fields} <-
-           Keyword.validate(options,
-             model: @model,
-             voice: @voice,
-             language: "en",
-             turn_control: "provider"
-           ),
-         @model <- fields[:model],
-         "provider" <- fields[:turn_control],
-         voice when is_binary(voice) <- fields[:voice],
-         true <- Regex.match?(~r/\A[0-9a-f]{32}\z/, voice),
-         true <- ModelLanguages.valid?(:sts, "fish_audio", @model, [fields[:language]]) do
-      {:ok, Map.new(fields)}
-    else
-      _ -> {:error, :invalid_configuration}
+  def validate(%__MODULE__{} = config) do
+    config = %{config | speech_ref: nil}
+    options = config |> Map.from_struct() |> Map.delete(:speech_ref) |> Map.to_list()
+
+    case new(options) do
+      {:ok, ^config} -> :ok
+      _invalid -> {:error, :invalid_configuration}
     end
   end
+
+  def validate(_config), do: {:error, :invalid_configuration}
 
   def connection(%__MODULE__{} = config),
     do: %RealtimeConnection{

@@ -23,32 +23,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     )
   end
 
-  def speech_options(
-        %CapabilitySelection{
-          kind: :speech_to_speech,
-          provider: provider,
-          model: model,
-          options: input
-        } = selection
-      )
-      when provider == "fish_audio" do
-    adapter = Vxpipe.Providers.FishAudio.STS
-
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:voice, :turn_control]),
-         {:ok, descriptor} <-
-           adapter.configure(language ++ Keyword.put(options, :model, model)) do
-      public = descriptor.settings
-
-      {:ok,
-       language ++ [model: public.model, voice: public.voice, turn_control: public.turn_control]}
-    end
-  end
-
   def speech_options(%CapabilitySelection{
         kind: :speech_to_speech,
         provider: "morse_code",

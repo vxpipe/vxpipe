@@ -4,12 +4,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   def descriptor(:stt, "deepgram", model),
     do: Vxpipe.Providers.Deepgram.Recognition.language_field(model)
 
-  def descriptor(:sts, "fish_audio", "live-3"),
-    do: field(false, "en", ~w(en zh ja es pt fr de ko))
-
-  def descriptor(:sts, "fish_audio", "realtime-1-mini"),
-    do: field(false, "automatic", Vxpipe.CallEngine.Speech.Models.FishLanguages.codes())
-
   def descriptor(:stt, provider, model) do
     alias Vxpipe.CallEngine.Speech.{Offering, STTOffering, STTOfferings}
 
@@ -79,7 +73,4 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
 
   def put(map, _key, nil), do: map
   def put(map, key, code), do: Map.put(map, key, code)
-
-  defp field(multiple, default, values),
-    do: %{multiple: multiple, default: default, values: values}
 end

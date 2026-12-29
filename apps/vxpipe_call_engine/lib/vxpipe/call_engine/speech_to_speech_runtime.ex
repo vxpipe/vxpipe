@@ -5,8 +5,6 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
   alias Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation
   alias Vxpipe.CallEngine.Speech.{Descriptor, Offering, TwoWay}
   alias Vxpipe.CallEngine.Speech.TwoWay.Runtime
-  alias Vxpipe.Providers.FishAudio
-  alias Vxpipe.CallEngine.Speech.Realtime.RealtimeOpening
 
   @derive {Inspect, only: [:call_id, :participant_id, :activation_id, :usage_provider]}
   @enforce_keys [
@@ -40,14 +38,6 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
           usage_provider: ProviderContext.t()
         }
 
-  def configure(FishAudio.LiveSession, options) do
-    with {:ok, _config} <- FishAudio.Live.new(options), do: {:ok, options}
-  end
-
-  def configure(FishAudio.RealtimeSession, options) do
-    with {:ok, _config} <- FishAudio.Realtime.new(options), do: {:ok, options}
-  end
-
   def configure(provider, options) do
     if Runtime.session?(provider) do
       with {:ok, _config} <- Runtime.config(provider, options), do: {:ok, options}
@@ -68,58 +58,6 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
     end
   end
 
-  def provider({FishAudio.LiveSession, options}, settings, :speech_with_llm) do
-    with {:ok, config} <- FishAudio.Live.new(options),
-         public = [
-           model: config.model,
-           voice: config.voice,
-           language: config.language,
-           turn_control: "provider"
-         ],
-         {:ok, selected, []} <- provider({FishAudio.LiveSession, public}, settings) do
-      {:ok, selected, [config: config]}
-    end
-  end
-
-  def provider({adapter, options}, settings, %SpeechToSpeechActivation{} = activation)
-      when adapter == FishAudio.RealtimeSession do
-    codec = FishAudio.Realtime
-
-    tools =
-      Enum.map(activation.tools, fn tool ->
-        %{
-          "name" => tool.name,
-          "description" => tool.description,
-          "parametersJsonSchema" => tool.input_schema
-        }
-      end)
-
-    with true <- Keyword.keyword?(options),
-         false <- Keyword.has_key?(options, :system_prompt) or Keyword.has_key?(options, :tools),
-         {:ok, config} <-
-           codec.new(
-             options ++
-               [
-                 system_prompt:
-                   RealtimeOpening.session_instructions(
-                     activation.system_prompt,
-                     fixed_opening(activation.opening)
-                   ),
-                 tools: tools
-               ]
-           ),
-         public =
-           codec.language_options(config.language) ++
-             [model: config.model, voice: config.voice, turn_control: "provider"],
-         {:ok, selected, []} <- provider({adapter, public}, settings) do
-      {:ok, selected, [config: config]}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  rescue
-    _exception -> {:error, :invalid_configuration}
-  end
-
   def provider({session, _} = selected, settings, :speech_with_llm) do
     if Runtime.session?(session),
       do: Runtime.activate(selected, settings, :speech_with_llm),
@@ -135,9 +73,6 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
       end
     end
   end
-
-  defp fixed_opening({:fixed, text}), do: text
-  defp fixed_opening(_), do: nil
 
   def usage_identity(provider, options) do
     with {:ok, descriptor} <- describe(provider, options) do

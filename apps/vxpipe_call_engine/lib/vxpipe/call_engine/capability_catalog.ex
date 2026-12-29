@@ -93,12 +93,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model})
-      when provider == "fish_audio" do
-    with {:ok, catalog} <- Registry.resolve_capability(provider, :sts),
-         do: {:ok, catalog.session(model)}
-  end
-
   def adapter(%CapabilitySelection{
         kind: :speech_to_speech,
         provider: "morse_code",
@@ -154,9 +148,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
        ) do
     validate_provider(Vxpipe.Providers.MorseCode.STSSession, options)
   end
-
-  defp validate_speech(%{provider: "fish_audio", kind: :speech_to_speech}, options),
-    do: validate_provider(Vxpipe.Providers.FishAudio.STS, options)
 
   defp validate_speech(%{kind: :speech_to_speech} = selection, options) do
     with {:ok, offer} <-
