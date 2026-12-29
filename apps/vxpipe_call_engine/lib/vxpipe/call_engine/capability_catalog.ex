@@ -100,9 +100,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
       }),
       do: {:ok, DuplexSTSSession}
 
-  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "morse_code"}),
-    do: Registry.resolve_capability("morse_code", :sts)
-
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model}) do
     with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.resolve(:sts, provider, model),
          do: {:ok, offer.session}
@@ -140,13 +137,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
          options
        ) do
     validate_provider(DuplexSTSSession, options)
-  end
-
-  defp validate_speech(
-         %{provider: "morse_code", credential_name: nil, kind: :speech_to_speech},
-         options
-       ) do
-    validate_provider(Vxpipe.Providers.MorseCode.STSSession, options)
   end
 
   defp validate_speech(%{kind: :speech_to_speech} = selection, options) do

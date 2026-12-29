@@ -5,7 +5,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   """
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Speech.{ConversationLanguages, Model, ModelLanguages, Offering}
-  alias Vxpipe.CallEngine.Speech.TwoWay.{Delegation, Profile}
+  alias Vxpipe.CallEngine.Speech.TwoWay.{Delegation, Local, Profile}
 
   @enforce_keys [
     :name,
@@ -21,6 +21,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   ]
   defstruct @enforce_keys ++
               [
+                sample_rates: [],
                 languages: [],
                 language_default: nil,
                 language_required?: false,
@@ -66,10 +67,11 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
       Enum.all?(voices, fn {_, catalog} ->
         Offering.implements?(catalog, filters: 0, list: 4, get: 4)
       end) and
-      Profile.supported?(profile, session) and
+      profile.response_start in [:optional, :required] and Profile.supported?(profile, session) and
       output?(profile.shape, profile.settlement, profile.barge_in, profile.hold)
   end
 
+  def protocol?(%{transport: :local} = protocol), do: Local.protocol?(protocol)
   def protocol?(_), do: false
 
   @doc false
@@ -82,8 +84,21 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   @doc false
   def same_mode?(model, protocol), do: model === protocol
 
+  def compatible?(rules, %{transport: :local} = protocol) do
+    Local.protocol?(protocol) and rules.voice_source == :none and
+      is_nil(rules.voice_default) and rules.languages == [] and
+      same_mode?(mode(rules), mode(protocol.profile)) and
+      Local.valid_rates?(rules, rules.sample_rates) and
+      same_mode?(
+        {rules.input_rate, rules.output_rate},
+        {protocol.profile.input_rate, protocol.profile.output_rate}
+      ) and
+      Offering.subset?(rules.controls, protocol.profile.controls) and
+      Offering.subset?(rules.sample_rates, protocol.sample_rates)
+  end
+
   def compatible?(rules, %{profile: profile, voices: voices}) do
-    same_mode?(mode(rules), mode(profile)) and
+    rules.voice_source != :none and same_mode?(mode(rules), mode(profile)) and
       Profile.valid?(profile) and
       valid_response_mode?(rules.reasoning, profile.response_start) and
       same_mode?({rules.input_rate, rules.output_rate}, {profile.input_rate, profile.output_rate}) and
@@ -105,6 +120,9 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
 
   defp mode(profile), do: {profile.shape, profile.timing, profile.reasoning, profile.settlement}
 
+  def admitted?(%{rules: %{voice_source: :none}} = offer),
+    do: offer.session.profile().protocol == offer.protocol
+
   def admitted?(offer) do
     reasoning = offer.rules.reasoning
 
@@ -113,6 +131,9 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
       (reply_by?(reasoning, :agent) or
          (reply_by?(reasoning, :provider) and Offering.implements?(offer.protocol, activate: 3)))
   end
+
+  def narrow(%{voice_source: :none} = rules, options, entry),
+    do: Local.narrow(rules, options, entry)
 
   def narrow(rules, options, entry) do
     with true <- Enum.all?(Keyword.keys(options), &(&1 in @fields)),
@@ -147,6 +168,8 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
 
   defp valid_language_default?(rules), do: rules.language_default in rules.languages
 
+  def voice_catalog(%{rules: %{voice_source: :none}}), do: :none
+
   def voice_catalog(offer),
     do: Map.fetch!(offer.protocol.speech_protocol().voices, offer.rules.voice_source)
 
@@ -160,6 +183,9 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
     Offering.implements?(session, profile: 0) and
       Profile.supports?(session.profile(), :audio_only_opening)
   end
+
+  def public_model(%{rules: %{voice_source: :none}} = offer),
+    do: Model.new(offer.id, offer.rules.name, offer.default)
 
   def public_model(offer) do
     model =
@@ -182,6 +208,9 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
 
   def hints(rules, preferences),
     do: ConversationLanguages.resolve_supported(preferences, rules.languages, false)
+
+  def selection_options(%{rules: %{voice_source: :none}} = offer, %{vad: false} = selection),
+    do: Local.selection_options(offer, selection)
 
   def selection_options(%{rules: %{reasoning: :delegated}} = offer, %{vad: false} = selection),
     do: Delegation.selection_options(offer, selection)
@@ -207,6 +236,9 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   end
 
   defp selected_language(_, _), do: @invalid
+
+  def validate(%{rules: %{voice_source: :none}} = offer, options),
+    do: Local.validate(offer, options)
 
   def validate(%{rules: %{reasoning: :delegated}} = offer, options),
     do: Delegation.validate(offer, options)
@@ -253,6 +285,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
     end
   end
 
+  defp response_mode(:absent, options), do: {:ok, false, options}
   defp response_mode(:required, options), do: {:ok, true, options}
 
   defp response_mode(:optional, options) do

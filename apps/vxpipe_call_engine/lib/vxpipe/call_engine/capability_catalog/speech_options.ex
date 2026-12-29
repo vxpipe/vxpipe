@@ -32,22 +32,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     normalize(input, MorseConfig.option_keys())
   end
 
-  def speech_options(%CapabilitySelection{
-        kind: :speech_to_speech,
-        provider: "morse_code",
-        model: "morse",
-        options: input
-      }) do
-    with {:ok, options} <- normalize(input, MorseConfig.option_keys() ++ [:turn_control]),
-         :ok <- validate_turn_control(options) do
-      {:ok, options}
-    end
-  end
-
-  def speech_options(%CapabilitySelection{kind: :speech_to_speech, provider: "morse_code"}) do
-    {:error, :unsupported_capability}
-  end
-
   def speech_options(%CapabilitySelection{kind: :speech_to_speech} = selection) do
     alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
 
@@ -79,12 +63,4 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   end
 
   def speech_options(_selection), do: {:error, :unsupported_capability}
-
-  defp validate_turn_control(options) do
-    case Keyword.fetch(options, :turn_control) do
-      {:ok, mode} when mode in ["provider", "external", "hybrid"] -> :ok
-      {:ok, _mode} -> {:error, :unsupported_capability}
-      :error -> :ok
-    end
-  end
 end

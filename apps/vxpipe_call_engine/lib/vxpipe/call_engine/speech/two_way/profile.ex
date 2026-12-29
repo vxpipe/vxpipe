@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
   Session behavior promised by a two-way protocol. A model selects compatible
   behavior without choosing a socket or implementing the room's lifecycle.
   """
-  alias Vxpipe.CallEngine.Speech.{Descriptor, Offering, STSProvider, TwoWay}
+  alias Vxpipe.CallEngine.Speech.{Descriptor, LocalBinding, Offering, STSProvider, TwoWay}
 
   @enforce_keys [
     :protocol,
@@ -45,7 +45,8 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
 
   def supported?(%__MODULE__{} = profile, session) do
     Offering.session?(session, STSProvider) and
-      Offering.implements?(session, profile: 0, submit_input: 3) and
+      Offering.implements?(session, profile: 0) and
+      (profile.response_start == :absent or Offering.implements?(session, submit_input: 3)) and
       session.profile() === profile and valid?(profile) and
       Descriptor.valid_output_timing?(:sts, profile.timing) and
       is_boolean(profile.private_notices?) and
@@ -58,7 +59,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
 
   def supported?(_, _), do: false
 
-  defp optional_origins?(%{response_start: :optional}, session),
+  defp optional_origins?(%{response_start: mode}, session) when mode in [:absent, :optional],
     do: Offering.implements?(session, platform_event: 3, begin_opening: 3, send_tool_result: 3)
 
   defp optional_origins?(%{response_start: :required}, _), do: true
@@ -66,14 +67,19 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
 
   def describe(offer, public, response_start?) do
     profile = offer.session.profile()
-    turn = if profile.reasoning == :delegated, do: "provider", else: public.turn_control
+    turn = Map.get(public, :turn_control, "provider")
+    {input_rate, output_rate} = rates(offer.rules, public, profile)
 
     Descriptor.new(
       kind: :sts,
       settings: public,
-      input_format: pcm(profile.input_rate),
-      format: pcm(profile.output_rate),
-      usage_identity: %{provider: offer.provider, model: offer.id, provenance: profile.provenance},
+      input_format: pcm(input_rate),
+      format: pcm(output_rate),
+      usage_identity: %{
+        provider: offer.provider,
+        model: LocalBinding.usage_model(offer),
+        provenance: profile.provenance
+      },
       readiness: profile.readiness,
       endpointing: if(turn == "external", do: :external, else: profile.endpointing),
       speech_start?: turn != "external",
@@ -94,6 +100,9 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
       output_on_hold: profile.output_on_hold
     )
   end
+
+  defp rates(%{sample_rates: [_ | _]}, %{sample_rate: rate}, _profile), do: {rate, rate}
+  defp rates(_, _, profile), do: {profile.input_rate, profile.output_rate}
 
   def pcm(rate),
     do: %{

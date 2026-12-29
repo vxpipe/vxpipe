@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
 
   alias Vxpipe.CallEngine.Usage.ProviderContext
   alias Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation
-  alias Vxpipe.CallEngine.Speech.{Descriptor, Offering, TwoWay}
+  alias Vxpipe.CallEngine.Speech.{Descriptor, LocalBinding, Offering, TwoWay}
   alias Vxpipe.CallEngine.Speech.TwoWay.Runtime
 
   @derive {Inspect, only: [:call_id, :participant_id, :activation_id, :usage_provider]}
@@ -39,33 +39,32 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
         }
 
   def configure(provider, options) do
-    if Runtime.session?(provider) do
+    if Runtime.hosted?(provider) do
       with {:ok, _config} <- Runtime.config(provider, options), do: {:ok, options}
     else
       with {:ok, _descriptor} <- describe(provider, options), do: {:ok, options}
     end
   end
 
-  def provider({provider, options} = selected, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         nil <- Keyword.get(settings, :wire_module),
-         nil <- Keyword.get(settings, :wire_options),
-         {:ok, _descriptor} <- describe(provider, options) do
-      {:ok, selected, []}
+  def provider({provider, options} = selected, []) do
+    if Offering.implements?(provider, offerings: 0) do
+      with {:ok, ^selected, [], _} <- LocalBinding.runtime(:sts, selected, []),
+           do: {:ok, selected, []}
     else
-      _invalid -> {:error, :invalid_configuration}
+      with {:ok, _} <- describe(provider, options), do: {:ok, selected, []}
     end
   end
 
+  def provider(_, _), do: {:error, :invalid_configuration}
+
   def provider({session, _} = selected, settings, :speech_with_llm) do
-    if Runtime.session?(session),
+    if Runtime.hosted?(session),
       do: Runtime.activate(selected, settings, :speech_with_llm),
       else: {:error, :invalid_configuration}
   end
 
   def provider({session, _} = selected, settings, %SpeechToSpeechActivation{} = activation) do
-    if Runtime.session?(session) do
+    if Runtime.hosted?(session) do
       Runtime.activate(selected, settings, activation)
     else
       with {:ok, selected, private} <- provider(selected, settings) do

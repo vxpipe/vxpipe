@@ -4,70 +4,18 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeSTS.Session do
   @behaviour Vxpipe.CallEngine.Speech.STSProvider
 
   alias Vxpipe.CallEngine.Provider.MorseCode.{Config, Decoder, Encoder}
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event}
+  alias Vxpipe.Providers.MorseCode.STS
 
-  @turn_controls ["provider", "external", "hybrid"]
   @reply_prefix "RECEIVED "
 
-  @impl true
-  def models, do: [Vxpipe.CallEngine.Speech.Model.new("morse", "Morse", true)]
+  defdelegate offerings(), to: STS
 
   @impl true
-  def configure(options) do
-    allowed = [:model | Config.option_keys()] ++ [:turn_control]
+  defdelegate models(), to: STS
 
-    with true <- is_list(options) and Keyword.keyword?(options),
-         true <- length(Keyword.keys(options)) == length(Enum.uniq(Keyword.keys(options))),
-         true <- Enum.all?(Keyword.keys(options), &(&1 in allowed)),
-         {model, options} = Keyword.pop(options, :model, "morse"),
-         true <- Vxpipe.CallEngine.Speech.Model.supported?(models(), model),
-         {turn_control, rest} = Keyword.pop(options, :turn_control, "provider"),
-         true <- turn_control in @turn_controls,
-         {:ok, config} <- Config.new(rest) do
-      Descriptor.new(
-        kind: :sts,
-        settings: Map.put(Map.from_struct(config), :turn_control, turn_control),
-        input_format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: config.sample_rate,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: config.sample_rate,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{
-          provider: :morse_code,
-          model: :morse_code,
-          provenance: :locally_measured
-        },
-        readiness: :initialized,
-        endpointing: if(turn_control == "external", do: :external, else: :provider_gap),
-        speech_start?: turn_control != "external",
-        turn_control: turn_control,
-        turn_control_supported: @turn_controls,
-        input_transcript?: true,
-        output_transcript?: true,
-        output_timing: :untimed_control,
-        output_settlement: :transcript_end,
-        history_reconciliation?: false,
-        output_shape: :turns,
-        barge_in: :room,
-        continuity: :none,
-        tool_cancellation?: true,
-        hold: :stop
-      )
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
+  @impl true
+  defdelegate configure(options), to: STS, as: :new
 
   @impl true
   def start_link(options),

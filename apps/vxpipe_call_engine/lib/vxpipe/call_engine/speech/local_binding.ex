@@ -96,6 +96,8 @@ defmodule Vxpipe.CallEngine.Speech.LocalBinding do
 
   defp runtime_options?(:stt, settings), do: Keyword.keys(settings) -- [:media_ingress] == []
 
+  defp runtime_options?(:sts, settings), do: settings == []
+
   defp runtime_options?(:tts, settings) do
     limit = Keyword.get(settings, :maximum_requests, 1)
     Keyword.keys(settings) -- [:maximum_requests] == [] and is_integer(limit) and limit > 0

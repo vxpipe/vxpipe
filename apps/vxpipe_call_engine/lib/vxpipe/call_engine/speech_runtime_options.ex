@@ -63,13 +63,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     end
   end
 
-  defp validate_options(
-         Vxpipe.Providers.MorseCode.STSSession,
-         :speech_to_speech,
-         settings
-       ),
-       do: Keyword.validate(settings, [])
-
   defp validate_options(DuplexSTSSession, :speech_to_speech, settings),
     do: Keyword.validate(settings, [])
 

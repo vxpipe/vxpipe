@@ -8,9 +8,10 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Runtime do
 
   @invalid {:error, :invalid_configuration}
 
-  def session?(session) do
+  def hosted?(session) do
     Offering.implements?(session, profile: 0, offerings: 0) and
-      Offering.session?(session, STSProvider)
+      Offering.session?(session, STSProvider) and
+      session.profile().protocol.speech_protocol().transport == :session
   end
 
   def config(session, options) do

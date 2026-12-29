@@ -11,6 +11,16 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayOfferingLawsTest do
     law(recognition_descriptor(), expects: not TwoWay.descriptor_kind?(:stt))
   end
 
+  laws "local turn signals use their own input events and no response start" do
+    law(signal_turns(), expects: TwoWay.Local.mode?(:turns, :untimed_control, :absent))
+    law(signal_hosted(), expects: not TwoWay.Local.mode?(:turns, :optional_word, :absent))
+    law(signal_crossed(), expects: not TwoWay.Local.mode?(:continuous, :untimed_control, :absent))
+
+    law(signal_unexpected_start(),
+      expects: not TwoWay.Local.mode?(:turns, :untimed_control, :required)
+    )
+  end
+
   # The session supplies the timing evidence used for interruption. Usage labels are independent.
   laws "only two-way sessions declare how to cut interrupted output" do
     law(optional_words(), expects: Descriptor.valid_output_timing?(:sts, :optional_word))
