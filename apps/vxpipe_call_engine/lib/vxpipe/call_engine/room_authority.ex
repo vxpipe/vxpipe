@@ -168,6 +168,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
     {:reply, Map.fetch(state.participant_supervisors, id) == {:ok, supervisor}, state}
   end
 
+  def handle_call({:dialer_activation, incarnation, caller, connection}, _from, state) do
+    if incarnation == state.snapshot.incarnation_id do
+      {:reply, Keypad.binding(state, caller, connection), state}
+    else
+      {:reply, {:error, :room_unavailable}, state}
+    end
+  end
+
   def handle_call({:keypad_input, %KeypadInput{} = command}, _from, state) do
     if command.incarnation_id == state.snapshot.incarnation_id do
       Keypad.handle(command, state)

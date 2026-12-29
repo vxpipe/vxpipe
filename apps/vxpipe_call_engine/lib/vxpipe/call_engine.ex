@@ -141,7 +141,10 @@ defmodule Vxpipe.CallEngine do
       when is_binary(tenant_id) and is_binary(room_id) and is_binary(incarnation_id),
       do: Vxpipe.CallEngine.RoomIncarnationSupervisor.monitor(tenant_id, room_id, incarnation_id)
 
-  @doc "Submits a keypad press from a trusted phone leg to its room incarnation."
+  @doc "Read the current keypad binding for the attached editor caller."
+  defdelegate dialer_activation(tenant, room, incarnation, caller, connection), to: RoomSupervisor
+
+  @doc "Submits a keypad press from a trusted phone leg or private editor caller."
   @spec keypad_input(String.t(), String.t(), String.t(), String.t(), String.t(), map()) ::
           {:ok, :applied | :started | {:ignored | :failed, atom()}}
           | {:error, :invalid_keypad_input | :room_unavailable}

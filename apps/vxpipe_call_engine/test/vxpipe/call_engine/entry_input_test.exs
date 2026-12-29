@@ -22,6 +22,63 @@ defmodule Vxpipe.CallEngine.Entry.InputTest do
     assert is_reference(timer)
   end
 
+  test "the attached dialer browser can use Entry before agent readiness" do
+    alias Vxpipe.CallEngine.LiveInspection.Buffer
+    plan = %{compile_plan() | origin: :flow_editor_dialer}
+    buffer = start_supervised!(Buffer.dialer(plan, self(), DateTime.add(DateTime.utc_now(), 60)))
+
+    {binding, activation, result} =
+      browser_entry(plan, dialer_buffer: buffer, dialer_meter: self())
+
+    assert {:ok, ^activation} = binding
+    assert {:ok, :started} = result
+  end
+
+  test "an ordinary room does not accept a browser press" do
+    {binding, _activation, result} = browser_entry(compile_plan(), [])
+    assert {:error, :invalid_keypad_input} = binding
+    assert {:error, :invalid_keypad_input} = result
+  end
+
+  defp browser_entry(plan, options) do
+    assert {:ok, room} = TestCallStartup.start_call(plan, options)
+    caller = plan.participants[plan.entry_caller]
+    id = "caller-connection"
+    [{authority, _}] = Registry.lookup(CallEngine.RoomRegistry, {plan.tenant_id, plan.room_id})
+
+    binding = fn ->
+      CallEngine.dialer_activation(
+        plan.tenant_id,
+        room.room_id,
+        room.incarnation_id,
+        caller.participant_id,
+        id
+      )
+    end
+
+    assert {:error, :invalid_keypad_input} = binding.()
+    attach(plan, room, caller, nil)
+    await_menu(authority)
+    {_, activation, _} = :sys.get_state(authority).entry_run.binding
+
+    event = %{
+      source: :webrtc,
+      event_id: "key",
+      expected_activation_id: activation,
+      connection_id: id
+    }
+
+    {binding.(), activation,
+     CallEngine.keypad_input(
+       plan.tenant_id,
+       room.room_id,
+       room.incarnation_id,
+       caller.participant_id,
+       "1",
+       event
+     )}
+  end
+
   test "input-only caller presses the mapped key and the retry sees transfer in progress" do
     plan = compile_plan()
     assert {:ok, room} = start_room(plan)

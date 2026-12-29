@@ -41,6 +41,15 @@ defmodule Vxpipe.CallEngine.KeypadInputTest do
           {"A", event},
           {"10", event},
           {"1", %{}},
+          {"1", %{source: :webrtc, event_id: "press", expected_activation_id: "active"}},
+          {"1", %{source: :webrtc, event_id: "press", connection_id: "conn"}},
+          {"1",
+           %{
+             source: :webrtc,
+             event_id: "press",
+             expected_activation_id: "",
+             connection_id: "conn"
+           }},
           {"1", %{event | source: :webhook}},
           {"1", %{event | event_id: ""}},
           {"1", %{event | event_id: String.duplicate("x", 257)}}

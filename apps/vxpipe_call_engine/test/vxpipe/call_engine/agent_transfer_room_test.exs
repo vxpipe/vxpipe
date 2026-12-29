@@ -208,6 +208,161 @@ defmodule Vxpipe.CallEngine.AgentTransferRoomTest do
     refute_received {:vxpipe_event, %ToolCallCompleted{}}
   end
 
+  test "ambiguous caller attachments cannot authorize a dialer transfer" do
+    alias Vxpipe.CallEngine.LiveInspection.Buffer
+    plan = %{compile_plan(keypad: true) | origin: :flow_editor_dialer}
+    buffer = start_supervised!(Buffer.dialer(plan, self(), DateTime.add(DateTime.utc_now(), 60)))
+    caller = plan.participants["caller"]
+
+    {:ok, room} =
+      CallEngine.TestCallStartup.start_call(plan, dialer_buffer: buffer, dialer_meter: self())
+
+    attached = attach_caller(plan, room, caller)
+
+    assert {:ok, _} =
+             CallEngine.TestTransferConnection.attach(%{attached | connection_id: "a-old"}, nil)
+
+    event = %{
+      source: :webrtc,
+      event_id: "ambiguous",
+      expected_activation_id: plan.participants["reception"].activation_id,
+      connection_id: attached.connection_id
+    }
+
+    assert {:error, :invalid_keypad_input} =
+             CallEngine.keypad_input(
+               plan.tenant_id,
+               room.room_id,
+               room.incarnation_id,
+               caller.participant_id,
+               "6",
+               event
+             )
+
+    assert {:error, :invalid_keypad_input} =
+             CallEngine.dialer_activation(
+               plan.tenant_id,
+               room.room_id,
+               room.incarnation_id,
+               caller.participant_id,
+               "a-old"
+             )
+  end
+
+  test "an authenticated dialer press cannot cross a menu change even when both accept the same key" do
+    alias Vxpipe.CallEngine.LiveInspection.Buffer
+    plan = %{compile_plan(keypad: true, second_menu: true) | origin: :flow_editor_dialer}
+    buffer = start_supervised!(Buffer.dialer(plan, self(), DateTime.add(DateTime.utc_now(), 60)))
+    caller = plan.participants["caller"]
+
+    {:ok, room} =
+      CallEngine.TestCallStartup.start_call(plan, dialer_buffer: buffer, dialer_meter: self())
+
+    attached = attach_caller(plan, room, caller)
+    connection = attached.connection_id
+    activation = plan.participants["reception"].activation_id
+
+    assert {:ok, ^activation} =
+             CallEngine.dialer_activation(
+               plan.tenant_id,
+               room.room_id,
+               room.incarnation_id,
+               caller.participant_id,
+               connection
+             )
+
+    press = fn key, event, expected, source, id ->
+      CallEngine.keypad_input(plan.tenant_id, room.room_id, room.incarnation_id, source, key, %{
+        source: :webrtc,
+        event_id: event,
+        connection_id: id,
+        expected_activation_id: expected
+      })
+    end
+
+    assert {:error, :invalid_keypad_input} =
+             press.("1", "other", activation, caller.participant_id, "stale")
+
+    assert {:error, :invalid_keypad_input} =
+             press.(
+               "1",
+               "wrong",
+               activation,
+               plan.participants["billing"].participant_id,
+               connection
+             )
+
+    assert {:error, :invalid_keypad_input} = keypad_press(attached, "1", "duplicate-path")
+
+    assert {:ok, {:ignored, :no_matching_action}} =
+             press.("*", "unmapped", activation, caller.participant_id, connection)
+
+    assert {:ok, :applied} = press.("1", "first", activation, caller.participant_id, connection)
+
+    assert {:ok, :started} =
+             press.("6", "transfer", activation, caller.participant_id, connection)
+
+    assert {:ok, _} = await_private_press(buffer, "transfer")
+
+    assert {:ok, next} =
+             CallEngine.dialer_activation(
+               plan.tenant_id,
+               room.room_id,
+               room.incarnation_id,
+               caller.participant_id,
+               connection
+             )
+
+    refute next == activation
+
+    assert {:ok, {:ignored, :stale_activation}} =
+             press.("1", "late", activation, caller.participant_id, connection)
+
+    assert {:ok, before} = await_private_press(buffer, "late")
+    assert before.latest_variable_revision == 1
+
+    assert Enum.any?(
+             before.records,
+             &match?(
+               %Fact{
+                 kind: :keypad_pressed,
+                 payload: %{"reason" => "stale_activation", "event_id" => "late"}
+               },
+               &1
+             )
+           )
+
+    assert {:ok, :applied} = press.("1", "billing", next, caller.participant_id, connection)
+    assert {:ok, after_key} = await_private_press(buffer, "billing")
+    assert after_key.latest_variable_revision == 2
+
+    assert Enum.any?(
+             after_key.records,
+             &match?(
+               %CallVariables.UpdateSnapshot{
+                 event_id: "billing",
+                 activation_id: ^next,
+                 source: :dtmf
+               },
+               &1
+             )
+           )
+  end
+
+  defp await_private_press(buffer, id) do
+    {:ok, snapshot} = CallEngine.LiveInspection.Buffer.private_snapshot(buffer)
+
+    if Enum.any?(
+         snapshot.records,
+         &match?(%Fact{kind: :keypad_pressed, payload: %{"event_id" => ^id}}, &1)
+       ) do
+      {:ok, snapshot}
+    else
+      assert_receive {:dialer_changed, ^buffer}, 2_000
+      await_private_press(buffer, id)
+    end
+  end
+
   test "an unavailable transfer supervisor archives the failed keypad press exactly once" do
     plan = compile_plan(keypad: true)
     {:ok, room} = CallEngine.TestCallStartup.start_call(plan, archive: archive_options())
@@ -2057,7 +2212,24 @@ defmodule Vxpipe.CallEngine.AgentTransferRoomTest do
                      model_type: Atom.to_string(billing_mode),
                      capabilities: capabilities,
                      tools: %{},
-                     variable_permissions: billing_permissions,
+                     variable_permissions:
+                       if(Keyword.get(options, :second_menu),
+                         do: reception_permissions,
+                         else: billing_permissions
+                       ),
+                     keypad_actions:
+                       if(Keyword.get(options, :second_menu),
+                         do: %{
+                           caller: %{
+                             "1" => %{
+                               type: "variable",
+                               section: "order",
+                               path: ["callback", "billing"]
+                             }
+                           }
+                         },
+                         else: %{}
+                       ),
                      transfers: billing_transfers
                    }
                  },
@@ -2156,6 +2328,7 @@ defmodule Vxpipe.CallEngine.AgentTransferRoomTest do
           "type" => "object",
           "properties" => %{
             "requested" => %{"type" => "boolean"},
+            "billing" => %{"type" => "boolean"},
             "label" => %{"type" => "string"}
           }
         }

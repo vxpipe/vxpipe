@@ -103,6 +103,16 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
   def cancel_call_admission(tenant_id, room_id, incarnation_id, token),
     do: admission_control(tenant_id, room_id, incarnation_id, token, :cancel_call_admission)
 
+  def dialer_activation(tenant, room, incarnation, caller, connection) do
+    with {:ok, authority} <- lookup_room(tenant, room) do
+      GenServer.call(authority, {:dialer_activation, incarnation, caller, connection}, 1_000)
+    else
+      _ -> {:error, :room_unavailable}
+    end
+  catch
+    :exit, _ -> {:error, :room_unavailable}
+  end
+
   def keypad_input(%KeypadInput{} = command) do
     with {:ok, authority} <- lookup_room(command.tenant_id, command.room_id) do
       GenServer.call(authority, {:keypad_input, command}, 1_000)

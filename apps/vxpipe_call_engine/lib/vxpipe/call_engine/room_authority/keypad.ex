@@ -3,17 +3,81 @@ defmodule Vxpipe.CallEngine.RoomAuthority.Keypad do
 
   alias Vxpipe.CallEngine.{CallVariables, Id, KeypadPress, RoomAuthority}
   alias Vxpipe.CallEngine.Command.UpdateCallVariables
+  alias Vxpipe.CallEngine.DataRequest.Access
   alias Vxpipe.CallEngine.RoomAuthority.{CallerIdle, Entry, ParticipantTransfer}
   alias Vxpipe.CallEngine.RoomAuthority.Entry.Input, as: EntryInput
   alias Vxpipe.CallEngine.Tool.ParticipantTransfer.Request
 
+  def binding(state, participant, connection) do
+    if attached?(state, participant, connection),
+      do: {:ok, activation(RoomAuthority.active_participant(state), state)},
+      else: {:error, :invalid_keypad_input}
+  end
+
+  # A human receiver has no model activation. Its attachment changes on each
+  # bridge, even for a return to the same staff member.
+  defp activation(nil, _state), do: "waiting"
+  defp activation({_, id, _}, _) when is_binary(id), do: id
+
+  defp activation(_, %{accepted_staff: %{connection_id: id}}),
+    do: Base.url_encode64(:crypto.hash(:sha256, id), padding: false)
+
+  defp activation(_, _), do: "waiting"
+
+  defp attached?(state, participant, connection) do
+    case state.participant_transfer_runtime do
+      %{plan: %{origin: :flow_editor_dialer} = plan} ->
+        caller = Map.fetch!(plan.participants, plan.entry_caller)
+
+        caller.participant_id == participant and
+          not is_nil(Access.caller_attachment(state.connections, participant)) and
+          match?(
+            %{admission: :main, participant_id: ^participant},
+            Map.get(state.connections, connection)
+          )
+
+      _ ->
+        false
+    end
+  end
+
+  defp authorized?(%{source: :webrtc} = command, state),
+    do: attached?(state, command.participant_id, command.connection_id)
+
+  defp authorized?(%{source: :media_stream} = command, state) do
+    case state.participant_transfer_runtime do
+      %{plan: %{origin: :flow_editor_dialer} = plan} ->
+        Map.fetch!(plan.participants, plan.entry_caller).participant_id != command.participant_id
+
+      _ ->
+        true
+    end
+  end
+
   def handle(command, state) do
+    if authorized?(command, state),
+      do: dispatch(command, state),
+      else: {:reply, {:error, :invalid_keypad_input}, state}
+  end
+
+  def stale?(source, active, expected, actual),
+    do: source == :webrtc and active and expected != actual
+
+  defp dispatch(command, state) do
     active = RoomAuthority.active_participant(state)
     press = KeypadPress.new(command, pressed_by(command, state), active)
     opening_hold = EntryInput.opening_hold(state)
     menu_hold = EntryInput.menu_hold(state)
 
     cond do
+      stale?(
+        command.source,
+        active != nil,
+        command.expected_activation_id,
+        activation(active, state)
+      ) ->
+        reply({:ignored, :stale_activation}, press, state)
+
       opening_hold != nil ->
         reply(opening_hold, press, state)
 
@@ -129,7 +193,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.Keypad do
         caller_participant_id: caller.participant_id,
         connection_id: connection,
         attachment:
-          Vxpipe.CallEngine.DataRequest.Access.caller_attachment(
+          Access.caller_attachment(
             state.connections,
             caller.participant_id
           ),
