@@ -27,7 +27,7 @@ defmodule Vxpipe.Gateway.SessionSupervisor do
 
     case DynamicSupervisor.start_child(__MODULE__, {Session, options}) do
       {:ok, session} ->
-        issued_snapshot(session)
+        issued_snapshot(session, Keyword.get(binding, :dialer))
 
       {:error, {:already_started, _pid}} ->
         issue(binding, ttl_ms, attempts_remaining - 1)
@@ -37,10 +37,10 @@ defmodule Vxpipe.Gateway.SessionSupervisor do
     end
   end
 
-  defp issued_snapshot(session) do
-    case Session.snapshot(session) do
+  defp issued_snapshot(session, dialer) do
+    case Session.snapshot(session, dialer) do
       %Snapshot{} = snapshot -> {:ok, snapshot}
-      {:error, :room_unavailable} -> {:error, :session_start_failed}
+      {:error, _} -> {:error, :session_start_failed}
     end
   catch
     :exit, _reason -> {:error, :session_start_failed}

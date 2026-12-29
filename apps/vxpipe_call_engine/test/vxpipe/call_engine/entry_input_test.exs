@@ -68,6 +68,25 @@ defmodule Vxpipe.CallEngine.Entry.InputTest do
       connection_id: id
     }
 
+    if plan.origin == :flow_editor_dialer do
+      # Delay a press sent when the transport is up but the silent menu
+      # has not opened. It must not fire once the timer is armed.
+      timer = :sys.get_state(authority).entry_run.timer
+      :sys.replace_state(authority, &put_in(&1.entry_run.timer, nil))
+      assert {:ok, "waiting"} = binding.()
+      :sys.replace_state(authority, &put_in(&1.entry_run.timer, timer))
+
+      assert {:ok, {:ignored, :stale_activation}} =
+               CallEngine.keypad_input(
+                 plan.tenant_id,
+                 room.room_id,
+                 room.incarnation_id,
+                 caller.participant_id,
+                 "1",
+                 %{event | expected_activation_id: "waiting", event_id: "delayed"}
+               )
+    end
+
     {binding.(), activation,
      CallEngine.keypad_input(
        plan.tenant_id,

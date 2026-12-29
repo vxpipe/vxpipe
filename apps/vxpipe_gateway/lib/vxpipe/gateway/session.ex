@@ -21,9 +21,11 @@ defmodule Vxpipe.Gateway.Session do
     }
   end
 
-  def claim(session_id) do
+  def claim(session_id, proof \\ nil) do
+    request = if is_nil(proof), do: :claim, else: {:editor_claim, proof}
+
     case Registry.lookup(Vxpipe.Gateway.SessionRegistry, session_id) do
-      [{session, _value}] -> GenServer.call(session, :claim, @claim_timeout)
+      [{session, _value}] -> GenServer.call(session, request, @claim_timeout)
       [] -> {:error, :not_found}
     end
   catch
@@ -49,8 +51,8 @@ defmodule Vxpipe.Gateway.Session do
     end
   end
 
-  def snapshot(session) do
-    GenServer.call(session, :snapshot, @claim_timeout)
+  def snapshot(session, dialer \\ nil) do
+    GenServer.call(session, {:snapshot, dialer}, @claim_timeout)
   end
 
   @impl true
@@ -63,6 +65,13 @@ defmodule Vxpipe.Gateway.Session do
 
     release = Keyword.get(options, :release_admission)
     cleanup_binding = Keyword.get(options, :cleanup_binding)
+    dialer = Keyword.get(options, :dialer)
+
+    owner_monitor =
+      case dialer do
+        {owner, proof} when is_pid(owner) and is_reference(proof) -> Process.monitor(owner)
+        nil -> nil
+      end
 
     snapshot = %Snapshot{
       session_id: Keyword.fetch!(options, :session_id),
@@ -73,7 +82,11 @@ defmodule Vxpipe.Gateway.Session do
       participant_id: Keyword.fetch!(options, :participant_id),
       tool_visibility: Keyword.fetch!(options, :tool_visibility),
       expires_at: expires_at,
-      admission_owner: if(is_function(release, 0) or not is_nil(cleanup_binding), do: self()),
+      dialer: dialer,
+      admission_owner:
+        if(is_function(release, 0) or not is_nil(cleanup_binding) or not is_nil(dialer),
+          do: self()
+        ),
       cleanup_binding: cleanup_binding
     }
 
@@ -88,6 +101,7 @@ defmodule Vxpipe.Gateway.Session do
       claimant: nil,
       claimant_monitor: nil,
       connection_monitor: nil,
+      owner_monitor: owner_monitor,
       room_monitor: nil
     }
 
@@ -98,36 +112,35 @@ defmodule Vxpipe.Gateway.Session do
   end
 
   @impl true
-  def handle_call(:snapshot, _from, %{state: :closing} = state),
+  def handle_call({:snapshot, _}, _from, %{state: :closing} = state),
     do: {:reply, {:error, :room_unavailable}, state}
 
-  def handle_call(:snapshot, _from, state), do: {:reply, state.snapshot, state}
+  def handle_call({:snapshot, binding}, _from, %{snapshot: %{dialer: binding}} = state),
+    do: {:reply, state.snapshot, state}
 
-  def handle_call(:claim, {claimant, _tag}, state) do
-    cond do
-      state.state != :pending ->
-        {:reply, {:error, :already_claimed}, state}
+  def handle_call({:snapshot, _}, _from, state), do: {:reply, {:error, :not_found}, state}
 
-      System.monotonic_time(:millisecond) >= state.expires_after ->
-        send(self(), :release_admission)
-        {:reply, {:error, :expired}, %{state | state: :closing}}
+  def handle_call({:editor_claim, proof}, from, %{snapshot: %{dialer: {_, proof}}} = state)
+      when is_reference(proof), do: accept_claim(from, state)
 
-      true ->
-        monitor = if state.snapshot.admission_owner, do: Process.monitor(claimant)
+  def handle_call({:editor_claim, _}, _, state), do: {:reply, {:error, :not_found}, state}
 
-        {:reply, {:ok, state.snapshot},
-         %{state | state: :claimed, claimant: claimant, claimant_monitor: monitor}}
-    end
-  end
+  def handle_call(:claim, from, %{snapshot: %{dialer: nil}} = state),
+    do: accept_claim(from, state)
+
+  def handle_call(:claim, _, state), do: {:reply, {:error, :not_found}, state}
 
   def handle_call(
         {:bind_connection, connection},
         {claimant, _tag},
         %{state: :claimed, claimant: claimant, connection_monitor: nil} = state
       ) do
-    if state.claimant_monitor, do: Process.demonitor(state.claimant_monitor, [:flush])
-    monitor = if state.snapshot.admission_owner, do: Process.monitor(connection)
-    {:reply, :ok, %{state | claimant_monitor: nil, connection_monitor: monitor}}
+    if grant_current?(state) do
+      finish_binding(state, connection)
+    else
+      send(self(), :release_admission)
+      {:reply, {:error, :expired}, %{state | state: :closing}}
+    end
   end
 
   def handle_call({:bind_connection, _connection}, _from, state),
@@ -150,7 +163,7 @@ defmodule Vxpipe.Gateway.Session do
 
   def handle_info({:DOWN, monitor, :process, _pid, _reason}, state)
       when monitor == state.claimant_monitor or monitor == state.connection_monitor or
-             monitor == state.room_monitor,
+             monitor == state.room_monitor or monitor == state.owner_monitor,
       do: release_later(state)
 
   def handle_info(:release_admission, state) do
@@ -170,6 +183,47 @@ defmodule Vxpipe.Gateway.Session do
   @impl true
   def format_status(status),
     do: %{status | state: Map.take(status.state, [:state, :expires_after])}
+
+  @doc false
+  def grant_current?(within_deadline, owner_present), do: within_deadline and owner_present
+
+  defp grant_current?(%{snapshot: %{dialer: nil}}), do: true
+
+  defp grant_current?(%{snapshot: %{dialer: {owner, _}}} = state) do
+    grant_current?(
+      System.monotonic_time(:millisecond) < state.expires_after,
+      Process.alive?(owner)
+    )
+  end
+
+  defp finish_binding(state, connection) do
+    if state.claimant_monitor, do: Process.demonitor(state.claimant_monitor, [:flush])
+    monitor = if state.snapshot.admission_owner, do: Process.monitor(connection)
+
+    if state.snapshot.dialer do
+      {owner, proof} = state.snapshot.dialer
+      send(owner, {:dialer_transport, proof, self(), connection})
+    end
+
+    {:reply, :ok, %{state | claimant_monitor: nil, connection_monitor: monitor}}
+  end
+
+  defp accept_claim({claimant, _tag}, state) do
+    cond do
+      state.state != :pending ->
+        {:reply, {:error, :already_claimed}, state}
+
+      System.monotonic_time(:millisecond) >= state.expires_after or not grant_current?(state) ->
+        send(self(), :release_admission)
+        {:reply, {:error, :expired}, %{state | state: :closing}}
+
+      true ->
+        monitor = if state.snapshot.admission_owner, do: Process.monitor(claimant)
+
+        {:reply, {:ok, state.snapshot},
+         %{state | state: :claimed, claimant: claimant, claimant_monitor: monitor}}
+    end
+  end
 
   defp register_cleanup(state) do
     case Snapshot.cleanup_binding(state.snapshot) do

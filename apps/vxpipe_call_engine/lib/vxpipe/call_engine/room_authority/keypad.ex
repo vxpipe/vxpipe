@@ -17,12 +17,35 @@ defmodule Vxpipe.CallEngine.RoomAuthority.Keypad do
   # A human receiver has no model activation. Its attachment changes on each
   # bridge, even for a return to the same staff member.
   defp activation(nil, _state), do: "waiting"
+  # An Entry activation can exist before its menu accepts keys. Keep the
+  # opening interactive but never carry a delayed press across that boundary.
+  defp activation({%{kind: :entry}, id, _}, %{entry_run: entry} = state) do
+    case entry_phase(
+           is_reference(entry.timer),
+           transferring?(state),
+           EntryInput.opening_hold(state) != nil
+         ) do
+      :active -> id
+      :opening -> "opening:" <> id
+      :waiting -> "waiting"
+    end
+  end
+
   defp activation({_, id, _}, _) when is_binary(id), do: id
 
   defp activation(_, %{accepted_staff: %{connection_id: id}}),
     do: Base.url_encode64(:crypto.hash(:sha256, id), padding: false)
 
   defp activation(_, _), do: "waiting"
+
+  @doc false
+  def entry_phase(armed, transferring, opening) do
+    cond do
+      opening -> :opening
+      armed or transferring -> :active
+      true -> :waiting
+    end
+  end
 
   defp attached?(state, participant, connection) do
     case state.participant_transfer_runtime do

@@ -6,6 +6,56 @@ defmodule Vxpipe.Gateway.SessionAdmissionTest do
   alias Vxpipe.CallEngine.ResolvedCallPlan.ToolVisibility
   alias Vxpipe.Gateway.{CallCleanup, CallCleanupSupervisor, Session, SessionSupervisor}
 
+  test "only the internal editor grant may redeem a private session, exactly once" do
+    room = create_room()
+    proof = make_ref()
+    binding = Keyword.put(session_binding(room), :dialer, {self(), proof})
+    assert {:ok, snapshot} = SessionSupervisor.issue(binding, 60_000)
+    refute Map.has_key?(Session.Snapshot.to_public(snapshot), "dialer")
+    assert {:error, :not_found} = Session.snapshot(snapshot.admission_owner)
+    assert {:error, :not_found} = Session.claim(snapshot.session_id)
+    assert {:error, :not_found} = Session.claim(snapshot.session_id, make_ref())
+    assert {:ok, ^snapshot} = Session.claim(snapshot.session_id, proof)
+    assert {:error, :already_claimed} = Session.claim(snapshot.session_id, proof)
+    connection = start_supervised!({Agent, fn -> :transport end})
+    assert :ok = Session.bind_connection(snapshot.session_id, connection)
+    session = snapshot.admission_owner
+    assert_receive {:dialer_transport, ^proof, ^session, ^connection}
+    monitor = Process.monitor(session)
+    Agent.stop(connection)
+    assert_receive {:DOWN, ^monitor, :process, ^session, :normal}, 1_000
+  end
+
+  test "loss of the dialer owner releases unused credentials and cannot claim ordinary media" do
+    room = create_room()
+    proof = make_ref()
+    owner = start_supervised!({Agent, fn -> :owner end})
+    binding = Keyword.put(session_binding(room), :dialer, {owner, proof})
+    assert {:ok, snapshot} = SessionSupervisor.issue(binding, 60_000)
+    assert {:ok, ordinary} = SessionSupervisor.issue(session_binding(room), 60_000)
+    assert {:error, :not_found} = Session.claim(ordinary.session_id, proof)
+    assert {:ok, ^ordinary} = Session.claim(ordinary.session_id)
+    session = snapshot.admission_owner
+    monitor = Process.monitor(session)
+    Agent.stop(owner)
+    assert_receive {:DOWN, ^monitor, :process, ^session, :normal}, 1_000
+    assert {:error, :not_found} = Session.claim(snapshot.session_id, proof)
+  end
+
+  test "a claimed private credential cannot finish binding after the handshake deadline" do
+    room = create_room()
+    proof = make_ref()
+    binding = Keyword.put(session_binding(room), :dialer, {self(), proof})
+    assert {:ok, snapshot} = SessionSupervisor.issue(binding, 60_000)
+    assert {:ok, _} = Session.claim(snapshot.session_id, proof)
+    session = snapshot.admission_owner
+    monitor = Process.monitor(session)
+    :sys.replace_state(session, &%{&1 | expires_after: System.monotonic_time(:millisecond) - 1})
+    assert {:error, :expired} = Session.bind_connection(snapshot.session_id, self())
+    assert_receive {:DOWN, ^monitor, :process, ^session, :normal}, 1_000
+    refute_received {:dialer_transport, ^proof, _, _}
+  end
+
   test "managed sessions register before issuance and wait for successful admission release" do
     room = create_room()
     {binding, tracker} = managed_binding(room)

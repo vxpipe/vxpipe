@@ -296,6 +296,11 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
      %{state | negotiation_revision: state.negotiation_revision + 1, quality: quality}}
   end
 
+  # Editor offers include gathered candidates. The ordinary PATCH route
+  # must never accept an update addressed to this private peer.
+  def handle_call({:add_ice_candidates, _}, _, %{session: %{dialer: {_, _}}} = state),
+    do: {:reply, {:error, :connection_not_found}, state}
+
   def handle_call({:add_ice_candidates, candidates}, _from, state) do
     result =
       Enum.reduce_while(candidates, :ok, fn candidate, :ok ->
@@ -392,6 +397,9 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
           {:noreply, %{state | pending_client_ready: id}}
         end
 
+      {:command, {:send_text, _}} when not is_nil(state.session.dialer) ->
+        {:noreply, state}
+
       {:command, {:send_text, input}} ->
         submit_text(input, state)
         {:noreply, state}
@@ -427,7 +435,16 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
         {:ex_webrtc, peer_connection, {:connection_state_change, :connected}},
         %{peer_connection: peer_connection} = state
       ) do
+    notify_dialer(state, :connected)
     state_reply(TransferSideband.media_connected(state))
+  end
+
+  def handle_info(
+        {:ex_webrtc, peer, {:connection_state_change, :disconnected}},
+        %{peer_connection: peer} = state
+      ) do
+    notify_dialer(state, :disconnected)
+    {:noreply, state}
   end
 
   def handle_info(
@@ -435,6 +452,7 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
         %{peer_connection: peer_connection} = state
       )
       when connection_state in [:closed, :failed] do
+    notify_dialer(state, connection_state)
     {:stop, :shutdown, state}
   end
 
@@ -464,6 +482,14 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
       ) do
     {:stop, :shutdown, state}
   end
+
+  # Only the authorized, filtered inspection reader supplies dialer events.
+  # Preserve the RTVI readiness handshake and ordinary staff acceptance.
+  def handle_info({:vxpipe_event, _}, %{session: %{dialer: {_, _}}} = state),
+    do: {:noreply, state}
+
+  def handle_info({:vxpipe_transfer_progress, _, _}, %{session: %{dialer: {_, _}}} = state),
+    do: {:noreply, state}
 
   def handle_info(
         {:vxpipe_event, %TextOutput{connection_id: connection_id} = event},
@@ -591,6 +617,8 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
   end
 
   def handle_info({:vxpipe_call_ready, monitor}, %{room_monitor: monitor} = state) do
+    notify_dialer(state, :ready)
+
     if state.pending_client_ready != nil do
       :ok =
         PeerConnection.send_data(
@@ -629,6 +657,11 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
   end
 
   def handle_info({:ex_webrtc, _peer_connection, _event}, state), do: {:noreply, state}
+
+  defp notify_dialer(%{session: %{dialer: {owner, proof}}} = state, event),
+    do: send(owner, {:dialer_media, proof, self(), state.connection_id, event})
+
+  defp notify_dialer(_, _), do: :ok
 
   defp send_event(event, state) do
     with channel_ref when not is_nil(channel_ref) <- state.rtvi_channel_ref,

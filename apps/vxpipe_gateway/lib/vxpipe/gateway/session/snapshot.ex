@@ -13,7 +13,8 @@ defmodule Vxpipe.Gateway.Session.Snapshot do
     :tool_visibility,
     :expires_at
   ]
-  defstruct @enforce_keys ++ [admission_owner: nil, cleanup_binding: nil]
+  @derive {Inspect, only: [:expires_at]}
+  defstruct @enforce_keys ++ [admission_owner: nil, cleanup_binding: nil, dialer: nil]
 
   @type t :: %__MODULE__{
           session_id: String.t(),
@@ -25,7 +26,8 @@ defmodule Vxpipe.Gateway.Session.Snapshot do
           tool_visibility: Vxpipe.CallEngine.ResolvedCallPlan.ToolVisibility.t(),
           expires_at: DateTime.t(),
           admission_owner: pid() | nil,
-          cleanup_binding: map() | nil
+          cleanup_binding: map() | nil,
+          dialer: {pid(), reference()} | nil
         }
 
   @doc false

@@ -15,13 +15,13 @@ defmodule Vxpipe.Gateway.WebRTC.ConnectionSupervisor do
   def init(:ok), do: DynamicSupervisor.init(strategy: :one_for_one)
 
   def accept_offer(session_id, %SessionDescription{} = offer, options) do
-    with {:ok, session} <- Session.claim(session_id) do
+    with {:ok, session} <- Session.claim(session_id, Keyword.get(options, :dialer_proof)) do
       case start_connection(session, options) do
         {:ok, connection_id, incarnation} ->
-          with :ok <- Session.bind_connection(session_id, incarnation),
-               {:ok, answer} <- negotiate(connection_id, incarnation, offer) do
-            {:ok, connection_id, answer}
-          else
+          case bind_offer(session, connection_id, incarnation, offer) do
+            {:ok, answer} ->
+              {:ok, connection_id, answer}
+
             {:error, _reason} = error ->
               _ = DynamicSupervisor.terminate_child(__MODULE__, incarnation)
               Session.abandon(session_id)
@@ -63,14 +63,23 @@ defmodule Vxpipe.Gateway.WebRTC.ConnectionSupervisor do
     end
   end
 
-  defp negotiate(connection_id, incarnation, offer) do
-    case safe_negotiate(connection_id, offer) do
-      {:ok, answer} ->
-        {:ok, answer}
+  defp bind_offer(%{dialer: nil} = session, id, incarnation, offer) do
+    with :ok <- Session.bind_connection(session.session_id, incarnation),
+         do: negotiate(id, offer)
+  end
 
-      {:error, _reason} ->
-        :ok = DynamicSupervisor.terminate_child(__MODULE__, incarnation)
-        {:error, :connection_start_failed}
+  # Keep the private claimant and deadline in force through ICE gathering.
+  # The session is monitored by the connection even before this handoff.
+  defp bind_offer(session, id, incarnation, offer) do
+    with {:ok, answer} <- negotiate(id, offer),
+         :ok <- Session.bind_connection(session.session_id, incarnation),
+         do: {:ok, answer}
+  end
+
+  defp negotiate(id, offer) do
+    case safe_negotiate(id, offer) do
+      {:ok, answer} -> {:ok, answer}
+      {:error, _} -> {:error, :connection_start_failed}
     end
   end
 

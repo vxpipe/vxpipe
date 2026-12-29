@@ -11,4 +11,11 @@ defmodule Vxpipe.CallEngine.DialerKeypadLawsTest do
     law(inactive(), expects: not Keypad.stale?(:webrtc, false, :a, :none))
     law(phone(), expects: not Keypad.stale?(:media_stream, true, nil, :b))
   end
+
+  laws "the Entry menu cannot accept input before the wait begins" do
+    law(wait(), expects: Keypad.entry_phase(false, false, false) == :waiting)
+    law(play(), expects: Keypad.entry_phase(false, false, true) == :opening)
+    law(open(), expects: Keypad.entry_phase(true, false, false) == :active)
+    law(transfer(), expects: Keypad.entry_phase(false, true, false) == :active)
+  end
 end
