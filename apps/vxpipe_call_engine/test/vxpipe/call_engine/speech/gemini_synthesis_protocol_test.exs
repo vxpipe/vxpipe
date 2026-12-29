@@ -1,6 +1,7 @@
 defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
   use ExUnit.Case, async: true
 
+  alias Vxpipe.CallEngine.GeminiSynthesisContract
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Offerings, Session}
   alias Vxpipe.CallEngine.TestTTSHTTPServer, as: Server
 
@@ -35,6 +36,37 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
         assert :ok = Session.close(session)
       end
 
+      test "after cancellation the next utterance owns only its own audio and usage", ctx do
+        assert {:ok, offer} = Offerings.resolve(:tts, ctx.host, ctx.model)
+
+        assert {:ok, config} =
+                 offer.protocol.new(
+                   api_key: "offline-" <> ctx.host,
+                   model: ctx.model,
+                   voice: "Puck"
+                 )
+
+        config = %{config | endpoint: endpoint(config, ctx.host, ctx.host)}
+
+        usage =
+          GeminiSynthesisContract.check(offer.provider, ctx.model, offer.session, config)
+
+        assert usage.generated_bytes == byte_size(@pcm)
+        assert usage.usage_identity.provider == offer.provider
+        assert usage.usage_identity.model == ctx.model
+
+        for phrase <- [
+              "This phrase will be interrupted after its first audio chunk.",
+              "Hola, buenos días."
+            ] do
+          assert_received {:tts_http_request, _, _, :matched, body}
+          assert body["model"] == ctx.model
+          assert body["input"] == phrase
+        end
+
+        refute_received {:tts_http_request, _, _, _, _}
+      end
+
       test "the sibling response cannot generate audio or signal completion", ctx do
         session = start(ctx, ctx.other)
         assert {:ok, %{ref: request}} = Session.speak(session, "Hello")
@@ -55,19 +87,7 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
         if(ctx.host == @google, do: [language: "en-US"], else: [])
 
     assert {:ok, config} = offer.protocol.new([api_key: "offline-" <> ctx.host] ++ options)
-    {one, two} = :erlang.split_binary(stream(response), 13)
-
-    server =
-      start_supervised!(
-        {Server,
-         owner: self(),
-         chunks: [one, two],
-         type: "text/event-stream",
-         check_headers: headers(ctx.host)}
-      )
-
-    endpoint =
-      Server.endpoint(server) |> URI.merge(URI.parse(config.endpoint).path) |> URI.to_string()
+    endpoint = endpoint(config, ctx.host, response)
 
     tree = start_supervised!({CapabilityTree, owner: self()})
 
@@ -81,6 +101,21 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
 
     assert %Event{readiness: :initialized} = event(session, :ready)
     session
+  end
+
+  defp endpoint(config, host, response) do
+    {one, two} = :erlang.split_binary(stream(response), 13)
+
+    server =
+      start_supervised!(
+        {Server,
+         owner: self(),
+         chunks: [one, two],
+         type: "text/event-stream",
+         check_headers: headers(host)}
+      )
+
+    Server.endpoint(server) |> URI.merge(URI.parse(config.endpoint).path) |> URI.to_string()
   end
 
   defp headers(@google),
