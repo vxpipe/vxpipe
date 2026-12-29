@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.Speech.{NativeBinding, STTBinding, STTOfferings}
+  alias Vxpipe.CallEngine.Speech.{LocalBinding, NativeBinding, STTBinding, STTOfferings}
 
   @derive {Inspect, only: [:call_id, :participant_id, :activation_id, :usage_provider]}
   @enforce_keys [
@@ -57,18 +57,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
       else: NativeBinding.runtime(provider, config, settings)
   end
 
-  def provider({provider, options} = selected, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         nil <- Keyword.get(settings, :wire_module),
-         nil <- Keyword.get(settings, :wire_options),
-         true <- function_exported?(provider, :configure, 1),
-         {:ok, _descriptor} <- provider.configure(options) do
-      {:ok, selected, []}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
+  def provider(selected, settings), do: LocalBinding.runtime(selected, settings, [:media_ingress])
 
   def usage_identity(provider, config) when is_struct(config) do
     if STTBinding.stream?(provider) do

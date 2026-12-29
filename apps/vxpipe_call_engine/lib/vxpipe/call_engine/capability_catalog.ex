@@ -143,9 +143,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "morse_code_api"}),
     do: Registry.resolve_capability("morse_code_api", :tts)
 
-  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "morse_code"}),
-    do: Registry.resolve_capability("morse_code", :stt)
-
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model})
       when provider in ["google", "fish_audio"] do
     with {:ok, catalog} <- Registry.resolve_capability(provider, :sts),
@@ -191,12 +188,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "inworld", kind: :text_to_speech}, options),
     do: validate_provider(InworldTTSSession, options)
-
-  defp validate_speech(
-         %{provider: "morse_code", credential_name: nil, kind: :speech_to_text},
-         options
-       ),
-       do: validate_provider(Vxpipe.Providers.MorseCode.STTSession, options)
 
   defp validate_speech(
          %{

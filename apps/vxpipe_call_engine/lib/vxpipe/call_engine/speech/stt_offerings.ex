@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
   Validates declarations supplied by a trusted STT adapter. Only installed/1
   looks up providers. Callers cannot select a module through a Flow.
   """
-  alias Vxpipe.CallEngine.Speech.{Descriptor, Offering, Offerings, STTOffering}
+  alias Vxpipe.CallEngine.Speech.{Descriptor, LocalBinding, Offering, Offerings, STTOffering}
 
   @settings [:protocol, :encodings, :controls, :max_hints, :vad]
   @host [:provider, :protocols, :encodings, :controls, :max_hints, :vad]
@@ -53,7 +53,11 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
 
     with true <- function_exported?(adapter, :offerings, 0),
          {:ok, catalog} <- adapter.offerings() do
-      fetch(catalog, :stt, Atom.to_string(identity.provider), identity.model)
+      if is_atom(identity.model) do
+        LocalBinding.fetch(catalog, descriptor)
+      else
+        fetch(catalog, :stt, Atom.to_string(identity.provider), identity.model)
+      end
     end
   end
 

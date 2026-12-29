@@ -19,19 +19,8 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.Sarvam.TTS, as: SarvamTTS
   alias Vxpipe.Providers.Soniox.TTS, as: SonioxTTS
 
-  @morse_keys [
-    :amplitude,
-    :detection_threshold,
-    :end_gap_units,
-    :frequency_hz,
-    :frequency_tolerance_hz,
-    :maximum_audio_bytes,
-    :maximum_text_bytes,
-    :maximum_utterance_ms,
-    :sample_rate,
-    :unit_duration_ms,
-    :window_duration_ms
-  ]
+  alias Vxpipe.CallEngine.Provider.MorseCode.Config, as: MorseConfig
+  import Vxpipe.CallEngine.Speech.Offering, only: [normalize: 2]
 
   def speech_options(
         %CapabilitySelection{
@@ -328,7 +317,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
         model: "morse-duplex",
         options: input
       }) do
-    normalize(input, @morse_keys)
+    normalize(input, MorseConfig.option_keys())
   end
 
   def speech_options(%CapabilitySelection{
@@ -337,18 +326,19 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
         model: "morse",
         options: input
       }) do
-    with {:ok, options} <- normalize(input, @morse_keys ++ [:turn_control]),
+    with {:ok, options} <- normalize(input, MorseConfig.option_keys() ++ [:turn_control]),
          :ok <- validate_turn_control(options) do
       {:ok, options}
     end
   end
 
   def speech_options(%CapabilitySelection{
+        kind: :text_to_speech,
         provider: "morse_code",
         model: "morse",
         options: input
       }),
-      do: normalize(input, @morse_keys)
+      do: normalize(input, MorseConfig.option_keys())
 
   def speech_options(%CapabilitySelection{kind: :speech_to_speech, provider: "morse_code"}) do
     {:error, :unsupported_capability}
@@ -379,15 +369,4 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
       :error -> :ok
     end
   end
-
-  defp normalize(input, allowed) when is_map(input) do
-    Enum.reduce_while(input, {:ok, []}, fn {key, value}, {:ok, acc} ->
-      case Enum.find(allowed, &(Atom.to_string(&1) == key)) do
-        nil -> {:halt, {:error, :unsupported_capability}}
-        key -> {:cont, {:ok, [{key, value} | acc]}}
-      end
-    end)
-  end
-
-  defp normalize(_input, _allowed), do: {:error, :unsupported_capability}
 end

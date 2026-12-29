@@ -3,50 +3,20 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeSTT.Session do
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
 
-  alias Vxpipe.CallEngine.Provider.MorseCode.{Config, Decoder}
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event}
+  alias Vxpipe.CallEngine.Provider.MorseCode.Decoder
+  alias Vxpipe.CallEngine.Speech.{Channel, Event}
+  alias Vxpipe.Providers.MorseCode.STT
 
   @derive {Inspect, only: [:turn_ref]}
   defstruct [:decoder, :channel, :turn_ref, finished?: false]
 
-  @impl true
-  def models, do: [Vxpipe.CallEngine.Speech.Model.new("morse", "Morse", true)]
+  defdelegate offerings(), to: STT
 
   @impl true
-  def configure(options) do
-    allowed = [:model | Config.option_keys()]
+  defdelegate models(), to: STT
 
-    with true <- is_list(options) and Keyword.keyword?(options),
-         true <- length(Keyword.keys(options)) == length(Enum.uniq(Keyword.keys(options))),
-         true <- Enum.all?(Keyword.keys(options), &(&1 in allowed)),
-         {model, options} = Keyword.pop(options, :model, "morse"),
-         true <- Vxpipe.CallEngine.Speech.Model.supported?(models(), model),
-         {:ok, config} <- Config.new(options) do
-      Descriptor.new(
-        kind: :stt,
-        finite_input?: true,
-        settings: config,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: config.sample_rate,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{
-          provider: :morse_code,
-          model: :morse_code,
-          provenance: :locally_measured
-        },
-        readiness: :initialized,
-        endpointing: :provider_gap,
-        speech_start?: true
-      )
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
+  @impl true
+  defdelegate configure(options), to: STT, as: :new
 
   @impl true
   def start_link(options),

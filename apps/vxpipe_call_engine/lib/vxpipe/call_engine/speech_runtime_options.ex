@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   @moduledoc "Internal speech transport defaults and explicit per-call test overrides."
 
   alias Vxpipe.CallEngine.Speech.ContextTTSSocket
-  alias Vxpipe.CallEngine.Speech.STTBinding
+  alias Vxpipe.CallEngine.Speech.{LocalBinding, STTBinding}
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.Google.TTSSession, as: GoogleTTSSession
@@ -65,22 +65,9 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   defp defaults(settings, _kind), do: settings
 
   defp validate_options(%Offering{capability: :stt} = offer, :speech_to_text, settings) do
-    protocol = offer.protocol.speech_protocol()
-    extras = if Map.get(protocol, :activity_options, false), do: [activity_options: []], else: []
-
-    with {:wire, wire} <- protocol.transport,
-         true <- Offering.keywords?(settings),
-         {:ok, resolved} <-
-           Keyword.validate(
-             settings,
-             [media_ingress: nil, wire_module: wire, wire_options: []] ++ extras
-           ),
-         true <- Keyword.keyword?(Keyword.get(resolved, :activity_options, [])),
-         true <- Offering.wire?(offer.session, resolved[:wire_module]),
-         true <- Keyword.keyword?(resolved[:wire_options]) do
-      {:ok, resolved}
-    else
-      _ -> {:error, :invalid_speech_runtime_options}
+    case offer.protocol.speech_protocol() do
+      %{transport: :local} -> Keyword.validate(settings, media_ingress: nil)
+      protocol -> recognition_wire(offer, protocol, settings)
     end
   end
 
@@ -98,20 +85,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
         maximum_requests: nil,
         request_module: Vxpipe.Providers.Sarvam.TTSRequest
       )
-
-  defp validate_options(
-         Vxpipe.CallEngine.Provider.MorseCodeSTT.Session,
-         :speech_to_text,
-         settings
-       ),
-       do: Keyword.validate(settings, media_ingress: nil)
-
-  defp validate_options(
-         Vxpipe.Providers.MorseCode.STTSession,
-         :speech_to_text,
-         settings
-       ),
-       do: Keyword.validate(settings, media_ingress: nil)
 
   defp validate_options(Deepgram.TTSSession, :text_to_speech, settings) do
     Keyword.validate(settings,
@@ -234,7 +207,8 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     else
       with true <- Code.ensure_loaded?(provider) and function_exported?(provider, :offerings, 0),
            {:ok, catalog} <- provider.offerings(),
-           %Offering{} = offer <- Enum.find(catalog, &(&1.session == provider and &1.default)) do
+           %Offering{} = offer <-
+             Enum.find(catalog, &(&1.default and LocalBinding.adapter?(&1, provider))) do
         validate_options(offer, :speech_to_text, settings)
       else
         _ -> {:error, :invalid_speech_runtime_options}
@@ -244,4 +218,23 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
 
   defp validate_options(_provider, _kind, _settings),
     do: {:error, :invalid_speech_runtime_options}
+
+  defp recognition_wire(offer, protocol, settings) do
+    extras = if Map.get(protocol, :activity_options, false), do: [activity_options: []], else: []
+
+    with {:wire, wire} <- protocol.transport,
+         true <- Offering.keywords?(settings),
+         {:ok, resolved} <-
+           Keyword.validate(
+             settings,
+             [media_ingress: nil, wire_module: wire, wire_options: []] ++ extras
+           ),
+         true <- Keyword.keyword?(Keyword.get(resolved, :activity_options, [])),
+         true <- Offering.wire?(offer.session, resolved[:wire_module]),
+         true <- Keyword.keyword?(resolved[:wire_options]) do
+      {:ok, resolved}
+    else
+      _ -> {:error, :invalid_speech_runtime_options}
+    end
+  end
 end

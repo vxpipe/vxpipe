@@ -4,6 +4,7 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
 
   alias Vxpipe.CallEngine.Speech.{Models.Scribe, NativeBinding, Offerings, Recognition}
 
+  alias Vxpipe.CallEngine.Speech.LocalBinding
   alias Vxpipe.CallEngine.Speech.Recognition.TurnDetection
   @moduletag :laws
 
@@ -13,6 +14,13 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(kind(), expects: not Offerings.same_key?({:stt, :host, :id}, {:tts, :host, :id}))
     law(host(), expects: not Offerings.same_key?({:stt, :host, :id}, {:stt, :other, :id}))
     law(model(), expects: not Offerings.same_key?({:stt, :host, :id}, {:stt, :host, :next}))
+  end
+
+  # Tags stand for the full local provider, ID, model module and variant.
+  laws "a local declaration serves only its own key without a credential" do
+    law(local(), expects: LocalBinding.permits?(:local, :local, nil))
+    law(hosted(), expects: not LocalBinding.permits?(:local, :hosted, nil))
+    law(named(), expects: not LocalBinding.permits?(:local, :local, :saved))
   end
 
   laws "a recognizer may narrow but never restore prohibited local VAD" do

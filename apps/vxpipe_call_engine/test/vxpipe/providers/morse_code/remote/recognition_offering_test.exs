@@ -13,7 +13,7 @@ defmodule Vxpipe.Providers.MorseCode.Remote.RecognitionOfferingTest do
 
   test "hosted Morse exposes its fixed transcript profile without a language field" do
     assert {:ok, offer} = Offerings.resolve(:stt, @provider, @id)
-    assert offer.model == Models.MorseTranscribe and offer.default
+    assert offer.model == Models.MorseSTT and offer.default
     assert offer.upstream == @id
     assert Offering.languages(offer) == nil
     assert Offering.hints(offer, ["en"]) == []

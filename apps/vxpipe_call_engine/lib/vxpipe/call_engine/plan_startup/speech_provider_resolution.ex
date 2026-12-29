@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   @moduledoc "Resolves pinned speech selections into privately authenticated provider configuration."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.CallEngine.Speech.{NativeBinding, Offering, Offerings, STTBinding}
+  alias Vxpipe.CallEngine.Speech.{LocalBinding, NativeBinding, Offering, Offerings, STTBinding}
   alias Vxpipe.CallEngine.{CapabilityCatalog, CredentialSource, SpeechRuntimeOptions}
 
   def resolve_provider(nil, _tenant_id, _options, _kind), do: {:ok, nil}
@@ -25,22 +25,25 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   end
 
   defp resolve_adapter(provider, selection, tenant_id, options, :speech_to_text) do
-    cond do
-      STTBinding.stream?(provider) ->
-        STTBinding.resolve(provider, selection, tenant_id, options)
-
-      function_exported?(provider, :offerings, 0) ->
-        with {:ok, %Offering{session: ^provider} = offer} <-
-               Offerings.resolve(:stt, selection.provider, selection.model),
-             do: NativeBinding.resolve(offer, selection, tenant_id, options)
-
-      true ->
-        resolve_native(provider, selection, tenant_id, options, :speech_to_text)
+    if STTBinding.stream?(provider) do
+      STTBinding.resolve(provider, selection, tenant_id, options)
+    else
+      resolve_offering(:stt, provider, selection, tenant_id, options)
     end
   end
 
   defp resolve_adapter(provider, selection, tenant_id, options, kind),
     do: resolve_native(provider, selection, tenant_id, options, kind)
+
+  defp resolve_offering(capability, provider, selection, tenant, options) do
+    with {:ok, %Offering{session: ^provider} = offer} <-
+           Offerings.resolve(capability, selection.provider, selection.model) do
+      case offer.protocol.speech_protocol().transport do
+        :local -> LocalBinding.resolve(offer, selection, tenant, options)
+        _ -> NativeBinding.resolve(offer, selection, tenant, options)
+      end
+    end
+  end
 
   defp resolve_native(provider, selection, tenant_id, options, kind) do
     with {:ok, settings} <-
@@ -73,10 +76,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   end
 
   def usage_provider(_tenant, _selection, _unavailable), do: {:error, :invalid_usage_identity}
-
-  defp configure_provider(provider, options, :speech_to_text) do
-    with {:ok, _descriptor} <- provider.configure(options), do: {:ok, options}
-  end
 
   defp configure_provider(
          Vxpipe.Providers.Deepgram.TTSSession,

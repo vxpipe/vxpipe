@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
   Only the provider declaration can supply modules, limits or a wire spelling.
   """
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.CallEngine.Speech.{Offering, Offerings, Recognition}
+  alias Vxpipe.CallEngine.Speech.{LocalBinding, Offering, Offerings, Recognition}
 
   @enforce_keys [
     :capability,
@@ -68,6 +68,7 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
          {:ok, effective} <- contract.narrow(allowed, overrides),
          true <- contract.compatible?(effective, profile),
          offer = resolved(entry, host, protocol, profile.session, effective),
+         true <- LocalBinding.admitted?(offer, profile),
          true <- contract.admitted?(offer) do
       {:ok, offer}
     else
@@ -111,7 +112,8 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
     kind = offer.rules.__struct__
 
     if selection.provider == Atom.to_string(offer.provider) and selection.model == offer.id and
-         selection.kind == kind.selection_kind() do
+         selection.kind == kind.selection_kind() and
+         LocalBinding.accepts?(offer, selection.credential_name) do
       kind.selection_options(offer, selection)
     else
       @unsupported
@@ -121,6 +123,17 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
   def selection_options(_, _), do: @unsupported
   def languages(offer), do: offer.rules.__struct__.languages(offer.rules)
   def hints(offer, preferences), do: offer.rules.__struct__.hints(offer.rules, preferences || [])
+
+  def normalize(input, allowed) when is_map(input) do
+    Enum.reduce_while(input, {:ok, []}, fn {key, value}, {:ok, acc} ->
+      case Enum.find(allowed, &(Atom.to_string(&1) == key)) do
+        nil -> {:halt, {:error, :unsupported_capability}}
+        key -> {:cont, {:ok, [{key, value} | acc]}}
+      end
+    end)
+  end
+
+  def normalize(_input, _allowed), do: {:error, :unsupported_capability}
 
   @doc false
   def wire?(session, wire) do
@@ -147,6 +160,19 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
     do: Keyword.keyword?(options) and Enum.uniq_by(options, &elem(&1, 0)) == options
 
   @doc false
+  def valid_rates?([_ | _] = rates), do: distinct_rates?(rates, [])
+  def valid_rates?(_), do: false
+
+  defp distinct_rates?([], _seen), do: true
+
+  defp distinct_rates?([rate | rest], seen) when is_integer(rate) and rate > 0,
+    do: rate not in seen and distinct_rates?(rest, [rate | seen])
+
+  defp distinct_rates?(_, _), do: false
+
+  @doc false
   def subset?(values, allowed),
-    do: is_list(values) and Enum.uniq(values) == values and Enum.all?(values, &(&1 in allowed))
+    do:
+      is_list(values) and is_list(allowed) and Enum.uniq(values) == values and
+        Enum.all?(values, &(&1 in allowed))
 end

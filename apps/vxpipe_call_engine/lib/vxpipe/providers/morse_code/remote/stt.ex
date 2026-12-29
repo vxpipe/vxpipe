@@ -13,7 +13,7 @@ defmodule Vxpipe.Providers.MorseCode.Remote.STT do
   def offerings,
     do:
       Offering.direct(:stt, :morse_code_api, __MODULE__, [
-        Offering.entry(@default, Models.MorseTranscribe, :v1, true)
+        Offering.entry(@default, Models.MorseSTT, :v1, true)
       ])
 
   def speech_protocol,
@@ -27,8 +27,7 @@ defmodule Vxpipe.Providers.MorseCode.Remote.STT do
       max_hints: 0,
       vad: true,
       boundary:
-        {:direct, :morse_code_api, __MODULE__,
-         [{@default, @default, Models.MorseTranscribe, :v1}]},
+        {:direct, :morse_code_api, __MODULE__, [{@default, @default, Models.MorseSTT, :v1}]},
       provenance: :locally_measured,
       readiness: :provider_acknowledged,
       endpointing: :provider_gap,

@@ -1,7 +1,15 @@
 defmodule Vxpipe.CallEngine.Speech.Recognition do
   @moduledoc "Model and protocol limits for native recognition sessions."
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.CallEngine.Speech.{ConversationLanguages, Descriptor, Model, Offering, STTProvider}
+
+  alias Vxpipe.CallEngine.Speech.{
+    ConversationLanguages,
+    Descriptor,
+    LocalBinding,
+    Model,
+    Offering,
+    STTProvider
+  }
 
   @enforce_keys [:name, :languages, :max_hints, :controls]
   defstruct @enforce_keys ++
@@ -10,13 +18,14 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
                 preference: :standard,
                 detected: [],
                 numeric_rate?: false,
+                sample_rates: [16_000],
                 aliases: [],
                 input: __MODULE__,
                 language_option: nil
               ]
 
   @controls [:finite_input, :force_end_turn, :frame_input, :eager_end, :resume]
-  @fields [:languages, :max_hints, :controls, :vad]
+  @fields [:languages, :max_hints, :controls, :vad, :sample_rates]
   @invalid {:error, :invalid_configuration}
   @format %{
     encoding: :linear16,
@@ -35,7 +44,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
           session: session,
           auth: auth,
           input: input,
-          transport: {:wire, wire},
+          transport: transport,
           controls: controls,
           vad: vad,
           max_hints: max_hints,
@@ -46,9 +55,9 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
         } = profile
       ) do
     valid_wait?(Map.get(profile, :final_wait_ms)) and valid_provenance?(provenance) and
-      valid_auth?(auth) and
+      valid_transport?(auth, session, transport) and
+      Offering.valid_rates?(Map.get(profile, :sample_rates, [16_000])) and
       Offering.implements?(input, selection: 2, public_options: 2) and
-      Offering.wire?(session, wire) and
       is_boolean(vad) and allowed_hints?(max_hints, :all) and
       Offering.subset?(controls, @controls) and
       readiness in [:initialized, :provider_acknowledged] and
@@ -60,6 +69,13 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   end
 
   def protocol?(_), do: false
+
+  defp valid_transport?(%LocalBinding{}, _session, :local), do: true
+
+  defp valid_transport?(auth, session, {:wire, wire}),
+    do: valid_auth?(auth) and Offering.wire?(session, wire)
+
+  defp valid_transport?(_, _, _), do: false
 
   @doc false
   def valid_wait?(nil), do: true
@@ -96,9 +112,12 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   end
 
   def compatible?(rules, protocol) do
+    rates = Map.get(protocol, :sample_rates, [16_000])
+
     same_input?(rules.input, protocol.input) and
       permits_vad?(protocol.vad, rules.vad) and
       allowed_hints?(rules.max_hints, protocol.max_hints) and
+      Offering.valid_rates?(rates) and Offering.subset?(rules.sample_rates, rates) and
       Offering.subset?(rules.controls, protocol.controls)
   end
 
@@ -115,6 +134,9 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
          result = struct!(rules, options),
          true <- Offering.subset?(result.languages, rules.languages),
          true <- Offering.subset?(result.controls, rules.controls),
+         true <-
+           Offering.valid_rates?(result.sample_rates) and
+             Offering.subset?(result.sample_rates, rules.sample_rates),
          true <- allowed_hints?(result.max_hints, rules.max_hints),
          true <- permits_vad?(rules.vad, result.vad) do
       aliases = if result.languages == rules.languages, do: rules.aliases, else: []
@@ -233,8 +255,10 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
     end
   end
 
-  defp valid_rate?(rate, %{numeric_rate?: true}), do: rate == 16_000
-  defp valid_rate?(rate, _rules), do: rate === 16_000
+  defp valid_rate?(rate, %{numeric_rate?: true} = rules),
+    do: Enum.any?(rules.sample_rates, &(&1 == rate))
+
+  defp valid_rate?(rate, rules), do: rate in rules.sample_rates
 
   def configure(offer, options) do
     with {:ok, public} <- validate(offer, options), do: describe(offer, public)
@@ -246,11 +270,11 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
 
     Descriptor.new(
       kind: :stt,
-      settings: public,
-      format: @format,
+      settings: Keyword.get(overrides, :settings, public),
+      format: %{@format | sample_rate: trunc(public.sample_rate)},
       usage_identity: %{
         provider: offer.provider,
-        model: offer.id,
+        model: LocalBinding.usage_model(offer),
         provenance: protocol.provenance
       },
       readiness: protocol.readiness,
