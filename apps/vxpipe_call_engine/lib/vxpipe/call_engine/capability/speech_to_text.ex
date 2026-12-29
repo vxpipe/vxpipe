@@ -333,6 +333,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     announce_readiness(result, state)
   end
 
+  def handle_info({:vxpipe_stt_acknowledged, allocation, event}, state) do
+    {:noreply, Usage.acknowledge(state, allocation, event)}
+  end
+
   def handle_info({:caller_recovery_enabled, owner, enabled?}, %{owner: owner} = state)
       when is_boolean(enabled?) do
     {:noreply, %{state | caller_recovery_enabled?: enabled?}}

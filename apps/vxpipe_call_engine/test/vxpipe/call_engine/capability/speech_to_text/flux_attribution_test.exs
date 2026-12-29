@@ -5,6 +5,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
 
   alias Vxpipe.CallEngine.{CallInvocation, Flow, FlowCompiler, PlanStartup}
   alias Vxpipe.CallEngine.Capability.SpeechToText
+  alias Vxpipe.CallEngine.Speech.{Allocation, Channel, Event}
   alias Vxpipe.CallEngine.Speech.{CapabilityTree, ConversationalSTT, Session, SileroPoolFixture}
   alias Vxpipe.CallEngine.{TestSpeechToTextTransport, TestTenantCredentialSource, TestTurnCall}
   alias Vxpipe.Providers.Deepgram.STTSession
@@ -53,6 +54,56 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
     if self() == capability, do: send(observer, {:stt_failure, measurements, metadata})
   end
 
+  for stage <- [:before_ack, :after_ack] do
+    @stage stage
+    test "disconnect during detector startup accounts only for acknowledged usage (#{stage})" do
+      {capability, transport, _} = start_connection(true, true)
+      session = :sys.get_state(capability).session
+      if @stage == :after_ack, do: acknowledge(capability, transport)
+      assert {:ok, _, :preparing} = SpeechToText.readiness(capability)
+      assert {:error, :busy} = GenServer.call(Session.provider(session), {:audio, <<0, 0>>})
+      refute_received {:vxpipe_usage_observations, ^capability, _}
+      disconnect(capability, transport)
+      refute_received {:vxpipe_stt_signal, ^capability, _, %{kind: :connected}}
+
+      if @stage == :after_ack do
+        assert_received {:vxpipe_usage_observations, ^capability, [started, failed]}
+        assert {started.outcome, failed.outcome} == {:in_progress, :failed}
+        assert started.attempt_id == failed.attempt_id
+
+        for observation <- [started, failed] do
+          assert observation.provider.request_id == "delayed-ready"
+          assert is_nil(observation.measurement)
+        end
+      end
+
+      refute_received {:vxpipe_usage_observations, ^capability, _}
+    end
+  end
+
+  test "a stale recognizer acknowledgement cannot open an attempt" do
+    {capability, transport, _} = start_connection(true, true)
+    session = :sys.get_state(capability).session
+
+    event = %Event{
+      kind: :ready,
+      readiness: :provider_acknowledged,
+      sequence: 1,
+      provider_request_id: "stale"
+    }
+
+    Channel.recognizer_acknowledged(%{session | generation: make_ref()}, event)
+    Channel.recognizer_acknowledged(session, %{event | readiness: :initialized})
+    Channel.recognizer_acknowledged(%{session | consumer: nil}, event)
+    cancelled = %{session | consumer: self(), token: :atomics.new(1, [])}
+    Allocation.cancel(cancelled)
+    Channel.recognizer_acknowledged(cancelled, event)
+    refute_received {:vxpipe_stt_acknowledged, ^cancelled, _}
+    assert {:ok, _, :preparing} = SpeechToText.readiness(capability)
+    disconnect(capability, transport)
+    refute_received {:vxpipe_usage_observations, ^capability, _}
+  end
+
   defp disconnect(capability, transport) do
     monitor = Process.monitor(capability)
     TestSpeechToTextTransport.disconnect(transport, :closed)
@@ -61,6 +112,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
   end
 
   defp connect(mode, usage: usage?) do
+    {capability, transport, provider} = start_connection(mode, usage?)
+    if mode == true, do: send(acknowledge(capability, transport), :finish)
+    assert_receive {:vxpipe_stt_signal, ^capability, _, %{kind: :connected}}, 2_000
+    {capability, transport, provider}
+  end
+
+  defp start_connection(mode, usage?) do
     runtime = runtime(mode)
     assert {ConversationalSTT, _options} = runtime.provider
     tree = start_supervised!({CapabilityTree, owner: self()})
@@ -98,8 +156,6 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
       )
 
     assert_receive {:test_stt_transport_started, transport, _}, 2_000
-    if mode == true, do: release_detector_after_ready(capability, transport)
-    assert_receive {:vxpipe_stt_signal, ^capability, _, %{kind: :connected}}, 2_000
     {capability, transport, runtime.usage_provider}
   end
 
@@ -118,7 +174,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
     )
   end
 
-  defp release_detector_after_ready(capability, transport) do
+  defp acknowledge(capability, transport) do
     assert_receive {:loading, loader}, 2_000
     wrapper = Session.provider(:sys.get_state(capability).session)
 
@@ -141,7 +197,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
     assert_receive :recognizer_ready, 2_000
     assert :ok = GenServer.call(wrapper, :synchronize)
     assert {:ok, _, :preparing} = SpeechToText.readiness(capability)
-    send(loader, :finish)
+    loader
   end
 
   defp runtime(mode) do

@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.Usage do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Capability.SpeechToText.State
+  alias Vxpipe.CallEngine.Speech.Event
   alias Vxpipe.CallEngine.Id
   alias Vxpipe.CallEngine.MediaPolicy.{Effective, Snapshot}
   alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
@@ -37,6 +38,33 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.Usage do
       _not_configured -> state
     end
   end
+
+  # The wrapper still gates audio and the public connected signal on detector readiness.
+  def acknowledge(
+        %State{session: current, private_allocation: nil, usage: nil} = state,
+        allocation,
+        %Event{
+          kind: :ready,
+          readiness: :provider_acknowledged,
+          sequence: sequence,
+          provider_request_id: id
+        }
+      ) do
+    if accept_ack?(current, allocation, state.readiness_status) do
+      state
+      |> start_active_session()
+      |> observe_signal(%Signal{kind: :connected, provider_sequence: sequence, request_id: id})
+    else
+      state
+    end
+  end
+
+  def acknowledge(state, _, _), do: state
+
+  @doc false
+  def accept_ack?(nil, _, _), do: false
+  def accept_ack?(current, allocation, :preparing), do: current == allocation
+  def accept_ack?(_, _, _), do: false
 
   @spec transition(State.t(), State.t()) :: State.t()
   def transition(%State{} = previous, %State{} = updated) do

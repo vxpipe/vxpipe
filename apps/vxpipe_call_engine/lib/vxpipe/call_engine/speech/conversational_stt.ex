@@ -403,6 +403,8 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
   end
 
   defp recognition(state, %Event{kind: :ready} = event) do
+    unless state.detector_ready?, do: Channel.recognizer_acknowledged(state.allocation, event)
+
     case activate(%{state | recognizer_ready: {event.readiness, event.provider_request_id}}) do
       {:noreply, state} -> {:ok, state}
       _failure -> {:error, :session_failed}
@@ -570,7 +572,6 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     end)
   end
 
-  # Either side can finish first. Only the acknowledged recognizer supplies an ID.
   @doc false
   def ready_fields(%{ready?: false, detector_ready?: true, recognizer_ready: {mode, id}}),
     do: [readiness: mode, provider_request_id: id]
