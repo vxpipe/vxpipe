@@ -69,7 +69,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   def valid_provenance?(source), do: source in [:locally_measured, :provider_reported]
 
   @doc false
-  def valid_auth?(auth), do: auth in [:regional, :optional_region, :api_key]
+  def valid_auth?(auth), do: auth in [:regional, :optional_region, :api_key, :origin]
 
   defp valid_boundary?({:direct, provider, protocol, entries}),
     do: is_atom(provider) and is_atom(protocol) and is_list(entries)
@@ -135,7 +135,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   def languages(%{max_hints: 0, detected: [_ | _] = codes}),
     do: %{multiple: false, default: "automatic", values: [], detected: codes}
 
-  def languages(%{max_hints: 0, input: __MODULE__.Automatic, languages: []}),
+  def languages(%{max_hints: 0, detected: :automatic}),
     do: %{multiple: false, default: "automatic", values: []}
 
   def languages(%{max_hints: 0}), do: nil

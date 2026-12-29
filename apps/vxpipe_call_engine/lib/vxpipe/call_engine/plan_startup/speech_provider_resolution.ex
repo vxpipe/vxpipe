@@ -75,16 +75,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   def usage_provider(_tenant, _selection, _unavailable), do: {:error, :invalid_usage_identity}
 
   defp configure_provider(provider, options, :speech_to_text) do
-    case provider do
-      Vxpipe.Providers.MorseCodeApi.STTSession ->
-        Vxpipe.Providers.MorseCodeApi.STT.new(options)
-
-      _other ->
-        case provider.configure(options) do
-          {:ok, _descriptor} -> {:ok, options}
-          {:error, _reason} = error -> error
-        end
-    end
+    with {:ok, _descriptor} <- provider.configure(options), do: {:ok, options}
   end
 
   defp configure_provider(

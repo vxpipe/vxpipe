@@ -2,8 +2,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Speech.{NativeBinding, STTBinding, STTOfferings}
-  alias Vxpipe.Providers.MorseCodeApi.STT, as: MorseCodeApiSTT
-  alias Vxpipe.Providers.MorseCodeApi.STTSession, as: MorseCodeApiSTTSession
 
   @derive {Inspect, only: [:call_id, :participant_id, :activation_id, :usage_provider]}
   @enforce_keys [
@@ -53,22 +51,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
 
   def conversation(_selection, _provider, _private), do: {:error, :invalid_configuration}
 
-  def provider({MorseCodeApiSTTSession, %MorseCodeApiSTT{} = config}, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         wire_module when is_atom(wire_module) and not is_nil(wire_module) <-
-           Keyword.get(settings, :wire_module, Vxpipe.Providers.MorseCodeApi.STTSocket),
-         wire_options when is_list(wire_options) <- Keyword.get(settings, :wire_options, []),
-         true <- Keyword.keyword?(wire_options) do
-      public = [model: config.model, encoding: config.encoding, sample_rate: config.sample_rate]
-
-      {:ok, {MorseCodeApiSTTSession, public},
-       [config: config, wire_module: wire_module, wire_options: wire_options]}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
-
   def provider({provider, config}, settings) when is_struct(config) do
     if STTBinding.stream?(provider),
       do: STTBinding.runtime(provider, config, settings),
@@ -87,14 +69,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
       _invalid -> {:error, :invalid_configuration}
     end
   end
-
-  def usage_identity(MorseCodeApiSTTSession, %MorseCodeApiSTT{} = config),
-    do:
-      usage_identity(MorseCodeApiSTTSession,
-        model: config.model,
-        encoding: config.encoding,
-        sample_rate: config.sample_rate
-      )
 
   def usage_identity(provider, config) when is_struct(config) do
     if STTBinding.stream?(provider) do

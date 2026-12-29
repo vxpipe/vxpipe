@@ -15,7 +15,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.MiniMax.TTSSession, as: MiniMaxTTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
-  alias Vxpipe.Providers.MorseCodeApi.STTSession, as: MorseCodeApiSTTSession
   alias Vxpipe.Providers.MorseCodeApi.TTSSession, as: MorseCodeApiTTSSession
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Registry
@@ -110,9 +109,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
       _invalid -> {:error, :unsupported_capability}
     end
   end
-
-  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "morse_code_api"}),
-    do: Registry.resolve_capability("morse_code_api", :stt)
 
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "deepgram"}),
     do: Registry.resolve_capability("deepgram", :tts)
@@ -257,9 +253,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "morse_code_api", kind: :text_to_speech}, options),
     do: validate_provider(MorseCodeApiTTSSession, options)
-
-  defp validate_speech(%{provider: "morse_code_api", kind: :speech_to_text}, options),
-    do: validate_provider(MorseCodeApiSTTSession, options)
 
   defp validate_speech(%{provider: "openai", kind: :speech_to_speech}, options) do
     case GPTLive.public_options(options) do

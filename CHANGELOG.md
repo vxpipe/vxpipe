@@ -33,7 +33,7 @@
 - Recognition sessions verify that connection settings match the prepared
   model and account, even when two tenants use the same key. This covers
   AssemblyAI, Cartesia, ElevenLabs, Fish Audio, Google, Inworld, Mistral,
-  Sarvam and Soniox.
+  MorseCode API, Sarvam and Soniox.
 - Vxpipe now acknowledges an incoming hangup that arrives just after call
   admission was cancelled, even while the room is shutting down.
 - Deepgram Flux usage keeps completed audio windows even when local voice

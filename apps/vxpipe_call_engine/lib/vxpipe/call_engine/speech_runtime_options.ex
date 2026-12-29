@@ -20,7 +20,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.FishAudio.TTSSession, as: FishAudioTTSSession
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-  alias Vxpipe.Providers.MorseCodeApi.STTSession, as: MorseCodeApiSTTSession
   alias Vxpipe.Providers.MorseCodeApi.TTSSession, as: MorseCodeApiTTSSession
   alias Vxpipe.Providers.OpenAI.GPTLiveSession
   alias Vxpipe.Providers.Rime.TTSSession
@@ -99,14 +98,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
         maximum_requests: nil,
         request_module: Vxpipe.Providers.Sarvam.TTSRequest
       )
-
-  defp validate_options(MorseCodeApiSTTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Vxpipe.Providers.MorseCodeApi.STTSocket,
-      wire_options: []
-    )
-  end
 
   defp validate_options(
          Vxpipe.CallEngine.Provider.MorseCodeSTT.Session,

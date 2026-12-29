@@ -1,22 +1,42 @@
 defmodule Vxpipe.Providers.MorseCodeApi.STT do
   @moduledoc false
-  alias Vxpipe.CallEngine.Speech.Model
+  alias Vxpipe.CallEngine.Speech.{Models, Offering, Recognition}
   alias Vxpipe.Providers.ElevenLabs.STTProtocol
-  alias Vxpipe.Providers.MorseCodeApi.{Credential, Endpoint}
+  alias Vxpipe.Providers.MorseCodeApi.{Credential, Endpoint, STTSession, STTSocket}
 
   @enforce_keys [:api_key, :endpoint, :model, :encoding, :sample_rate]
   @derive {Inspect, only: [:model, :encoding, :sample_rate]}
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [:speech_ref]
 
-  @profile %{
-    "model_id" => "morse_stt_v1",
-    "sample_rate" => 16_000,
-    "audio_format" => "pcm_16000",
-    "commit_strategy" => "vad",
-    "vad_silence_threshold_secs" => 0.84
-  }
+  @default "morse_stt_v1"
 
-  def models, do: [Model.new("morse_stt_v1", "MorseCodeApiSTT", true)]
+  def offerings,
+    do:
+      Offering.direct(:stt, :morse_code_api, __MODULE__, [
+        Offering.entry(@default, Models.MorseTranscribe, :v1, true)
+      ])
+
+  def speech_protocol,
+    do: %{
+      capability: :stt,
+      session: STTSession,
+      auth: :origin,
+      transport: {:wire, STTSocket},
+      input: Recognition.Automatic,
+      controls: [],
+      max_hints: 0,
+      vad: true,
+      boundary:
+        {:direct, :morse_code_api, __MODULE__,
+         [{@default, @default, Models.MorseTranscribe, :v1}]},
+      provenance: :locally_measured,
+      readiness: :provider_acknowledged,
+      endpointing: :provider_gap,
+      speech_start_evidence: :transcript
+    }
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @default)
 
   def new(options) do
     if Keyword.keyword?(options) and Keyword.has_key?(options, :base_url) do
@@ -27,7 +47,7 @@ defmodule Vxpipe.Providers.MorseCodeApi.STT do
   end
 
   def new(options, endpoint) when is_list(options) do
-    with true <- Keyword.keyword?(options) and unique_options?(options),
+    with true <- Offering.keywords?(options),
          {:ok, public} <- public_options(Keyword.drop(options, [:api_key, :base_url])) do
       case Keyword.fetch(options, :base_url) do
         {:ok, origin} when is_binary(origin) ->
@@ -59,48 +79,25 @@ defmodule Vxpipe.Providers.MorseCodeApi.STT do
 
   def new(_options, _endpoint), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options) and unique_options?(options),
-         {:ok, options} <-
-           Keyword.validate(options,
-             model: "morse_stt_v1",
-             encoding: :linear16,
-             sample_rate: 16_000
-           ),
-         "morse_stt_v1" <- Keyword.fetch!(options, :model),
-         :linear16 <- Keyword.fetch!(options, :encoding),
-         16_000 <- Keyword.fetch!(options, :sample_rate) do
-      {:ok, Map.new(options)}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Recognition.validate(offer, options)
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
-
-  def connection_options(%__MODULE__{api_key: nil} = config) do
-    query =
-      @profile
-      |> Map.delete("sample_rate")
-      |> Map.merge(%{"include_timestamps" => false, "enable_logging" => false})
-      |> URI.encode_query()
-
-    %{
-      url: config.endpoint <> "/v1/speech-to-text/realtime?" <> query,
-      headers: []
-    }
-  end
+  def settings(config),
+    do: [model: config.model, encoding: config.encoding, sample_rate: config.sample_rate]
 
   def connection_options(%__MODULE__{} = config) do
+    {:ok, offer} = offering(model: config.model)
+
     query =
-      @profile
+      profile(offer)
       |> Map.delete("sample_rate")
       |> Map.merge(%{"include_timestamps" => false, "enable_logging" => false})
       |> URI.encode_query()
 
     %{
       url: config.endpoint <> "/v1/speech-to-text/realtime?" <> query,
-      headers: [{"xi-api-key", config.api_key}]
+      headers: if(is_nil(config.api_key), do: [], else: [{"xi-api-key", config.api_key}])
     }
   end
 
@@ -110,17 +107,26 @@ defmodule Vxpipe.Providers.MorseCodeApi.STT do
   def decode(payload) do
     case STTProtocol.decode(payload) do
       {:ok, {:ready, session_id, config}} ->
-        if Enum.all?(@profile, fn {key, value} -> Map.fetch(config, key) == {:ok, value} end),
-          do: {:ok, {:ready, session_id}},
-          else: {:error, :invalid_message}
+        {:ok, offer} = offering([])
+
+        if Enum.all?(profile(offer), fn {key, value} -> Map.fetch(config, key) == {:ok, value} end),
+           do: {:ok, {:ready, session_id}},
+           else: {:error, :invalid_message}
 
       event ->
         event
     end
   end
 
-  defp unique_options?(options),
-    do: length(options) == length(Enum.uniq(Keyword.keys(options)))
+  defp profile(offer) do
+    %{
+      "model_id" => offer.upstream,
+      "sample_rate" => 16_000,
+      "audio_format" => "pcm_16000",
+      "commit_strategy" => "vad",
+      "vad_silence_threshold_secs" => offer.model.silence_seconds(offer.variant)
+    }
+  end
 
   defp optional_legacy_key(nil), do: :ok
   defp optional_legacy_key(key), do: Credential.validate("api_key", %{"api_key" => key})

@@ -30,9 +30,10 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(attempt(), expects: not NativeBinding.bound?({:a, :d, :x}, {:a, :d, :y}))
   end
 
-  laws "a key-only recognition host does not enable unauthenticated access" do
+  laws "hosted recognition requires an explicit authentication policy" do
     law(regional(), expects: Recognition.valid_auth?(:regional))
     law(key_only(), expects: Recognition.valid_auth?(:api_key))
+    law(tenant_origin(), expects: Recognition.valid_auth?(:origin))
     law(anonymous(), expects: not Recognition.valid_auth?(:anonymous))
   end
 

@@ -7,6 +7,7 @@ defmodule Vxpipe.CallEngine.Speech.Models.FishTranscribe do
       name: "Transcribe Stream 1 (preview, automatic language detection)",
       languages: [],
       max_hints: 0,
+      detected: :automatic,
       input: Recognition.Automatic,
       controls: [:finite_input, :force_end_turn]
     }

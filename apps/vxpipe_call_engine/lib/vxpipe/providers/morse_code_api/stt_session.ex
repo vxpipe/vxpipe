@@ -6,7 +6,7 @@ defmodule Vxpipe.Providers.MorseCodeApi.STTSession do
   """
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, SessionTree, STTProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, Recognition, SessionTree, STTProvider}
   alias Vxpipe.Providers.MorseCodeApi.{STT, STTSocket}
   @maximum_audio_bytes 96_000
   @setup_timeout_ms 15_000
@@ -15,31 +15,12 @@ defmodule Vxpipe.Providers.MorseCodeApi.STTSession do
   @impl true
   defdelegate models(), to: STT
 
+  defdelegate offerings(), to: STT
+  def wire_contract, do: [start_link: 1, send_audio: 2]
+
   @impl true
   def configure(options) do
-    with {:ok, public} <- STT.public_options(options) do
-      Descriptor.new(
-        kind: :stt,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: 16_000,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{
-          provider: :morse_code_api,
-          model: public.model,
-          provenance: :locally_measured
-        },
-        readiness: :provider_acknowledged,
-        endpointing: :provider_gap,
-        speech_start?: true,
-        speech_start_evidence: :transcript
-      )
-    end
+    with {:ok, offer} <- STT.offering(options), do: Recognition.configure(offer, options)
   end
 
   @impl true
@@ -59,11 +40,7 @@ defmodule Vxpipe.Providers.MorseCodeApi.STTSession do
 
     with %STT{} <- config,
          {:ok, descriptor} <-
-           configure(
-             model: config.model,
-             encoding: config.encoding,
-             sample_rate: config.sample_rate
-           ),
+           configure(STT.settings(config)),
          true <- descriptor == Keyword.fetch!(options, :descriptor),
          true <- is_integer(setup_timeout) and setup_timeout in 1..@setup_timeout_ms,
          true <- is_integer(commit_timeout) and commit_timeout in 1..@commit_timeout_ms,

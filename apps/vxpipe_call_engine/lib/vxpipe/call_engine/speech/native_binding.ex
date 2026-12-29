@@ -41,6 +41,18 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
     end
   end
 
+  defp authenticate(:origin, %{auth_kind: "api_key", payload: %{"base_url" => origin} = payload})
+       when is_binary(origin) do
+    case Map.fetch(payload, "api_key") do
+      {:ok, key} when is_binary(key) -> {:ok, [base_url: origin, api_key: key]}
+      :error -> {:ok, [base_url: origin]}
+      _ -> @invalid
+    end
+  end
+
+  defp authenticate(:origin, %{payload: %{"base_url" => _}}), do: @invalid
+  defp authenticate(:origin, credential), do: authenticate(:api_key, credential)
+
   defp authenticate(:optional_region, %{payload: %{"region" => _}} = credential),
     do: authenticate(:regional, credential)
 

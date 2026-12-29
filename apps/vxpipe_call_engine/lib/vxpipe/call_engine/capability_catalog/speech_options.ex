@@ -13,7 +13,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.Inworld.TTS, as: InworldTTS
   alias Vxpipe.Providers.MiniMax.TTS, as: MiniMaxTTS
   alias Vxpipe.Providers.Mistral.TTS, as: MistralTTS
-  alias Vxpipe.Providers.MorseCodeApi.STT, as: MorseCodeApiSTT
   alias Vxpipe.Providers.MorseCodeApi.TTS, as: MorseCodeApiTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Rime.TTS
@@ -277,18 +276,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
          {:ok, public} <- MorseCodeApiTTS.public_options(Keyword.put(options, :model, model)) do
       {:ok, [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(%CapabilitySelection{
-        provider: "morse_code_api",
-        kind: :speech_to_text,
-        model: model,
-        options: input
-      }) do
-    with {:ok, options} <- normalize(input, [:encoding, :sample_rate]),
-         {:ok, public} <- MorseCodeApiSTT.public_options(Keyword.put(options, :model, model)) do
-      {:ok, [model: public.model, encoding: public.encoding, sample_rate: public.sample_rate]}
     end
   end
 
