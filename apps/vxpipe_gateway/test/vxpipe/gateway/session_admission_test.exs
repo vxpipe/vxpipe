@@ -18,9 +18,15 @@ defmodule Vxpipe.Gateway.SessionAdmissionTest do
     assert {:ok, ^snapshot} = Session.claim(snapshot.session_id, proof)
     assert {:error, :already_claimed} = Session.claim(snapshot.session_id, proof)
     connection = start_supervised!({Agent, fn -> :transport end})
-    assert :ok = Session.bind_connection(snapshot.session_id, connection)
     session = snapshot.admission_owner
+    assert {:error, :invalid_claimant} = Session.bind_connection(snapshot.session_id, connection)
+    assert {:error, :invalid_claimant} = Session.track_transport(session, make_ref())
+    assert :ok = Agent.get(connection, fn _ -> Session.track_transport(session, proof) end)
     assert_receive {:dialer_transport, ^proof, ^session, ^connection}
+    assert {:error, :invalid_claimant} = Session.track_transport(session, proof)
+    assert {:error, :invalid_claimant} = Session.bind_connection(snapshot.session_id, self())
+    assert :ok = Session.bind_connection(snapshot.session_id, connection)
+    refute_received {:dialer_transport, ^proof, ^session, _}
     monitor = Process.monitor(session)
     Agent.stop(connection)
     assert_receive {:DOWN, ^monitor, :process, ^session, :normal}, 1_000

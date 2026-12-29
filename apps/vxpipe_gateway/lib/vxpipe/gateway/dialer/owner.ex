@@ -7,7 +7,7 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
 
   alias Vxpipe.CallEngine.LiveInspection.Buffer
   alias Vxpipe.Calls.Dialer.{Control, Run}
-  alias Vxpipe.Gateway.Dialer.Admission
+  alias Vxpipe.Gateway.Dialer.{Admission, Keypad, Media}
 
   @reasons Run.reasons()
   @tasks Vxpipe.Gateway.AdmissionTaskSupervisor
@@ -31,7 +31,10 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
       admission: nil,
       monitors: %{},
       ready: false,
-      activation_id: nil
+      peer: nil,
+      connection: nil,
+      offer_from: nil,
+      keys: Keypad.new(run.run_id)
     }
 
     {:ok, state, {:continue, :prepare}}
@@ -47,7 +50,19 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
 
   @impl true
   def handle_call({:editor, scope, :status}, _, %{scope: scope} = state) do
-    {:reply, {:ok, Map.take(state, [:run, :media, :activation_id, :ready])}, state}
+    {:reply, {:ok, Media.status(state)}, state}
+  end
+
+  def handle_call({:editor, scope, {:offer, offer}}, from, %{scope: scope} = state) do
+    offer(check(state), offer, from)
+  end
+
+  def handle_call({:editor, scope, {:press, command}}, _, %{scope: scope} = state) do
+    Media.press(state, command, &check/1)
+  end
+
+  def handle_call({:editor, scope, {:receipt, id}}, _, %{scope: scope} = state) do
+    Media.key_status(state, id)
   end
 
   def handle_call(_, _, state), do: {:reply, {:error, :not_found}, state}
@@ -57,6 +72,11 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
   def handle_cast(_, state), do: {:noreply, state}
 
   @impl true
+  def handle_info({ref, result}, %{media: :negotiating, task: %Task{ref: ref}} = state) do
+    Process.demonitor(ref, [:flush])
+    {:noreply, negotiated(%{state | task: nil}, result)}
+  end
+
   def handle_info({ref, result}, %{task: %Task{ref: ref}} = state) do
     Process.demonitor(ref, [:flush])
     {:noreply, launch(%{state | task: nil}, result)}
@@ -77,7 +97,30 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
         %{admission: %{proof: proof, session: %{admission_owner: pid}}} = state
       )
       when is_reference(proof) do
-    {:noreply, stopping(state, room_reason(reason))}
+    {:noreply, stopping(state, room_reason(state.media, reason))}
+  end
+
+  def handle_info(
+        {:dialer_transport, proof, pid, transport},
+        %{admission: %{proof: proof, session: %{admission_owner: pid}}} = state
+      )
+      when is_reference(proof) and is_pid(transport) do
+    {:noreply, monitor(state, transport, :transport)}
+  end
+
+  def handle_info(
+        {:dialer_media, proof, peer, id, event},
+        %{admission: %{proof: proof}} = state
+      )
+      when is_reference(proof) and is_pid(peer) do
+    live = state.run.state == :active and is_binary(state.connection)
+
+    if Media.signal?(live, state.connection, id, state.peer, peer) do
+      state = if is_nil(state.peer), do: monitor(%{state | peer: peer}, peer, :peer), else: state
+      {:noreply, media_event(state, event)}
+    else
+      {:noreply, state}
+    end
   end
 
   def handle_info(:check, state) do
@@ -97,6 +140,42 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
 
   @impl true
   def format_status(status), do: %{status | state: Map.take(status.state, [:media])}
+
+  defp offer(%{media: :awaiting_offer} = state, description, from) do
+    %{admission: admission, options: options} = state
+    task = Task.Supervisor.async(@tasks, fn -> Media.accept(admission, description, options) end)
+    {:noreply, %{state | task: task, offer_from: from, media: :negotiating}}
+  end
+
+  defp offer(%{media: media} = state, _, _) when media in [:ended, :stopping, :preparing],
+    do: {:reply, {:error, :not_connected}, state}
+
+  defp offer(state, _, _), do: {:reply, {:error, :already_claimed}, state}
+
+  defp negotiated(state, {:ok, id, answer}) do
+    case check(state) do
+      %{media: :negotiating} = state ->
+        GenServer.reply(state.offer_from, {:ok, answer})
+        %{state | offer_from: nil, connection: id, media: :connecting}
+
+      stopped ->
+        stopped
+    end
+  end
+
+  defp negotiated(state, _), do: stopping(state, :media_failed)
+
+  defp monitor(state, pid, kind),
+    do: %{state | monitors: Map.put(state.monitors, Process.monitor(pid), kind)}
+
+  defp media_event(state, :connected), do: %{state | media: :connected}
+  defp media_event(state, :ready), do: %{state | ready: true}
+  defp media_event(state, :disconnected), do: %{state | media: :interrupted}
+
+  defp media_event(state, event) when event in [:failed, :closed],
+    do: stopping(state, :disconnected)
+
+  defp media_event(state, _), do: state
 
   defp launch(state, {:error, reason}), do: stopping(state, reason)
 
@@ -162,7 +241,7 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
   defp remaining(date), do: max(0, DateTime.diff(date, DateTime.utc_now(), :millisecond))
 
   defp lost(%{media: :stopping} = state, _, _), do: finish(state)
-  defp lost(state, :authority, reason), do: stopping(state, room_reason(reason))
+  defp lost(state, :authority, reason), do: stopping(state, room_reason(state.media, reason))
 
   defp lost(state, kind, _) do
     # Observe the original authority DOWN, never infer death from a
@@ -171,28 +250,38 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
 
     receive do
       {:DOWN, ^authority, :process, _, reason} ->
-        stopping(%{state | monitors: Map.delete(state.monitors, authority)}, room_reason(reason))
+        stopping(
+          %{state | monitors: Map.delete(state.monitors, authority)},
+          room_reason(state.media, reason)
+        )
     after
       0 -> stopping(state, lost_reason(kind, state.media))
     end
   end
 
+  defp lost_reason(_, :negotiating), do: :media_failed
   defp lost_reason(:tree, _), do: :failed
   defp lost_reason(:session, :awaiting_offer), do: :connection_timeout
   defp lost_reason(_, _), do: :disconnected
 
-  defp room_reason({:shutdown, :maximum_duration_reached}), do: :limit
-  defp room_reason({:shutdown, :startup_readiness_timeout}), do: :connection_timeout
-  defp room_reason({:shutdown, {:startup_failure, _}}), do: :failed
-  defp room_reason({:shutdown, _}), do: :remote_ended
-  defp room_reason(:normal), do: :remote_ended
-  defp room_reason(_), do: :failed
+  defp room_reason(_, {:shutdown, :maximum_duration_reached}), do: :limit
+  defp room_reason(_, {:shutdown, :startup_readiness_timeout}), do: :connection_timeout
+  # Losing the final attached caller cancels startup. The room monitor can
+  # arrive before negotiate/2 returns or before the transport goes down.
+  defp room_reason(media, {:shutdown, {:startup_failure, :caller_disconnected}}),
+    do: lost_reason(:peer, media)
+
+  defp room_reason(_, {:shutdown, {:startup_failure, _}}), do: :failed
+  defp room_reason(_, {:shutdown, _}), do: :remote_ended
+  defp room_reason(_, :normal), do: :remote_ended
+  defp room_reason(_, _), do: :failed
 
   defp stopping(%{media: media} = state, _) when media in [:stopping, :ended], do: state
 
   defp stopping(state, reason) do
     Admission.close(state.admission)
     cancel(state.task)
+    if state.offer_from, do: GenServer.reply(state.offer_from, {:error, :media_failed})
     reason = normalize(reason)
 
     run =
@@ -201,7 +290,7 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
         _ -> %{state.run | state: :stopping, reason: reason}
       end
 
-    finish(%{state | task: nil, media: :stopping, run: run, activation_id: nil, ready: false})
+    finish(%{state | task: nil, media: :stopping, run: run, offer_from: nil, ready: false})
   end
 
   defp finish(%{media: :stopping, monitors: monitors} = state) when map_size(monitors) == 0 do
@@ -212,7 +301,15 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
         admission =
           if state.admission, do: %{state.admission | plan: nil, session: nil, proof: nil}
 
-        %{state | media: :ended, run: run, admission: admission}
+        %{
+          state
+          | media: :ended,
+            run: run,
+            admission: admission,
+            keys: Keypad.seal(Media.reconcile(state)),
+            connection: nil,
+            peer: nil
+        }
 
       _ ->
         Process.send_after(self(), :finish, 500)

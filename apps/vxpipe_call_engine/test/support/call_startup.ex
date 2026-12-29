@@ -204,6 +204,22 @@ defmodule Vxpipe.CallEngine.TestCallStartup do
     end
   end
 
+  @doc "Synchronize a control race at the suspended room’s activation read."
+  def await_pending_activation(tenant, room) do
+    authority = room_authority(%{tenant_id: tenant, room_id: room})
+    await_activation(authority, System.monotonic_time(:millisecond) + 850)
+  end
+
+  defp await_activation(authority, deadline) do
+    {:messages, messages} = Process.info(authority, :messages)
+
+    unless Enum.any?(messages, &match?({:"$gen_call", _, {:dialer_activation, _, _, _}}, &1)) do
+      assert System.monotonic_time(:millisecond) < deadline, "activation read was never queued"
+      :erlang.yield()
+      await_activation(authority, deadline)
+    end
+  end
+
   defp release_if_present(authority) do
     :sys.resume(authority)
   catch

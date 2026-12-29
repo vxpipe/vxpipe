@@ -53,6 +53,35 @@ defmodule Vxpipe.Gateway.Dialer do
     end
   end
 
+  def offer(scope, id, %ExWebRTC.SessionDescription{type: :offer, sdp: sdp} = offer, options)
+      when is_binary(sdp) and byte_size(sdp) in 1..131_072 do
+    with {:ok, run} <- Control.fetch(scope, id, options),
+         true <- Run.live?(run, DateTime.utc_now()) do
+      request(run, {:editor, scope, {:offer, offer}})
+    else
+      false -> {:error, :not_connected}
+      error -> error
+    end
+  end
+
+  def offer(_, _, _, _), do: {:error, :invalid_offer}
+
+  def press(scope, id, command, options),
+    do: control(scope, id, {:press, command}, options)
+
+  def key_status(scope, id, command_id, options),
+    do: control(scope, id, {:receipt, command_id}, options)
+
+  defp control(scope, id, operation, options) do
+    with {:ok, run} <- Control.fetch(scope, id, options),
+         true <- is_binary(run.run_id) do
+      request(run, {:editor, scope, operation})
+    else
+      false -> {:error, :not_connected}
+      error -> error
+    end
+  end
+
   def status(scope, id, options) do
     with {:ok, run} <- Control.fetch(scope, id, options) do
       case run.state do

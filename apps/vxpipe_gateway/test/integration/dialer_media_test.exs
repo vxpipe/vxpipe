@@ -88,15 +88,27 @@ defmodule Vxpipe.Gateway.DialerMediaIntegrationTest do
     %{session: session, proof: proof, room: room, caller: caller}
   end
 
-  test "a failed negotiation never binds the private transport", %{session: session, proof: proof} do
+  test "a failed negotiation retires its registered transport before it can serve media", %{
+    session: session,
+    proof: proof
+  } do
     monitor = Process.monitor(session.admission_owner)
     offer = %ExWebRTC.SessionDescription{type: :offer, sdp: "invalid"}
 
     assert {:error, :connection_start_failed} =
              ConnectionSupervisor.accept_offer(session.session_id, offer, dialer_proof: proof)
 
+    owner = session.admission_owner
+    assert_receive {:dialer_transport, ^proof, ^owner, root}
+    transport = Process.monitor(root)
+    assert_receive {:DOWN, ^transport, :process, ^root, _}, 5_000
     assert_receive {:DOWN, ^monitor, :process, _, _}, 5_000
-    refute_received {:dialer_transport, ^proof, _, _}
+    refute_received {:dialer_media, ^proof, _, _, :connected}
+    refute_received {:dialer_media, ^proof, _, _, :ready}
+    refute_received {:test_outbound_leg_connect, _, _, _}
+
+    assert {:error, :not_found} =
+             ConnectionSupervisor.accept_offer(session.session_id, offer, dialer_proof: proof)
   end
 
   test "a private gathered offer negotiates audio and drives Entry before bot-ready", ctx do

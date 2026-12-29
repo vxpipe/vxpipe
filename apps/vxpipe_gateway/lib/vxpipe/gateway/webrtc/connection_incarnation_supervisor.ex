@@ -3,7 +3,7 @@ defmodule Vxpipe.Gateway.WebRTC.ConnectionIncarnationSupervisor do
 
   use Supervisor
 
-  alias Vxpipe.Gateway.{CallCleanup, CallCleanupSupervisor}
+  alias Vxpipe.Gateway.{CallCleanup, CallCleanupSupervisor, Session}
   alias Vxpipe.Gateway.Session.Snapshot
   alias Vxpipe.Gateway.WebRTC.{Connection, ConnectionPeerSupervisor}
 
@@ -21,12 +21,19 @@ defmodule Vxpipe.Gateway.WebRTC.ConnectionIncarnationSupervisor do
 
   @impl true
   def init(options) do
-    case register_cleanup(Keyword.fetch!(options, :session)) do
+    session = Keyword.fetch!(options, :session)
+
+    case register_cleanup(session) do
       :ok ->
         connection = options |> Connection.child_spec() |> Map.put(:significant, true)
 
+        connection =
+          if session.dialer, do: Map.put(connection, :shutdown, 1_000), else: connection
+
+        lifetime = if session.dialer, do: session.admission_owner, else: options[:probe_owner]
+
         children =
-          owner_watch(options[:probe_owner]) ++ [{ConnectionPeerSupervisor, options}, connection]
+          owner_watch(lifetime) ++ [{ConnectionPeerSupervisor, options}, connection]
 
         Supervisor.init(children,
           strategy: :one_for_one,
@@ -38,8 +45,9 @@ defmodule Vxpipe.Gateway.WebRTC.ConnectionIncarnationSupervisor do
     end
   end
 
-  # Both the server connection and the diagnostic peer own this incarnation.
-  # Losing either must retire the entire tree, even if negotiation is ongoing.
+  # A private transport must retire with its session, even during ICE
+  # gathering or if the connection itself has stopped handling messages.
+  # Diagnostic peers retain their separate lifetime binding.
   defp owner_watch(nil), do: []
 
   defp owner_watch(owner) when is_pid(owner) do
@@ -53,6 +61,9 @@ defmodule Vxpipe.Gateway.WebRTC.ConnectionIncarnationSupervisor do
 
     [Supervisor.child_spec({Task, watch}, restart: :temporary, significant: true)]
   end
+
+  defp register_cleanup(%Snapshot{dialer: {_, proof}, admission_owner: session}),
+    do: Session.track_transport(session, proof)
 
   defp register_cleanup(session) do
     case Snapshot.cleanup_binding(session) do

@@ -100,6 +100,16 @@ defmodule Vxpipe.Gateway.Dialer.Keypad do
   def reconcile(%{pending: pending} = ledger, _) when map_size(pending) == 0, do: ledger
   def reconcile(ledger, records), do: Enum.reduce(records, ledger, &settle/2)
 
+  def seal(ledger) do
+    entries =
+      Enum.reduce(ledger.pending, ledger.entries, fn {event, id}, entries ->
+        {command, ^event, _} = Map.fetch!(entries, id)
+        Map.put(entries, id, {command, event, {:ok, %{status: :unconfirmed}}})
+      end)
+
+    %{ledger | entries: entries, pending: %{}}
+  end
+
   @outcomes %{"applied" => :applied, "ignored" => :ignored, "failed" => :failed}
   defp settle(
          %{kind: :keypad_pressed, payload: %{"event_id" => event, "outcome" => status} = payload},

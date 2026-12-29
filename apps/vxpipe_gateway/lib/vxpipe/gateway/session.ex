@@ -32,6 +32,13 @@ defmodule Vxpipe.Gateway.Session do
     :exit, _reason -> {:error, :not_found}
   end
 
+  @doc false
+  def track_transport(session, proof) do
+    GenServer.call(session, {:track_transport, proof}, 1_000)
+  catch
+    :exit, _ -> {:error, :invalid_claimant}
+  end
+
   def bind_connection(session_id, connection) when is_pid(connection) do
     case Registry.lookup(Vxpipe.Gateway.SessionRegistry, session_id) do
       [{session, _value}] ->
@@ -101,6 +108,7 @@ defmodule Vxpipe.Gateway.Session do
       claimant: nil,
       claimant_monitor: nil,
       connection_monitor: nil,
+      transport: nil,
       owner_monitor: owner_monitor,
       room_monitor: nil
     }
@@ -129,6 +137,25 @@ defmodule Vxpipe.Gateway.Session do
     do: accept_claim(from, state)
 
   def handle_call(:claim, _, state), do: {:reply, {:error, :not_found}, state}
+
+  # Reserve cleanup before any children are created. The single-use claim
+  # and its original deadline still apply until negotiation completes.
+  def handle_call(
+        {:track_transport, proof},
+        {root, _},
+        %{state: :claimed, transport: nil, snapshot: %{dialer: {owner, proof}}} = state
+      )
+      when is_reference(proof) do
+    if grant_current?(state) do
+      send(owner, {:dialer_transport, proof, self(), root})
+      {:reply, :ok, %{state | transport: root}}
+    else
+      {:reply, {:error, :expired}, state}
+    end
+  end
+
+  def handle_call({:track_transport, _}, _, state),
+    do: {:reply, {:error, :invalid_claimant}, state}
 
   def handle_call(
         {:bind_connection, connection},
@@ -204,14 +231,20 @@ defmodule Vxpipe.Gateway.Session do
     )
   end
 
+  @doc false
+  def expected_transport?(private, expected, actual), do: not private or expected == actual
+
   defp finish_binding(state, connection) do
+    if expected_transport?(not is_nil(state.snapshot.dialer), state.transport, connection) do
+      monitor_connection(state, connection)
+    else
+      {:reply, {:error, :invalid_claimant}, state}
+    end
+  end
+
+  defp monitor_connection(state, connection) do
     if state.claimant_monitor, do: Process.demonitor(state.claimant_monitor, [:flush])
     monitor = if state.snapshot.admission_owner, do: Process.monitor(connection)
-
-    if state.snapshot.dialer do
-      {owner, proof} = state.snapshot.dialer
-      send(owner, {:dialer_transport, proof, self(), connection})
-    end
 
     {:reply, :ok, %{state | claimant_monitor: nil, connection_monitor: monitor}}
   end

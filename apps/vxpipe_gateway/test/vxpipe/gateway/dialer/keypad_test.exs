@@ -100,6 +100,21 @@ defmodule Vxpipe.Gateway.Dialer.KeypadTest do
     end
   end
 
+  test "a missing transfer outcome becomes unconfirmed once the last evidence is sealed" do
+    cmd = command(1, "6")
+
+    {{:ok, %{status: :pending}}, open} =
+      Keypad.press(Keypad.new("run"), cmd, send_to_room({:ok, :started}))
+
+    assert_received {:pressed, event, "6", "menu"}
+    {{:ok, applied}, ledger} = Keypad.press(open, command(2), send_to_room({:ok, :applied}))
+    closed = Keypad.seal(ledger)
+    assert {:ok, %{status: :unconfirmed}} = Keypad.status(closed, cmd.command_id)
+    assert {{:ok, %{status: :unconfirmed}}, ^closed} = Keypad.press(closed, cmd, nil)
+    assert {:ok, ^applied} = Keypad.status(closed, command(2).command_id)
+    assert ^closed = Keypad.reconcile(closed, [fact(event, :applied)])
+  end
+
   test "the bounded history never reopens an evicted sequence" do
     call = fn _, _, _ -> {:ok, {:ignored, :stale_activation}} end
 

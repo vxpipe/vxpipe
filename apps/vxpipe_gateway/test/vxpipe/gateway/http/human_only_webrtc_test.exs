@@ -21,6 +21,63 @@ defmodule Vxpipe.Gateway.HTTP.HumanOnlyWebRTCTest do
   @endpoint_options Endpoint.init(cors: [])
   @signal_voice 3_001
 
+  for phase <- [:negotiating, :bound] do
+    @tag :integration
+    @phase phase
+    test "ending a private session retires its stalled #{phase} WebRTC tree" do
+      alias Vxpipe.Gateway.Session
+      alias Vxpipe.Gateway.WebRTC.ConnectionIncarnationSupervisor
+      plan = compile_plan()
+      {:ok, room} = CallEngine.TestCallStartup.start_call(plan)
+      proof = make_ref()
+      caller = Map.fetch!(plan.participants, "caller")
+      snapshot = issue_session(plan, room, caller.participant_id, dialer: {self(), proof})
+      {:ok, ^snapshot} = Session.claim(snapshot.session_id, proof)
+      session = snapshot.admission_owner
+
+      id = Vxpipe.Gateway.Id.generate(:connection)
+
+      options = [
+        session: snapshot,
+        connection_id: id,
+        ice_servers: [],
+        candidate_gathering_timeout_ms: 1000,
+        audio_jitter_latency_ms: 200,
+        maximum_audio_packets: 500
+      ]
+
+      root = start_supervised!({ConnectionIncarnationSupervisor, options})
+
+      [{_, connection, _, _}] =
+        Enum.filter(Supervisor.which_children(root), fn {_, _, _, modules} ->
+          Connection in modules
+        end)
+
+      root_ref = Process.monitor(root)
+      :ok = :sys.suspend(connection)
+
+      try do
+        if @phase == :bound, do: assert(:ok == Session.bind_connection(snapshot.session_id, root))
+        assert_receive {:dialer_transport, ^proof, ^session, ^root}, 500
+
+        if @phase == :negotiating do
+          Session.abandon(snapshot.session_id)
+        else
+          :ok = DynamicSupervisor.terminate_child(SessionSupervisor, session)
+        end
+
+        assert_receive {:DOWN, ^root_ref, :process, ^root, _}, 2_500
+        refute_received {:dialer_transport, ^proof, ^session, _}
+      after
+        try do
+          :sys.resume(connection)
+        catch
+          :exit, _ -> :ok
+        end
+      end
+    end
+  end
+
   test "probe hears decoded WebRTC frames from a separate peer and retires with its owner" do
     alias Vxpipe.Gateway.Probe.Peer
     plan = compile_plan()
