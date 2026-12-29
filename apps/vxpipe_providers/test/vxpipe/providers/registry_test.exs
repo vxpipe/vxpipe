@@ -3,6 +3,18 @@ defmodule Vxpipe.Providers.RegistryTest do
 
   alias Vxpipe.Providers.Registry
 
+  test "speech language feeds are optional provider metadata outside public capability lists" do
+    assert Registry.language_catalog("deepgram") == Vxpipe.Providers.Deepgram.LanguageCatalog
+    assert Registry.language_catalog("elevenlabs") == Vxpipe.Providers.ElevenLabs.LanguageCatalog
+    assert Registry.language_catalog("soniox") == Vxpipe.Providers.Soniox.LanguageCatalog
+
+    for id <- ~w(google morse_code morse_code_api soniox-lookalike) do
+      assert is_nil(Registry.language_catalog(id))
+    end
+
+    for {_, capabilities} <- Registry.catalog(), do: refute(:language_catalog in capabilities)
+  end
+
   test "declares only each provider's supported capabilities" do
     assert {:ok, Vxpipe.Providers.OpenAI.GPTLiveSession} =
              Registry.fetch_capability("openai", :sts)

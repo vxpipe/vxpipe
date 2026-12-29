@@ -2,7 +2,13 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Vxpipe.CallEngine.Speech.{Models.Scribe, NativeBinding, Offerings, Recognition}
+  alias Vxpipe.CallEngine.Speech.{
+    LanguageFeed,
+    Models.Scribe,
+    NativeBinding,
+    Offerings,
+    Recognition
+  }
 
   alias Vxpipe.CallEngine.Speech.LocalBinding
   alias Vxpipe.CallEngine.Speech.Recognition.TurnDetection
@@ -23,6 +29,15 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(combined_catalog(), expects: Snapshot.shareable?(true, false, true))
     law(uncatalogued_sibling(), expects: not Snapshot.shareable?(true, false, false))
     law(mixed_voice_sources(), expects: not Snapshot.shareable?(false, false, true))
+  end
+
+  # Installation refers to the requested speech capability, not just its manifest.
+  laws "a language feed cannot lend its credential scope to an unavailable capability" do
+    law(public_feed(), expects: LanguageFeed.access(:public, true) == :public)
+    law(scoped_feed(), expects: LanguageFeed.access(:platform, true) == :platform)
+    law(no_public_feed(), expects: LanguageFeed.access(:public, false) == :unavailable)
+    law(no_scoped_feed(), expects: LanguageFeed.access(:platform, false) == :unavailable)
+    law(unknown_feed(), expects: LanguageFeed.access(:other, true) == :unavailable)
   end
 
   # Admission verifies the protocol, pinned implementation and exact offering key.

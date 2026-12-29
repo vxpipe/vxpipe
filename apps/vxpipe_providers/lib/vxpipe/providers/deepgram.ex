@@ -6,6 +6,9 @@ defmodule Vxpipe.Providers.Deepgram do
   def id, do: "deepgram"
 
   @impl true
+  def language_catalog, do: __MODULE__.LanguageCatalog
+
+  @impl true
   def capabilities do
     %{
       credential: Vxpipe.Providers.Deepgram.Credential,

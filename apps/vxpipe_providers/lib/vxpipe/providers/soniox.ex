@@ -13,6 +13,9 @@ defmodule Vxpipe.Providers.Soniox do
   def id, do: "soniox"
 
   @impl true
+  def language_catalog, do: __MODULE__.LanguageCatalog
+
+  @impl true
   def capabilities do
     %{
       stt: __MODULE__.STTSession,

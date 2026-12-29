@@ -8,5 +8,6 @@ defmodule Vxpipe.Providers.Profiled do
             }
 
   @callback speech_telemetry(profile :: atom()) :: Vxpipe.Providers.SpeechLabels.settings()
-  @optional_callbacks speech_telemetry: 1
+  @callback language_catalog(profile :: atom()) :: module() | nil
+  @optional_callbacks speech_telemetry: 1, language_catalog: 1
 end

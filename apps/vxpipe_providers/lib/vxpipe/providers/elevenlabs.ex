@@ -6,6 +6,9 @@ defmodule Vxpipe.Providers.ElevenLabs do
   def id, do: "elevenlabs"
 
   @impl true
+  def language_catalog, do: __MODULE__.LanguageCatalog
+
+  @impl true
   def capabilities do
     %{
       credential: Vxpipe.Providers.APIKeyCredential,

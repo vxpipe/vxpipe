@@ -15,5 +15,6 @@ defmodule Vxpipe.Providers do
   @callback capabilities() :: %{optional(capability()) => module()}
 
   @callback speech_telemetry() :: Vxpipe.Providers.SpeechLabels.settings()
-  @optional_callbacks speech_telemetry: 0
+  @callback language_catalog() :: module() | nil
+  @optional_callbacks speech_telemetry: 0, language_catalog: 0
 end

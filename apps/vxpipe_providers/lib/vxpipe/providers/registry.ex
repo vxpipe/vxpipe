@@ -83,6 +83,22 @@ defmodule Vxpipe.Providers.Registry do
     end)
   end
 
+  @doc "Declared speech language metadata source, independent of public capability names."
+  @spec language_catalog(term()) :: module() | nil
+  def language_catalog(provider) do
+    case registration(provider) do
+      {:ok, {manifest, profile}} -> catalog_source(manifest, [profile])
+      {:ok, manifest} -> catalog_source(manifest, [])
+      _ -> nil
+    end
+  end
+
+  defp catalog_source(manifest, arguments) do
+    if Code.ensure_loaded?(manifest) and
+         function_exported?(manifest, :language_catalog, length(arguments)),
+       do: apply(manifest, :language_catalog, arguments)
+  end
+
   @doc "Closed speech telemetry keys, built without loading any session implementation."
   @spec speech_labels() :: Vxpipe.Providers.SpeechLabels.index()
   def speech_labels do
