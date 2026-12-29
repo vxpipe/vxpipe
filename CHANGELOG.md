@@ -33,6 +33,8 @@
 
 ### Fixed
 
+- Provider failure and first-audio events identify built-in Morse sessions
+  as `morse`. Remote Morse sessions keep the `morse_code_api` label.
 - When room audio fails, the connection can start closing immediately even
   if telemetry or logging is slow.
 - Recognition sessions verify that connection settings match the prepared

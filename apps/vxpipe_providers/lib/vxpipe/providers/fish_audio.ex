@@ -14,4 +14,8 @@ defmodule Vxpipe.Providers.FishAudio do
       tts: Vxpipe.Providers.FishAudio.TTSSession
     }
   end
+
+  @impl true
+  def speech_telemetry,
+    do: %{aliases: [sts: __MODULE__.LiveSession, sts: __MODULE__.RealtimeSession]}
 end

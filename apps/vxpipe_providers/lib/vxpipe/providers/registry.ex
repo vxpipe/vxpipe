@@ -1,30 +1,34 @@
 defmodule Vxpipe.Providers.Registry do
   @moduledoc "Fixed, exact provider capability catalog."
 
-  @providers %{
-    "inworld" => Vxpipe.Providers.Inworld,
-    "sarvam" => Vxpipe.Providers.Sarvam,
-    "assemblyai" => Vxpipe.Providers.AssemblyAI,
-    "cartesia" => Vxpipe.Providers.Cartesia,
-    "minimax" => Vxpipe.Providers.MiniMax,
-    "fish_audio" => Vxpipe.Providers.FishAudio,
-    "elevenlabs" => Vxpipe.Providers.ElevenLabs,
-    "mistral" => Vxpipe.Providers.Mistral,
-    "deepseek" => Vxpipe.Providers.DeepSeek,
-    "openrouter" => Vxpipe.Providers.OpenRouter,
-    "fireworks" => Vxpipe.Providers.Fireworks,
-    "deepgram" => Vxpipe.Providers.Deepgram,
-    "google" => Vxpipe.Providers.Google,
-    "jev" => Vxpipe.Providers.Jev,
-    "morse_code" => {Vxpipe.Providers.MorseCode, :built_in},
-    "morse_code_api" => {Vxpipe.Providers.MorseCode, :remote},
-    "openai" => Vxpipe.Providers.OpenAI,
-    "rime" => Vxpipe.Providers.Rime,
-    "soniox" => Vxpipe.Providers.Soniox,
-    "telnyx" => Vxpipe.Providers.Telnyx,
-    "twilio" => Vxpipe.Providers.Twilio,
-    "zenmux" => Vxpipe.Providers.Zenmux
+  @registrations %{
+    inworld: Vxpipe.Providers.Inworld,
+    sarvam: Vxpipe.Providers.Sarvam,
+    assemblyai: Vxpipe.Providers.AssemblyAI,
+    cartesia: Vxpipe.Providers.Cartesia,
+    minimax: Vxpipe.Providers.MiniMax,
+    fish_audio: Vxpipe.Providers.FishAudio,
+    elevenlabs: Vxpipe.Providers.ElevenLabs,
+    mistral: Vxpipe.Providers.Mistral,
+    deepseek: Vxpipe.Providers.DeepSeek,
+    openrouter: Vxpipe.Providers.OpenRouter,
+    fireworks: Vxpipe.Providers.Fireworks,
+    deepgram: Vxpipe.Providers.Deepgram,
+    google: Vxpipe.Providers.Google,
+    jev: Vxpipe.Providers.Jev,
+    morse_code: {Vxpipe.Providers.MorseCode, :built_in},
+    morse_code_api: {Vxpipe.Providers.MorseCode, :remote},
+    openai: Vxpipe.Providers.OpenAI,
+    rime: Vxpipe.Providers.Rime,
+    soniox: Vxpipe.Providers.Soniox,
+    telnyx: Vxpipe.Providers.Telnyx,
+    twilio: Vxpipe.Providers.Twilio,
+    zenmux: Vxpipe.Providers.Zenmux
   }
+
+  @providers Map.new(@registrations, fn {id, registration} ->
+               {Atom.to_string(id), registration}
+             end)
 
   @spec fetch(term()) :: {:ok, module()} | {:error, :unsupported_provider}
   def fetch(provider) do
@@ -77,5 +81,28 @@ defmodule Vxpipe.Providers.Registry do
     Map.new(@providers, fn {id, registration} ->
       {id, capabilities(registration) |> Map.keys() |> Enum.sort()}
     end)
+  end
+
+  @doc "Closed speech telemetry keys, built without loading any session implementation."
+  @spec speech_labels() :: Vxpipe.Providers.SpeechLabels.index()
+  def speech_labels do
+    @registrations
+    |> Enum.map(fn {id, registration} ->
+      declared = capabilities(registration)
+      {id, declared, speech_telemetry(registration)}
+    end)
+    |> Vxpipe.Providers.SpeechLabels.build!()
+  end
+
+  defp speech_telemetry({manifest, profile}) do
+    if function_exported?(manifest, :speech_telemetry, 1),
+      do: manifest.speech_telemetry(profile),
+      else: %{}
+  end
+
+  defp speech_telemetry(manifest) do
+    if function_exported?(manifest, :speech_telemetry, 0),
+      do: manifest.speech_telemetry(),
+      else: %{}
   end
 end

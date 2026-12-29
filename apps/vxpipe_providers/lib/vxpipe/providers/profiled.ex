@@ -6,4 +6,7 @@ defmodule Vxpipe.Providers.Profiled do
   @callback capabilities(profile :: atom()) :: %{
               optional(Vxpipe.Providers.capability()) => module()
             }
+
+  @callback speech_telemetry(profile :: atom()) :: Vxpipe.Providers.SpeechLabels.settings()
+  @optional_callbacks speech_telemetry: 1
 end

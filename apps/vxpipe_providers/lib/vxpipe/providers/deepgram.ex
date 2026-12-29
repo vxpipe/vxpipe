@@ -14,4 +14,7 @@ defmodule Vxpipe.Providers.Deepgram do
       tts: Vxpipe.Providers.Deepgram.TTSSession
     }
   end
+
+  @impl true
+  def speech_telemetry, do: %{aliases: [stt: __MODULE__.Flux]}
 end

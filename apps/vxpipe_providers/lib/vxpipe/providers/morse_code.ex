@@ -19,4 +19,22 @@ defmodule Vxpipe.Providers.MorseCode do
       tts: __MODULE__.Remote.TTSSession
     }
   end
+
+  # The released operational label is independent of the saved provider ID
+  # and of the distinct two-way and duplex usage identities.
+  @impl true
+  def speech_telemetry(:built_in) do
+    %{
+      label: :morse,
+      aliases: [
+        stt: Vxpipe.CallEngine.Provider.MorseCodeSTT.Session,
+        tts: Vxpipe.CallEngine.Provider.MorseCodeTTS.Session,
+        sts: Vxpipe.CallEngine.Provider.MorseCodeSTS.Session,
+        sts: Vxpipe.CallEngine.Provider.MorseCodeDuplex.Session,
+        sts: __MODULE__.DuplexSTSSession
+      ]
+    }
+  end
+
+  def speech_telemetry(:remote), do: %{}
 end
