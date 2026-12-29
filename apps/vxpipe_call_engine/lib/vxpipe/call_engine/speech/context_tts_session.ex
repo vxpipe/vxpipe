@@ -6,7 +6,6 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
   alias Vxpipe.CallEngine.Speech.{
     Channel,
     ContextTTSProvider,
-    ContextTTSSocket,
     Event,
     Offering,
     Playback,
@@ -51,11 +50,11 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     await_cancel_ack?: false
   ]
 
-  def start_link(options, provider, socket \\ {ContextTTSSocket, :brutal_kill}),
+  def start_link(options, provider, shutdown \\ :brutal_kill),
     do:
       TTSProvider.start_link(
         __MODULE__,
-        Keyword.merge(options, context_provider: provider, socket: socket)
+        Keyword.merge(options, context_provider: provider, wire_shutdown: shutdown)
       )
 
   def speak(pid, reference, text), do: GenServer.call(pid, {:speak, reference, text}, 5_000)
@@ -77,10 +76,8 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     private = Keyword.fetch!(options, :private)
     config = Keyword.fetch!(private, :config)
     provider = Keyword.fetch!(options, :context_provider)
-    {socket, shutdown} = Keyword.fetch!(options, :socket)
-    wire_module = Keyword.get(private, :wire_module, socket)
-    wire_options = Keyword.get(private, :wire_options, [])
-
+    shutdown = Keyword.fetch!(options, :wire_shutdown)
+    transport = Keyword.take(private, [:wire_module, :wire_options])
     allocation = Keyword.fetch!(options, :allocation)
     cancel_timeout = Keyword.get(private, :cancel_timeout_ms, 5_000)
 
@@ -90,8 +87,8 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
                [:config, :speech_binding, :wire_module, :wire_options, :cancel_timeout_ms] == [],
          {:ok, expected} <- provider.request_configuration(config),
          true <- descriptor == expected,
-         true <- ContextTTSProvider.wire?(provider, wire_module),
-         true <- Keyword.keyword?(wire_options),
+         {:ok, [wire_module: wire_module, wire_options: wire_options]} <-
+           ContextTTSProvider.transport(provider, provider.stream().transport, transport),
          true <- is_integer(cancel_timeout) and cancel_timeout in 1..5_000,
          :ok <- Channel.bind(channel) do
       {:ok,

@@ -23,7 +23,7 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSession do
 
   @impl true
   def start_link(options),
-    do: ContextTTSSession.start_link(options, __MODULE__, {TTSSocket, 1500})
+    do: ContextTTSSession.start_link(options, __MODULE__, 1500)
 
   @impl true
   defdelegate speak(pid, reference, text), to: ContextTTSSession

@@ -74,12 +74,20 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSProvider do
       Offering.implements?(wire, accepts?: 1, start_link: 1, send_control: 2, close: 2) and
         wire.accepts?(session) == true
 
-  def transport(offer, options) do
-    with {:context, default} <- offer.protocol.speech_protocol().transport,
-         {:ok, settings} <- Keyword.validate(options, wire_module: default, wire_options: []),
-         true <- wire?(offer.session, settings[:wire_module]),
+  @doc false
+  def socket({:context, declared}, :error), do: declared
+  def socket({:context, _}, {:ok, override}), do: override
+  def socket(_, _), do: nil
+
+  def transport(%Offering{session: session} = offer, options),
+    do: transport(session, offer.protocol.speech_protocol().transport, options)
+
+  def transport(session, declared, options) do
+    with {:ok, settings} <- Keyword.validate(options, [:wire_module, wire_options: []]),
+         wire = socket(declared, Keyword.fetch(settings, :wire_module)),
+         true <- wire?(session, wire),
          true <- Keyword.keyword?(settings[:wire_options]) do
-      {:ok, [wire_module: settings[:wire_module], wire_options: settings[:wire_options]]}
+      {:ok, [wire_module: wire, wire_options: settings[:wire_options]]}
     else
       _ -> @invalid
     end

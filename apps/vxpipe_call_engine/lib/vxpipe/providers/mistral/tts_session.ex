@@ -25,7 +25,7 @@ defmodule Vxpipe.Providers.Mistral.TTSSession do
 
   @impl true
   def start_link(options),
-    do: ContextTTSSession.start_link(options, __MODULE__, {TTSSocket, :brutal_kill})
+    do: ContextTTSSession.start_link(options, __MODULE__)
 
   @impl true
   defdelegate speak(pid, reference, text), to: ContextTTSSession

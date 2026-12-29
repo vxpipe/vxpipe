@@ -35,7 +35,11 @@ defmodule Vxpipe.CallEngine.Speech.AlternateCharacters do
     Offering.direct(:tts, :letters, __MODULE__, entries)
   end
 
-  def stream, do: ContextTTSProvider.stream(__MODULE__, :character)
+  def stream,
+    do:
+      ContextTTSProvider.stream(__MODULE__, :character,
+        socket: Vxpipe.CallEngine.LiveContextTTSSocket
+      )
 
   def speech_protocol,
     do:

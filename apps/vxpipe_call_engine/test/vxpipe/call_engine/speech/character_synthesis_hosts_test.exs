@@ -42,6 +42,39 @@ defmodule Vxpipe.CallEngine.Speech.CharacterSynthesisHostsTest do
     refute_received {:tenant_credential_resolved, _, _, _}
   end
 
+  test "a low-level session starts the declared socket without a separate wire override" do
+    offer = alternate("tts-rt-v2")
+    server = start_supervised!({TestSpeechWireServer, owner: self()})
+    endpoint = TestSpeechWireServer.endpoint(server)
+    assert {:ok, _} = Registry.register(RoomRegistry, {AlternateCharacters, offer.id}, endpoint)
+    tree = start_supervised!({CapabilityTree, owner: self()})
+
+    settings = [
+      model: offer.id,
+      language: "en",
+      voice: offer.rules.voice_default,
+      sample_rate: 16_000
+    ]
+
+    assert {:ok, config} = AlternateCharacters.new([api_key: "fixture"] ++ settings)
+
+    assert {:ok, session, :starting} =
+             Session.start(CapabilityTree.scope(tree),
+               provider: AlternateCharacters,
+               options: settings,
+               usage: true,
+               private: [config: config, wire_options: [observer: self()]]
+             )
+
+    assert_receive {:speech_wire_connected, peer}, 1000
+    event(session, :ready)
+    assert_receive {:live_tts_socket, socket}, 1000
+    ref = Process.monitor(socket)
+    speak(session, peer, "A", offer)
+    assert :ok = Session.close(session)
+    assert_receive {:DOWN, ^ref, :process, ^socket, _}, 1_000
+  end
+
   for {host, model} <- @cells do
     @tag host: host, model: model
     test "#{model} synthesizes two utterances on a different authenticated character stream",
@@ -68,6 +101,7 @@ defmodule Vxpipe.CallEngine.Speech.CharacterSynthesisHostsTest do
                  usage: true
                )
 
+      assert_receive {:live_tts_socket, _}, 1_000
       assert_receive {:speech_wire_connected, peer}, 1000
       assert_receive {:speech_wire_authorization, ["Letters offline-fixture"]}, 1000
       upstream = "alternate/" <> ctx.model
@@ -130,6 +164,9 @@ defmodule Vxpipe.CallEngine.Speech.CharacterSynthesisHostsTest do
 
     with {:ok, selected, settings} <-
            NativeBinding.resolve(offer, Map.merge(selection, overrides), "tenant",
+             text_to_speech: [
+               providers: %{AlternateCharacters => [wire_options: [observer: self()]]}
+             ],
              credential_source: source
            ),
          do: TextToSpeechRuntime.provider(selected, settings)

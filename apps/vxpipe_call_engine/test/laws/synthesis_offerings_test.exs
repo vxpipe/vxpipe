@@ -178,6 +178,23 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
   end
 
   # Socket compatibility and codec-specific timing are checked at the binding boundary.
+  # Socket tags stand for modules. The real adapter checks the selected callbacks.
+  laws "a context session uses its declaration unless the wire is explicitly set" do
+    law(declared_socket(),
+      expects: ContextTTSProvider.socket({:context, :declared}, :error) == :declared
+    )
+
+    law(injected_socket(),
+      expects: ContextTTSProvider.socket({:context, :declared}, {:ok, :other}) == :other
+    )
+
+    law(nil_socket(),
+      expects: ContextTTSProvider.socket({:context, :declared}, {:ok, nil}) == nil
+    )
+
+    law(wrong_socket(), expects: ContextTTSProvider.socket({:request, :declared}, :error) == nil)
+  end
+
   laws "a context uses its own terminal and never promises playback receipts" do
     law(closed_context(),
       expects: ContextTTSProvider.stream?(:context_end, :character, :drain_context)
