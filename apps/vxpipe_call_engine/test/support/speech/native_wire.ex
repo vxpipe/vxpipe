@@ -9,7 +9,8 @@ defmodule Vxpipe.CallEngine.Speech.NativeWire do
 
   @impl true
   def init(options) do
-    observer = options |> Keyword.fetch!(:transport_options) |> Keyword.fetch!(:observer)
+    transport = Keyword.fetch!(options, :transport_options)
+    observer = Keyword.fetch!(transport, :observer)
     owner = Keyword.fetch!(options, :owner)
 
     host =
@@ -20,6 +21,12 @@ defmodule Vxpipe.CallEngine.Speech.NativeWire do
       |> Map.fetch!(:host)
 
     send(observer, {:native_connected, self(), owner, host})
+    expected = Keyword.get(transport, :expected_token)
+
+    if is_binary(expected) and match?(%{token: ^expected}, Keyword.fetch!(options, :connection)) do
+      send(observer, {:guest_credential_matched, self()})
+    end
+
     send(owner, {:vxpipe_socket_connected, self()})
     {:ok, observer}
   end

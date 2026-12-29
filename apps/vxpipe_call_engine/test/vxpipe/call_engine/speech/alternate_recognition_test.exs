@@ -78,7 +78,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateRecognitionTest do
   end
 
   defp fixture do
-    assert {:ok, [offer]} = AlternateRecognition.offerings()
+    assert {:ok, catalog} = AlternateRecognition.offerings()
+    assert {:ok, offer} = Offerings.fetch(catalog, :stt, "alternate", "automatic")
 
     selection = %CapabilitySelection{
       kind: :speech_to_text,

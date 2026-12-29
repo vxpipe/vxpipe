@@ -7,17 +7,48 @@ defmodule Vxpipe.CallEngine.Speech.AlternateRecognition do
 
   @behaviour STTProvider
   @derive {Inspect, only: [:model]}
-  defstruct [:model, :api_key, :speech_ref]
+  defstruct [:model, :public, :api_key, :speech_ref]
 
-  def offerings do
-    entry =
-      Offering.entry("automatic", Models.SonioxSTT, :v6, true,
-        controls: [],
-        max_hints: 0,
-        vad: false
-      )
+  # These declaration rows are deliberately independent of the installed catalog.
+  @variants [
+    {"assemblyai-stt-3-7-realtime-agent", Models.AssemblyAIRealtimeAgent, :v3_7,
+     __MODULE__.Agent},
+    {"ink-2", Models.Ink, :v2, __MODULE__},
+    {"ink-preview", Models.Ink, :preview, __MODULE__},
+    {"scribe_v2_realtime", Models.Scribe, :realtime_v2, __MODULE__.Scribe},
+    {"scribe_v3_live", Models.Scribe, :live_v3, __MODULE__.Scribe},
+    {"transcribe-stream-1", Models.FishTranscribe, :stream_1, __MODULE__.Automatic},
+    {"gemini-3.5-transcribe-live", Models.GeminiTranscribe, :live_3_5, __MODULE__.Gemini},
+    {"inworld/inworld-stt-1", Models.InworldSTT, :v1, __MODULE__.TurnDetection},
+    {"voxtral-mini-transcribe-realtime-3-0", Models.VoxtralTranscribe, :mini_3,
+     __MODULE__.Voxtral},
+    {"morse", Models.MorseSTT, :local, __MODULE__.Morse},
+    {"morse_stt_v1", Models.MorseSTT, :v1, __MODULE__.Automatic},
+    {"saaras:v4", Models.Saaras, :v4, __MODULE__.TurnDetection}
+  ]
 
-    Offering.direct(:stt, :alternate, __MODULE__, [%{entry | upstream: "alt/v6"}])
+  def offerings(order \\ :forward) do
+    default = Offering.entry("automatic", Models.SonioxSTT, :v6, true)
+
+    entries =
+      for {id, model, variant, protocol} <- @variants do
+        entry = Offering.entry("alt-" <> id, model, variant, false, protocol: protocol)
+        %{entry | upstream: "private/" <> id}
+      end
+
+    all = [%{default | upstream: "alt/v6"} | entries]
+    protocols = Enum.uniq(for {_, _, _, protocol} <- @variants, do: protocol)
+    host = %{provider: :alternate, capability: :stt, limits: [], protocols: protocols}
+
+    defaults = [
+      protocol: __MODULE__,
+      controls: [],
+      max_hints: 0,
+      vad: false,
+      sample_rates: [16_000]
+    ]
+
+    Offering.new(host, defaults, if(order == :reverse, do: Enum.reverse(all), else: all))
   end
 
   def speech_protocol do
@@ -39,14 +70,23 @@ defmodule Vxpipe.CallEngine.Speech.AlternateRecognition do
 
   def wire_contract, do: [start_link: 1, configure: 2, send_audio: 2]
 
-  def new(options) do
+  def new(options), do: prepare(__MODULE__, options)
+
+  def prepare(protocol, options) do
     with {:ok, _} <- configure(Keyword.delete(options, :api_key)),
          {:ok, key} <- Keyword.fetch(options, :api_key) do
-      {:ok, %__MODULE__{model: Keyword.fetch!(options, :model), api_key: key}}
+      {:ok,
+       struct!(protocol,
+         model: Keyword.fetch!(options, :model),
+         public: Keyword.delete(options, :api_key),
+         api_key: key
+       )}
     end
   end
 
-  def settings(config), do: [model: config.model]
+  def settings(%{public: options}), do: options
+  def settings(%{options: options, model: model}), do: Keyword.put(options, :model, model)
+  def settings(public), do: Map.to_list(public)
 
   @impl STTProvider
   def models, do: Offering.models(__MODULE__)
@@ -84,7 +124,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateRecognition do
 
     child = %{id: wire, start: {wire, :start_link, [init]}, restart: :temporary}
     :ok = Channel.bind(channel)
-    state = %{channel: channel, wire: wire, upstream: upstream}
+    state = %{channel: channel, wire: wire, upstream: upstream, settings: Map.new(config.public)}
     {:ok, state, {:continue, {SessionTree.providers(allocation), child}}}
   end
 
@@ -96,8 +136,24 @@ defmodule Vxpipe.CallEngine.Speech.AlternateRecognition do
 
   @impl GenServer
   def handle_info({:vxpipe_socket_connected, peer}, %{peer: peer} = state) do
-    :ok = state.wire.configure(peer, %{"recognizer" => state.upstream})
+    :ok =
+      state.wire.configure(peer, %{"recognizer" => state.upstream, "settings" => state.settings})
+
     :ok = Event.emit(state.channel, :ready, readiness: :initialized)
+    {:noreply, state}
+  end
+
+  def handle_info({:host_final, peer, upstream, text}, %{peer: peer, upstream: upstream} = state) do
+    turn = make_ref()
+    :ok = Event.emit(state.channel, :speech_started, turn_ref: turn)
+
+    :ok =
+      Event.emit(state.channel, :turn_ended,
+        turn_ref: turn,
+        text: text,
+        endpointing: :provider_gap
+      )
+
     {:noreply, state}
   end
 
