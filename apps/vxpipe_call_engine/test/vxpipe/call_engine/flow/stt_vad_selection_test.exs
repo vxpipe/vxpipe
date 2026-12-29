@@ -5,6 +5,11 @@ defmodule Vxpipe.CallEngine.Flow.STTVADSelectionTest do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
 
   @path ["defaults", "capabilities", "speech_to_text"]
+  @turn_controls [
+    {"assemblyai", "assemblyai-stt-3-7-realtime-agent", :mode},
+    {"inworld", "inworld/inworld-stt-1", :turn_detection},
+    {"sarvam", "saaras:v4", :turn_detection}
+  ]
 
   test "caller STT defaults to false and accepts booleans independently of upstream options" do
     for input <- selections() do
@@ -35,6 +40,24 @@ defmodule Vxpipe.CallEngine.Flow.STTVADSelectionTest do
     end
   end
 
+  for {provider, model, option} <- @turn_controls do
+    test "#{provider} uses manual turn control only when local VAD is enabled" do
+      input = %{provider: unquote(provider), model: unquote(model)}
+
+      for {fields, expected} <- [
+            {%{}, :automatic},
+            {%{vad: false}, :automatic},
+            {%{vad: true}, :manual}
+          ] do
+        assert {:ok, selection} =
+                 CapabilitySelection.new(Map.merge(input, fields), :speech_to_text, @path)
+
+        assert {:ok, options} = CapabilityCatalog.speech_options(selection)
+        assert Keyword.fetch!(options, unquote(option)) == expected
+      end
+    end
+  end
+
   test "invalid values and other capabilities reject vad at its field path" do
     input = %{provider: "morse", model: "morse"}
 
@@ -51,6 +74,17 @@ defmodule Vxpipe.CallEngine.Flow.STTVADSelectionTest do
                CapabilitySelection.new(Map.put(input, :vad, value), kind, [Atom.to_string(kind)])
 
       assert error.details["path"] == [Atom.to_string(kind), "vad"]
+    end
+  end
+
+  for {kind, invalid} <- [{:speech_to_text, nil}, {:text_to_speech, true}] do
+    test "compiled #{kind} rejects vad set to #{inspect(invalid)}" do
+      input = %{provider: "morse", model: "morse"}
+      path = ["defaults", "capabilities", Atom.to_string(unquote(kind))]
+      assert {:ok, selection} = CapabilitySelection.new(input, unquote(kind), path)
+
+      assert {:error, %{code: :invalid_flow, details: %{"path" => ^path}}} =
+               CapabilitySelection.validate(%{selection | vad: unquote(invalid)}, path)
     end
   end
 
@@ -82,11 +116,11 @@ defmodule Vxpipe.CallEngine.Flow.STTVADSelectionTest do
       },
       %{provider: "google", model: "gemini-3.5-transcribe-live"},
       %{provider: "cartesia", model: "ink-2"},
-      %{provider: "assemblyai", model: "assemblyai-stt-3-7-realtime-agent"},
-      %{provider: "inworld", model: "inworld/inworld-stt-1"},
-      %{provider: "sarvam", model: "saaras:v4"},
       %{provider: "elevenlabs", model: "scribe_v2_realtime"},
       %{provider: "morse", model: "morse"}
-    ]
+    ] ++
+      Enum.map(@turn_controls, fn {provider, model, _option} ->
+        %{provider: provider, model: model}
+      end)
   end
 end
