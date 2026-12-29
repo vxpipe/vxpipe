@@ -21,6 +21,12 @@ defmodule Vxpipe.Calls.Application do
         options when is_list(options) -> [{Vxpipe.Calls.Diagnostics.Supervisor, options}]
       end
 
-    [Vxpipe.Calls.PublicationSupervisor] ++ diagnostics
+    dialer =
+      case Keyword.get(settings, :dialer) do
+        nil -> []
+        options when is_list(options) -> [{Vxpipe.Calls.Dialer.Sweeper, options}]
+      end
+
+    [Vxpipe.Calls.PublicationSupervisor] ++ diagnostics ++ dialer
   end
 end

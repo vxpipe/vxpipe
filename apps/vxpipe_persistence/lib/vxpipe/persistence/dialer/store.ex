@@ -1,0 +1,231 @@
+defmodule Vxpipe.Persistence.Dialer.Store do
+  @moduledoc """
+  Private editor admission. The attempt row is the only way to reserve a run.
+  A partial unique index holds the slot across nodes until local cleanup finishes.
+  No operation upserts a missing attempt.
+  """
+  @behaviour Vxpipe.Calls.Dialer.Repository
+
+  import Ecto.Query
+  alias Ecto.Changeset
+  alias Vxpipe.Calls.Dialer.{Run, Scope}
+  alias Vxpipe.Persistence.Schema.DialerRun
+
+  @private [log: false, telemetry_event: nil]
+  @holding Run.holding()
+
+  @impl true
+  def issue(repo, scope, draft, now) do
+    if Scope.matches?(scope, draft) do
+      until = Run.preparation(now)
+      row = struct(DialerRun, Map.from_struct(draft))
+
+      attrs = %{
+        state: :prepared,
+        editor_digest: scope.editor_digest,
+        prepared_until: until,
+        expires_at: until
+      }
+
+      row |> Changeset.change(attrs) |> repo.insert!(@private) |> result()
+    else
+      {:error, :forbidden}
+    end
+  end
+
+  @impl true
+  def fetch(repo, scope, id, clock) do
+    now = time(clock)
+
+    with {:ok, query} <- scoped(scope, id, now),
+         {:ok, run} <- result(repo.one(query, @private)) do
+      if DateTime.before?(time(clock), run.expires_at), do: {:ok, run}, else: {:error, :not_found}
+    end
+  end
+
+  @impl true
+  def reserve(repo, scope, id, owner, clock) do
+    now = time(clock)
+
+    with {:ok, query} <- scoped(scope, id, now),
+         {:ok, {run, kind}} <-
+           locked(repo, query, clock, &reserve_row(repo, &1, owner, &2, clock)) do
+      if run.reason == :preview_in_progress,
+        do: {:error, :preview_in_progress},
+        else: {:ok, run, kind}
+    end
+  end
+
+  defp reserve_row(repo, %{state: :prepared} = row, owner, now, clock) do
+    deadline = Run.deadline(now)
+
+    changes =
+      row
+      |> Changeset.change(
+        state: :starting,
+        owner: owner,
+        run_id: Ecto.UUID.generate(),
+        created_at: now,
+        expires_at: deadline,
+        lease_until: Run.lease(now, deadline)
+      )
+      |> Changeset.unique_constraint(:user_id, name: :one_active_editor_dialer)
+
+    # Commit a refusal to this same attempt. An identical delayed request
+    # must not become a fresh start after the winning tab has already hung up.
+    case repo.update(changes, [mode: :savepoint] ++ @private) do
+      {:ok, run} ->
+        # A concurrent teardown may have held the slot after our row lock.
+        fresh!(repo, row, clock)
+        {DialerRun.project(run), :new}
+
+      {:error, _} ->
+        {end_run(repo, row, :preview_in_progress, now), :existing}
+    end
+  end
+
+  defp reserve_row(_repo, row, _, _, _), do: {DialerRun.project(row), :existing}
+
+  @impl true
+  def activate(repo, run, room, incarnation, clock) do
+    now = time(clock)
+
+    locked(repo, owned(run, now), clock, fn row, now ->
+      if row.state == :starting and Run.live?(row, now),
+        do: persist(repo, row, state: :active, room_id: room, incarnation_id: incarnation),
+        else: repo.rollback(:cancelled)
+    end)
+  end
+
+  @impl true
+  def renew(repo, scope, id, clock) do
+    now = time(clock)
+
+    with {:ok, query} <- scoped(scope, id, now) do
+      locked(repo, query, clock, fn row, now ->
+        if Run.live?(row, now),
+          do: persist(repo, row, lease_until: Run.lease(now, row.expires_at)),
+          else: repo.rollback(:lease_expired)
+      end)
+    end
+  end
+
+  @impl true
+  def stop(repo, scope, id, reason, clock) do
+    now = time(clock)
+
+    with {:ok, query} <- scoped(scope, id, now) do
+      locked(repo, query, clock, fn
+        %{state: :prepared} = row, now ->
+          end_run(repo, row, reason, now)
+
+        %{state: state} = row, _now when state in [:starting, :active] ->
+          persist(repo, row, state: :stopping, reason: reason)
+
+        row, _now ->
+          DialerRun.project(row)
+      end)
+    end
+  end
+
+  @impl true
+  def finish(repo, run, reason, clock) do
+    now = time(clock)
+    locked(repo, owned(run, now), clock, &end_run(repo, &1, reason, &2))
+  end
+
+  defp end_run(_repo, %{state: :ended} = row, _, _), do: DialerRun.project(row)
+
+  defp end_run(repo, row, reason, now),
+    do: persist(repo, row, state: :ended, ended_at: now, reason: row.reason || reason)
+
+  @impl true
+  def abandoned(repo, now, limit) do
+    query =
+      from(r in available(now),
+        where: r.state in ^@holding and (r.lease_until <= ^now or r.state == :stopping),
+        order_by: [asc: r.lease_until, asc: r.id],
+        limit: ^limit
+      )
+
+    {:ok, Enum.map(repo.all(query, @private), &DialerRun.project/1)}
+  end
+
+  @impl true
+  def next_expiration(repo) do
+    query =
+      from(r in DialerRun, where: r.origin == "flow_editor_dialer", select: min(r.expires_at))
+
+    {:ok, repo.one(query, @private)}
+  end
+
+  @impl true
+  def purge(repo, now, limit) do
+    due =
+      from(r in expired(now),
+        order_by: [asc: r.expires_at, asc: r.id],
+        limit: ^limit,
+        select: r.id,
+        lock: "FOR UPDATE SKIP LOCKED"
+      )
+
+    query = from(r in expired(now), where: r.id in subquery(due))
+    {deleted, _} = repo.delete_all(query, @private)
+    {:ok, deleted}
+  end
+
+  defp expired(now),
+    do: from(r in DialerRun, where: r.origin == "flow_editor_dialer" and r.expires_at <= ^now)
+
+  defp available(now),
+    do: from(r in DialerRun, where: r.origin == "flow_editor_dialer" and r.expires_at > ^now)
+
+  defp scoped(scope, id, now) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id), true <- uuid == id do
+      {:ok,
+       from(r in available(now),
+         where:
+           r.id == ^uuid and r.tenant_key == ^scope.tenant_key and r.flow_id == ^scope.flow_id and
+             r.revision == ^scope.revision and r.user_id == ^scope.user_id and
+             r.session_id == ^scope.session_id and r.editor_digest == ^scope.editor_digest
+       )}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp owned(run, now) do
+    from(r in available(now),
+      where:
+        r.id == ^run.id and r.run_id == ^run.run_id and r.owner == ^run.owner and
+          r.tenant_key == ^run.draft.tenant_key and r.user_id == ^run.draft.user_id
+    )
+  end
+
+  defp fresh!(repo, row, clock) do
+    now = time(clock)
+    if DateTime.before?(now, row.expires_at), do: now, else: repo.rollback(:not_found)
+  end
+
+  defp locked(repo, query, clock, operation) do
+    repo.transaction(
+      fn ->
+        case repo.one(lock(query, "FOR UPDATE"), @private) do
+          nil -> repo.rollback(:not_found)
+          row -> operation.(row, fresh!(repo, row, clock))
+        end
+      end,
+      @private
+    )
+  end
+
+  defp persist(repo, row, changes) do
+    row |> Changeset.change(changes) |> repo.update!(@private) |> DialerRun.project()
+  end
+
+  defp time(%DateTime{} = value), do: value
+  defp time(clock), do: clock.()
+
+  defp result(nil), do: {:error, :not_found}
+  defp result(row), do: {:ok, DialerRun.project(row)}
+end

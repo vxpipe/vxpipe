@@ -218,6 +218,7 @@ if database_enabled? do
     diagnostics_settings_loader: &Vxpipe.Persistence.DiagnosticsSettingsStore.snapshot/0
 
   config :vxpipe_calls, Vxpipe.Calls.Application,
+    dialer: [repository: {Vxpipe.Persistence.Dialer.Store, Vxpipe.Persistence.Repo}],
     diagnostics: [
       repository: {Vxpipe.Persistence.LatencyStore, Vxpipe.Persistence.Repo},
       source_options: [
@@ -312,6 +313,7 @@ if database_enabled? do
     data_destination_repository:
       {Vxpipe.Persistence.DataDestinationStore,
        [repo: Vxpipe.Persistence.Repo, keyring: credential_keyring]},
+    dialer_repository: {Vxpipe.Persistence.Dialer.Store, Vxpipe.Persistence.Repo},
     data_request_repository: {Vxpipe.Persistence.DataRequestStore, Vxpipe.Persistence.Repo},
     variable_grant_repository: {Vxpipe.Persistence.VariableGrants, Vxpipe.Persistence.Repo},
     operator_api_key_repository:
