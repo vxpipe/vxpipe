@@ -38,6 +38,27 @@ defmodule Vxpipe.Calls.ProviderCatalogTest do
     end
   end
 
+  test "all local speech listings still require tenant access and no hosted credential" do
+    for capability <- ~w(speech_to_text text_to_speech speech_to_speech) do
+      authority = principal(@tenant, [:admin])
+
+      assert {:error, :tenant_access_forbidden} =
+               Vxpipe.Calls.list_providers(authority, @other, capability, options([], @other))
+
+      refute_received {:operator_bindings_requested, _}
+
+      assert {:ok, %{providers: providers}} =
+               Vxpipe.Calls.list_providers(authority, @tenant, capability, options([]))
+
+      assert_received {:operator_bindings_requested, @tenant}
+
+      assert [%{id: "morse_code", credential_available: true}] =
+               Enum.reject(providers, & &1.credential_required)
+
+      assert Enum.all?(providers, &(&1.credential_required != &1.credential_available))
+    end
+  end
+
   test "requires an operator or the same tenant's admin before reading bindings" do
     for {authority, reason} <- [
           {principal(@other, [:admin]), :tenant_access_forbidden},

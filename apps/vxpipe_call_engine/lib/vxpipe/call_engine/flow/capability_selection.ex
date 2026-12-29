@@ -40,18 +40,18 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
          {:ok, options} <- json_object(Map.get(input, :options, %{}), path ++ ["options"]),
          {:ok, provider_options} <-
            json_object(Map.get(input, :provider_options, %{}), path ++ ["provider_options"]),
-         {:ok, credential_name} <- credential_name(input, provider, path),
-         {:ok, vad} <- vad(input, kind, path),
-         selection <- %__MODULE__{
+         selection = %__MODULE__{
            kind: kind,
            provider: provider,
            model: model,
-           credential_name: credential_name,
+           credential_name: nil,
            options: options,
            provider_options: provider_options,
-           languages: Map.get(input, :languages, []),
-           vad: vad
+           languages: Map.get(input, :languages, [])
          },
+         {:ok, credential_name} <- credential_name(input, selection, path),
+         {:ok, vad} <- vad(input, kind, path),
+         selection = %{selection | credential_name: credential_name, vad: vad},
          :ok <- validate_legacy_language(input, options, path),
          :ok <- validate(selection, path) do
       {:ok, selection}
@@ -112,12 +112,13 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
       not FlowValidation.private_data?(selection.provider_options)
   end
 
-  defp valid_binding?(%{provider: provider, credential_name: name})
-       when provider in ["fixture", "morse_code"],
-       do: is_nil(name)
-
-  defp valid_binding?(%{credential_name: name}),
-    do: is_binary(name) and Regex.match?(~r/\A[A-Za-z0-9_-]{1,128}\z/, name)
+  defp valid_binding?(%{credential_name: name} = selection) do
+    if CapabilityCatalog.credential_required?(selection) do
+      is_binary(name) and Regex.match?(~r/\A[A-Za-z0-9_-]{1,128}\z/, name)
+    else
+      is_nil(name)
+    end
+  end
 
   def identity(%__MODULE__{} = selection, tenant_id) do
     # The local provider was originally saved as "morse". Keep existing integration IDs stable.
@@ -192,19 +193,22 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
     end
   end
 
-  defp credential_name(input, provider, path) when provider in ["fixture", "morse_code"] do
-    if Map.has_key?(input, :credential_name),
-      do: invalid(path ++ ["credential_name"], "is not supported for a local provider"),
-      else: {:ok, nil}
-  end
+  defp credential_name(input, selection, path) do
+    cond do
+      CapabilityCatalog.credential_required?(selection) ->
+        FlowValidation.identifier(
+          Map.get(input, :credential_name, "default"),
+          @code,
+          @message,
+          path ++ ["credential_name"]
+        )
 
-  defp credential_name(input, _provider, path) do
-    FlowValidation.identifier(
-      Map.get(input, :credential_name, "default"),
-      @code,
-      @message,
-      path ++ ["credential_name"]
-    )
+      Map.has_key?(input, :credential_name) ->
+        invalid(path ++ ["credential_name"], "is not supported for a local provider")
+
+      true ->
+        {:ok, nil}
+    end
   end
 
   defp json_object(%_struct{}, path), do: invalid(path, "must contain only public JSON data")

@@ -20,6 +20,17 @@ defmodule Vxpipe.Calls.VoiceCatalogTest do
     credential_name: "speech"
   }
 
+  test "tone-only and hidden local models cannot request a voice or tenant credential" do
+    for {kind, model} <- [{"text_to_speech", "morse"}, {"speech_to_speech", "morse-duplex"}] do
+      scope = %{provider: "morse_code", capability: kind, model: model}
+
+      assert {:error, :invalid_voice_scope} =
+               VoiceCatalog.request(actor(), @tenant, scope, :list, %{}, options(:crash))
+
+      refute_received {:resolved, _, _, _}
+    end
+  end
+
   @flash "eleven_flash_v2_5"
   @multi "eleven_multilingual_v2"
   @key "voices:cred:credential-1"

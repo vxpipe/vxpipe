@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   @moduledoc "Closed mapping from inline capability selections to internal adapters."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.CallEngine.Speech.{Offering, Offerings, STTOffering}
+  alias Vxpipe.CallEngine.Speech.{LocalBinding, Offering, Offerings, STTOffering}
   alias Vxpipe.Providers.Registry
 
   def validate(%CapabilitySelection{
@@ -101,8 +101,15 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     with {:ok, session, _, _} <- Offerings.select(selection), do: {:ok, session}
   end
 
-  def credential_required?(%CapabilitySelection{provider: provider}),
-    do: provider not in ["fixture", "morse_code"]
+  def credential_required?(%CapabilitySelection{kind: kind, provider: "fixture"})
+      when kind in [:llm, :decisions], do: false
+
+  def credential_required?(%CapabilitySelection{} = selection) do
+    case Offerings.select(selection) do
+      {:ok, _, offer, _} -> not LocalBinding.local?(offer)
+      _ -> true
+    end
+  end
 
   def speech_options(%CapabilitySelection{} = selection) do
     with {:ok, _, offer, hints} <- Offerings.select(selection),

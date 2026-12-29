@@ -29,6 +29,18 @@ defmodule Vxpipe.CallEngine.Speech.LocalBinding do
   def admitted?(_, %{transport: :local}), do: false
   def admitted?(_, _), do: true
 
+  # Hosted protocols may pass admission too. Only an admitted local binding
+  # pins an implementation that does not need a credential.
+  def local?(%Offering{} = offer) do
+    protocol = offer.protocol.speech_protocol()
+    credential_free?(protocol.transport, admitted?(offer, protocol))
+  end
+
+  def local?(_), do: false
+
+  @doc false
+  def credential_free?(transport, admitted?), do: transport == :local and admitted?
+
   def accepts?(offer, credential) do
     case offer.protocol.speech_protocol().auth do
       %__MODULE__{} = local -> permits?(local.key, key(offer), credential)

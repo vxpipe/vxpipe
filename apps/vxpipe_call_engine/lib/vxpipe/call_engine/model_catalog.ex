@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.ModelCatalog do
   @moduledoc "Installed provider and public model listings for flow capabilities."
 
-  alias Vxpipe.CallEngine.Speech.{CatalogLanguages, ResponsePath}
+  alias Vxpipe.CallEngine.Speech.{CatalogLanguages, LocalBinding, Offerings, ResponsePath}
   alias Vxpipe.Providers.Registry
 
   @capabilities %{
@@ -66,6 +66,26 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
         |> Enum.sort_by(& &1.id)
 
       {:ok, providers}
+    end
+  end
+
+  # The provider list has one availability flag per capability. Never extend a
+  # local variant's exemption to a hosted sibling or a selection-only profile.
+  def credential_required?(provider, capability) do
+    with {:ok, kind} <- kind(capability),
+         {:ok, [_ | _] = catalog} <- Offerings.installed(kind, provider) do
+      not Enum.all?(catalog, &LocalBinding.local?/1)
+    else
+      _ -> true
+    end
+  end
+
+  def credential_required?(provider, capability, id) do
+    with {:ok, kind} <- kind(capability),
+         {:ok, offer} <- Offerings.resolve(kind, provider, id) do
+      not LocalBinding.local?(offer)
+    else
+      _ -> true
     end
   end
 

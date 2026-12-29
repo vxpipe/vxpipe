@@ -1,5 +1,6 @@
 defmodule Vxpipe.Calls.VoiceCatalog do
   @moduledoc "Tenant-authorized voice discovery using the flow's effective credential binding."
+  alias Vxpipe.CallEngine.ModelCatalog
   alias Vxpipe.CallEngine.VoiceCatalog, as: Catalog
 
   alias Vxpipe.Calls.{
@@ -24,11 +25,15 @@ defmodule Vxpipe.Calls.VoiceCatalog do
     _, _ -> {:error, :voice_catalog_unavailable}
   end
 
-  defp credential(_authority, tenant, %{provider: "morse_code"}, options) do
-    with {:ok, _} <- EffectiveServiceBindings.list(tenant, options), do: {:ok, %{}}
+  defp credential(authority, tenant, scope, options) do
+    if ModelCatalog.credential_required?(scope.provider, scope.capability, scope.model) do
+      resolve_credential(authority, tenant, scope, options)
+    else
+      with {:ok, _} <- EffectiveServiceBindings.list(tenant, options), do: {:ok, %{}}
+    end
   end
 
-  defp credential(authority, tenant, scope, options) do
+  defp resolve_credential(authority, tenant, scope, options) do
     options =
       if tenant_only?(authority),
         do: Keyword.put(options, :service_authoring_owner, {:tenant, tenant}),

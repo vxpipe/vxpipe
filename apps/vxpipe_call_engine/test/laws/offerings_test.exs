@@ -16,6 +16,14 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(model(), expects: not Offerings.same_key?({:stt, :host, :id}, {:stt, :host, :next}))
   end
 
+  # Admission verifies the protocol, pinned implementation and exact offering key.
+  laws "only a verified local transport is exempt from credential lookup" do
+    law(valid_local(), expects: LocalBinding.credential_free?(:local, true))
+    law(invalid_local(), expects: not LocalBinding.credential_free?(:local, false))
+    law(valid_remote(), expects: not LocalBinding.credential_free?(:websocket, true))
+    law(unknown_transport(), expects: not LocalBinding.credential_free?(nil, true))
+  end
+
   # Tags stand for the full local provider, ID, model module and variant.
   laws "a local declaration serves only its own key without a credential" do
     law(local(), expects: LocalBinding.permits?(:local, :local, nil))
