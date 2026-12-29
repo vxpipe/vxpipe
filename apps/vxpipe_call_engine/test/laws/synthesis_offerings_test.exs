@@ -6,7 +6,33 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
 
   alias Vxpipe.Providers.Cartesia.TTS, as: SonicProtocol
 
+  alias Vxpipe.CallEngine.Speech.PersistentTTSProvider
+
   @moduletag :laws
+
+  # Input describes the terminal, timing evidence and interruption command on a persistent wire.
+  laws "an estimated word stream drains through done without inventing receipts" do
+    law(done(),
+      expects: PersistentTTSProvider.stream?(:done, :estimated_word, :drain, :initialized)
+    )
+
+    law(no_estimate_as_fact(),
+      expects: not PersistentTTSProvider.stream?(:done, :word, :drain, :initialized)
+    )
+
+    law(no_done_receipt(),
+      expects: not PersistentTTSProvider.stream?(:done, :receipt, :drain, :initialized)
+    )
+
+    law(no_cancel(),
+      expects: not PersistentTTSProvider.stream?(:done, :estimated_word, :cancel, :initialized)
+    )
+
+    law(no_ack(),
+      expects:
+        not PersistentTTSProvider.stream?(:done, :estimated_word, :drain, :provider_acknowledged)
+    )
+  end
 
   # Wire settings are trusted declaration tags. Public language values never select the tag.
   laws "Sonic language encoding must be known even when no language is sent" do

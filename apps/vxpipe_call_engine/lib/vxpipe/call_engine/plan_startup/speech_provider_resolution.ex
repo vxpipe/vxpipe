@@ -104,9 +104,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
        ),
        do: Vxpipe.Providers.Deepgram.FluxTextToSpeech.new(options)
 
-  defp configure_provider(Vxpipe.Providers.Rime.TTSSession, options, :text_to_speech),
-    do: Vxpipe.Providers.Rime.TTS.new(options)
-
   defp configure_provider(Vxpipe.Providers.MorseCode.Remote.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.MorseCode.Remote.TTS.new(options)
 

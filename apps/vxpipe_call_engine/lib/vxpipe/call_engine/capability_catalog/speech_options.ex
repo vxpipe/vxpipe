@@ -7,7 +7,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.Google.Speech, as: GoogleSpeech
   alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
-  alias Vxpipe.Providers.Rime.TTS
 
   alias Vxpipe.CallEngine.Provider.MorseCode.Config, as: MorseConfig
   import Vxpipe.CallEngine.Speech.Offering, only: [normalize: 2]
@@ -26,26 +25,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
       input,
       CapabilitySelection.languages(selection)
     )
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "rime",
-          kind: :text_to_speech,
-          model: "coda",
-          options: input
-        } = selection
-      ) do
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:speaker, :sample_rate]),
-         {:ok, public} <- TTS.public_options(language ++ Keyword.put(options, :model, "coda")) do
-      {:ok,
-       language ++ [model: public.model, speaker: public.speaker, sample_rate: public.sample_rate]}
-    end
   end
 
   def speech_options(%CapabilitySelection{

@@ -144,7 +144,12 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     assert public[:speaker] == "astra"
     assert public[:sample_rate] == 24_000
 
-    assert [config: config, wire_module: Vxpipe.Providers.Rime.TTSSocket, wire_options: []] =
+    assert [
+             config: config,
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
+             wire_module: Vxpipe.Providers.Rime.TTSSocket,
+             wire_options: []
+           ] =
              startup.text_to_speech.provider_private
 
     assert config.api_key == "synthetic-rime-private-marker"

@@ -11,7 +11,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
   alias Vxpipe.Providers.OpenAI.GPTLiveSession
-  alias Vxpipe.Providers.Rime.TTSSession
 
   @media_ingress [
     maximum_frames: 50,
@@ -78,9 +77,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
       wire_options: []
     )
   end
-
-  defp validate_options(TTSSession, :text_to_speech, settings),
-    do: Keyword.validate(settings, maximum_requests: nil)
 
   defp validate_options(RemoteMorseTTSSession, :text_to_speech, settings),
     do:

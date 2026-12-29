@@ -152,6 +152,9 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
   def languages(offer), do: offer.rules.__struct__.languages(offer.rules)
   def hints(offer, preferences), do: offer.rules.__struct__.hints(offer.rules, preferences || [])
 
+  def hints(%Offering{capability: :tts} = offer, preferences, options),
+    do: Synthesis.hints(offer.rules, preferences || [], options)
+
   def normalize(input, allowed) when is_map(input) do
     Enum.reduce_while(input, {:ok, []}, fn {key, value}, {:ok, acc} ->
       case Enum.find(allowed, &(Atom.to_string(&1) == key)) do

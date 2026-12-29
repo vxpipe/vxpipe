@@ -4,7 +4,17 @@ defmodule Vxpipe.Providers.Rime.TTSSession do
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.TTSProvider
 
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, Playback, TTSProvider}
+  @behaviour Vxpipe.CallEngine.Speech.PersistentTTSProvider
+
+  alias Vxpipe.CallEngine.Speech.{
+    Channel,
+    Event,
+    PersistentTTSProvider,
+    Playback,
+    Synthesis,
+    TTSProvider
+  }
+
   alias Vxpipe.Providers.Rime.{TTS, TTSSocket}
 
   @request_timeout 60_000
@@ -23,29 +33,27 @@ defmodule Vxpipe.Providers.Rime.TTSSession do
     pending_done?: false
   ]
 
+  defdelegate offerings(), to: TTS
+
   @impl true
-  defdelegate models(), to: Vxpipe.Providers.Rime.TTS
+  def stream do
+    %{
+      protocol: TTS,
+      transport: {:persistent, TTSSocket},
+      completion: :done,
+      timing: :estimated_word,
+      interruption: :drain,
+      readiness: :initialized,
+      usage_label: :coda
+    }
+  end
+
+  @impl true
+  defdelegate models(), to: TTS
 
   @impl true
   def configure(options) do
-    with {:ok, public} <- TTS.public_options(options) do
-      Descriptor.new(
-        kind: :tts,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          channels: 1,
-          byte_order: :little,
-          signed?: true,
-          sample_rate: public.sample_rate
-        },
-        usage_identity: %{provider: :rime, model: :coda, provenance: :provider_reported},
-        readiness: :initialized,
-        endpointing: :none,
-        cache_identity: :crypto.hash(:sha256, :erlang.term_to_binary({:rime_coda_tts, 1, public}))
-      )
-    end
+    with {:ok, offer} <- TTS.offering(options), do: Synthesis.configure(offer, options)
   end
 
   @impl true
@@ -78,7 +86,7 @@ defmodule Vxpipe.Providers.Rime.TTSSession do
     with %TTS{} <- config,
          {:ok, expected} <- configure(TTS.settings(config)),
          true <- descriptor == expected,
-         true <- is_atom(wire_module) and is_list(wire_options),
+         true <- PersistentTTSProvider.private?(__MODULE__, private),
          :ok <- Channel.bind(channel),
          {:ok, wire} <-
            wire_module.start_link(

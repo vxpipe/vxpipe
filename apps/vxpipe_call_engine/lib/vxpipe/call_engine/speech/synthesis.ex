@@ -7,7 +7,14 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Speech.{ConversationLanguages, Descriptor, LocalBinding, Model}
-  alias Vxpipe.CallEngine.Speech.{ContextTTSProvider, Offering, RequestTTSProvider, TTSProvider}
+
+  alias Vxpipe.CallEngine.Speech.{
+    ContextTTSProvider,
+    Offering,
+    PersistentTTSProvider,
+    RequestTTSProvider,
+    TTSProvider
+  }
 
   @enforce_keys [:name, :voice_default, :sample_rate, :sample_rates, :timing]
   defstruct @enforce_keys ++
@@ -49,6 +56,12 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   def context_protocol(session, cache, limits),
     do: Map.merge(profile(session, cache, limits), session.stream())
 
+  def persistent_protocol(session, cache, limits),
+    do:
+      profile(session, cache, limits)
+      |> Map.put(:provenance, :provider_reported)
+      |> Map.merge(session.stream())
+
   defp profile(session, cache, limits) do
     %{
       capability: :tts,
@@ -69,7 +82,6 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
           capability: :tts,
           session: session,
           input: input,
-          provenance: :locally_measured,
           cache: {tag, version},
           sample_rates: rates,
           language_source: source,
@@ -90,6 +102,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
 
   defp transport?(%{
          transport: {:request, driver},
+         provenance: :locally_measured,
          readiness: :initialized,
          auth: auth,
          session: session,
@@ -102,12 +115,16 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       request_timing?(timing, driver.timing()) and request?(completion, timing, interruption)
   end
 
-  defp transport?(protocol), do: ContextTTSProvider.protocol?(protocol)
+  defp transport?(%{provenance: :locally_measured} = protocol),
+    do: ContextTTSProvider.protocol?(protocol)
+
+  defp transport?(protocol), do: PersistentTTSProvider.protocol?(protocol)
 
   def transport(offer, options) do
     case offer.protocol.speech_protocol().transport do
       {:request, _} -> RequestTTSProvider.transport(offer, options)
       {:context, _} -> ContextTTSProvider.transport(offer, options)
+      {:persistent, _} -> PersistentTTSProvider.transport(offer, options)
     end
   end
 
@@ -164,7 +181,12 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       result.language_default == rules.language_default and
         result.language_default in result.languages
 
-  defp language_default?(%{language_default: value}, %{language_default: value}), do: true
+  defp language_default?(%{language_default: value, languages: choices}, %{
+         language_default: value,
+         languages: original
+       }),
+       do: value not in original or value in choices
+
   defp language_default?(%{language_default: "input_text", languages: []}, _), do: true
   defp language_default?(_, _), do: false
 
@@ -177,13 +199,17 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     matcher = offer.rules.preference
     profile = offer.protocol.speech_protocol()
 
-    (is_nil(matcher) or Offering.implements?(matcher, hints: 2)) and
+    (is_nil(matcher) or Offering.implements?(matcher, hints: 2) or
+       Offering.implements?(matcher, hints: 3)) and
       case profile.transport do
         {:request, driver} ->
           RequestTTSProvider.driver?(offer.protocol, driver, offer.rules.timing)
 
         {:context, _} ->
           profile.protocol == offer.protocol
+
+        {:persistent, _} ->
+          PersistentTTSProvider.admitted?(offer, profile)
       end
   end
 
@@ -203,11 +229,22 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   def languages(rules),
     do: %{multiple: false, default: rules.language_default, values: rules.languages}
 
-  def hints(rules, preferences) do
+  def hints(rules, preferences), do: hints(rules, preferences, %{})
+
+  def hints(rules, preferences, options) do
+    matcher = rules.preference
+
     matches =
-      case rules.preference do
-        nil -> ConversationLanguages.resolve_supported(preferences, rules.languages, false)
-        matcher -> matcher.hints(preferences, rules.languages)
+      cond do
+        is_nil(matcher) ->
+          ConversationLanguages.resolve_supported(preferences, rules.languages, false)
+
+        function_exported?(matcher, :hints, 3) ->
+          voice = Map.get(options, Atom.to_string(rules.voice_parameter), rules.voice_default)
+          matcher.hints(preferences, rules.languages, voice)
+
+        true ->
+          matcher.hints(preferences, rules.languages)
       end
 
     case matches do
@@ -305,6 +342,13 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     with {:ok, public} <- validate(offer, options), do: describe(offer, public)
   end
 
+  def usage_model(offer) do
+    case offer.protocol.speech_protocol() do
+      %{transport: {:persistent, _}, usage_label: label} -> label
+      _ -> LocalBinding.usage_model(offer)
+    end
+  end
+
   def describe(offer, public) do
     protocol = offer.protocol.speech_protocol()
     {tag, version} = protocol.cache
@@ -322,7 +366,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       },
       usage_identity: %{
         provider: offer.provider,
-        model: LocalBinding.usage_model(offer),
+        model: usage_model(offer),
         provenance: protocol.provenance
       },
       readiness: protocol.readiness,

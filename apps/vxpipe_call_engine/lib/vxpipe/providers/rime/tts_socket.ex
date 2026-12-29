@@ -6,6 +6,8 @@ defmodule Vxpipe.Providers.Rime.TTSSocket do
 
   @behaviour Socket
 
+  def accepts?(session), do: session == Vxpipe.Providers.Rime.TTSSession
+
   def start_link(options) do
     Socket.start_link(options, __MODULE__, %{owner: Keyword.fetch!(options, :owner)})
   end

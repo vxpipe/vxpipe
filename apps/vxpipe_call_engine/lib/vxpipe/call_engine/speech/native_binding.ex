@@ -34,12 +34,15 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
     with {:ok, descriptor} <- offer.session.configure(public),
          true <- descriptor.kind == offer.capability,
          true <- descriptor.usage_identity.provider == offer.provider,
-         true <- descriptor.usage_identity.model == offer.id do
+         true <- descriptor.usage_identity.model == usage_model(offer) do
       {:ok, descriptor}
     else
       _ -> @invalid
     end
   end
+
+  defp usage_model(%Offering{capability: :tts} = offer), do: Synthesis.usage_model(offer)
+  defp usage_model(offer), do: offer.id
 
   defp authenticate(:origin, %{auth_kind: "api_key", payload: %{"base_url" => origin} = payload})
        when is_binary(origin) do

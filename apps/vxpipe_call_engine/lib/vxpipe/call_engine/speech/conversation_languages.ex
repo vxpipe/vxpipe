@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.ResolvedCallPlan
   alias Vxpipe.CallEngine.Speech.ModelLanguages
-  alias Vxpipe.CallEngine.Speech.RimeSpeakerLanguages
+  alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
 
   @external_resource Path.expand("../../../../priv/conversation_languages.json", __DIR__)
   @tags @external_resource |> File.read!() |> JSON.decode!()
@@ -57,20 +57,23 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
         key -> Map.delete(selection.options, key)
       end
 
-    languages =
-      case {kind, selection.provider, model} do
-        {:tts, "rime", "coda"} ->
-          RimeSpeakerLanguages.hint(preferences, Map.get(options, "speaker"))
-
-        _ ->
-          resolve(preferences, kind, selection.provider, model)
-      end
+    languages = resolve_selection(preferences, kind, selection.provider, model, options)
 
     selection
     |> Map.put(:languages, languages)
     |> Map.put(:model, model)
     |> Map.put(:options, options)
   end
+
+  defp resolve_selection(preferences, :tts, provider, model, options) do
+    case Offerings.resolve(:tts, provider, model) do
+      {:ok, %Offering{} = offer} -> Offering.hints(offer, preferences, options)
+      _ -> resolve(preferences, :tts, provider, model)
+    end
+  end
+
+  defp resolve_selection(preferences, kind, provider, model, _options),
+    do: resolve(preferences, kind, provider, model)
 
   def resolve(preferences, kind, _, _) when preferences in [nil, []] and kind != :tts, do: []
 
@@ -82,14 +85,8 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
   end
 
   def resolve(_, :tts, "deepgram", "flux"), do: []
-  # Coda voices each serve one language; hints follow the selected speaker
-  # (default astra/English) instead of assuming English for every voice.
-  def resolve(preferences, :tts, "rime", "coda"),
-    do: RimeSpeakerLanguages.hint(preferences || [], nil)
 
   def resolve(preferences, kind, provider, model) do
-    alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
-
     case Offerings.resolve(kind, provider, model) do
       {:ok, %Offering{} = offer} -> Offering.hints(offer, preferences)
       _ -> from_descriptor(preferences, kind, provider, model)

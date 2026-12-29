@@ -93,8 +93,6 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   defp adapter("fish_audio", "speech_to_speech", _),
     do: {:ok, Vxpipe.Providers.FishAudio.Voices}
 
-  defp adapter("rime", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Rime.Voices}
-
   defp adapter("google", "speech_to_speech", %{id: model}) do
     if Vxpipe.Providers.Google.STS.extended_voices?(model),
       do: {:ok, Vxpipe.Providers.Google.Voices},

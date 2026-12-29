@@ -9,7 +9,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Registry
-  alias Vxpipe.Providers.Rime.TTSSession
 
   def validate(%CapabilitySelection{
         kind: :decisions,
@@ -102,9 +101,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "deepgram"}),
     do: Registry.resolve_capability("deepgram", :tts)
 
-  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "rime"}),
-    do: Registry.resolve_capability("rime", :tts)
-
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "morse_code_api"}),
     do: Registry.resolve_capability("morse_code_api", :tts)
 
@@ -179,9 +175,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "deepgram", kind: :text_to_speech}, options),
     do: validate_provider(Deepgram.TTSSession, options)
-
-  defp validate_speech(%{provider: "rime", kind: :text_to_speech}, options),
-    do: validate_provider(TTSSession, options)
 
   defp validate_speech(%{provider: "morse_code_api", kind: :text_to_speech}, options),
     do: validate_provider(RemoteMorseTTSSession, options)
