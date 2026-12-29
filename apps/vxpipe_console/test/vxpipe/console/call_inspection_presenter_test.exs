@@ -925,6 +925,78 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
     assert tool_call["value"]["response_status"] == 503
   end
 
+  test "inspection shows only measured scalar usage for a mixed speech call" do
+    [base] = usage_report().amounts
+
+    speech = %{
+      base
+      | attempt_id: "measured",
+        capability: :speech_to_text,
+        provider: %ProviderContext{
+          name: "fixture_flux",
+          model: "deepgram/flux",
+          integration_id: "fixture_flux-binding",
+          request_id: "private-request-id"
+        },
+        mode: :delta
+    }
+
+    synthesis = %{
+      base
+      | attempt_id: "synthesis",
+        capability: :text_to_speech,
+        provider: %ProviderContext{name: "synth"}
+    }
+
+    amounts = [
+      %{speech | component: "recognized_audio_duration", unit: :milliseconds, quantity: 1_000},
+      %{
+        speech
+        | component: "recognized_text_characters",
+          unit: :characters,
+          quantity: 5,
+          provenance: :locally_measured
+      },
+      %{synthesis | component: "synthesized_characters", unit: :characters, quantity: 9},
+      %{base | component: "input_tokens", quantity: 12, included_in: "total_tokens"},
+      %{base | quantity: 6, included_in: "total_tokens"},
+      %{base | component: "total_tokens", quantity: 18},
+      %{
+        base
+        | component: "cost",
+          unit: {:currency, "USD"},
+          quantity: 1,
+          provenance: :billing_lookup
+      }
+    ]
+
+    operation =
+      fact(:usage_observed, 9, ~U[2026-09-16 09:00:09Z],
+        id: "operation",
+        payload: %{"attempt_id" => "unmeasured", "measurement" => nil}
+      )
+
+    history = CallHistory.new([operation], %VariableSnapshotHistory{snapshots: [], latest: nil})
+    usage = {:available, %UsageReport{amounts: amounts, totals: []}}
+    response = CallInspectionPresenter.present(%{result() | history: history, usage: usage})
+
+    metrics = response["metrics"]
+    refute JSON.encode!(metrics) =~ "private-request-id"
+
+    assert Enum.sort(
+             for %{"value" => metric} <- metrics do
+               {metric["scope"]["capability"], metric["unit"], metric["value"], metric["source"]}
+             end
+           ) == [
+             {"LLM", "tokens", 6, "fixture · Provider reported"},
+             {"LLM", "tokens", 12, "fixture · Provider reported"},
+             {"LLM", "tokens", 18, "fixture · Provider reported"},
+             {"STT", "characters", 5, "fixture_flux · Locally measured"},
+             {"STT", "milliseconds", 1_000, "fixture_flux · Provider reported"},
+             {"TTS", "characters", 9, "synth · Provider reported"}
+           ]
+  end
+
   test "keeps usage amounts with distinct settlement provenance as distinct metrics" do
     report = usage_report()
     [provider_reported] = report.amounts

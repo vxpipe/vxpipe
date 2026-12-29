@@ -64,6 +64,11 @@ defmodule Vxpipe.CallEngine.Speech.Event do
   def supported?(%__MODULE__{kind: :ready, readiness: readiness}, descriptor),
     do: descriptor.readiness == readiness
 
+  def supported?(%__MODULE__{kind: :recognition_window}, %{kind: :stt}), do: true
+
+  def supported?(%__MODULE__{kind: :recognition_acknowledged}, descriptor),
+    do: late_ack?(descriptor.kind, descriptor.readiness)
+
   def supported?(%__MODULE__{kind: :speech_started}, %{kind: kind} = descriptor)
       when kind in [:stt, :sts],
       do: descriptor.speech_start?
@@ -137,6 +142,15 @@ defmodule Vxpipe.CallEngine.Speech.Event do
 
   def supported?(_event, _descriptor), do: false
 
+  @doc false
+  def valid_request_id?(id),
+    do: is_binary(id) and byte_size(id) in 1..256 and String.valid?(id) and String.trim(id) != ""
+
+  @doc false
+  def late_ack?(kind, readiness), do: kind == :stt and readiness == :initialized
+
+  defp allowed_fields(:recognition_window), do: [:provider_request_id, :audio_duration_ms]
+  defp allowed_fields(:recognition_acknowledged), do: [:provider_request_id]
   defp allowed_fields(:ready), do: [:readiness, :provider_request_id]
   defp allowed_fields(:input_submitted), do: [:request_ref, :provenance, :provider_request_id]
 
@@ -195,6 +209,12 @@ defmodule Vxpipe.CallEngine.Speech.Event do
          (is_binary(event.provider_request_id) and byte_size(event.provider_request_id) in 1..256 and
             String.valid?(event.provider_request_id)))
   end
+
+  defp valid_kind?(%__MODULE__{kind: :recognition_window, audio_duration_ms: ms}),
+    do: is_integer(ms)
+
+  defp valid_kind?(%__MODULE__{kind: :recognition_acknowledged, provider_request_id: id}),
+    do: valid_request_id?(id)
 
   defp valid_kind?(%__MODULE__{kind: :ready, readiness: mode}),
     do: mode in [:initialized, :provider_acknowledged]

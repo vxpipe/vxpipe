@@ -6,6 +6,24 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSessionTest do
 
   @observed_at ~U[2026-09-12 01:30:00.123Z]
 
+  test "window delivery is idempotent and cannot revive an ended allocation" do
+    {session, [_, measured]} =
+      SpeechToTextSession.observe_window(session(), 4, 400, "id", @observed_at)
+
+    assert measured.measurement.quantity == 400
+
+    assert {^session, []} =
+             SpeechToTextSession.observe_window(session, 4, 400, "id", @observed_at)
+
+    assert {^session, []} =
+             SpeechToTextSession.observe_window(session, 3, 400, "stale", @observed_at)
+
+    {closed, [_]} = SpeechToTextSession.finish(session, :failed, @observed_at)
+
+    assert {^closed, []} =
+             SpeechToTextSession.observe_window(closed, 5, 600, "late", @observed_at)
+  end
+
   test "counts only a final turn and retains provider audio duration and identifiers" do
     session = session()
 

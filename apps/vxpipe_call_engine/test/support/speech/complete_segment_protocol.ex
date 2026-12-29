@@ -9,7 +9,7 @@ defmodule Vxpipe.CallEngine.Speech.CompleteSegmentProtocol do
       {:ok, %{"kind" => "complete"} = frame} ->
         SegmentProtocol.decode(JSON.encode!(%{frame | "kind" => "final"}), state)
 
-      {:ok, %{"kind" => kind}} when kind in ["partial", "pause"] ->
+      {:ok, %{"kind" => kind}} when kind in ["partial", "pause", "ack"] ->
         SegmentProtocol.decode(payload, state)
 
       _ ->

@@ -271,6 +271,238 @@ defmodule Vxpipe.Persistence.CallDetailsSourceTest do
     end
   end
 
+  test "speech attempts survive retries and remain separate from model and synthesis charges",
+       context do
+    alias Vxpipe.CallEngine.Archive.Fact
+    alias Vxpipe.CallEngine.Usage.ArchiveProjection
+    alias Vxpipe.Persistence.EctoStorage
+
+    speech = speech_records(context)
+
+    assert [:in_progress, :succeeded, :succeeded, :succeeded, :failed] =
+             for(record <- speech, record.attempt_id == "measured", do: record.outcome)
+
+    assert [in_progress: nil, succeeded: nil, failed: nil] =
+             for(
+               record <- speech,
+               record.attempt_id == "unmeasured",
+               do: {record.outcome, record.measurement}
+             )
+
+    records = speech ++ mixed_charges(context)
+
+    for {observation, seq} <- Enum.with_index(records, 1) do
+      attributes =
+        [
+          kind: :usage_observed,
+          sequence: seq,
+          tenant_id: @tenant_key,
+          call_id: @call_id,
+          room_id: @room_id,
+          incarnation_id: @incarnation_id,
+          source_policy: %{"revision" => 1}
+        ] ++ ArchiveProjection.attributes(observation)
+
+      item = Fact.new!(attributes)
+      assert :ok = EctoStorage.write(context.options, item)
+      assert :ok = EctoStorage.write(context.options, item)
+    end
+
+    assert {:ok, report} = Calls.fetch_usage_report(context.principal, @call_id, context.options)
+    assert length(report.totals) == 5
+    totals = Map.new(report.totals, &{{&1.provider_name, &1.unit}, &1.quantity})
+    assert totals[{"fixture_flux", :milliseconds}] == 1_000
+    assert totals[{"fixture_flux", :characters}] == 5
+    assert totals[{"fixture", :tokens}] == 18
+    assert totals[{"synth", :characters}] == 9
+    assert Decimal.equal?(totals[{"fixture", {:currency, "USD"}}], Decimal.new("0.0046"))
+
+    assert Enum.sort(for amount <- report.amounts, amount.unit == :tokens, do: amount.quantity) ==
+             [6, 12, 18]
+
+    refute Enum.any?(report.amounts, &(&1.attempt_id == "unmeasured"))
+
+    options = publication_options(context)
+
+    closure =
+      fact(context, length(records) + 1, :archive_stream_closed,
+        occurred_at: @ended_at,
+        payload: %{
+          "accepted" => length(records),
+          "discarded" => 0,
+          "incomplete" => false,
+          "overflow" => 0,
+          "retries" => 0,
+          "source_reason" => "normal",
+          "unavailable" => 0
+        }
+      )
+
+    assert {:ok, ^closure} = Calls.archive_call_fact(closure, options)
+    assert_receive {:vxpipe_call_details_published, _, publication, 1}, 2_000
+
+    assert {:ok, doc} =
+             Calls.fetch_call_details(context.principal, @call_id, publication, options)
+
+    usage = JSON.decode!(doc.contents)["usage"]
+    assert length(usage["observations"]) == length(records)
+    assert length(usage["totals"]) == length(report.totals)
+    by_id = Map.new(usage["observations"], &{&1["id"], &1})
+
+    for record <- records, record.capability == :speech_to_text do
+      row = Map.fetch!(by_id, record.id)
+      assert row["attempt_id"] == record.attempt_id
+      assert row["provider"]["name"] == record.provider.name
+      assert row["provider"]["model"] == "deepgram/flux"
+      assert row["provider"]["integration_id"] == record.provider.integration_id
+      assert row["provider"]["request_id"] == record.provider.request_id
+      assert row["attribution"]["service_interval_id"] == record.attribution.service_interval_id
+      assert row["outcome"] == Atom.to_string(record.outcome)
+    end
+
+    refute JSON.encode!(usage) =~ "denied transcript"
+    refute Enum.any?(usage["amounts"], &(&1["attempt_id"] == "unmeasured"))
+
+    assert [%{"quantity" => "0.0046", "unit" => %{"currency" => "USD"}, "status" => "correction"}] =
+             Enum.filter(usage["amounts"], &(&1["component"] == "cost"))
+
+    for total <- report.totals do
+      unit =
+        case total.unit do
+          {:currency, code} -> %{"currency" => code}
+          scalar -> Atom.to_string(scalar)
+        end
+
+      quantity =
+        if is_integer(total.quantity),
+          do: total.quantity,
+          else: Decimal.to_string(total.quantity, :normal)
+
+      assert Enum.any?(usage["totals"], fn row ->
+               row["provider_name"] == total.provider_name and row["model"] == total.model and
+                 row["integration_id"] == total.integration_id and row["quantity"] == quantity and
+                 row["unit"] == unit and row["provenance"] == Atom.to_string(total.provenance)
+             end)
+    end
+
+    denied = %{context.principal | scopes: MapSet.new([:admin])}
+    other = %{context.principal | tenant_key: "OTHERDETAILS0001"}
+    assert {:error, :insufficient_scope} = Calls.fetch_usage_report(denied, @call_id, options)
+
+    assert {:error, :insufficient_scope} =
+             Calls.fetch_call_details(denied, @call_id, publication, options)
+
+    assert {:error, :call_not_found} = Calls.fetch_usage_report(other, @call_id, options)
+
+    assert {:error, :call_details_not_found} =
+             Calls.fetch_call_details(other, @call_id, publication, options)
+  end
+
+  defp speech_records(context) do
+    alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
+    alias Vxpipe.CallEngine.Usage.SpeechToTextSession
+
+    caller = context.call.plan.participants["caller"]
+
+    identity = %{
+      tenant_id: @tenant_key,
+      room_id: @room_id,
+      incarnation_id: @incarnation_id,
+      participant_id: caller.participant_id
+    }
+
+    for {host, attempt, id} <- [
+          {"fixture_flux", "measured", "request-1"},
+          {"fixture_segments", "unmeasured", nil}
+        ],
+        reduce: [] do
+      previous ->
+        {:ok, provider} =
+          ProviderContext.new(
+            name: host,
+            model: "deepgram/flux",
+            integration_id: host <> "-binding",
+            request_id: id
+          )
+
+        session =
+          SpeechToTextSession.start(
+            identity,
+            attempt,
+            "interval-" <> attempt,
+            @call_id,
+            nil,
+            provider
+          )
+
+        {session, start} = SpeechToTextSession.accept_input(session, @started_at)
+
+        {session, windows} =
+          if id do
+            {session, first} =
+              SpeechToTextSession.observe_window(session, 1, 400, id, @started_at)
+
+            {session, second} =
+              SpeechToTextSession.observe_window(session, 2, 600, id, @started_at)
+
+            {session, first ++ second}
+          else
+            {session, []}
+          end
+
+        signal = %Signal{
+          kind: :turn_ended,
+          provider_turn_index: 0,
+          provider_sequence: 3,
+          text: if(id, do: "no no", else: "denied transcript")
+        }
+
+        {session, turn} =
+          SpeechToTextSession.observe_signal(session, signal, id != nil, @started_at)
+
+        {_, terminal} =
+          SpeechToTextSession.finish(session, :failed, DateTime.add(@started_at, 1, :second))
+
+        previous ++ start ++ windows ++ turn ++ terminal
+    end
+  end
+
+  defp mixed_charges(context) do
+    model = model_observation(context, "turn-1", "model")
+
+    for {component, unit, quantity, status, sequence} <- [
+          {"input_tokens", :tokens, 12, :final, 1},
+          {"output_tokens", :tokens, 6, :final, 2},
+          {"total_tokens", :tokens, 18, :final, 3},
+          {"cost", {:currency, "USD"}, "0.0050", :final, 4},
+          {"cost", {:currency, "USD"}, "0.0046", :correction, 5},
+          {"synthesized_characters", :characters, 9, :final, 6}
+        ] do
+      synthesis? = unit == :characters
+
+      {:ok, measurement} =
+        Measurement.new(
+          component: component,
+          unit: unit,
+          quantity: quantity,
+          status: status,
+          mode: :cumulative,
+          provenance: if(component == "cost", do: :billing_lookup, else: :provider_reported),
+          included_in: if(component in ["input_tokens", "output_tokens"], do: "total_tokens")
+        )
+
+      %{
+        model
+        | id: "amount-#{sequence}",
+          source_sequence: sequence,
+          measurement: measurement,
+          attempt_id: if(synthesis?, do: "synthesis", else: "model"),
+          provider: if(synthesis?, do: %ProviderContext{name: "synth"}, else: model.provider),
+          capability: if(synthesis?, do: :text_to_speech, else: :model_inference)
+      }
+    end
+  end
+
   test "reads one complete permitted publication source from a coherent persisted snapshot",
        context do
     archive_variables(context)

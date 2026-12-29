@@ -30,6 +30,9 @@
 
 ### Fixed
 
+- Deepgram Flux usage keeps completed audio windows even when local voice
+  detection ends the turn first or the recognizer disconnects. Replayed
+  and overlapping windows no longer inflate the reported duration.
 - Billing lookups keep the final speech recognition outcome when a session
   ends in the same millisecond it starts or completes a turn.
 - Speech recognition disconnects now identify the selected provider in

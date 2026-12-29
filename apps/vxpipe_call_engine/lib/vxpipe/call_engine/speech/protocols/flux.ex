@@ -120,6 +120,7 @@ defmodule Vxpipe.CallEngine.Speech.Protocols.Flux do
          provider_sequence: sequence,
          provider_turn_index: turn_index,
          audio_duration_ms: audio_duration_ms,
+         audio_window: {window_start, window_end},
          text: transcript,
          end_of_turn_confidence: confidence,
          trigger: trigger

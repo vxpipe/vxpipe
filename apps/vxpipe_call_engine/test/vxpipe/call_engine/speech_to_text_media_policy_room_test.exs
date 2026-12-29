@@ -99,8 +99,12 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     refute_receive {:vxpipe_event, %ParticipantTranscription{text: "not admitted"}}
     refute_receive {:vxpipe_event, %ParticipantTranscription{text: "still not admitted"}}
 
-    TestSpeechToTextTransport.deliver(replacement, turn_message("StartOfTurn", 4, "admitted"))
-    TestSpeechToTextTransport.deliver(replacement, turn_message("EndOfTurn", 5, "admitted"))
+    # A new message sequence cannot reopen the pre-commit turn. The first
+    # admitted utterance has its own Flux turn index and audio window.
+    TestSpeechToTextTransport.deliver(replacement, turn_message("StartOfTurn", 4, "not admitted"))
+    TestSpeechToTextTransport.deliver(replacement, turn_message("EndOfTurn", 5, "not admitted"))
+    TestSpeechToTextTransport.deliver(replacement, turn_message("StartOfTurn", 6, "admitted", 1))
+    TestSpeechToTextTransport.deliver(replacement, turn_message("EndOfTurn", 7, "admitted", 1))
     assert_receive {:vxpipe_event, %ParticipantTranscription{text: "admitted"}}, 1_000
     refute_receive {:vxpipe_event, %ParticipantTranscription{text: "not admitted"}}
     refute_receive {:vxpipe_event, %ParticipantTranscription{text: "still not admitted"}}
@@ -1383,16 +1387,16 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     }
   end
 
-  defp turn_message(event, sequence, transcript) do
+  defp turn_message(event, sequence, transcript, index \\ 0) do
     JSON.encode!(%{
       "type" => "TurnInfo",
       "request_id" => "request-live-only",
       "sequence_id" => sequence,
       "event" => event,
       "trigger" => "model",
-      "turn_index" => 0,
-      "audio_window_start" => 0.0,
-      "audio_window_end" => 1.0,
+      "turn_index" => index,
+      "audio_window_start" => index * 1.0,
+      "audio_window_end" => index + 1.0,
       "transcript" => transcript,
       "words" => [],
       "end_of_turn_confidence" => 0.8

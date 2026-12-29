@@ -114,7 +114,9 @@ defmodule Vxpipe.CallEngine.Speech.CompatibleSTTTest do
     refute_received {:test_stt_control, ^wire, _}
     assert :ok = SpeechToText.finish_usage(capability)
     assert_received {:vxpipe_usage_observations, ^capability, [started]}
-    assert_received {:vxpipe_usage_observations, ^capability, amounts}
+    assert_received {:vxpipe_usage_observations, ^capability, [duration]}
+    assert_received {:vxpipe_usage_observations, ^capability, [characters]}
+    amounts = [duration, characters]
     assert_received {:vxpipe_usage_observations, ^capability, [terminal]}
     assert terminal.outcome == :succeeded
     assert Enum.sort(Enum.map(amounts, & &1.measurement.quantity)) == [5, 400]

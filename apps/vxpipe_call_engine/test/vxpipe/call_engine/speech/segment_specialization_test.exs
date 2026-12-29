@@ -118,6 +118,8 @@ defmodule Vxpipe.CallEngine.Speech.SegmentSpecializationTest do
     malformed = JSON.encode!(%{kind: "complete", key: "missing", text: "word"})
     assert {:error, :invalid_message} = special.protocol.decode(malformed, state)
     pause = JSON.encode!(%{kind: "pause", key: "A"})
+    acknowledgment = JSON.encode!(%{kind: "ack", request: "late"})
+    assert {:ok, [{:acknowledged, "late"}], _} = special.protocol.decode(acknowledgment, state)
     assert special.protocol.decode(pause, state) == SegmentProtocol.decode(pause, state)
     assert {:error, :unsupported_operation} = special.protocol.finalize(Wire, wire)
     assert :ok = special.protocol.close(Wire, wire)

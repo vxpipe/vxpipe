@@ -2,7 +2,15 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
   @moduledoc "Runs one configured recognition protocol in the existing supervised provider process."
   use GenServer
   alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
-  alias Vxpipe.CallEngine.Speech.{Channel, Event, STTBinding, STTProvider, STTSegments}
+
+  alias Vxpipe.CallEngine.Speech.{
+    Channel,
+    Event,
+    RecognitionWindows,
+    STTBinding,
+    STTProvider,
+    STTSegments
+  }
 
   @derive {Inspect, only: [:last_sequence]}
   defstruct [
@@ -13,7 +21,10 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
     :decoder,
     :descriptor,
     :segments,
+    acknowledgements: [],
     last_sequence: -1,
+    windows: RecognitionWindows.new(),
+    last_final_turn: -1,
     turns: %{}
   ]
 
@@ -162,6 +173,18 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
     end
   end
 
+  defp deliver([{:acknowledged, id} | rest], %{descriptor: %{readiness: :initialized}} = state) do
+    # One genuine ID and one distinct conflicting ID exhaust the evidence.
+    ids = state.acknowledgements
+
+    if length(ids) < 2 and id not in ids and Event.valid_request_id?(id) do
+      with {:ok, next} <- emit(state, :recognition_acknowledged, provider_request_id: id),
+           do: deliver(rest, %{next | acknowledgements: [id | ids]})
+    else
+      deliver(rest, state)
+    end
+  end
+
   defp deliver([input | rest], %{segments: %STTSegments{} = segments} = state) do
     with {:ok, next, events} <- STTSegments.accept(segments, input),
          :ok <- publish_segments(state, events) do
@@ -183,6 +206,9 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
       provider_request_id: signal.request_id
     )
   end
+
+  defp publish(%Signal{kind: :turn_started, provider_turn_index: index}, state)
+       when index <= state.last_final_turn or is_map_key(state.turns, index), do: {:ok, state}
 
   defp publish(%Signal{kind: :turn_started} = signal, state) do
     turn_ref = make_ref()
@@ -212,15 +238,34 @@ defmodule Vxpipe.CallEngine.Speech.STTStream do
   defp publish(%Signal{kind: :turn_resumed} = signal, state),
     do: emit_turn(state, signal, :turn_resumed, [])
 
+  defp publish(%Signal{kind: :turn_ended, provider_turn_index: index}, state)
+       when not is_map_key(state.turns, index), do: {:ok, state}
+
   defp publish(%Signal{kind: :turn_ended} = signal, state) do
+    {signal, state} = final_window(signal, state)
+
     with {:ok, state} <-
            emit_turn(state, signal, :turn_ended, endpointing: state.descriptor.endpointing) do
-      {:ok, %{state | turns: Map.delete(state.turns, signal.provider_turn_index)}}
+      {:ok,
+       %{
+         state
+         | turns: Map.delete(state.turns, signal.provider_turn_index),
+           last_final_turn: max(state.last_final_turn, signal.provider_turn_index)
+       }}
     end
   end
 
   defp publish(%Signal{kind: :failed}, _state), do: {:error, :provider_failed}
   defp publish(%Signal{}, state), do: {:ok, state}
+
+  defp final_window(%Signal{audio_window: nil} = signal, state), do: {signal, state}
+
+  defp final_window(signal, state) do
+    case RecognitionWindows.add(state.windows, signal.audio_window) do
+      {:ok, windows} -> {signal, %{state | windows: windows}}
+      :unmeasured -> {%{signal | audio_duration_ms: nil}, state}
+    end
+  end
 
   defp emit(state, kind, fields) do
     case Event.emit(state.channel, kind, fields) do
