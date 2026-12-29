@@ -49,6 +49,61 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
     end
   end
 
+  for scenario <- [:terminal, :expiry, :replaced] do
+    @scenario scenario
+    test "disconnect with #{scenario} emits one failure and one failed usage attempt" do
+      {capability, transport, _provider} = connect(:omitted, usage: true)
+      handler = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(handler, @failure, &__MODULE__.forward_failure/4, {self(), capability})
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+      exercise(@scenario, capability, transport)
+
+      assert_received {:vxpipe_usage_observations, ^capability, [started, failed]}
+      assert {started.outcome, failed.outcome} == {:in_progress, :failed}
+      assert started.attempt_id == failed.attempt_id
+      assert started.provider.request_id == "fixture-ready"
+      assert failed.provider == started.provider
+      refute_received {:vxpipe_usage_observations, ^capability, _}
+
+      assert_received {:stt_failure, %{count: 1},
+                       %{capability: :stt, provider: :deepgram, category: :unavailable}}
+
+      refute_received {:stt_failure, _, _}
+    end
+  end
+
+  defp exercise(:terminal, capability, transport), do: disconnect(capability, transport)
+
+  defp exercise(scenario, capability, transport) do
+    send(capability, {:caller_recovery_enabled, self(), true})
+    _ = :sys.get_state(capability)
+    TestSpeechToTextTransport.disconnect(transport, :closed)
+    assert_receive {:vxpipe_stt_stalled, ^capability, _, session, :provider_failed, offset}, 2_000
+
+    case scenario do
+      :expiry ->
+        monitor = Process.monitor(capability)
+        send(capability, {:caller_recovery_failure_expired, session, offset})
+        assert_receive {:vxpipe_stt_unavailable, ^capability, _, :provider_failed}, 2_000
+        assert_receive {:DOWN, ^monitor, :process, ^capability, :provider_failed}, 2_000
+
+      :replaced ->
+        assert {:ok, replacement} =
+                 SpeechToText.replace_stalled(capability, session, :provider_failed, offset)
+
+        refute replacement.generation == session.generation
+        assert_receive {:test_stt_transport_started, replacement_wire, _}, 2_000
+        refute replacement_wire == transport
+        assert_receive {:vxpipe_stt_signal, ^capability, _, %{kind: :connected}}, 2_000
+        send(capability, {:caller_recovery_failure_expired, session, offset})
+        assert {:ok, _, :ready} = SpeechToText.readiness(capability)
+        refute_received {:vxpipe_stt_unavailable, ^capability, _, _}
+    end
+  end
+
   def forward_failure(_event, measurements, metadata, {observer, capability}) do
     if self() == capability, do: send(observer, {:stt_failure, measurements, metadata})
   end

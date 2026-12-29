@@ -33,7 +33,8 @@
 - Speech recognition disconnects now identify the selected provider in
   failure telemetry with voice activity detection on or off. If a recognizer
   disconnects before audio arrives, both usage records keep the request ID
-  it supplied at connection.
+  it supplied at connection. Recovery now reports a disconnected recognizer
+  once even when its replacement succeeds.
 - With local voice activity detection, an empty result between turns no
   longer adds its duration or request ID to the next turn.
 - The Railway release job now fails if the published template uses `latest`

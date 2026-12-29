@@ -167,7 +167,19 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
       end
 
       monitor = Process.monitor(recognizer)
+      handler = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          [:vxpipe, :call_engine, :provider, :failure],
+          &__MODULE__.forward_failure/4,
+          {self(), capability}
+        )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
       result = SpeechToText.replace_stalled(capability, session, turn, offset)
+      refute_received :unexpected_provider_failure
 
       if @outcome == :replace do
         assert_receive {:vxpipe_usage_observations, ^capability, [original]}
@@ -396,6 +408,10 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
       assert Enum.all?(measurements, &(&1.attempt_id == new_attempt.attempt_id))
       refute_received {:vxpipe_usage_observations, _owner, _duplicate}
     end
+  end
+
+  def forward_failure(_, _, _, {observer, capability}) do
+    if self() == capability, do: send(observer, :unexpected_provider_failure)
   end
 
   defp evidence(ms),
