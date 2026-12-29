@@ -116,14 +116,18 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
         refute_received {:tenant_credential_resolved, _, _, _}
       end
 
-      test "an allocation rejects removal of the proof and substitution of a valid driver", ctx do
-        {public, private} = runtime(ctx)
+      for change <- [:missing_proof, :different_driver, :unexpected_wire] do
+        @tag change: change
+        test "allocation rejects #{change} before readiness", ctx do
+          {public, private} = runtime(ctx)
 
-        for tampered <- [
-              Keyword.delete(private, :speech_binding),
-              Keyword.put(private, :request_module, ctx.driver),
-              Keyword.put(private, :wire_options, [])
-            ] do
+          tampered =
+            case ctx.change do
+              :missing_proof -> Keyword.delete(private, :speech_binding)
+              :different_driver -> Keyword.put(private, :request_module, ctx.driver)
+              :unexpected_wire -> Keyword.put(private, :wire_options, [])
+            end
+
           assert {:ok, session, :starting} =
                    Session.start(ctx.scope,
                      provider: ctx.session,
