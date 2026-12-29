@@ -114,6 +114,11 @@ defmodule Vxpipe.Calls.Dialer.Control do
 
   defp read(scope, id, options), do: store(options, :fetch, [scope, id, &DateTime.utc_now/0])
 
+  @doc false
+  def replace_reviews(scope, run, options),
+    do:
+      store(options, :replace_reviews, [scope, run, &DateTime.utc_now/0, verify(scope, options)])
+
   def renew(scope, id, options),
     do: store(options, :renew, [scope, id, &DateTime.utc_now/0, verify(scope, options)])
 

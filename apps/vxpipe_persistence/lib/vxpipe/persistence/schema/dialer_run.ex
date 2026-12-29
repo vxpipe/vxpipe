@@ -11,6 +11,7 @@ defmodule Vxpipe.Persistence.Schema.DialerRun do
     field(:user_id, Ecto.UUID)
     field(:session_id, Ecto.UUID, redact: true)
     field(:editor_digest, :binary, redact: true)
+    field(:review_replaced, :boolean, default: false)
     field(:flow_id, :string)
     field(:revision, :integer)
     field(:source_digest, :string)

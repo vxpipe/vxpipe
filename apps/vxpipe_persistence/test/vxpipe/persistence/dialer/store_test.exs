@@ -163,6 +163,45 @@ defmodule Vxpipe.Persistence.Dialer.StoreTest do
     assert {:error, :not_found} = Store.fetch(Repo, ctx.scope, ready.id, clock([3599, 3600]))
   end
 
+  test "only an active owner can replace earlier reviews for its own editor across revisions",
+       ctx do
+    finish = fn scope ->
+      {:ok, ready} = Store.issue(Repo, scope, ctx.draft, @now)
+      {:ok, run, :new} = Store.reserve(Repo, scope, ready.id, "node-a", @now)
+      {:ok, ended} = Store.finish(Repo, run, :hangup, @now)
+      ended
+    end
+
+    other = editor(ctx.draft)
+    separate = finish.(other)
+    first = finish.(ctx.scope)
+    current = %{ctx.scope | revision: 4}
+    {:ok, next} = Store.issue(Repo, current, %{ctx.draft | revision: 4}, @now)
+    {:ok, run, :new} = Store.reserve(Repo, current, next.id, "node-b", @now)
+    assert {:error, :cancelled} = Store.replace_reviews(Repo, current, run, @now)
+    {:ok, run} = Store.activate(Repo, run, "room", "incarnation", @now)
+    assert {:error, :cancelled} = Store.replace_reviews(Repo, current, run, at(45))
+
+    assert {:error, :not_found} =
+             Store.replace_reviews(Repo, current, %{run | owner: "node-a"}, @now)
+
+    assert {:error, :not_found} =
+             Store.replace_reviews(
+               Repo,
+               %{current | editor_digest: other.editor_digest},
+               run,
+               @now
+             )
+
+    assert {:ok, ^first} = Store.fetch(Repo, ctx.scope, first.id, @now)
+    assert {:ok, [^first]} = Store.replace_reviews(Repo, current, run, @now)
+    assert {:ok, []} = Store.replace_reviews(Repo, current, run, @now)
+    assert {:error, :not_found} = Store.fetch(Repo, ctx.scope, first.id, @now)
+    assert {:ok, ^first, :existing} = Store.reserve(Repo, ctx.scope, first.id, "node-c", @now)
+    assert {:ok, ^separate} = Store.fetch(Repo, other, separate.id, @now)
+    assert {:ok, ^run} = Store.fetch(Repo, current, run.id, @now)
+  end
+
   defp clock(offsets) do
     state = start_supervised!({Agent, fn -> offsets end}, id: make_ref())
     fn -> Agent.get_and_update(state, fn [one | rest] -> {at(one), rest} end) end

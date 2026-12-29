@@ -38,7 +38,7 @@ defmodule Vxpipe.Persistence.Dialer.Store do
     now = time(clock)
 
     with {:ok, query} <- scoped(scope, id, now),
-         {:ok, run} <- result(repo.one(query, @private)) do
+         {:ok, run} <- result(repo.one(where(query, [r], not r.review_replaced), @private)) do
       if DateTime.before?(time(clock), run.expires_at), do: {:ok, run}, else: {:error, :not_found}
     end
   end
@@ -96,6 +96,37 @@ defmodule Vxpipe.Persistence.Dialer.Store do
         else: repo.rollback(:cancelled)
     end)
   end
+
+  # Only the owner's first actual media connection retires previous reviews.
+  # Preserve command idempotency and accounting until their original deadlines.
+  @impl true
+  def replace_reviews(repo, scope, run, clock, verify \\ &trusted/1) do
+    with {:ok, query} <- scoped(scope, run.id, time(clock)) do
+      current = where(query, [r], r.run_id == ^run.run_id and r.owner == ^run.owner)
+      locked(repo, current, clock, verify, &retire_previous(repo, &1, &2, clock))
+    end
+  end
+
+  defp retire_previous(repo, row, now, clock) do
+    unless replaceable?(row.state, Run.live?(row, now)), do: repo.rollback(:cancelled)
+
+    prior =
+      from(r in available(now),
+        where:
+          r.tenant_key == ^row.tenant_key and r.user_id == ^row.user_id and
+            r.session_id == ^row.session_id and r.editor_digest == ^row.editor_digest and
+            r.flow_id == ^row.flow_id and r.state == :ended and not is_nil(r.run_id) and
+            not r.review_replaced,
+        select: r
+      )
+
+    {_, retired} = repo.update_all(prior, [set: [review_replaced: true]], @private)
+    unless Run.live?(row, fresh!(repo, row, clock)), do: repo.rollback(:cancelled)
+    Enum.map(retired, &DialerRun.project/1)
+  end
+
+  @doc false
+  def replaceable?(state, live), do: state == :active and live
 
   @impl true
   def renew(repo, scope, id, clock, verify \\ &trusted/1) do
