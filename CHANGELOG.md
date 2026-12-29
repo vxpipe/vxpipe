@@ -33,6 +33,8 @@
 
 ### Fixed
 
+- Normal call shutdown no longer reports the room mixer or transcript router
+  as a failed media policy enforcer. Losing either during a call still ends it.
 - Provider failure and first-audio events identify built-in Morse sessions
   as `morse`. Remote Morse sessions keep the `morse_code_api` label.
 - Recognition failures report the selected provider when a validated
