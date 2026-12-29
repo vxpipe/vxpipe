@@ -52,9 +52,12 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
   def conversation(_selection, _provider, _private), do: {:error, :invalid_configuration}
 
   def provider({provider, config}, settings) when is_struct(config) do
-    if STTBinding.stream?(provider),
-      do: STTBinding.runtime(provider, config, settings),
-      else: NativeBinding.runtime(provider, config, settings)
+    if STTBinding.stream?(provider) do
+      STTBinding.runtime(provider, config, settings)
+    else
+      with {:ok, public, private, _} <- NativeBinding.runtime(:stt, provider, config, settings),
+           do: {:ok, public, private}
+    end
   end
 
   def provider(selected, settings), do: LocalBinding.runtime(selected, settings, [:media_ingress])
@@ -63,7 +66,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
     if STTBinding.stream?(provider) do
       usage_identity(provider, provider.public_options(config))
     else
-      case NativeBinding.public(provider, config) do
+      case NativeBinding.public(:stt, provider, config) do
         {:ok, _offer, public} -> usage_identity(provider, public)
         _ -> {:error, :invalid_usage_identity}
       end
@@ -73,12 +76,14 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
   def usage_identity(provider, options) do
     cond do
       function_exported?(provider, :configure, 1) ->
-        with {:ok, descriptor} <- provider.configure(options) do
+        with {:ok, %{kind: :stt} = descriptor} <- provider.configure(options) do
           {:ok,
            [
              name: identity_label(descriptor.usage_identity.provider),
              model: identity_label(descriptor.usage_identity.model)
            ]}
+        else
+          _ -> {:error, :invalid_usage_identity}
         end
 
       function_exported?(provider, :usage_identity, 1) ->

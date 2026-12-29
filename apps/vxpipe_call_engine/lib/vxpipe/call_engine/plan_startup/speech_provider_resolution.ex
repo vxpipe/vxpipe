@@ -14,7 +14,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
         kind
       ) do
     with true <- selection.kind == kind,
-         {:ok, provider} <- CapabilityCatalog.adapter(selection),
+         {:ok, provider} <- target(selection),
          {:ok, _, _} = resolved <- resolve_adapter(provider, selection, tenant_id, options, kind) do
       resolved
     else
@@ -24,26 +24,46 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
     _exception -> {:error, unsupported_speech_configuration_reason(kind)}
   end
 
-  defp resolve_adapter(provider, selection, tenant_id, options, :speech_to_text) do
-    if STTBinding.stream?(provider) do
-      STTBinding.resolve(provider, selection, tenant_id, options)
-    else
-      resolve_offering(:stt, provider, selection, tenant_id, options)
+  # Planning must validate runtime overrides against the same variant as preparation.
+  def target(selection) do
+    with {:ok, provider} <- CapabilityCatalog.adapter(selection) do
+      target(provider, selection, selection.kind)
     end
   end
+
+  defp target(provider, selection, :speech_to_text) do
+    if STTBinding.stream?(provider),
+      do: {:ok, provider},
+      else: offering(:stt, provider, selection)
+  end
+
+  defp target(provider, selection, :text_to_speech) do
+    if Offering.implements?(provider, offerings: 0),
+      do: offering(:tts, provider, selection),
+      else: {:ok, provider}
+  end
+
+  defp target(provider, _, _), do: {:ok, provider}
+
+  defp offering(capability, provider, selection) do
+    case Offerings.resolve(capability, selection.provider, selection.model) do
+      {:ok, %Offering{session: ^provider}} = result -> result
+      _ -> {:error, :unsupported_capability}
+    end
+  end
+
+  defp resolve_adapter(%Offering{} = offer, selection, tenant, options, _kind) do
+    case offer.protocol.speech_protocol().transport do
+      :local -> LocalBinding.resolve(offer, selection, tenant, options)
+      _ -> NativeBinding.resolve(offer, selection, tenant, options)
+    end
+  end
+
+  defp resolve_adapter(provider, selection, tenant, options, :speech_to_text),
+    do: STTBinding.resolve(provider, selection, tenant, options)
 
   defp resolve_adapter(provider, selection, tenant_id, options, kind),
     do: resolve_native(provider, selection, tenant_id, options, kind)
-
-  defp resolve_offering(capability, provider, selection, tenant, options) do
-    with {:ok, %Offering{session: ^provider} = offer} <-
-           Offerings.resolve(capability, selection.provider, selection.model) do
-      case offer.protocol.speech_protocol().transport do
-        :local -> LocalBinding.resolve(offer, selection, tenant, options)
-        _ -> NativeBinding.resolve(offer, selection, tenant, options)
-      end
-    end
-  end
 
   defp resolve_native(provider, selection, tenant_id, options, kind) do
     with {:ok, settings} <-
@@ -86,12 +106,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
 
   defp configure_provider(Vxpipe.Providers.Rime.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.Rime.TTS.new(options)
-
-  defp configure_provider(Vxpipe.Providers.Zenmux.TTSSession, options, :text_to_speech),
-    do: Vxpipe.Providers.Zenmux.TTS.new(options)
-
-  defp configure_provider(Vxpipe.Providers.Google.TTSSession, options, :text_to_speech),
-    do: Vxpipe.Providers.Google.TTS.new(options)
 
   defp configure_provider(Vxpipe.Providers.Soniox.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.Soniox.TTS.new(options)

@@ -3,6 +3,8 @@ defmodule Vxpipe.Providers.Sarvam.TTSRequest do
   alias Vxpipe.CallEngine.Speech.SocketConnection
   alias Vxpipe.Providers.Sarvam.TTS
 
+  def accepts?(protocol), do: protocol == TTS
+
   def run(config, text, consume) do
     with {:ok, socket, frames} <- SocketConnection.open(TTS.connection_options(config), []) do
       try do

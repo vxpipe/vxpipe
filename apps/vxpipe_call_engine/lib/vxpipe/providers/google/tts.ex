@@ -11,7 +11,7 @@ defmodule Vxpipe.Providers.Google.TTS do
 
   @enforce_keys [:api_key, :model, :voice, :sample_rate]
   @derive {Inspect, only: [:model, :voice, :sample_rate]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, language: nil]
+  defstruct @enforce_keys ++ [speech_ref: nil, endpoint: @endpoint, language: nil]
 
   def offerings,
     do:

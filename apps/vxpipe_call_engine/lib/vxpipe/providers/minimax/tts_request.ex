@@ -3,6 +3,8 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequest do
   alias Vxpipe.CallEngine.Speech.SocketConnection
   alias Vxpipe.Providers.MiniMax.TTS
 
+  def accepts?(protocol), do: protocol == TTS
+
   def run(config, text, consume) do
     connection = %{
       url: config.endpoint,

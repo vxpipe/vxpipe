@@ -5,7 +5,7 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
   reference. This proof never goes into a Flow or a public descriptor.
   """
   alias Vxpipe.CallEngine.{CredentialSource, ProviderCredential, SpeechRuntimeOptions}
-  alias Vxpipe.CallEngine.Speech.Offering
+  alias Vxpipe.CallEngine.Speech.{Offering, RequestTTSProvider}
 
   @derive {Inspect, only: [:tenant]}
   @enforce_keys [:offer, :tenant, :credential, :config, :descriptor, :transport]
@@ -94,26 +94,28 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
     {:ok, {offer.session, config}, settings}
   end
 
-  def runtime(session, config, settings) do
-    with {:ok, offer, public} <- public(session, config),
+  def runtime(capability, session, config, settings) do
+    with true <- Offering.keywords?(settings),
+         {:ok, offer, public} <- public(capability, session, config),
          {:ok, descriptor} <- describe(offer, public),
          true <- prepared?(settings, offer),
          {:ok, private} <- transport(offer, settings),
          private = [config: config] ++ Keyword.take(settings, [:speech_binding]) ++ private,
          true <- authorized?(session, descriptor, private) do
-      {:ok, {session, public}, private}
+      {:ok, {session, public}, private, descriptor}
     else
       _ -> @invalid
     end
   end
 
-  def public(session, %protocol{model: id} = config) do
+  def public(capability, session, %protocol{model: id} = config) do
     with true <- Code.ensure_loaded?(session) and function_exported?(session, :offerings, 0),
          {:ok, catalog} <- session.offerings(),
          %Offering{} = offer <-
            Enum.find(
              catalog,
-             &(&1.session == session and &1.protocol == protocol and &1.id == id)
+             &(&1.capability == capability and &1.session == session and &1.protocol == protocol and
+                 &1.id == id)
            ) do
       {:ok, offer, protocol.settings(config)}
     else
@@ -121,7 +123,7 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
     end
   end
 
-  def public(_, _), do: @invalid
+  def public(_, _, _), do: @invalid
 
   defp prepared?(settings, offer) do
     identity = Keyword.get(settings, :credential_identity)
@@ -139,10 +141,21 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
   end
 
   defp selected_transport(options),
-    do: options |> Keyword.take([:wire_module, :wire_options, :activity_options]) |> Map.new()
+    do:
+      options
+      |> Keyword.take([:wire_module, :wire_options, :activity_options, :request_module])
+      |> Map.new()
+
+  defp transport(%Offering{capability: :tts} = offer, settings) do
+    options =
+      Keyword.drop(settings, [:enabled, :maximum_requests, :speech_binding, :credential_identity])
+
+    RequestTTSProvider.transport(offer, options)
+  end
 
   defp transport(offer, settings) do
-    with {:wire, default} <- offer.protocol.speech_protocol().transport,
+    with false <- Keyword.has_key?(settings, :request_module),
+         {:wire, default} <- offer.protocol.speech_protocol().transport,
          nil <- Keyword.get(settings, :transport),
          nil <- Keyword.get(settings, :transport_options),
          module when is_atom(module) and not is_nil(module) <-
@@ -174,10 +187,10 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
 
     case Keyword.get(private, :speech_binding) do
       %__MODULE__{} = proof ->
-        Offering.keywords?(private) and proof.transport === selected_transport(private) and
+        Offering.keywords?(private) and
           bound?(
-            {proof.offer.session, proof.descriptor, proof.config},
-            {session, descriptor, config}
+            {proof.offer.session, proof.descriptor, proof.config, proof.transport},
+            {session, descriptor, config, selected_transport(private)}
           ) and
           is_reference(config.speech_ref)
 

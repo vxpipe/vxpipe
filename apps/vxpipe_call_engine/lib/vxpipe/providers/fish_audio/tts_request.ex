@@ -3,6 +3,8 @@ defmodule Vxpipe.Providers.FishAudio.TTSRequest do
   alias Vxpipe.CallEngine.Speech.SocketConnection
   alias Vxpipe.Providers.FishAudio.{Protocol, TTS}
 
+  def accepts?(protocol), do: protocol == TTS
+
   # The supervised utterance task owns the TCP socket, so cancellation closes
   # this generation even while the consumer is waiting for playback credit.
   def run(config, text, consume) do

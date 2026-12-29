@@ -2,7 +2,14 @@ defmodule Vxpipe.CallEngine.Speech.RequestTTSSession do
   @moduledoc "Owns one credited complete-phrase request task at a time."
   use GenServer
 
-  alias Vxpipe.CallEngine.Speech.{Channel, Event, Playback, SessionTree, TTSProvider}
+  alias Vxpipe.CallEngine.Speech.{
+    Channel,
+    Event,
+    Playback,
+    RequestTTSProvider,
+    SessionTree,
+    TTSProvider
+  }
 
   @request_timeout 60_000
   @credit_timeout 20_000
@@ -48,7 +55,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestTTSSession do
     with {:ok, expected, default_request} <- provider.request_configuration(config),
          true <- descriptor == expected,
          request_module = Keyword.get(private, :request_module, default_request),
-         true <- is_atom(request_module),
+         true <- RequestTTSProvider.driver?(config.__struct__, request_module),
          :ok <- Channel.bind(channel),
          :ok <- Event.emit(channel, :ready, readiness: :initialized) do
       {:ok,

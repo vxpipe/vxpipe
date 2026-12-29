@@ -2,11 +2,9 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   @moduledoc "Internal speech transport defaults and explicit per-call test overrides."
 
   alias Vxpipe.CallEngine.Speech.ContextTTSSocket
-  alias Vxpipe.CallEngine.Speech.{LocalBinding, STTBinding}
+  alias Vxpipe.CallEngine.Speech.{LocalBinding, RequestTTSProvider, STTBinding}
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.Deepgram
-  alias Vxpipe.Providers.Google.TTSSession, as: GoogleTTSSession
-  alias Vxpipe.Providers.Zenmux.TTSSession, as: ZenmuxTTSSession
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
   alias Vxpipe.CallEngine.Speech.Offering
   alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
@@ -71,6 +69,17 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     end
   end
 
+  defp validate_options(%Offering{capability: :tts} = offer, :text_to_speech, settings) do
+    with true <- Offering.keywords?(settings),
+         count when is_integer(count) and count > 0 <- Keyword.get(settings, :maximum_requests),
+         {:ok, transport} <-
+           RequestTTSProvider.transport(offer, Keyword.delete(settings, :maximum_requests)) do
+      {:ok, [maximum_requests: count] ++ transport}
+    else
+      _ -> {:error, :invalid_speech_runtime_options}
+    end
+  end
+
   defp validate_options(AssemblyAITTSSession, :text_to_speech, settings),
     do:
       Keyword.validate(settings,
@@ -102,20 +111,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
       Keyword.validate(settings,
         maximum_requests: nil,
         request_module: Vxpipe.Providers.MiniMax.TTSRequest
-      )
-
-  defp validate_options(ZenmuxTTSSession, :text_to_speech, settings),
-    do:
-      Keyword.validate(settings,
-        maximum_requests: nil,
-        request_module: Vxpipe.Providers.Zenmux.TTSRequest
-      )
-
-  defp validate_options(GoogleTTSSession, :text_to_speech, settings),
-    do:
-      Keyword.validate(settings,
-        maximum_requests: nil,
-        request_module: Vxpipe.Providers.Google.TTSRequest
       )
 
   defp validate_options(FishAudioTTSSession, :text_to_speech, settings),
@@ -197,7 +192,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
             ],
        do: Keyword.validate(settings, [])
 
-  defp validate_options(provider, :speech_to_text, settings) do
+  defp validate_options(provider, :speech_to_text, settings) when is_atom(provider) do
     if STTBinding.stream?(provider) do
       Keyword.validate(settings,
         media_ingress: nil,
@@ -205,19 +200,31 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
         wire_options: []
       )
     else
-      with true <- Code.ensure_loaded?(provider) and function_exported?(provider, :offerings, 0),
-           {:ok, catalog} <- provider.offerings(),
-           %Offering{} = offer <-
-             Enum.find(catalog, &(&1.default and LocalBinding.adapter?(&1, provider))) do
-        validate_options(offer, :speech_to_text, settings)
-      else
-        _ -> {:error, :invalid_speech_runtime_options}
-      end
+      default_options(provider, :speech_to_text, settings)
     end
   end
 
+  defp validate_options(provider, :text_to_speech, settings) when is_atom(provider),
+    do: default_options(provider, :text_to_speech, settings)
+
   defp validate_options(_provider, _kind, _settings),
     do: {:error, :invalid_speech_runtime_options}
+
+  defp default_options(provider, kind, settings) do
+    with true <- Offering.implements?(provider, offerings: 0),
+         {:ok, catalog} <- provider.offerings(),
+         %Offering{} = offer <-
+           Enum.find(catalog, &default?(&1, kind, provider)) do
+      validate_options(offer, kind, settings)
+    else
+      _ -> {:error, :invalid_speech_runtime_options}
+    end
+  end
+
+  defp default?(%Offering{default: true} = offer, kind, provider),
+    do: offer.rules.__struct__.selection_kind() == kind and LocalBinding.adapter?(offer, provider)
+
+  defp default?(_, _, _), do: false
 
   defp recognition_wire(offer, protocol, settings) do
     extras = if Map.get(protocol, :activity_options, false), do: [activity_options: []], else: []

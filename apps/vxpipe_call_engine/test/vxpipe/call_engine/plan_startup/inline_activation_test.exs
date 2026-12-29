@@ -176,7 +176,11 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     assert public[:voice] == "Kore"
     assert public[:model] == "gemini-3.1-flash-tts-preview"
 
-    assert [config: config, request_module: Vxpipe.Providers.Google.TTSRequest] =
+    assert [
+             config: config,
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
+             request_module: Vxpipe.Providers.Google.TTSRequest
+           ] =
              startup.text_to_speech.provider_private
 
     assert config.api_key == "google-tenant-private-marker"

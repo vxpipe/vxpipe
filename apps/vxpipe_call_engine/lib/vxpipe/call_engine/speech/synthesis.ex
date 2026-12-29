@@ -71,7 +71,8 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
         voice_catalog: voices
       }) do
     Offering.session?(session, TTSProvider) and Offering.session?(session, RequestTTSProvider) and
-      Offering.implements?(request, run: 3) and request?(completion, timing, interruption) and
+      Offering.implements?(request, accepts?: 1, run: 3) and
+      request?(completion, timing, interruption) and
       Offering.implements?(input, selection: 2, public_options: 2) and
       Offering.implements?(voices, filters: 0, list: 4, get: 4) and
       Descriptor.valid_label?(tag) and is_integer(version) and version > 0 and
@@ -121,7 +122,10 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       valid_voice?(Map.put(entry, :rules, rules), rules.voice_default)
   end
 
-  def admitted?(offer), do: valid_default?(offer, offer.rules)
+  def admitted?(offer) do
+    {:request, driver} = offer.protocol.speech_protocol().transport
+    RequestTTSProvider.driver?(offer.protocol, driver)
+  end
 
   defp valid_voice?(offer, voice) do
     offer.model.valid_voice?(offer.variant, voice) and

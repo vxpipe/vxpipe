@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
   alias Vxpipe.CallEngine.Flow.CapabilityRequirements
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Flow.ConnectionIntent
-  alias Vxpipe.CallEngine.PlanStartup.EntryOpening
+  alias Vxpipe.CallEngine.PlanStartup.{EntryOpening, SpeechProviderResolution}
   alias Vxpipe.CallEngine.Command.JoinParticipant
   alias Vxpipe.CallEngine.PlanStartup.AgentActivation, as: AgentActivationOptions
   alias Vxpipe.CallEngine.PlanStartup.{AgentDestination, EntryConnection, HumanDestination}
@@ -15,7 +15,6 @@ defmodule Vxpipe.CallEngine.PlanStartup do
 
   alias Vxpipe.CallEngine.{
     Error,
-    CapabilityCatalog,
     Id,
     ResolvedCallPlan,
     SpeechToSpeechRuntime,
@@ -112,7 +111,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
         :ok
 
       %CapabilitySelection{} = selection ->
-        with {:ok, provider} <- CapabilityCatalog.adapter(selection),
+        with {:ok, provider} <- SpeechProviderResolution.target(selection),
              {:ok, _settings} <-
                SpeechRuntimeOptions.resolve(
                  Keyword.get(options, kind),

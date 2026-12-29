@@ -9,7 +9,7 @@ defmodule Vxpipe.Providers.Zenmux.TTS do
   @model "google/gemini-3.1-flash-tts-preview"
   @derive {Inspect, only: [:model, :voice, :sample_rate]}
   @enforce_keys [:api_key, :model, :voice, :sample_rate]
-  defstruct @enforce_keys ++ [endpoint: "https://zenmux.ai/api/v1/audio/speech"]
+  defstruct @enforce_keys ++ [speech_ref: nil, endpoint: "https://zenmux.ai/api/v1/audio/speech"]
 
   def offerings,
     do:

@@ -2,9 +2,17 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Vxpipe.CallEngine.Speech.Synthesis
+  alias Vxpipe.CallEngine.Speech.{NativeBinding, Synthesis}
 
   @moduletag :laws
+
+  # The host, descriptor, private configuration and transport are selected before allocation.
+  # Atoms stand in for opaque runtime identities. Integration tests exercise actual handoffs.
+  laws "a prepared synthesis request is bound to the selected transport" do
+    law(same(), expects: NativeBinding.bound?({:a, :d, :x, :driver}, {:a, :d, :x, :driver}))
+    law(swapped(), expects: not NativeBinding.bound?({:a, :d, :x, :driver}, {:a, :d, :x, :other}))
+    law(missing(), expects: not NativeBinding.bound?({:a, :d, :x, :driver}, {:a, :d, :x, nil}))
+  end
 
   # Inputs represent validated names. The driver owns the catalog and syntax check.
   laws "a named voice requirement cannot be removed by a model exception" do

@@ -2,6 +2,8 @@ defmodule Vxpipe.Providers.Zenmux.TTSRequest do
   @moduledoc false
   alias Vxpipe.Providers.Zenmux.{TTS, TTSStream}
 
+  def accepts?(protocol), do: protocol == TTS
+
   def run(%TTS{} = config, text, consume) do
     into = fn {:data, bytes}, {request, response} ->
       stream = Req.Response.get_private(response, :zenmux_stream, TTSStream.new())
