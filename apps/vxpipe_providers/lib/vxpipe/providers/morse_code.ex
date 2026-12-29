@@ -1,16 +1,22 @@
 defmodule Vxpipe.Providers.MorseCode do
-  @moduledoc "Credential-free local Morse proof provider (test configurations only)."
-  @behaviour Vxpipe.Providers
+  @moduledoc "Built-in and remote Morse sessions, selected by their registered profile."
+  @behaviour Vxpipe.Providers.Profiled
 
   @impl true
-  def id, do: "morse"
-
-  @impl true
-  def capabilities do
+  def capabilities(:morsecode) do
     %{
-      stt: Vxpipe.Providers.MorseCode.STTSession,
-      tts: Vxpipe.Providers.MorseCode.TTSSession,
-      sts: Vxpipe.Providers.MorseCode.STSSession
+      stt: __MODULE__.STTSession,
+      tts: __MODULE__.TTSSession,
+      sts: __MODULE__.STSSession
+    }
+  end
+
+  def capabilities(:morsecode_api) do
+    %{
+      credential: __MODULE__.Remote.Credential,
+      credential_validation: __MODULE__.Remote.CredentialValidation,
+      stt: __MODULE__.Remote.STTSession,
+      tts: __MODULE__.Remote.TTSSession
     }
   end
 end

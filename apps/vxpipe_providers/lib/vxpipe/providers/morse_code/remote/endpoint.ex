@@ -1,4 +1,4 @@
-defmodule Vxpipe.Providers.MorseCodeApi.Endpoint do
+defmodule Vxpipe.Providers.MorseCode.Remote.Endpoint do
   @moduledoc "Validates the private origin shared by Morse API speech and discovery."
 
   @enforce_keys [:http, :websocket]

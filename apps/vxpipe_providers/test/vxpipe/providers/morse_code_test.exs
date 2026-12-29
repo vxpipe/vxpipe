@@ -1,24 +1,46 @@
 defmodule Vxpipe.Providers.MorseCodeTest do
   use ExUnit.Case, async: true
 
-  alias Vxpipe.Providers.Registry
+  alias Vxpipe.Providers.{MorseCode, Registry}
 
-  test "morse is a credential-free local provider namespace for stt/tts/sts" do
-    assert {:ok, Vxpipe.Providers.MorseCode} = Registry.fetch("morse")
+  test "one provider owns both Morse implementations without sharing capabilities" do
+    assert {:ok, MorseCode} = Registry.fetch("morse")
+    assert {:ok, MorseCode} = Registry.fetch("morse_code_api")
 
-    assert {:ok, Vxpipe.Providers.MorseCode.STTSession} =
-             Registry.fetch_capability("morse", :stt)
+    for {id, profile, expected} <- [
+          {"morse", :morsecode,
+           %{
+             stt: MorseCode.STTSession,
+             tts: MorseCode.TTSSession,
+             sts: MorseCode.STSSession
+           }},
+          {"morse_code_api", :morsecode_api,
+           %{
+             credential: MorseCode.Remote.Credential,
+             credential_validation: MorseCode.Remote.CredentialValidation,
+             stt: MorseCode.Remote.STTSession,
+             tts: MorseCode.Remote.TTSSession
+           }}
+        ] do
+      assert MorseCode.capabilities(profile) == expected
+      assert Registry.catalog()[id] == Enum.sort(Map.keys(expected))
 
-    assert {:ok, Vxpipe.Providers.MorseCode.TTSSession} =
-             Registry.fetch_capability("morse", :tts)
+      for {capability, implementation} <- expected do
+        assert {:ok, ^implementation} = Registry.fetch_capability(id, capability)
+      end
+    end
+  end
 
-    assert {:ok, Vxpipe.Providers.MorseCode.STSSession} =
-             Registry.fetch_capability("morse", :sts)
+  test "local has no credential path and remote has no two-way or telephony fallback" do
+    for {id, unsupported} <- [
+          {"morse", [:credential, :credential_validation, :telephony]},
+          {"morse_code_api", [:sts, :telephony]}
+        ],
+        capability <- unsupported do
+      assert {:error, :unsupported_provider_capability} =
+               Registry.fetch_capability(id, capability)
+    end
 
-    assert {:error, :unsupported_provider_capability} =
-             Registry.fetch_capability("morse", :credential)
-
-    assert {:error, :unsupported_provider_capability} =
-             Registry.fetch_capability("morse", :telephony)
+    assert {:error, :unsupported_provider} = Registry.fetch_capability("morse-code", :stt)
   end
 end

@@ -1,10 +1,10 @@
-defmodule Vxpipe.Providers.MorseCodeApi.SelectionTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.SelectionTest do
   use ExUnit.Case, async: false
 
   alias Vxpipe.CallEngine.{CapabilityCatalog, ModelCatalog, TestTenantCredentialSource}
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution
-  alias Vxpipe.Providers.MorseCodeApi.{CredentialValidation, TTSSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{CredentialValidation, TTSSession}
   alias Vxpipe.Providers.Registry
 
   setup do
@@ -33,7 +33,7 @@ defmodule Vxpipe.Providers.MorseCodeApi.SelectionTest do
     assert {:ok, [%{name: "MorseCodeApiTTS"}]} =
              ModelCatalog.models("morse_code_api", "text_to_speech")
 
-    assert {:ok, Vxpipe.Providers.MorseCodeApi.STTSession} =
+    assert {:ok, Vxpipe.Providers.MorseCode.Remote.STTSession} =
              Registry.fetch_capability("morse_code_api", :stt)
 
     assert {:error, :unsupported_provider_capability} =

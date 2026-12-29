@@ -1,7 +1,7 @@
-defmodule Vxpipe.Providers.MorseCodeApi.EndpointConfigurationTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.EndpointConfigurationTest do
   use ExUnit.Case, async: false
 
-  alias Vxpipe.Providers.MorseCodeApi.Endpoint
+  alias Vxpipe.Providers.MorseCode.Remote.Endpoint
 
   setup do
     previous = Application.fetch_env(:vxpipe_providers, :morse_code_api)

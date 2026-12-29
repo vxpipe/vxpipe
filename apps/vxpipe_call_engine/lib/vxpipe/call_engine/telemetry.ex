@@ -265,8 +265,8 @@ defmodule Vxpipe.CallEngine.Telemetry do
   defp provider(Vxpipe.Providers.Cartesia.STTSession), do: :cartesia
   defp provider(Vxpipe.Providers.ElevenLabs.STTSession), do: :elevenlabs
   defp provider(Vxpipe.Providers.ElevenLabs.TTSSession), do: :elevenlabs
-  defp provider(Vxpipe.Providers.MorseCodeApi.TTSSession), do: :morse_code_api
-  defp provider(Vxpipe.Providers.MorseCodeApi.STTSession), do: :morse_code_api
+  defp provider(Vxpipe.Providers.MorseCode.Remote.TTSSession), do: :morse_code_api
+  defp provider(Vxpipe.Providers.MorseCode.Remote.STTSession), do: :morse_code_api
   defp provider(ZenmuxTextToSpeech), do: :zenmux
   defp provider(GoogleTextToSpeech), do: :google
   defp provider(GoogleSpeechToText), do: :google

@@ -1,12 +1,12 @@
-defmodule Vxpipe.Providers.MorseCodeApi.TTSSession do
+defmodule Vxpipe.Providers.MorseCode.Remote.TTSSession do
   @moduledoc false
   @behaviour Vxpipe.CallEngine.Speech.TTSProvider
   @behaviour Vxpipe.CallEngine.Speech.ContextTTSProvider
   alias Vxpipe.CallEngine.Speech.{ContextTTSSession, Descriptor}
-  alias Vxpipe.Providers.MorseCodeApi.TTS
+  alias Vxpipe.Providers.MorseCode.Remote.TTS
 
   @impl true
-  defdelegate models(), to: Vxpipe.Providers.MorseCodeApi.TTS
+  defdelegate models(), to: Vxpipe.Providers.MorseCode.Remote.TTS
 
   @impl true
   def configure(options) do

@@ -15,7 +15,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.MiniMax.TTSSession, as: MiniMaxTTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
-  alias Vxpipe.Providers.MorseCodeApi.TTSSession, as: MorseCodeApiTTSSession
+  alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Registry
   alias Vxpipe.Providers.Rime.TTSSession
@@ -252,7 +252,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     do: validate_provider(ElevenLabsTTSSession, options)
 
   defp validate_speech(%{provider: "morse_code_api", kind: :text_to_speech}, options),
-    do: validate_provider(MorseCodeApiTTSSession, options)
+    do: validate_provider(RemoteMorseTTSSession, options)
 
   defp validate_speech(%{provider: "openai", kind: :speech_to_speech}, options) do
     case GPTLive.public_options(options) do

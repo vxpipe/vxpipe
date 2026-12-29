@@ -1,10 +1,10 @@
-defmodule Vxpipe.Providers.MorseCodeApi.TTSSessionTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.TTSSessionTest do
   use ExUnit.Case, async: true
   @moduletag :capture_log
 
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
   alias Vxpipe.CallEngine.TestTextToSpeechTransport
-  alias Vxpipe.Providers.MorseCodeApi.{Endpoint, TTS, TTSSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{Endpoint, TTS, TTSSession}
 
   test "reuses one transport across two utterances with per-utterance completion" do
     {session, wire} = start_session()

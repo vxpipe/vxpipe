@@ -1,7 +1,7 @@
-defmodule Vxpipe.Providers.MorseCodeApi.TTS do
+defmodule Vxpipe.Providers.MorseCode.Remote.TTS do
   @moduledoc false
   alias Vxpipe.CallEngine.Speech.Model
-  alias Vxpipe.Providers.MorseCodeApi.{Credential, Endpoint}
+  alias Vxpipe.Providers.MorseCode.Remote.{Credential, Endpoint}
 
   @rates [8_000, 16_000, 24_000, 48_000]
   @enforce_keys [:api_key, :endpoint, :model, :voice, :sample_rate]

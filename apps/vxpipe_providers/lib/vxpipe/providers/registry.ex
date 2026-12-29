@@ -16,8 +16,8 @@ defmodule Vxpipe.Providers.Registry do
     "deepgram" => Vxpipe.Providers.Deepgram,
     "google" => Vxpipe.Providers.Google,
     "jev" => Vxpipe.Providers.Jev,
-    "morse" => Vxpipe.Providers.MorseCode,
-    "morse_code_api" => Vxpipe.Providers.MorseCodeApi,
+    "morse" => {Vxpipe.Providers.MorseCode, :morsecode},
+    "morse_code_api" => {Vxpipe.Providers.MorseCode, :morsecode_api},
     "openai" => Vxpipe.Providers.OpenAI,
     "rime" => Vxpipe.Providers.Rime,
     "soniox" => Vxpipe.Providers.Soniox,
@@ -28,17 +28,29 @@ defmodule Vxpipe.Providers.Registry do
 
   @spec fetch(term()) :: {:ok, module()} | {:error, :unsupported_provider}
   def fetch(provider) do
+    with {:ok, registration} <- registration(provider) do
+      case registration do
+        {manifest, _profile} -> {:ok, manifest}
+        manifest -> {:ok, manifest}
+      end
+    end
+  end
+
+  defp registration(provider) do
     case Map.fetch(@providers, provider) do
       {:ok, manifest} -> {:ok, manifest}
       :error -> {:error, :unsupported_provider}
     end
   end
 
+  defp capabilities({manifest, profile}), do: manifest.capabilities(profile)
+  defp capabilities(manifest), do: manifest.capabilities()
+
   @spec fetch_capability(term(), term()) ::
           {:ok, module()} | {:error, :unsupported_provider | :unsupported_provider_capability}
   def fetch_capability(provider, capability) do
-    with {:ok, manifest} <- fetch(provider) do
-      case Map.fetch(manifest.capabilities(), capability) do
+    with {:ok, registration} <- registration(provider) do
+      case Map.fetch(capabilities(registration), capability) do
         {:ok, implementation} -> {:ok, implementation}
         :error -> {:error, :unsupported_provider_capability}
       end
@@ -62,8 +74,8 @@ defmodule Vxpipe.Providers.Registry do
 
   @spec catalog() :: %{String.t() => [Vxpipe.Providers.capability()]}
   def catalog do
-    Map.new(@providers, fn {id, manifest} ->
-      {id, manifest.capabilities() |> Map.keys() |> Enum.sort()}
+    Map.new(@providers, fn {id, registration} ->
+      {id, capabilities(registration) |> Map.keys() |> Enum.sort()}
     end)
   end
 end

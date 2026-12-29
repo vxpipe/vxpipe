@@ -13,7 +13,7 @@ defmodule Vxpipe.Console.MorseCodeApiServiceActivationTest do
   }
 
   alias Vxpipe.CallEngine.Speech.ConversationalSTT
-  alias Vxpipe.Providers.MorseCodeApi.{STTSession, TTSSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{STTSession, TTSSession}
 
   setup do
     if Process.whereis(Repo) == nil, do: start_supervised!(Repo)

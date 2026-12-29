@@ -1,7 +1,7 @@
-defmodule Vxpipe.Providers.MorseCodeApi.TTSTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.TTSTest do
   use ExUnit.Case, async: true
 
-  alias Vxpipe.Providers.MorseCodeApi.{Endpoint, TTS, TTSSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{Endpoint, TTS, TTSSession}
   alias Vxpipe.CallEngine.TextToSpeechRuntime
 
   test "runtime keeps the origin private and separates opening-audio caches across hosts" do

@@ -18,7 +18,7 @@ defmodule Vxpipe.Console.Test.MorseRestartProbe do
     Repo
   }
 
-  alias Vxpipe.Providers.MorseCodeApi.{CredentialValidation, STT, STTSession, TTSSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{CredentialValidation, STT, STTSession, TTSSession}
 
   @key "synthetic persisted restart key"
 

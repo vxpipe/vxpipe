@@ -1,8 +1,8 @@
-defmodule Vxpipe.Providers.MorseCodeApi.STTSocket do
+defmodule Vxpipe.Providers.MorseCode.Remote.STTSocket do
   @moduledoc false
   @behaviour Vxpipe.CallEngine.Speech.Socket
   alias Vxpipe.CallEngine.Speech.Socket
-  alias Vxpipe.Providers.MorseCodeApi.STT
+  alias Vxpipe.Providers.MorseCode.Remote.STT
 
   def start_link(options) do
     Socket.start_link(Keyword.put(options, :connect_mode, :deferred), __MODULE__, %{

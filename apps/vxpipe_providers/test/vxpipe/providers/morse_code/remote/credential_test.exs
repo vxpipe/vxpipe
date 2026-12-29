@@ -1,7 +1,7 @@
-defmodule Vxpipe.Providers.MorseCodeApi.CredentialTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.CredentialTest do
   use ExUnit.Case, async: false
 
-  alias Vxpipe.Providers.MorseCodeApi.{Credential, Endpoint}
+  alias Vxpipe.Providers.MorseCode.Remote.{Credential, Endpoint}
 
   test "accepts caller-chosen header-safe keys without provider ownership rules" do
     for key <- ["synthetic", "my compatibility key"] do

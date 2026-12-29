@@ -1,4 +1,4 @@
-defmodule Vxpipe.Providers.MorseCodeApi.STTSelectionTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.STTSelectionTest do
   use ExUnit.Case, async: false
 
   alias Vxpipe.CallEngine.{
@@ -11,7 +11,7 @@ defmodule Vxpipe.Providers.MorseCodeApi.STTSelectionTest do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution
   alias Vxpipe.CallEngine.Speech.ConversationalSTT
-  alias Vxpipe.Providers.MorseCodeApi.{CredentialValidation, STTSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{CredentialValidation, STTSession}
   alias Vxpipe.Providers.Registry
 
   setup do

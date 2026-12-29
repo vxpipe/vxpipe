@@ -1,7 +1,7 @@
-defmodule Vxpipe.Providers.MorseCodeApi.CredentialValidation do
+defmodule Vxpipe.Providers.MorseCode.Remote.CredentialValidation do
   @moduledoc "Describes reachability of the chosen Morse origin. New bindings probe with no key; legacy keys still probe the configured origin."
   @behaviour Vxpipe.Providers.CredentialValidation
-  alias Vxpipe.Providers.MorseCodeApi.{Credential, Endpoint}
+  alias Vxpipe.Providers.MorseCode.Remote.{Credential, Endpoint}
 
   @impl true
   def request(kind, payload) do

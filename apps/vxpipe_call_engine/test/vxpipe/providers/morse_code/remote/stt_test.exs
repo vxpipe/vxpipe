@@ -1,6 +1,6 @@
-defmodule Vxpipe.Providers.MorseCodeApi.STTTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.STTTest do
   use ExUnit.Case, async: true
-  alias Vxpipe.Providers.MorseCodeApi.{Endpoint, STT}
+  alias Vxpipe.Providers.MorseCode.Remote.{Endpoint, STT}
 
   test "one private origin requests the fixed Morse PCM and silence profile" do
     assert {:ok, endpoint} = Endpoint.new("http://morse-local:9876/", allow_http?: true)

@@ -1,11 +1,11 @@
-defmodule Vxpipe.Providers.MorseCodeApi.RecognitionOfferingTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.RecognitionOfferingTest do
   use ExUnit.Case, async: true
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution
   alias Vxpipe.CallEngine.Speech.{Models, Offerings, Offering, ConversationalSTT}
   alias Vxpipe.CallEngine.{SpeechToTextRuntime, TestTenantCredentialSource}
-  alias Vxpipe.Providers.MorseCodeApi.{STT, STTSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{STT, STTSession}
 
   @id "morse_stt_v1"
   @provider "morse_code_api"

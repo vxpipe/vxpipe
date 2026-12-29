@@ -1,11 +1,11 @@
-defmodule Vxpipe.Providers.MorseCodeApi.TTSSocketReuseTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.TTSSocketReuseTest do
   use ExUnit.Case, async: false
   @moduletag :integration
   @moduletag :capture_log
 
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
   alias Vxpipe.CallEngine.TestSpeechWireServer
-  alias Vxpipe.Providers.MorseCodeApi.{Endpoint, TTS, TTSSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{Endpoint, TTS, TTSSession}
 
   test "two utterances share one websocket connection with per-context terminals" do
     server = start_supervised!({TestSpeechWireServer, owner: self()})

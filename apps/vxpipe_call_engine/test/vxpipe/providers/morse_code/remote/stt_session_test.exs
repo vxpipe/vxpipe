@@ -1,9 +1,9 @@
-defmodule Vxpipe.Providers.MorseCodeApi.STTSessionTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.STTSessionTest do
   use ExUnit.Case, async: true
   @moduletag :capture_log
   alias Vxpipe.CallEngine.Speech.{CapabilityTree, Descriptor, Event, Session}
   alias Vxpipe.CallEngine.TestElevenLabsScribeTransport, as: Wire
-  alias Vxpipe.Providers.MorseCodeApi.{Endpoint, STT, STTSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{Endpoint, STT, STTSession}
 
   test "readiness waits for provider acknowledgement and declares transcript onset and a Morse gap" do
     {session, wire} = start_session(false)

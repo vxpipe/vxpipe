@@ -1,8 +1,8 @@
-defmodule Vxpipe.Providers.MorseCodeApi.STT do
+defmodule Vxpipe.Providers.MorseCode.Remote.STT do
   @moduledoc false
   alias Vxpipe.CallEngine.Speech.{Models, Offering, Recognition}
   alias Vxpipe.Providers.ElevenLabs.STTProtocol
-  alias Vxpipe.Providers.MorseCodeApi.{Credential, Endpoint, STTSession, STTSocket}
+  alias Vxpipe.Providers.MorseCode.Remote.{Credential, Endpoint, STTSession, STTSocket}
 
   @enforce_keys [:api_key, :endpoint, :model, :encoding, :sample_rate]
   @derive {Inspect, only: [:model, :encoding, :sample_rate]}

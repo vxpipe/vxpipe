@@ -1,4 +1,4 @@
-defmodule Vxpipe.Providers.MorseCodeApi.STTSession do
+defmodule Vxpipe.Providers.MorseCode.Remote.STTSession do
   @moduledoc """
   Scoped recognition for the fixed Morse API profile. The acknowledged server
   commits after 840 ms of PCM silence, beyond its 420 ms word gap. Only those
@@ -7,7 +7,7 @@ defmodule Vxpipe.Providers.MorseCodeApi.STTSession do
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
   alias Vxpipe.CallEngine.Speech.{Channel, Event, Recognition, SessionTree, STTProvider}
-  alias Vxpipe.Providers.MorseCodeApi.{STT, STTSocket}
+  alias Vxpipe.Providers.MorseCode.Remote.{STT, STTSocket}
   @maximum_audio_bytes 96_000
   @setup_timeout_ms 15_000
   @commit_timeout_ms 60_000

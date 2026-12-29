@@ -1,8 +1,8 @@
-defmodule Vxpipe.Providers.MorseCodeApi.Credential do
+defmodule Vxpipe.Providers.MorseCode.Remote.Credential do
   @moduledoc "Morse origin bindings. New bindings persist a base URL with no key; legacy compatibility keys still validate."
   @behaviour Vxpipe.Providers.Credential
 
-  alias Vxpipe.Providers.MorseCodeApi.Endpoint
+  alias Vxpipe.Providers.MorseCode.Remote.Endpoint
 
   @impl true
   def auth_kind, do: "api_key"

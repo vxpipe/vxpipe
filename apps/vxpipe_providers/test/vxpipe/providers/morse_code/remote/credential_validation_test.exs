@@ -1,7 +1,7 @@
-defmodule Vxpipe.Providers.MorseCodeApi.CredentialValidationTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.CredentialValidationTest do
   use ExUnit.Case, async: false
 
-  alias Vxpipe.Providers.MorseCodeApi.{CredentialValidation, Endpoint}
+  alias Vxpipe.Providers.MorseCode.Remote.{CredentialValidation, Endpoint}
 
   setup do
     previous = Application.fetch_env(:vxpipe_providers, :morse_code_api)

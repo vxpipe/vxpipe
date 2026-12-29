@@ -7,7 +7,7 @@ defmodule Vxpipe.CallEngine.Integration.MorseCodeApiSTTTest do
 
   alias Vxpipe.CallEngine.Provider.MorseCode.{Config, Encoder}
   alias Vxpipe.CallEngine.Speech.{CapabilityTree, Event, Session}
-  alias Vxpipe.Providers.MorseCodeApi.{STT, STTSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{STT, STTSession}
 
   test "the acknowledged Go profile preserves word gaps and commits repeated independent Morse turns" do
     tree = start_supervised!({CapabilityTree, owner: self()})

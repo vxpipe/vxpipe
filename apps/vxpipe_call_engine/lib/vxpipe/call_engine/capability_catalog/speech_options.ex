@@ -13,7 +13,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.Inworld.TTS, as: InworldTTS
   alias Vxpipe.Providers.MiniMax.TTS, as: MiniMaxTTS
   alias Vxpipe.Providers.Mistral.TTS, as: MistralTTS
-  alias Vxpipe.Providers.MorseCodeApi.TTS, as: MorseCodeApiTTS
+  alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Rime.TTS
   alias Vxpipe.Providers.Sarvam.TTS, as: SarvamTTS
@@ -274,7 +274,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
         options: input
       }) do
     with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
-         {:ok, public} <- MorseCodeApiTTS.public_options(Keyword.put(options, :model, model)) do
+         {:ok, public} <- RemoteMorseTTS.public_options(Keyword.put(options, :model, model)) do
       {:ok, [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
     end
   end

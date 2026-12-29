@@ -352,7 +352,7 @@
   {
     "provider": "morse_code_api", "capability": "stt", "model": "morse_stt_v1", "default": true,
     "name": "MorseCodeApiSTT", "options": {},
-    "session": "Vxpipe.Providers.MorseCodeApi.STTSession", "omitted": "morse_stt_v1",
+    "session": "Vxpipe.Providers.MorseCode.Remote.STTSession", "omitted": "morse_stt_v1",
     "integration_id": "fbc9ed0d5bde19f178bddb0dda6209083632ddf2719d5c623220adc3c3eca557",
     "settings": {"encoding": "linear16", "sample_rate": 16000, "model": "morse_stt_v1"},
     "usage": {"provider": "morse_code_api", "model": "morse_stt_v1", "provenance": "locally_measured"},
@@ -362,7 +362,7 @@
   {
     "provider": "morse_code_api", "capability": "tts", "model": "morse_v1", "default": true,
     "name": "MorseCodeApiTTS", "options": {"voice": "morse"},
-    "session": "Vxpipe.Providers.MorseCodeApi.TTSSession", "omitted": "morse_v1",
+    "session": "Vxpipe.Providers.MorseCode.Remote.TTSSession", "omitted": "morse_v1",
     "integration_id": "4da032dc815f1a95346da10db137a7922dab9b7e75559c2f2d66b647f489c42d",
     "settings": {"sample_rate": 16000, "model": "morse_v1", "voice": "morse"},
     "usage": {"provider": "morse_code_api", "model": "morse_v1", "provenance": "locally_measured"},

@@ -29,7 +29,7 @@ defmodule Vxpipe.Console.Integration.MorseCodeApiConfiguredRoomTest do
     Repo
   }
 
-  alias Vxpipe.Providers.MorseCodeApi.{STTSession, TTSSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{STTSession, TTSSession}
 
   setup do
     if Process.whereis(Repo) == nil, do: start_supervised!(Repo)

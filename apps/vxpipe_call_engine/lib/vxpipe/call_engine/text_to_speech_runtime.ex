@@ -27,8 +27,8 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
 
-  alias Vxpipe.Providers.MorseCodeApi.TTS, as: MorseCodeApiTTS
-  alias Vxpipe.Providers.MorseCodeApi.TTSSession, as: MorseCodeApiTTSSession
+  alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
+  alias Vxpipe.Providers.MorseCode.Remote.TTSSession, as: RemoteMorseTTSSession
 
   @derive {Inspect, only: [:maximum_requests, :asset_cache_identity]}
   @enforce_keys [
@@ -292,7 +292,7 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
     end
   end
 
-  def provider({MorseCodeApiTTSSession, %MorseCodeApiTTS{} = config}, settings) do
+  def provider({RemoteMorseTTSSession, %RemoteMorseTTS{} = config}, settings) do
     with nil <- Keyword.get(settings, :transport),
          nil <- Keyword.get(settings, :transport_options),
          wire_module when is_atom(wire_module) <-
@@ -301,8 +301,8 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
          true <- Keyword.keyword?(wire_options) do
       public = [model: config.model, voice: config.voice, sample_rate: config.sample_rate]
 
-      with {:ok, descriptor} <- MorseCodeApiTTSSession.configure(public) do
-        {:ok, {MorseCodeApiTTSSession, public},
+      with {:ok, descriptor} <- RemoteMorseTTSSession.configure(public) do
+        {:ok, {RemoteMorseTTSSession, public},
          [config: config, wire_module: wire_module, wire_options: wire_options], descriptor}
       end
     else
@@ -324,7 +324,7 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
   end
 
   def descriptor_cache_identity(
-        {MorseCodeApiTTSSession, %MorseCodeApiTTS{} = config},
+        {RemoteMorseTTSSession, %RemoteMorseTTS{} = config},
         descriptor
       ),
       do:

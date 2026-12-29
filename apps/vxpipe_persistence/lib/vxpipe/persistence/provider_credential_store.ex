@@ -7,7 +7,7 @@ defmodule Vxpipe.Persistence.ProviderCredentialStore do
   alias Vxpipe.Calls.{ProviderAuth, ProviderCredentialHints, ResolvedProviderCredential}
   alias Vxpipe.Calls.ProviderCredential, as: Credential
   alias Vxpipe.Persistence.{CredentialCipher, CredentialKeyring, ProviderCredentialScope}
-  alias Vxpipe.Providers.MorseCodeApi.Credential, as: MorseCredential
+  alias Vxpipe.Providers.MorseCode.Remote.Credential, as: MorseCredential
   alias Vxpipe.Persistence.Schema.ProviderCredential
 
   @private_query_options [log: false, telemetry_event: nil]
@@ -231,7 +231,7 @@ defmodule Vxpipe.Persistence.ProviderCredentialStore do
 
   defp connection_status(%{provider: "morse_code_api"}, %{payload: %{"base_url" => origin}})
        when is_binary(origin) do
-    case Vxpipe.Providers.MorseCodeApi.Endpoint.resolve_tenant_origin(origin) do
+    case Vxpipe.Providers.MorseCode.Remote.Endpoint.resolve_tenant_origin(origin) do
       {:ok, _endpoint} -> :connected
       {:error, _reason} -> :unavailable
     end

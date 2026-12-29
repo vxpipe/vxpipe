@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.SpeechWireIdentity do
   @moduledoc false
 
   alias Vxpipe.Providers.{AssemblyAI, Cartesia, Deepgram, ElevenLabs, FishAudio, Google, Inworld}
-  alias Vxpipe.Providers.{MiniMax, Mistral, MorseCodeApi, OpenAI, Rime, Sarvam, Soniox, Zenmux}
+  alias Vxpipe.Providers.{MiniMax, Mistral, MorseCode, OpenAI, Rime, Sarvam, Soniox, Zenmux}
 
   # Extract only the model identifier. Private credentials must never appear in assertion output.
   def request(%AssemblyAI.STT{} = config), do: query(config, "speech_model")
@@ -45,8 +45,8 @@ defmodule Vxpipe.CallEngine.SpeechWireIdentity do
   def request(%MiniMax.TTS{} = config), do: MiniMax.TTS.start_message(config).model
   def request(%Mistral.STT{} = config), do: query(config, "model")
   def request(%Mistral.TTS{} = config), do: query(config, "model")
-  def request(%MorseCodeApi.STT{} = config), do: query(config, "model_id")
-  def request(%MorseCodeApi.TTS{} = config), do: query(config, "model_id")
+  def request(%MorseCode.Remote.STT{} = config), do: query(config, "model_id")
+  def request(%MorseCode.Remote.TTS{} = config), do: query(config, "model_id")
 
   def request(%OpenAI.GPTLive{} = config),
     do: OpenAI.GPTLive.start(config, [])["session"]["model"]

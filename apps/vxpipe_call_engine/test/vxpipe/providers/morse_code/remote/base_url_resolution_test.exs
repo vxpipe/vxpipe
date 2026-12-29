@@ -1,10 +1,10 @@
-defmodule Vxpipe.Providers.MorseCodeApi.BaseUrlResolutionTest do
+defmodule Vxpipe.Providers.MorseCode.Remote.BaseUrlResolutionTest do
   use ExUnit.Case, async: false
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution
   alias Vxpipe.CallEngine.TestTenantCredentialSource
-  alias Vxpipe.Providers.MorseCodeApi.{TTSSession, STTSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{TTSSession, STTSession}
 
   setup do
     previous = Application.fetch_env(:vxpipe_providers, :morse_code_api)
