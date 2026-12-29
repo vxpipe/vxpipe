@@ -320,7 +320,7 @@
     "turn_control": [], "requires_llm": false
   },
   {
-    "provider": "morse", "capability": "sts", "model": "morse", "default": true,
+    "provider": "morse_code", "capability": "sts", "model": "morse", "default": true,
     "name": "Morse", "options": {},
     "session": "Vxpipe.Providers.MorseCode.STSSession", "omitted": "morse_code",
     "integration_id": "1e836e49d4b3786287e3c0347a0269316cac885df1d7dd432b9bbca9add04d81",
@@ -330,7 +330,7 @@
     "turn_control": ["provider", "external", "hybrid"], "requires_llm": false
   },
   {
-    "provider": "morse", "capability": "stt", "model": "morse", "default": true,
+    "provider": "morse_code", "capability": "stt", "model": "morse", "default": true,
     "name": "Morse", "options": {},
     "session": "Vxpipe.Providers.MorseCode.STTSession", "omitted": "morse_code",
     "integration_id": "a7e42cdb1bd5eb71eb89ecd0e908487a1d0be7c7dc232e65e08d64aa1d8870cf",
@@ -340,7 +340,7 @@
     "turn_control": [], "requires_llm": false
   },
   {
-    "provider": "morse", "capability": "tts", "model": "morse", "default": true,
+    "provider": "morse_code", "capability": "tts", "model": "morse", "default": true,
     "name": "Morse", "options": {},
     "session": "Vxpipe.Providers.MorseCode.TTSSession", "omitted": "morse_code",
     "integration_id": "b084d5f75536fde4632bbc34c73b04c73e369b7dcdf02b0c6ce40be9d01c2b93",

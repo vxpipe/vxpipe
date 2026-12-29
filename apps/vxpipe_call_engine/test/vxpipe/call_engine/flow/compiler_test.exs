@@ -340,7 +340,7 @@ defmodule Vxpipe.CallEngine.Flow.CompilerTest do
 
     assert %CapabilitySelection{
              kind: :speech_to_text,
-             provider: "morse",
+             provider: "morse_code",
              model: "morse",
              options: %{}
            } = caller.capabilities.speech_to_text

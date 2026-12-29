@@ -584,12 +584,12 @@ defmodule Vxpipe.CallEngine.OpeningAudioRoomTest do
           put_in(source, [:participants, "staff"], %{
             type: "human",
             connection: %{service: "web", mode: "receive", admission: "transfer"},
-            capabilities: %{text_to_speech: %{provider: "morse", model: "morse"}}
+            capabilities: %{text_to_speech: %{provider: "morse_code", model: "morse"}}
           })
         end
       )
 
-    assert plan.participants["staff"].capabilities.text_to_speech.provider == "morse"
+    assert plan.participants["staff"].capabilities.text_to_speech.provider == "morse_code"
     caller = Map.fetch!(plan.participants, plan.entry_caller)
     receiver = Map.fetch!(plan.participants, plan.entry_receiver)
     assert receiver.kind == :human
@@ -1565,7 +1565,7 @@ defmodule Vxpipe.CallEngine.OpeningAudioRoomTest do
           source
           |> put_in([:defaults, :model_type], "speech_to_speech")
           |> put_in([:participants, "receiver", :capabilities], %{
-            speech_to_speech: %{provider: "morse", model: "morse"}
+            speech_to_speech: %{provider: "morse_code", model: "morse"}
           })
           |> put_in([:participants, "receiver", :first_message], %{
             mode: "fixed_text",
@@ -2403,7 +2403,7 @@ defmodule Vxpipe.CallEngine.OpeningAudioRoomTest do
               options: %{encoding: "linear16", sample_rate: 48_000}
             }
           else
-            %{provider: "morse", model: "morse"}
+            %{provider: "morse_code", model: "morse"}
           end
 
         capabilities = %{

@@ -47,7 +47,7 @@ test("human STT help names inherit override and separate saving", () => {
     model_type: "llm",
     capabilities: {
       llm: { provider: "fixture", model: "test" },
-      text_to_speech: { provider: "morse", model: "morse" },
+      text_to_speech: { provider: "morse_code", model: "morse" },
       speech_to_text: { provider: "deepgram", model: "flux-general-multi" },
     },
   };

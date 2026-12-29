@@ -68,7 +68,7 @@ defmodule Vxpipe.CallEngine.Speech.InstalledOfferingsTest do
     end
   end
 
-  defp assert_request(%{"provider" => "morse"}, private) do
+  defp assert_request(%{"provider" => "morse_code"}, private) do
     refute Keyword.has_key?(private, :config)
     refute Keyword.has_key?(private, :wire_module)
     refute Keyword.has_key?(private, :request_module)
@@ -151,7 +151,7 @@ defmodule Vxpipe.CallEngine.Speech.InstalledOfferingsTest do
     end
   end
 
-  defp credentials("morse"), do: []
+  defp credentials("morse_code"), do: []
 
   defp credentials(provider) do
     bindings = %{{@tenant, provider, "default"} => payload(provider)}

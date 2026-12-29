@@ -85,6 +85,46 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
     assert is_nil(marker.(pin))
   end
 
+  test "local Morse reopens under its current ID without changing a published revision", data do
+    assert {:ok, first} = Flows.save(data.tenant.key, flow_input(), data.options)
+
+    assert {:ok, live} =
+             Flows.publish(data.tenant.key, first.flow_id, first.revision, data.options)
+
+    row = Repo.one!(FlowRevision)
+    base = ["defaults", "capabilities"]
+
+    stored =
+      Enum.reduce(~w(speech_to_text text_to_speech), row.source, fn field, source ->
+        put_in(source, base ++ [field, "provider"], "morse")
+      end)
+
+    Repo.update!(Ecto.Changeset.change(row, source: stored))
+
+    assert {:ok, saved} =
+             Flows.fetch(data.tenant.key, first.flow_id, first.revision, data.options)
+
+    for field <- ~w(speech_to_text text_to_speech) do
+      assert %{"provider" => "morse_code", "model" => "morse"} =
+               get_in(saved.source, base ++ [field])
+    end
+
+    edit = Keyword.put(data.options, :flow_id, first.flow_id)
+    assert {:ok, draft} = Flows.save(data.tenant.key, saved.source, edit)
+    refute draft.publication.unpublished_changes
+
+    assert {:ok, {_, [listed], _}} =
+             Vxpipe.Persistence.AdminStore.list_flows(Repo, data.tenant.key, 25, 0)
+
+    refute listed.unpublished_changes
+
+    assert {:ok, published} =
+             Flows.publish(data.tenant.key, first.flow_id, draft.revision, data.options)
+
+    assert published.publication.version == live.publication.version
+    assert Repo.get!(FlowRevision, row.id).source == stored
+  end
+
   test "reopening the same saved model preserves the live version and routes", %{
     tenant: tenant,
     options: options
@@ -444,7 +484,7 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
 
         input =
           put_in(flow_input(), [:defaults, :capabilities, :speech_to_text], %{
-            provider: "morse",
+            provider: "morse_code",
             model: "morse",
             vad: vad
           })
@@ -467,7 +507,7 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
     for invalid <- [nil, "false", 0] do
       input =
         put_in(flow_input(), [:defaults, :capabilities, :speech_to_text], %{
-          provider: "morse",
+          provider: "morse_code",
           model: "morse",
           vad: invalid
         })
@@ -663,9 +703,9 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "test"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{

@@ -35,6 +35,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
 
     with {:ok, input} <- FlowValidation.normalize_map(input, fields, @code, @message, path),
          {:ok, provider} <- required_string(input, :provider, path),
+         provider = current_provider(kind, provider),
          {:ok, model} <- required_string(input, :model, path),
          {:ok, options} <- json_object(Map.get(input, :options, %{}), path ++ ["options"]),
          {:ok, provider_options} <-
@@ -56,6 +57,20 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
       {:ok, selection}
     end
   end
+
+  @doc false
+  def current_provider(kind, "morse")
+      when kind in [:speech_to_text, :text_to_speech, :speech_to_speech],
+      do: "morse_code"
+
+  def current_provider(_kind, provider), do: provider
+
+  @doc false
+  def stored_provider(kind, "morse_code")
+      when kind in [:speech_to_text, :text_to_speech, :speech_to_speech],
+      do: "morse"
+
+  def stored_provider(_kind, provider), do: provider
 
   def validate(%__MODULE__{kind: :llm, provider: "inworld"}, path) do
     invalid(path, "Inworld supports speech only. Choose another model provider.")
@@ -98,13 +113,16 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
   end
 
   defp valid_binding?(%{provider: provider, credential_name: name})
-       when provider in ["fixture", "morse"],
+       when provider in ["fixture", "morse_code"],
        do: is_nil(name)
 
   defp valid_binding?(%{credential_name: name}),
     do: is_binary(name) and Regex.match?(~r/\A[A-Za-z0-9_-]{1,128}\z/, name)
 
   def identity(%__MODULE__{} = selection, tenant_id) do
+    # The local provider was originally saved as "morse". Keep existing integration IDs stable.
+    selection = %{selection | provider: stored_provider(selection.kind, selection.provider)}
+
     # Released integration IDs omit default values from the hash input.
     selection = if selection.vad, do: selection, else: Map.delete(selection, :vad)
 
@@ -174,7 +192,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
     end
   end
 
-  defp credential_name(input, provider, path) when provider in ["fixture", "morse"] do
+  defp credential_name(input, provider, path) when provider in ["fixture", "morse_code"] do
     if Map.has_key?(input, :credential_name),
       do: invalid(path ++ ["credential_name"], "is not supported for a local provider"),
       else: {:ok, nil}

@@ -52,7 +52,7 @@ defmodule Vxpipe.Calls.ProviderCatalog do
   end
 
   defp availability(provider, bindings) do
-    required? = provider.id != "morse"
+    required? = provider.id != "morse_code"
 
     available? =
       not required? or

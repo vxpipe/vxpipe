@@ -21,8 +21,8 @@ snapshot.document.source.defaults = {
   model_type: "llm",
   capabilities: {
     llm: { provider: "google", model: "gemini-2.5-flash" },
-    text_to_speech: { provider: "morse", model: "morse" },
-    speech_to_text: { provider: "morse", model: "morse" },
+    text_to_speech: { provider: "morse_code", model: "morse" },
+    speech_to_text: { provider: "morse_code", model: "morse" },
   },
 };
 const properties = () => ({ snapshot, catalog: modelCatalogFixture, lookups: { telephonyServices: [], credentialNames: {}, mcpIntegrations: [], toolCatalog: { ...toolCatalogFixture, tools: [...toolCatalogFixture.tools, { type: "host" as const, tool: "availability", description: "Test availability action." }, { type: "host" as const, tool: "lookup", description: "Test lookup action." }] } },

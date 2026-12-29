@@ -15,7 +15,7 @@ function documentFor(source: FlowSource): SourceDocument {
 const llmSelection = { provider: "google", model: "gemini-2.5-flash" };
 const ttsSelection = { provider: "deepgram", model: "flux", options: { voice: "custom-tts" }, credential_name: "office" };
 const stsSelection = { provider: "google", model: "custom-sts", options: { voice: "custom-sts-voice" }, credential_name: "other" };
-const sttSelection = { provider: "morse", model: "morse" };
+const sttSelection = { provider: "morse_code", model: "morse" };
 
 test("defaultAgentModelMode reads defaults.model_type, not the stored capabilities", () => {
   const speechDefaults: FlowSource = { schema_version: "20261128.01", participants: {}, defaults: { model_type: "speech_to_speech", capabilities: { llm: llmSelection } } };

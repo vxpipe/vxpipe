@@ -234,7 +234,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTransferCompilerTest do
 
     assert {:ok, spec} = Flow.new(input, resource_id: "support", revision: 7)
     assert {:ok, plan} = FlowCompiler.compile(spec, invocation(), registries())
-    assert plan.participants["billing"].capabilities.speech_to_speech.provider == "morse"
+    assert plan.participants["billing"].capabilities.speech_to_speech.provider == "morse_code"
     assert plan.participants["billing"].capabilities.llm == nil
     assert plan.participants["reception"].capabilities.llm.provider == "fixture"
   end
@@ -255,7 +255,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTransferCompilerTest do
 
     assert {:ok, spec} = Flow.new(input, resource_id: "support", revision: 7)
     assert {:ok, plan} = FlowCompiler.compile(spec, invocation(), registries())
-    assert plan.participants["reception"].capabilities.speech_to_speech.provider == "morse"
+    assert plan.participants["reception"].capabilities.speech_to_speech.provider == "morse_code"
     assert plan.participants["billing"].capabilities.speech_to_speech == nil
     assert plan.participants["billing"].capabilities.llm.provider == "fixture"
   end

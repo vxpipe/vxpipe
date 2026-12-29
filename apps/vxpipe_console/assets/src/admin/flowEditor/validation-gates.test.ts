@@ -19,8 +19,8 @@ function llmBase(overrides: Partial<AgentParticipant> = {}): FlowSource {
       model_type: "llm",
       capabilities: {
         llm: { provider: "fixture", model: "test" },
-        text_to_speech: { provider: "morse", model: "morse" },
-        speech_to_text: { provider: "morse", model: "morse" },
+        text_to_speech: { provider: "morse_code", model: "morse" },
+        speech_to_text: { provider: "morse_code", model: "morse" },
       },
     },
     participants: {
@@ -64,7 +64,7 @@ test("A15 missing TTS for an LLM agent is a draft missing_model_selection at the
 test("A15 missing STS for an explicitly typed STS agent is a draft at the effective path", () => {
   const source = llmBase({ model_type: "speech_to_speech" });
   source.defaults!.model_type = "speech_to_speech";
-  source.defaults!.capabilities = { speech_to_text: { provider: "morse", model: "morse" } };
+  source.defaults!.capabilities = { speech_to_text: { provider: "morse_code", model: "morse" } };
   const issues = validateSource(source);
   expect(issues).toContainEqual(expect.objectContaining({
     code: "missing_model_selection",
@@ -127,7 +127,7 @@ test("A19 guardrail turn validation follows the explicit effective type includin
   stsDefaults.defaults!.model_type = "speech_to_speech";
   stsDefaults.defaults!.capabilities = {
     speech_to_speech: { provider: "openai", model: "gpt-live-1" },
-    speech_to_text: { provider: "morse", model: "morse" },
+    speech_to_text: { provider: "morse_code", model: "morse" },
   };
   expect(validateSource(stsDefaults).map((i) => i.path)).toContainEqual(
     ["participants", "intake", "guardrails", "before_turn"],
@@ -136,7 +136,7 @@ test("A19 guardrail turn validation follows the explicit effective type includin
   const dormantLlmOnSts = structuredClone(stsDefaults);
   intakeAgent(dormantLlmOnSts).capabilities = {
     llm: { provider: "fixture", model: "test" },
-    text_to_speech: { provider: "morse", model: "morse" },
+    text_to_speech: { provider: "morse_code", model: "morse" },
   };
   expect(validateSource(dormantLlmOnSts).map((i) => i.path)).toContainEqual(
     ["participants", "intake", "guardrails", "before_turn"],
@@ -195,7 +195,7 @@ test("A15 explicit voice is fatal on active and inactive selections including JS
   const inactive = structuredClone(editorFixture.source);
   inactive.defaults = {
     model_type: "speech_to_speech",
-    capabilities: { speech_to_speech: { provider: "morse", model: "morse" } },
+    capabilities: { speech_to_speech: { provider: "morse_code", model: "morse" } },
   };
   const intake = inactive.participants.intake;
   if (intake?.type !== "agent") throw new Error("Expected an intake agent");
@@ -256,4 +256,16 @@ test("gates: save allows draft missing models but blocks malformed and voice; pu
   if (badIntake?.type !== "agent") throw new Error("Expected an intake agent");
   badIntake.prompt = "";
   expect(() => applyJson(missingDoc, JSON.stringify(bad))).toThrow();
+});
+
+test("opening local Morse JSON updates the provider field and keeps it credential-free", () => {
+  const original = llmBase();
+  original.defaults!.capabilities!.text_to_speech = { provider: "morse", model: "morse" };
+  const reopened = parseSource(JSON.stringify(original)).source;
+  const selection = reopened.defaults!.capabilities!.text_to_speech!;
+  expect(selection).toEqual({ provider: "morse_code", model: "morse" });
+  selection.credential_name = "morse";
+  expect(validateSource(reopened).map(issue => issue.path)).toContainEqual(
+    ["defaults", "capabilities", "text_to_speech", "credential_name"],
+  );
 });

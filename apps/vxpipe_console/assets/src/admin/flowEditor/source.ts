@@ -49,6 +49,10 @@ export function parsePortableJson(json: string, scope: "participant" | "flow"): 
 function normalizeModelFields(owner: unknown) {
   if (!record(owner) || !record(owner.capabilities)) return;
   const fields = owner.capabilities;
+  for (const kind of ["speech_to_text", "text_to_speech", "speech_to_speech"]) {
+    const selection = fields[kind];
+    if (record(selection) && selection.provider === "morse") selection.provider = "morse_code";
+  }
   if (!Object.hasOwn(fields, "model_inference")) return;
   if (Object.hasOwn(fields, "llm")) throw new Error("capabilities.llm is duplicated.");
   fields.llm = fields.model_inference;

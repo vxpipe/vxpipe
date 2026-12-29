@@ -468,7 +468,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
              )
 
     assert {:ok, plan} = FlowCompiler.compile(flow, invocation, %{host_tools: %{}})
-    assert plan.participants["caller"].capabilities.speech_to_text.provider == "morse"
+    assert plan.participants["caller"].capabilities.speech_to_text.provider == "morse_code"
 
     staff_source =
       provider_source
@@ -484,6 +484,6 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
 
     assert {:ok, staff_plan} = FlowCompiler.compile(staff_flow, invocation, %{host_tools: %{}})
     assert is_nil(staff_plan.participants["caller"].capabilities.speech_to_text)
-    assert staff_plan.participants["staff"].capabilities.speech_to_text.provider == "morse"
+    assert staff_plan.participants["staff"].capabilities.speech_to_text.provider == "morse_code"
   end
 end

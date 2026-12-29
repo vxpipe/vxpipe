@@ -204,7 +204,7 @@ defmodule Vxpipe.Console.IntegrationsDirectory.InventoryTest do
     ids = Enum.map(result.fallback_items, & &1["connection"]["provider_id"])
     assert "google" in ids
     assert "twilio" in ids
-    refute "morse" in ids
+    refute "morse_code" in ids
     assert Enum.all?(result.fallback_items, &(&1["kind"] == "provider"))
   end
 

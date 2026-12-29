@@ -51,7 +51,7 @@ export const setupProviders: SetupProvider[] = catalog.providers.map((provider) 
   recommendedModels: {},
 }));
 const providerNames = new Map<string, string>(setupProviders.map(({ id, name }) => [id, name]));
-providerNames.set("morse", "MorseCode Local");
+providerNames.set("morse_code", "MorseCode Local");
 
 export function capabilityProviderName(id: string): string {
   return providerNames.get(id) ?? id;

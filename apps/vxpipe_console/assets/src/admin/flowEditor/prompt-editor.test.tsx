@@ -108,8 +108,8 @@ test("the participant picker excludes the outgoing call recipient even in a stal
     schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
       llm: { provider: "fixture", model: "test" },
-      text_to_speech: { provider: "morse", model: "morse" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      text_to_speech: { provider: "morse_code", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     } },
     call_variables: { sections: { constructor: { schema: { type: "object" as const, properties: { secret: { type: "string" as const } } } } } },
     outgoing_call: { callee: "p2", handled_by: "p1" },
@@ -129,8 +129,8 @@ test("a removed prototype-named reference preserves its authored mention label",
     schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
       llm: { provider: "fixture", model: "test" },
-      text_to_speech: { provider: "morse", model: "morse" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      text_to_speech: { provider: "morse_code", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     } },
     participants: {
       p1: { type: "agent", prompt: "Call @Desk.", prompt_mentions: [

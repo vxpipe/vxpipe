@@ -16,7 +16,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
 
   @tag :integration
   test "the saved-call probe verifies microphone audio, a spoken response and hangup without a hosted model" do
-    exercise("morse", "morse")
+    exercise("morse_code", "morse")
   end
 
   for {provider, model, tag} <- LiveModels.conversational_speech() do
@@ -313,8 +313,8 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
 
     case scenario do
       :clock ->
-        seq = exchange.("clock", 0, if(provider == "morse", do: :local, else: :clock))
-        if provider != "morse", do: exchange.("sound", seq, :pong)
+        seq = exchange.("clock", 0, if(provider == "morse_code", do: :local, else: :clock))
+        if provider != "morse_code", do: exchange.("sound", seq, :pong)
 
       :overlap ->
         first = exchange.(nil, 0, :welcome)
@@ -345,7 +345,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
           is_integer(ms) and ms > 0,
           do: ms
 
-    assert length(audible) >= if(provider == "morse", do: 1, else: 2)
+    assert length(audible) >= if(provider == "morse_code", do: 1, else: 2)
     IO.puts("WebRTC #{model} completed egress #{Enum.sum(audible)} ms")
 
     if model == "live-3" do
@@ -380,7 +380,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       usage.provider["name"] == binding.provider and usage.provider["model"] == binding.model
   end
 
-  defp required_keys("morse", _), do: []
+  defp required_keys("morse_code", _), do: []
 
   defp required_keys("fish_audio", "live-3"),
     do: [{"fish_audio", "FISHAUDIO_API_KEY"}, {"openai", "OPENAI_API_KEY"}]
@@ -422,7 +422,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       end
 
     tools =
-      if provider == "morse",
+      if provider == "morse_code",
         do: %{},
         else: %{"get_current_time" => %{type: "platform", tool: "get_current_time"}}
 
@@ -471,7 +471,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     """
   end
 
-  defp settings("morse"),
+  defp settings("morse_code"),
     do: %{
       unit_duration_ms: 40,
       window_duration_ms: 20,
@@ -481,7 +481,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
 
   defp settings(_), do: %{}
 
-  defp sample("morse", _) do
+  defp sample("morse_code", _) do
     {:ok, config} = Config.new(sample_rate: 48_000, unit_duration_ms: 40)
     {:ok, pcm} = Encoder.encode(config, "HI")
     pcm

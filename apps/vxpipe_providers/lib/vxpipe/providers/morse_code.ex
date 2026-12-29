@@ -3,7 +3,7 @@ defmodule Vxpipe.Providers.MorseCode do
   @behaviour Vxpipe.Providers.Profiled
 
   @impl true
-  def capabilities(:morsecode) do
+  def capabilities(:built_in) do
     %{
       stt: __MODULE__.STTSession,
       tts: __MODULE__.TTSSession,
@@ -11,7 +11,7 @@ defmodule Vxpipe.Providers.MorseCode do
     }
   end
 
-  def capabilities(:morsecode_api) do
+  def capabilities(:remote) do
     %{
       credential: __MODULE__.Remote.Credential,
       credential_validation: __MODULE__.Remote.CredentialValidation,

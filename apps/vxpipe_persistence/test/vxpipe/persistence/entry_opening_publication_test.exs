@@ -54,7 +54,7 @@ defmodule Vxpipe.Persistence.EntryOpeningPublicationTest do
     assert historical.plan.participants["__entry__"].opening.text == "Welcome"
 
     assert historical.plan.participants["__entry__"].capabilities.text_to_speech.provider ==
-             "morse"
+             "morse_code"
 
     upgraded =
       legacy
@@ -83,7 +83,9 @@ defmodule Vxpipe.Persistence.EntryOpeningPublicationTest do
 
     assert {:ok, _} = FlowAuthoring.publish(operator, tenant.key, id, 2, options)
     assert {:ok, restored} = FlowAuthoring.publish(author, tenant.key, id, 1, options)
-    assert restored.source["defaults"]["capabilities"]["text_to_speech"]["provider"] == "morse"
+
+    assert restored.source["defaults"]["capabilities"]["text_to_speech"]["provider"] ==
+             "morse_code"
   end
 
   defp legacy_source do
@@ -98,8 +100,8 @@ defmodule Vxpipe.Persistence.EntryOpeningPublicationTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          speech_to_text: %{provider: "morse_code", model: "morse"},
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{

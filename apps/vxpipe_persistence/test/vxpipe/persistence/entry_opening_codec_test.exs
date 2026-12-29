@@ -33,12 +33,30 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
     assert decoded == plan
   end
 
+  test "released Morse plan bytes reopen, start, and retain their replay digest" do
+    {_, plan} = compile_entry_flow(%{type: "text", text: "Hello."})
+    pinned = plan |> ResolvedPlanCodec.encode() |> :erlang.binary_to_term([:safe])
+
+    original =
+      put_in(pinned.participants["__entry__"].capabilities.text_to_speech.provider, "morse")
+
+    bytes = :erlang.term_to_binary(original, [:deterministic])
+
+    assert {:ok, decoded} = ResolvedPlanCodec.decode(bytes)
+    assert {:ok, _} = PlanStartup.opening_runtime(decoded, [])
+    assert decoded.participants["__entry__"].capabilities.text_to_speech.provider == "morse_code"
+    assert decoded == plan
+    assert pinned.participants["caller"].capabilities.speech_to_text.provider == "morse"
+    assert ResolvedPlanCodec.encode(decoded) == bytes
+    assert_started(decoded)
+  end
+
   test "entry text opening, voice and recorded path round-trip and start" do
     {_flow, plan} = compile_entry_flow(%{type: "text", text: "Thanks for calling."})
     entry = Map.fetch!(plan.participants, "__entry__")
 
     assert entry.opening == %OpeningAudio{type: :text, text: "Thanks for calling.", url: nil}
-    assert entry.capabilities.text_to_speech.provider == "morse"
+    assert entry.capabilities.text_to_speech.provider == "morse_code"
     assert entry.opening_voice_path == @inherited_path
 
     assert {:ok, decoded} = plan |> ResolvedPlanCodec.encode() |> ResolvedPlanCodec.decode()
@@ -94,6 +112,16 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
         Map.new(participants, fn {id, participant} ->
           {binding, fields} = Map.pop!(participant.capabilities, :llm)
           stored = if binding, do: %{binding | kind: :model_inference}
+
+          fields =
+            Map.new(Map.to_list(fields), fn
+              {kind, %CapabilitySelection{provider: "morse_code"} = value} ->
+                {kind, %{value | provider: "morse"}}
+
+              entry ->
+                entry
+            end)
+
           {id, %{participant | capabilities: Map.put(fields, :model_inference, stored)}}
         end)
       end)

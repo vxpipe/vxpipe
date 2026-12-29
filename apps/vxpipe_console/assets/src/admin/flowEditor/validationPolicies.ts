@@ -48,7 +48,7 @@ function capability(fields: Fields, value: unknown, path: string[]): void {
   fields.text(selection.provider, [...path, "provider"], 256);
   fields.text(selection.model, [...path, "model"], 256);
   if (selection.credential_name !== undefined) {
-    if (selection.provider === "morse" || selection.provider === "fixture") fields.issue([...path, "credential_name"], "is not supported for a local provider");
+    if (selection.provider === "morse_code" || selection.provider === "fixture") fields.issue([...path, "credential_name"], "is not supported for a local provider");
     else fields.identifier(selection.credential_name, [...path, "credential_name"]);
   }
   for (const name of ["options", "provider_options"]) if (selection[name] !== undefined) {

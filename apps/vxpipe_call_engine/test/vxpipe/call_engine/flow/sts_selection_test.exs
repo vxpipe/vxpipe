@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.Flow.STSSelectionTest do
   alias Vxpipe.CallEngine.{Flow, CallInvocation, FlowCompiler}
 
   test "the removed output recognizer is rejected in an agent or call default" do
-    speech = %{provider: "morse", model: "morse"}
+    speech = %{provider: "morse_code", model: "morse"}
     agent = %{speech_to_speech: speech}
 
     assert {:error, error} =
@@ -25,7 +25,7 @@ defmodule Vxpipe.CallEngine.Flow.STSSelectionTest do
   end
 
   test "inactive response selections stay out of the selected runtime" do
-    speech = %{provider: "morse", model: "morse"}
+    speech = %{provider: "morse_code", model: "morse"}
     llm = %{provider: "fixture", model: "echo"}
 
     assert {:ok, native} =
@@ -36,7 +36,7 @@ defmodule Vxpipe.CallEngine.Flow.STSSelectionTest do
              })
 
     native_caps = native.participants["assistant"].capabilities
-    assert native_caps.speech_to_speech.provider == "morse"
+    assert native_caps.speech_to_speech.provider == "morse_code"
     assert is_nil(native_caps.llm) and is_nil(native_caps.text_to_speech)
   end
 
@@ -46,23 +46,23 @@ defmodule Vxpipe.CallEngine.Flow.STSSelectionTest do
                compile_with_agent_caps(
                  %{
                    speech_to_speech: %{
-                     provider: "morse",
+                     provider: "morse_code",
                      model: "morse",
                      options: %{turn_control: turn_control}
                    }
                  },
-                 %{speech_to_text: %{provider: "morse", model: "morse", options: %{}}}
+                 %{speech_to_text: %{provider: "morse_code", model: "morse", options: %{}}}
                )
 
       caps = plan.participants["assistant"].capabilities
-      assert caps.speech_to_speech.provider == "morse"
+      assert caps.speech_to_speech.provider == "morse_code"
       assert caps.speech_to_speech.options == %{"turn_control" => turn_control}
     end
 
     assert {:error, _} =
              compile_with_agent_caps(%{
                speech_to_speech: %{
-                 provider: "morse",
+                 provider: "morse_code",
                  model: "morse",
                  options: %{turn_control: "automatic"}
                }
@@ -72,12 +72,12 @@ defmodule Vxpipe.CallEngine.Flow.STSSelectionTest do
   test "caller STT may coexist with agent STS" do
     assert {:ok, plan} =
              compile_with_agent_caps(
-               %{speech_to_speech: %{provider: "morse", model: "morse", options: %{}}},
-               %{speech_to_text: %{provider: "morse", model: "morse", options: %{}}}
+               %{speech_to_speech: %{provider: "morse_code", model: "morse", options: %{}}},
+               %{speech_to_text: %{provider: "morse_code", model: "morse", options: %{}}}
              )
 
-    assert plan.participants["caller"].capabilities.speech_to_text.provider == "morse"
-    assert plan.participants["assistant"].capabilities.speech_to_speech.provider == "morse"
+    assert plan.participants["caller"].capabilities.speech_to_text.provider == "morse_code"
+    assert plan.participants["assistant"].capabilities.speech_to_speech.provider == "morse_code"
   end
 
   test "existing text-model selection still compiles unchanged" do
@@ -85,9 +85,9 @@ defmodule Vxpipe.CallEngine.Flow.STSSelectionTest do
              compile_with_agent_caps(
                %{
                  llm: %{provider: "fixture", model: "echo", options: %{}},
-                 text_to_speech: %{provider: "morse", model: "morse"}
+                 text_to_speech: %{provider: "morse_code", model: "morse"}
                },
-               %{speech_to_text: %{provider: "morse", model: "morse"}}
+               %{speech_to_text: %{provider: "morse_code", model: "morse"}}
              )
 
     caps = plan.participants["assistant"].capabilities

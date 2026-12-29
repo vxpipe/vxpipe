@@ -24,6 +24,9 @@
 
 ### Changed
 
+- Use `morse_code` as the provider for built-in Morse speech in test Flows.
+  The model remains `morse`. Existing Flows open with the new provider ID.
+  Remote speech still uses `morse_code_api`.
 - Configure the language model with `defaults.capabilities.llm` or override it
   for one agent with `participants.<agent>.capabilities.llm`. Provider discovery
   and validation use the same `llm` key.

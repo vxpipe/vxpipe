@@ -131,7 +131,7 @@ defmodule Vxpipe.Providers.RegistryTest do
              "deepgram" => [:credential, :credential_validation, :stt, :tts],
              "google" => [:credential, :credential_validation, :decisions, :llm, :sts, :stt, :tts],
              "jev" => [:credential, :credential_validation, :decisions],
-             "morse" => [:sts, :stt, :tts],
+             "morse_code" => [:sts, :stt, :tts],
              "morse_code_api" => [:credential, :credential_validation, :stt, :tts],
              "openai" => [:credential, :credential_validation, :decisions, :llm, :sts],
              "rime" => [:credential, :credential_validation, :tts],

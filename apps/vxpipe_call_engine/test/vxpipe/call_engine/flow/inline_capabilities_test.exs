@@ -57,7 +57,7 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
     entry = plan.participants["__entry__"]
     assert entry.opening.type == :text
     assert entry.opening.text == "E"
-    assert entry.capabilities.text_to_speech.provider == "morse"
+    assert entry.capabilities.text_to_speech.provider == "morse_code"
     assert entry.opening_voice_path == ["defaults", "capabilities", "text_to_speech"]
 
     overridden =
@@ -98,7 +98,7 @@ defmodule Vxpipe.CallEngine.Flow.InlineCapabilitiesTest do
 
     assert {:ok, staff_spec} = Flow.new(staff_source, resource_id: "inline", revision: 1)
     refute staff_spec.participants["support"].capabilities.speech_to_text.vad
-    assert staff_spec.participants["support"].capabilities.speech_to_text.provider == "morse"
+    assert staff_spec.participants["support"].capabilities.speech_to_text.provider == "morse_code"
     assert staff_spec.default_capabilities.speech_to_text.vad
   end
 

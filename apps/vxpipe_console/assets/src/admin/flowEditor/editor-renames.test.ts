@@ -11,7 +11,7 @@ if (base.source.participants.intake?.type === "agent") {
     capabilities: {
       llm: { provider: "fixture", model: "test" },
       text_to_speech: { provider: "elevenlabs", model: "eleven_flash_v2_5", credential_name: "office", options: { voice: "river" } },
-      speech_to_text: { provider: "morse", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     },
   };
 }

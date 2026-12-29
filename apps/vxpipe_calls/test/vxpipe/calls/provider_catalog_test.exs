@@ -28,7 +28,7 @@ defmodule Vxpipe.Calls.ProviderCatalogTest do
       refute Enum.find(providers, &(&1.id == "elevenlabs")).credential_available
 
       assert %{credential_required: false, credential_available: true} =
-               Enum.find(providers, &(&1.id == "morse"))
+               Enum.find(providers, &(&1.id == "morse_code"))
 
       assert_received {:operator_bindings_requested, @tenant}
       encoded = JSON.encode!(providers)

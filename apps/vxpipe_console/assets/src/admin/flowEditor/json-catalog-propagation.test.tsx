@@ -17,10 +17,10 @@ function elevenlabsDescriptor() {
 function mockClient() {
   const catalog: ModelCatalog = {};
   return {
-    providers: vi.fn(async () => [{ id: "elevenlabs" }, { id: "morse" }]),
+    providers: vi.fn(async () => [{ id: "elevenlabs" }, { id: "morse_code" }]),
     models: vi.fn(async (provider: string) => {
       if (provider === "elevenlabs") return [elevenlabsDescriptor()];
-      if (provider === "morse") return [{ id: "morse", name: "Morse", default: true, voices: null }];
+      if (provider === "morse_code") return [{ id: "morse", name: "Morse", default: true, voices: null }];
       return [];
     }),
     loadSelections: vi.fn(async () => {}),
@@ -71,7 +71,7 @@ test("participant JSON dialog validates an inactive TTS override with a differen
   const document: SourceDocument = structuredClone(editorFixture);
   document.source.defaults = {
     model_type: "speech_to_speech",
-    capabilities: { speech_to_speech: { provider: "morse", model: "morse" } },
+    capabilities: { speech_to_speech: { provider: "morse_code", model: "morse" } },
   } as never;
   const onChange = vi.fn();
   render(<ModelCatalogClientContext value={client}>

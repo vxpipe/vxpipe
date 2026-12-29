@@ -6,8 +6,8 @@ function document() {
   return parseSource(JSON.stringify({ schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
       llm: { provider: "google", model: "original" },
-      text_to_speech: { provider: "morse", model: "morse" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      text_to_speech: { provider: "morse_code", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     } },
     incoming_call: { caller: "caller", handled_by: "assistant" }, participants: {
     caller: { type: "human", connection: { service: "web", mode: "receive", admission: "start_call" } },
@@ -28,8 +28,8 @@ test("capability overrides can be set and cleared without changing inherited sel
   const clearedInference = setCapability(original, null, "llm", undefined);
   expect(clearedInference.source.defaults?.capabilities).not.toHaveProperty("llm");
   expect(clearedInference.source.defaults?.capabilities).toMatchObject({
-    text_to_speech: { provider: "morse", model: "morse" },
-    speech_to_text: { provider: "morse", model: "morse" },
+    text_to_speech: { provider: "morse_code", model: "morse" },
+    speech_to_text: { provider: "morse_code", model: "morse" },
   });
   const clearedAll = setCapability(
     setCapability(clearedInference, null, "text_to_speech", undefined),

@@ -3,8 +3,8 @@ import { openedVoiceSelection } from "./voice-summaries";
 import { validateSource } from "./validation";
 import type { FlowSource } from "./types";
 
-const tts = { provider: "morse", model: "morse" };
-const stt = { provider: "morse", model: "morse" };
+const tts = { provider: "morse_code", model: "morse" };
+const stt = { provider: "morse_code", model: "morse" };
 const llm = { provider: "fixture", model: "test" };
 
 function base(): FlowSource {

@@ -2,7 +2,7 @@
   "bases": {
     "keypad": {
       "schema_version": "20261128.01",
-      "defaults": {"model_type": "llm", "capabilities": {"llm": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse", "model": "morse"}, "speech_to_text": {"provider": "morse", "model": "morse"}}},
+      "defaults": {"model_type": "llm", "capabilities": {"llm": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse_code", "model": "morse"}, "speech_to_text": {"provider": "morse_code", "model": "morse"}}},
       "incoming_call": {
         "caller": "caller",
         "handled_by": "assistant"
@@ -72,7 +72,7 @@
     },
     "incoming": {
       "schema_version": "20261128.01",
-      "defaults": {"model_type": "llm", "capabilities": {"llm": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse", "model": "morse"}, "speech_to_text": {"provider": "morse", "model": "morse"}}},
+      "defaults": {"model_type": "llm", "capabilities": {"llm": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse_code", "model": "morse"}, "speech_to_text": {"provider": "morse_code", "model": "morse"}}},
       "incoming_call": {
         "caller": "caller",
         "handled_by": "assistant"
@@ -102,7 +102,7 @@
     },
     "outgoing": {
       "schema_version": "20261128.01",
-      "defaults": {"model_type": "llm", "capabilities": {"llm": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse", "model": "morse"}, "speech_to_text": {"provider": "morse", "model": "morse"}}},
+      "defaults": {"model_type": "llm", "capabilities": {"llm": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse_code", "model": "morse"}, "speech_to_text": {"provider": "morse_code", "model": "morse"}}},
       "participants": {
         "caller": {
           "type": "human",
@@ -1964,7 +1964,7 @@
             "speech_to_text"
           ],
           "value": {
-            "provider": "morse",
+            "provider": "morse_code",
             "model": "morse",
             "vad": true
           }
@@ -1983,7 +1983,7 @@
             "speech_to_text"
           ],
           "value": {
-            "provider": "morse",
+            "provider": "morse_code",
             "model": "morse",
             "vad": false
           }
@@ -2002,7 +2002,7 @@
             "speech_to_text"
           ],
           "value": {
-            "provider": "morse",
+            "provider": "morse_code",
             "model": "morse",
             "vad": "false"
           }
@@ -2026,7 +2026,7 @@
             "speech_to_text"
           ],
           "value": {
-            "provider": "morse",
+            "provider": "morse_code",
             "model": "morse",
             "vad": null
           }
@@ -2050,7 +2050,7 @@
             "text_to_speech"
           ],
           "value": {
-            "provider": "morse",
+            "provider": "morse_code",
             "model": "morse",
             "vad": false
           }
@@ -2074,7 +2074,7 @@
             "output_speech_to_text"
           ],
           "value": {
-            "provider": "morse",
+            "provider": "morse_code",
             "model": "morse"
           }
         }

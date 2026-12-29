@@ -143,8 +143,8 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "morse_code_api"}),
     do: Registry.resolve_capability("morse_code_api", :tts)
 
-  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "morse"}),
-    do: Registry.resolve_capability("morse", :stt)
+  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "morse_code"}),
+    do: Registry.resolve_capability("morse_code", :stt)
 
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model})
       when provider in ["google", "fish_audio"] do
@@ -160,16 +160,16 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   def adapter(%CapabilitySelection{
         kind: :speech_to_speech,
-        provider: "morse",
+        provider: "morse_code",
         model: "morse-duplex"
       }),
       do: {:ok, DuplexSTSSession}
 
-  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "morse"}),
-    do: Registry.resolve_capability("morse", :sts)
+  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "morse_code"}),
+    do: Registry.resolve_capability("morse_code", :sts)
 
-  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "morse"}),
-    do: Registry.resolve_capability("morse", :tts)
+  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "morse_code"}),
+    do: Registry.resolve_capability("morse_code", :tts)
 
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: provider}) do
     with {:ok, _} <- Vxpipe.CallEngine.Speech.STTOfferings.installed(provider),
@@ -179,7 +179,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(_selection), do: {:error, :unsupported_capability}
 
   def credential_required?(%CapabilitySelection{provider: provider}),
-    do: provider not in ["fixture", "morse"]
+    do: provider not in ["fixture", "morse_code"]
 
   defdelegate speech_options(selection), to: Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions
 
@@ -193,14 +193,14 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     do: validate_provider(InworldTTSSession, options)
 
   defp validate_speech(
-         %{provider: "morse", credential_name: nil, kind: :speech_to_text},
+         %{provider: "morse_code", credential_name: nil, kind: :speech_to_text},
          options
        ),
        do: validate_provider(Vxpipe.Providers.MorseCode.STTSession, options)
 
   defp validate_speech(
          %{
-           provider: "morse",
+           provider: "morse_code",
            credential_name: nil,
            kind: :speech_to_speech,
            model: "morse-duplex"
@@ -211,13 +211,16 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   end
 
   defp validate_speech(
-         %{provider: "morse", credential_name: nil, kind: :speech_to_speech},
+         %{provider: "morse_code", credential_name: nil, kind: :speech_to_speech},
          options
        ) do
     validate_provider(Vxpipe.Providers.MorseCode.STSSession, options)
   end
 
-  defp validate_speech(%{provider: "morse", credential_name: nil, kind: :text_to_speech}, options) do
+  defp validate_speech(
+         %{provider: "morse_code", credential_name: nil, kind: :text_to_speech},
+         options
+       ) do
     validate_provider(Vxpipe.Providers.MorseCode.TTSSession, options)
   end
 

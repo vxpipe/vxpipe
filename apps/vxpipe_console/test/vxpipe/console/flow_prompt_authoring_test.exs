@@ -555,8 +555,8 @@ defmodule Vxpipe.Console.FlowPromptAuthoringTest do
         "model_type" => "llm",
         "capabilities" => %{
           "llm" => %{"provider" => "fixture", "model" => "test"},
-          "speech_to_text" => %{"provider" => "morse", "model" => "morse"},
-          "text_to_speech" => %{"provider" => "morse", "model" => "morse"}
+          "speech_to_text" => %{"provider" => "morse_code", "model" => "morse"},
+          "text_to_speech" => %{"provider" => "morse_code", "model" => "morse"}
         }
       },
       "call_variables" => %{
@@ -609,7 +609,7 @@ defmodule Vxpipe.Console.FlowPromptAuthoringTest do
           "name" => "Billing team",
           "model_type" => "speech_to_speech",
           "capabilities" => %{
-            "speech_to_speech" => %{"provider" => "morse", "model" => "morse"}
+            "speech_to_speech" => %{"provider" => "morse_code", "model" => "morse"}
           },
           "prompt" => speech_prompt,
           "prompt_mentions" => [

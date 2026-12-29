@@ -28,7 +28,7 @@
       "transfers": [],
       "capabilities": {
         "speech_to_speech": {
-          "provider": "morse",
+          "provider": "morse_code",
           "model": "morse",
           "options": {}
         }

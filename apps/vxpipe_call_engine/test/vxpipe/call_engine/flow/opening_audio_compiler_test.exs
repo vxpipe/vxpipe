@@ -262,7 +262,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
                revision: 7
              )
 
-    assert flow.participants["__entry__"].capabilities.text_to_speech.provider == "morse"
+    assert flow.participants["__entry__"].capabilities.text_to_speech.provider == "morse_code"
 
     bad_entry = %{
       type: "entry",
@@ -293,7 +293,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
     entry = plan.participants["__entry__"]
     assert entry.opening.type == :text
     assert entry.opening.text == "Hi"
-    assert entry.capabilities.text_to_speech.provider == "morse"
+    assert entry.capabilities.text_to_speech.provider == "morse_code"
     assert entry.opening_voice_path == ["defaults", "capabilities", "text_to_speech"]
     refute Map.has_key?(entry.opening, :text_to_speech)
     assert CapabilityRequirements.credentials(flow) == []
@@ -335,7 +335,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
     assert {:ok, oflow} = Flow.new(overridden, resource_id: "support", revision: 7)
     assert {:ok, oplan} = FlowCompiler.compile(oflow, invocation(), registries())
     oentry = oplan.participants["__entry__"]
-    assert oentry.capabilities.text_to_speech.provider == "morse"
+    assert oentry.capabilities.text_to_speech.provider == "morse_code"
 
     assert oentry.opening_voice_path == [
              "participants",
@@ -354,7 +354,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
       })
 
     assert {:ok, fflow} = Flow.new(file_input, resource_id: "support", revision: 7)
-    assert fflow.participants["__entry__"].capabilities.text_to_speech.provider == "morse"
+    assert fflow.participants["__entry__"].capabilities.text_to_speech.provider == "morse_code"
     assert {:ok, fplan} = FlowCompiler.compile(fflow, invocation(), registries())
     fentry = fplan.participants["__entry__"]
     assert fentry.opening.type == :file_url
@@ -413,7 +413,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
 
     assert {:ok, flow} = Flow.new(source, resource_id: "support", revision: 7)
     assert {:ok, plan} = FlowCompiler.compile(flow, invocation(), registries())
-    assert plan.participants["__entry__"].capabilities.text_to_speech.provider == "morse"
+    assert plan.participants["__entry__"].capabilities.text_to_speech.provider == "morse_code"
   end
 
   defp current_input do

@@ -54,6 +54,8 @@ defmodule Vxpipe.CallEngine.Flow.Capabilities do
 
   @doc false
   def canonical(value, path) when is_map(value) do
+    value = current_providers(value)
+
     case Map.keys(Map.take(value, [:llm, "llm", :model_inference, "model_inference"])) do
       [] ->
         {:ok, value}
@@ -75,6 +77,33 @@ defmodule Vxpipe.CallEngine.Flow.Capabilities do
   end
 
   def canonical(value, _path), do: {:ok, value}
+
+  defp current_providers(value) do
+    Enum.reduce([:speech_to_text, :text_to_speech, :speech_to_speech], value, fn kind, fields ->
+      fields
+      |> update_provider(kind, kind)
+      |> update_provider(Atom.to_string(kind), kind)
+    end)
+  end
+
+  defp update_provider(fields, field, kind) do
+    case Map.get(fields, field) do
+      %{"provider" => id} = selection ->
+        Map.put(fields, field, %{
+          selection
+          | "provider" => CapabilitySelection.current_provider(kind, id)
+        })
+
+      %{provider: id} = selection ->
+        Map.put(fields, field, %{
+          selection
+          | provider: CapabilitySelection.current_provider(kind, id)
+        })
+
+      _ ->
+        fields
+    end
+  end
 
   def ref(%__MODULE__{decisions: ref}, :decisions), do: ref
 

@@ -25,7 +25,7 @@ const incoming = structuredClone(editorFixture);
 incoming.source.defaults = { model_type: "llm", capabilities: {
   llm: { provider: "fixture", model: "test" },
   text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "hannah" } },
-  speech_to_text: { provider: "morse", model: "morse" },
+  speech_to_text: { provider: "morse_code", model: "morse" },
 } };
 incoming.source.participants.__entry__ = { type: "entry", opening: { type: "text", text: "Welcome to reception. This call may be recorded to help us improve our service." } };
 const outgoing = structuredClone(incoming);
@@ -127,8 +127,8 @@ export const AllPhoneNumbersInUse: Story = { args: { initial: editorFixture, pho
 const fileOpening = { type: "file_url" as const, url: "https://example.test/welcome.wav" };
 const speechDefaults = { model_type: "speech_to_speech" as const, capabilities: {
   speech_to_speech: { provider: "google", model: "gemini-live" },
-  text_to_speech: { provider: "morse", model: "morse" },
-  speech_to_text: { provider: "morse", model: "morse" },
+  text_to_speech: { provider: "morse_code", model: "morse" },
+  speech_to_text: { provider: "morse_code", model: "morse" },
 } };
 const speechOpening: SourceDocument = { ...editorFixture, source: { ...editorFixture.source, defaults: speechDefaults, participants: { ...editorFixture.source.participants, __entry__: { type: "entry", opening: fileOpening } } } };
 export const SpeechToSpeechFileOpening: Story = {

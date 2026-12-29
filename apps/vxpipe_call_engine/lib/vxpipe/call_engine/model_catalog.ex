@@ -26,7 +26,7 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
     "fireworks" => "Fireworks",
     "google" => "Google",
     "jev" => "TypeSafe",
-    "morse" => "MorseCode Local",
+    "morse_code" => "MorseCode Local",
     "morse_code_api" => "MorseCode API",
     "openai" => "OpenAI",
     "openrouter" => "OpenRouter",

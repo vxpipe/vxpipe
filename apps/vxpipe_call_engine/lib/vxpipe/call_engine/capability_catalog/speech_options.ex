@@ -324,7 +324,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
   def speech_options(%CapabilitySelection{
         kind: :speech_to_speech,
-        provider: "morse",
+        provider: "morse_code",
         model: "morse-duplex",
         options: input
       }) do
@@ -333,7 +333,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
   def speech_options(%CapabilitySelection{
         kind: :speech_to_speech,
-        provider: "morse",
+        provider: "morse_code",
         model: "morse",
         options: input
       }) do
@@ -343,10 +343,14 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     end
   end
 
-  def speech_options(%CapabilitySelection{provider: "morse", model: "morse", options: input}),
-    do: normalize(input, @morse_keys)
+  def speech_options(%CapabilitySelection{
+        provider: "morse_code",
+        model: "morse",
+        options: input
+      }),
+      do: normalize(input, @morse_keys)
 
-  def speech_options(%CapabilitySelection{kind: :speech_to_speech, provider: "morse"}) do
+  def speech_options(%CapabilitySelection{kind: :speech_to_speech, provider: "morse_code"}) do
     {:error, :unsupported_capability}
   end
 

@@ -105,7 +105,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.EntryOpeningPlanTest do
 
     tampered_selection = %CapabilitySelection{
       kind: :speech_to_text,
-      provider: "morse",
+      provider: "morse_code",
       model: "morse",
       credential_name: nil,
       options: %{},
@@ -174,7 +174,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.EntryOpeningPlanTest do
   end
 
   defp morse_voice do
-    %{provider: "morse", model: "morse", options: %{sample_rate: 48_000}}
+    %{provider: "morse_code", model: "morse", options: %{sample_rate: 48_000}}
   end
 
   defp deepgram_voice(credential_name) do

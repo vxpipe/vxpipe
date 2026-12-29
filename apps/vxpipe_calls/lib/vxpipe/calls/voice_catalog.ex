@@ -24,7 +24,7 @@ defmodule Vxpipe.Calls.VoiceCatalog do
     _, _ -> {:error, :voice_catalog_unavailable}
   end
 
-  defp credential(_authority, tenant, %{provider: "morse"}, options) do
+  defp credential(_authority, tenant, %{provider: "morse_code"}, options) do
     with {:ok, _} <- EffectiveServiceBindings.list(tenant, options), do: {:ok, %{}}
   end
 

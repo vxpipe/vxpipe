@@ -72,9 +72,9 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
 
     caps = %{
       "llm" => %{"provider" => "fixture", "model" => "test"},
-      "text_to_speech" => %{"provider" => "morse", "model" => "morse"},
-      "speech_to_text" => %{"provider" => "morse", "model" => "morse"},
-      "speech_to_speech" => %{"provider" => "morse", "model" => "morse"}
+      "text_to_speech" => %{"provider" => "morse_code", "model" => "morse"},
+      "speech_to_text" => %{"provider" => "morse_code", "model" => "morse"},
+      "speech_to_speech" => %{"provider" => "morse_code", "model" => "morse"}
     }
 
     source = %{
@@ -195,7 +195,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
         model_type: "llm",
         capabilities: %{
           llm: %{provider: "fixture", model: "test"},
-          speech_to_text: %{provider: "morse", model: "morse"}
+          speech_to_text: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{
@@ -232,7 +232,10 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
 
     fixed =
       source
-      |> put_in([:defaults, :capabilities, :text_to_speech], %{provider: "morse", model: "morse"})
+      |> put_in([:defaults, :capabilities, :text_to_speech], %{
+        provider: "morse_code",
+        model: "morse"
+      })
       |> put_in([:defaults, :capabilities, :decisions], %{provider: "fixture", model: "fixture"})
 
     assert {:ok, %{revision: 2, validation_errors: []}} =
@@ -267,7 +270,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
         model_type: "llm",
         capabilities: %{
           llm: %{provider: "fixture", model: "test"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{
@@ -318,7 +321,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
 
     fixed =
       put_in(source, [:defaults, :capabilities, :speech_to_text], %{
-        provider: "morse",
+        provider: "morse_code",
         model: "morse"
       })
 
@@ -384,7 +387,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
 
     corrected =
       put_in(source, [:participants, "staff", :capabilities], %{
-        text_to_speech: %{provider: "morse", model: "morse"}
+        text_to_speech: %{provider: "morse_code", model: "morse"}
       })
 
     assert {:ok, %{revision: 2, validation_errors: []}} =
@@ -418,9 +421,9 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
       defaults: %{
         model_type: "speech_to_speech",
         capabilities: %{
-          text_to_speech: %{provider: "morse", model: "morse"},
+          text_to_speech: %{provider: "morse_code", model: "morse"},
           speech_to_speech: %{
-            provider: "morse",
+            provider: "morse_code",
             model: "morse",
             options: %{turn_control: "provider"}
           }
@@ -435,7 +438,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
         "staff" => %{
           type: "human",
           connection: %{service: "web", mode: "receive", admission: "transfer"},
-          capabilities: %{speech_to_text: %{provider: "morse", model: "morse"}}
+          capabilities: %{speech_to_text: %{provider: "morse_code", model: "morse"}}
         }
       }
     }
@@ -452,7 +455,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
              "capabilities",
              "speech_to_text",
              "provider"
-           ]) == "morse"
+           ]) == "morse_code"
 
     assert {:ok, _} = FlowAuthoring.publish(actor, tenant.key, saved.flow_id, 1, options)
   end

@@ -195,7 +195,7 @@ test("new provider selections bind to the configured connection while model chan
 
 test.each(["llm", "text_to_speech", "speech_to_text"] as const)("%s uses integration names and only the authorized catalog", async (kind) => {
   const models = [{ id: "test", name: "Test", default: true, voices: null }];
-  render(<CapabilityFields kind={kind} path={[kind]} catalog={{ [kind]: { google: models, elevenlabs: models, morse: models } }} onChange={vi.fn()} />);
+  render(<CapabilityFields kind={kind} path={[kind]} catalog={{ [kind]: { google: models, elevenlabs: models, morse_code: models } }} onChange={vi.fn()} />);
   fireEvent.keyDown(screen.getByRole("combobox", { name: "Provider" }), { key: "ArrowDown" });
   expect((await screen.findAllByRole("option")).map(option => option.textContent)).toEqual(["Not configured", "ElevenLabs", "Google AI Studio", "MorseCode Local"]);
 });

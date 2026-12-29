@@ -15,8 +15,8 @@ function base(): FlowSource {
       model_type: "llm",
       capabilities: {
         llm: { provider: "fixture", model: "test" },
-        text_to_speech: { provider: "morse", model: "morse" },
-        speech_to_text: { provider: "morse", model: "morse" },
+        text_to_speech: { provider: "morse_code", model: "morse" },
+        speech_to_text: { provider: "morse_code", model: "morse" },
       },
     },
     participants: {
@@ -44,7 +44,7 @@ test("an LLM agent without call STT is a draft issue at the call STT path with g
 test("provider-controlled STS without call STT is valid", () => {
   const source = base();
   source.defaults!.model_type = "speech_to_speech";
-  source.defaults!.capabilities = { speech_to_speech: { provider: "morse", model: "morse" } };
+  source.defaults!.capabilities = { speech_to_speech: { provider: "morse_code", model: "morse" } };
   const issues = validateSource(source).filter((i) => i.code === "missing_model_selection");
   expect(issues).toEqual([]);
 });
@@ -53,7 +53,7 @@ test("externally controlled STS without call STT is a draft issue", () => {
   const source = base();
   source.defaults!.model_type = "speech_to_speech";
   source.defaults!.capabilities = {
-    speech_to_speech: { provider: "morse", model: "morse", options: { turn_control: "external" } },
+    speech_to_speech: { provider: "morse_code", model: "morse", options: { turn_control: "external" } },
   };
   const issues = validateSource(source).filter((i) => i.code === "missing_model_selection");
   expect(issues).toContainEqual(
@@ -65,7 +65,7 @@ test("hybrid turn control without call STT is a draft issue", () => {
   const source = base();
   source.defaults!.model_type = "speech_to_speech";
   source.defaults!.capabilities = {
-    speech_to_speech: { provider: "morse", model: "morse", options: { turn_control: "hybrid" } },
+    speech_to_speech: { provider: "morse_code", model: "morse", options: { turn_control: "hybrid" } },
   };
   const issues = validateSource(source).filter((i) => i.code === "missing_model_selection");
   expect(issues).toContainEqual(
@@ -77,8 +77,8 @@ test("a staff STT override survives reload and works with no call STT", () => {
   const source = base();
   source.defaults!.model_type = "speech_to_speech";
   source.defaults!.capabilities = {
-    speech_to_speech: { provider: "morse", model: "morse" },
-    text_to_speech: { provider: "morse", model: "morse" },
+    speech_to_speech: { provider: "morse_code", model: "morse" },
+    text_to_speech: { provider: "morse_code", model: "morse" },
   };
   source.participants.specialist = {
     type: "human",

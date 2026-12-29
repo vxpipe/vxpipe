@@ -9,8 +9,8 @@ document.source.defaults = {
   model_type: "llm",
   capabilities: {
     llm: { provider: "google", model: "gemini-2.5-flash" },
-    text_to_speech: { provider: "morse", model: "morse" },
-    speech_to_text: { provider: "morse", model: "morse" },
+    text_to_speech: { provider: "morse_code", model: "morse" },
+    speech_to_text: { provider: "morse_code", model: "morse" },
   },
 };
 const saved = () => createEditorState({ document, saved: { flowId: "appointments", revision: 3, publishedRevision: 2 } });
@@ -18,7 +18,7 @@ const editName = (state: ReturnType<typeof saved>, name: string) => editorReduce
 
 test("publication follows the effective speech model and the independently inherited language model", () => {
   const initial = fishSpeechFixture("live-3", "missing");
-  initial.source.defaults!.capabilities!.text_to_speech = { provider: "morse", model: "morse" };
+  initial.source.defaults!.capabilities!.text_to_speech = { provider: "morse_code", model: "morse" };
   const state = createEditorState({ document: initial });
   const publish = { type: "start", action: "publish" } as const;
   const save = editorReducer(state, { type: "start", action: "save" }, modelCatalogFixture);
