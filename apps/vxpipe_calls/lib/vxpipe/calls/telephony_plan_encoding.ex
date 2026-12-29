@@ -11,6 +11,7 @@ defmodule Vxpipe.Calls.TelephonyPlanEncoding do
     |> map_requests(&wire_settings/1)
     |> omit_empty_requests()
     |> omit_ordinary_call()
+    |> omit_unset(:origin)
     |> omit_unset(:phone_handler)
     |> :erlang.term_to_binary([:deterministic])
   end
@@ -22,6 +23,7 @@ defmodule Vxpipe.Calls.TelephonyPlanEncoding do
       |> Map.put_new(:data_requests, %{})
       |> map_requests(&Map.put_new(&1, :retry_mode, :agent))
       |> Map.put_new(:diagnostic, false)
+      |> Map.put_new(:origin, nil)
       |> Map.put_new(:phone_handler, nil)
 
   defp omit_ordinary_call(%{diagnostic: false} = plan), do: Map.delete(plan, :diagnostic)

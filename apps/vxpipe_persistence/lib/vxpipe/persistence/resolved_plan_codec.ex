@@ -16,7 +16,7 @@ defmodule Vxpipe.Persistence.ResolvedPlanCodec do
            :erlang.binary_to_term(encoded, [:safe]),
          true <- Flow.supported_schema_version?(version),
          %{participants: participants} when is_map(participants) or is_nil(participants) <- plan,
-         plan <- TelephonyPlanEncoding.upgrade(plan),
+         %{origin: nil} = plan <- TelephonyPlanEncoding.upgrade(plan),
          true <- current_fields?(plan) do
       {:ok, plan}
     else

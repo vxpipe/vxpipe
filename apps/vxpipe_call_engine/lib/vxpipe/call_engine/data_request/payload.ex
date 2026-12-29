@@ -25,7 +25,7 @@ defmodule Vxpipe.CallEngine.DataRequest.Payload do
         call_id: attempt.call_id,
         agent: %{participant_id: attempt.participant_id},
         expires_at: DateTime.to_iso8601(attempt.expires_at),
-        flow: %{flow_id: flow.flow_id, name: flow.name, published_version: flow.published_version},
+        flow: identity(flow),
         caller: caller,
         variables: variables
       })
@@ -38,6 +38,12 @@ defmodule Vxpipe.CallEngine.DataRequest.Payload do
   end
 
   def encode(_, _), do: {:error, :incomplete_context}
+
+  defp identity(%{flow_id: _, name: _, published_version: version} = flow)
+       when map_size(flow) == 3 and is_integer(version) and version > 0, do: flow
+
+  defp identity(%{flow_id: _, name: _, draft: true, draft_id: revision} = flow)
+       when map_size(flow) == 4 and is_integer(revision) and revision > 0, do: flow
 
   # Providers sometimes put a complete SIP address in the display name.
   defp display_name(value) do

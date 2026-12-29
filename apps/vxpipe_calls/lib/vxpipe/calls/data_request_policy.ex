@@ -71,26 +71,58 @@ defmodule Vxpipe.Calls.DataRequestPolicy do
     end
   end
 
+  defp pin_publication(flow, revision, %{origin: :flow_editor_dialer} = plan, bindings) do
+    identity = %{
+      name: flow.name,
+      flow_id: revision.flow_id,
+      draft: true,
+      draft_id: revision.revision
+    }
+
+    bind(plan, bindings, identity)
+  end
+
   defp pin_publication(flow, revision, plan, bindings) do
     with %{version: version, revision: selected} when selected == revision.revision <-
            revision.publication,
-         true <- not is_nil(revision.published_at),
-         identity = %{name: flow.name, flow_id: revision.flow_id, published_version: version},
-         prepared = %{
-           plan
-           | data_requests:
-               Map.new(bindings, fn {key, value} -> {key, Map.put(value, :flow, identity)} end)
-         },
-         true <- Vxpipe.CallEngine.DataRequest.Plan.valid?(prepared) do
-      {:ok, prepared}
+         true <- not is_nil(revision.published_at) do
+      bind(plan, bindings, %{
+        name: flow.name,
+        flow_id: revision.flow_id,
+        published_version: version
+      })
     else
-      _ ->
-        FlowValidation.invalid(
-          :invalid_flow,
-          "The flow is invalid.",
-          ["participants"],
-          "data requests need a named published flow and an unseeded success field"
-        )
+      _ -> invalid_binding(plan)
     end
+  end
+
+  defp bind(plan, bindings, identity) do
+    prepared = %{
+      plan
+      | data_requests:
+          Map.new(bindings, fn {key, value} -> {key, Map.put(value, :flow, identity)} end)
+    }
+
+    if Vxpipe.CallEngine.DataRequest.Plan.valid?(prepared),
+      do: {:ok, prepared},
+      else: invalid_binding(plan)
+  end
+
+  defp invalid_binding(%{origin: :flow_editor_dialer}) do
+    FlowValidation.invalid(
+      :invalid_flow,
+      "The flow is invalid.",
+      ["participants"],
+      "data requests need a named saved draft and an unseeded success field"
+    )
+  end
+
+  defp invalid_binding(_) do
+    FlowValidation.invalid(
+      :invalid_flow,
+      "The flow is invalid.",
+      ["participants"],
+      "data requests need a named published flow and an unseeded success field"
+    )
   end
 end

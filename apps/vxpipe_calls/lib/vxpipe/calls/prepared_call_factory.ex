@@ -24,23 +24,28 @@ defmodule Vxpipe.Calls.PreparedCallFactory do
          {:ok, flow} <- outgoing_destination(flow, Keyword.get(options, :outgoing_to)),
          :ok <- FlowCredentials.check(flow, revision.tenant_key, options),
          {:ok, references} <- FlowCallerIds.prepare(flow, revision.tenant_key, options),
-         {:ok, invocation} <- invocation(revision, initial_variables, transport, options),
-         {:ok, plan} <-
-           CallPlanCompiler.compile(
-             flow,
-             invocation,
-             Keyword.put(
-               options,
-               :agent_protocol,
-               Map.get(revision.compiled_metadata, "agent_protocol")
-             )
-           ),
+         {:ok, plan} <- compile(flow, revision, initial_variables, transport, options),
          {:ok, plan} <- Vxpipe.Calls.DataRequestPolicy.pin(flow, revision, plan, options),
          :ok <- FlowCallerIds.verify_plan(plan, references),
          {:ok, plan} <- FlowCredentials.pin(flow, plan, options),
          {:ok, plan} <- Vxpipe.CallEngine.prepare_call_audio(plan, options) do
       plan = Vxpipe.Calls.ProbePolicy.pin(plan, options)
       {:ok, prepared_call(plan, revision.routes, initial_variables, options)}
+    end
+  end
+
+  @doc "Compiles locally for a saved revision, without provider inventory or audio requests."
+  def compile(flow, revision, initial_variables, transport, options) do
+    with {:ok, invocation} <- invocation(revision, initial_variables, transport, options) do
+      CallPlanCompiler.compile(
+        flow,
+        invocation,
+        Keyword.put(
+          options,
+          :agent_protocol,
+          Map.get(revision.compiled_metadata, "agent_protocol")
+        )
+      )
     end
   end
 
@@ -95,7 +100,8 @@ defmodule Vxpipe.Calls.PreparedCallFactory do
     )
   end
 
-  defp prepared_call(%ResolvedCallPlan{} = plan, routes, initial_variables, options) do
+  @doc false
+  def prepared_call(%ResolvedCallPlan{} = plan, routes, initial_variables, options) do
     %PreparedCall{
       id: plan.call_id,
       tenant_key: plan.tenant_id,

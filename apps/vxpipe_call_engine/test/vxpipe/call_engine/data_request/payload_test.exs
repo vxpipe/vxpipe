@@ -9,6 +9,31 @@ defmodule Vxpipe.CallEngine.DataRequest.PayloadTest do
     %{attempt: %{attempt | caller_messages: ["Hello", "My reference is C42"]}}
   end
 
+  test "a dialer request exposes only the pinned draft identity and omits the publication", %{
+    attempt: attempt
+  } do
+    draft = %{flow_id: "support", name: "Support", draft: true, draft_id: 7}
+    attempt = put_in(attempt.binding.flow, draft)
+    facts = %{response_token: "fixture", caller_id_number: "+1234567890"}
+    assert {:ok, bytes} = Payload.encode(attempt, facts)
+    assert {:ok, ^bytes} = Payload.encode(attempt, facts)
+
+    assert JSON.decode!(bytes)["flow"] == %{
+             "flow_id" => "support",
+             "name" => "Support",
+             "draft" => true,
+             "draft_id" => 7
+           }
+
+    assert JSON.decode!(bytes)["caller"]["phone_number"] == "+1234567890"
+
+    assert {:error, :incomplete_context} =
+             Payload.encode(
+               put_in(attempt.binding.flow, Map.put(draft, :published_version, 4)),
+               facts
+             )
+  end
+
   test "a browser export includes only the pinned publication and the recipient's caller and variables",
        %{attempt: attempt} do
     assert {:ok, bytes} = Payload.encode(attempt, %{response_token: "fixture"})

@@ -39,8 +39,16 @@ defmodule Vxpipe.CallEngine.DataRequest.PlanLawsTest do
     )
   end
 
+  # Origin is assigned after the saved revision has passed editor authorization.
+  laws "only a dialer can send the exact saved revision in a draft binding" do
+    law(admitted(), expects: Plan.draft?(true, 2, 2))
+    law(ordinary(), expects: not Plan.draft?(false, 2, 2))
+    law(different(), expects: not Plan.draft?(true, 2, 1))
+    law(missing(), expects: not Plan.draft?(true, 0, 0))
+  end
+
   # Publication lookup supplies an integer version distinct from the draft revision.
-  laws "only published revisions have authority" do
+  laws "a normal publication must have a positive version" do
     law(unpublished(), expects: not Plan.positive?(0))
     law(unknown(), expects: not Plan.positive?(nil))
     law(first(), expects: Plan.positive?(1))

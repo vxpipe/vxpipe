@@ -34,6 +34,7 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan do
   ]
   defstruct @enforce_keys ++
               [
+                origin: nil,
                 data_requests: %{},
                 diagnostic: false,
                 tenant_timezone: "UTC",
@@ -122,6 +123,10 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan do
   @doc false
   def data_module?(module), do: module in @data_modules or module in @briefing_tag_modules
 
+  @doc "Only the private editor admission path can select this origin."
+  def dialer?(%{origin: :flow_editor_dialer}), do: true
+  def dialer?(_), do: false
+
   @doc "Participants with ordinary media, connection and inspection roles."
   def room_participants(plan), do: Map.delete(plan.participants, "__entry__")
 
@@ -147,6 +152,7 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan do
           call_id: String.t(),
           room_id: String.t(),
           transport: :web,
+          origin: nil | :flow_editor_dialer,
           diagnostic: boolean(),
           entry_caller: String.t(),
           entry_receiver: String.t(),

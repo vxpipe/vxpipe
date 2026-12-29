@@ -48,10 +48,15 @@ defmodule Vxpipe.Calls.FlowAuthoring do
     with :ok <- FlowAuthorization.authorize(authority, :write, tenant_key) do
       options = Keyword.put(options, :require_explicit_tts_voice, true)
 
-      if tenant_services_only?(authority),
-        do: {:ok, Keyword.put(options, :service_authoring_owner, {:tenant, tenant_key})},
-        else: {:ok, Keyword.delete(options, :service_authoring_owner)}
+      {:ok, service_options(authority, tenant_key, options)}
     end
+  end
+
+  @doc "Apply the editor's service visibility after checking write authority."
+  def service_options(authority, tenant_key, options) do
+    if tenant_services_only?(authority),
+      do: Keyword.put(options, :service_authoring_owner, {:tenant, tenant_key}),
+      else: Keyword.delete(options, :service_authoring_owner)
   end
 
   defp tenant_services_only?(%Principal{}), do: true

@@ -262,7 +262,7 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
   # Construct the stored layout independently of the current encoder.
   defp legacy_bytes(plan) do
     plan
-    |> Map.drop([:phone_handler, :diagnostic, :data_requests])
+    |> Map.drop([:origin, :phone_handler, :diagnostic, :data_requests])
     |> Map.update!(:participants, fn participants ->
       Map.new(participants, fn {id, participant} ->
         {binding, fields} = Map.pop!(participant.capabilities, :llm)

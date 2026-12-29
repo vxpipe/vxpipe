@@ -1432,6 +1432,60 @@ defmodule Vxpipe.Calls.FlowsTest do
     end
   end
 
+  test "the dialer signs the exact saved revision even when it is also published",
+       %{tenant: tenant, options: options} do
+    options = Keyword.put(options, :data_destination_repository, {__MODULE__, :destination})
+
+    actor = %Vxpipe.Identity.Principal{
+      user_public_id: "author",
+      session_public_id: "editor",
+      account_kind: :member,
+      grants: MapSet.new(["flows.read", "flows.write"]),
+      assigned_tenants: %{tenant.key => :read_write},
+      all_tenant_actions: MapSet.new()
+    }
+
+    assert {:ok, draft} = Flows.save(tenant.key, data_source(), options)
+
+    for action <- [:unpublished, :publish] do
+      if action == :publish,
+        do: assert({:ok, _} = Flows.publish(tenant.key, draft.flow_id, draft.revision, options))
+
+      assert {:ok, check} =
+               Vxpipe.Calls.Dialer.Draft.check(
+                 actor,
+                 tenant.key,
+                 draft.flow_id,
+                 draft.revision,
+                 options
+               )
+
+      assert {:ok, call} = Vxpipe.Calls.Dialer.Draft.build(actor, check, options)
+      plan = call.plan
+      original = plan.data_requests["assistant"].flow
+
+      assert original == %{
+               flow_id: draft.flow_id,
+               name: "Example",
+               draft: true,
+               draft_id: draft.revision
+             }
+
+      assert Vxpipe.CallEngine.DataRequest.Plan.valid?(plan)
+      refute Vxpipe.CallEngine.DataRequest.Plan.valid?(Map.delete(plan, :origin))
+
+      for invalid <- [
+            %{original | draft_id: draft.revision + 1},
+            %{original | draft: false},
+            Map.put(original, :published_version, 1)
+          ] do
+        refute Vxpipe.CallEngine.DataRequest.Plan.valid?(
+                 put_in(plan.data_requests["assistant"].flow, invalid)
+               )
+      end
+    end
+  end
+
   test "data requests pin the live publication and cannot be seeded or prepared from a preview",
        %{tenant: tenant, options: options} do
     options = Keyword.put(options, :data_destination_repository, {__MODULE__, :destination})

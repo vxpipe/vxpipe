@@ -1,5 +1,5 @@
 defmodule Vxpipe.CallEngine.DataRequest.Plan do
-  @moduledoc "Checks that each data request action has a published, unseeded operator binding."
+  @moduledoc "Checks that each data request action has a pinned, unseeded operator binding."
   alias Vxpipe.CallEngine.Flow.DataRequest
   alias Vxpipe.CallEngine.Speech.ResponsePath
   alias Vxpipe.CallEngine.Tool.DataRequest, as: Action
@@ -103,7 +103,7 @@ defmodule Vxpipe.CallEngine.DataRequest.Plan do
 
   defp valid_binding?(
          %{
-           flow: %{flow_id: id, name: name, published_version: version},
+           flow: %{flow_id: id, name: name} = identity,
            destination: %{
              tenant: tenant,
              id: dest_id,
@@ -119,11 +119,31 @@ defmodule Vxpipe.CallEngine.DataRequest.Plan do
          plan
        ) do
     id == plan.flow_id and tenant == plan.tenant_id and is_binary(name) and name != "" and
-      is_binary(dest_id) and dest_id != "" and positive?(revision) and positive?(version) and
+      is_binary(dest_id) and dest_id != "" and positive?(revision) and identity?(identity, plan) and
       unseeded?(plan.call_variables.sections[section], variable)
   end
 
   defp valid_binding?(_, _), do: false
+  @doc false
+  def draft?(dialer, revision, expected),
+    do: dialer and positive?(revision) and revision == expected
+
+  defp identity?(%{draft: true, draft_id: revision} = identity, plan) do
+    map_size(identity) == 4 and
+      draft?(
+        Vxpipe.CallEngine.ResolvedCallPlan.dialer?(plan),
+        revision,
+        Map.get(plan, :flow_revision)
+      )
+  end
+
+  defp identity?(%{published_version: version} = identity, plan) do
+    map_size(identity) == 3 and positive?(version) and
+      not Vxpipe.CallEngine.ResolvedCallPlan.dialer?(plan)
+  end
+
+  defp identity?(_, _), do: false
+
   defp unseeded?(%{value: nil}, _), do: true
   defp unseeded?(%{value: value}, name) when is_map(value), do: not Map.has_key?(value, name)
   defp unseeded?(_, _), do: false

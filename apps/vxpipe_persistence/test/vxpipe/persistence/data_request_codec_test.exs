@@ -10,11 +10,18 @@ defmodule Vxpipe.Persistence.DataRequestCodecTest do
 
     stored =
       legacy
-      |> Map.drop([:diagnostic, :phone_handler])
+      |> Map.drop([:origin, :diagnostic, :phone_handler])
       |> :erlang.term_to_binary([:deterministic])
 
     assert {:ok, ^plan} = ResolvedPlanCodec.decode(stored)
     assert ResolvedPlanCodec.encode(plan) == stored
+  end
+
+  test "private dialer plans cannot be admitted from the public stored-call codec" do
+    for origin <- [:flow_editor_dialer, :unknown] do
+      encoded = ResolvedPlanCodec.encode(%{plan(:agent) | origin: origin})
+      assert {:error, :invalid_stored_call_plan} = ResolvedPlanCodec.decode(encoded)
+    end
   end
 
   test "automatic retry policy survives storage and affects the pinned plan digest" do
