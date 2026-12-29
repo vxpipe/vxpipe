@@ -83,13 +83,23 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
   def producer_down(state, _reason) do
     state = %{state | producer: nil, producer_monitor: nil, producer_down?: true}
 
-    if drainable_stt_failure?(state) or drainable_sts_usage?(state) do
+    if awaiting_stt_ack?(state) or drainable_stt_failure?(state) or drainable_sts_usage?(state) do
       {:noreply, begin_producer_failure_drain(state)}
     else
       retire(state.allocation)
       {:stop, :normal, state}
     end
   end
+
+  # A provider may close before the consumer acknowledges its delivered ready event.
+  # Only drain evidence already dispatched, never activate a prepared allocation.
+  defp awaiting_stt_ack?(%{
+         descriptor: %{kind: :stt},
+         events: %{awaiting: %{kind: :ready, readiness: :provider_acknowledged}}
+       }),
+       do: true
+
+  defp awaiting_stt_ack?(_state), do: false
 
   def retire(allocation) do
     Allocation.cancel(allocation)

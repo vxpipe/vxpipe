@@ -42,6 +42,8 @@
 - The Railway release job now fails if the published template uses `latest`
   or a different version. It shows the template owner which Docker image
   to set for new installations.
+- Usage records now include a recognizer that acknowledged the request and
+  disconnected while local voice activity detection was still loading.
 - The first MCP flow validation after a restart no longer spends its
   timeout loading the bundled language model catalog. VxPipe prepares
   the catalog during startup.

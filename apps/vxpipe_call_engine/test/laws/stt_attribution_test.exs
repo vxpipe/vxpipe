@@ -4,8 +4,17 @@ defmodule Vxpipe.CallEngine.STTAttributionTest do
 
   @moduletag :laws
   alias Vxpipe.CallEngine.Capability.SpeechToText.State
+  alias Vxpipe.CallEngine.Capability.SpeechToText.Usage
   alias Vxpipe.CallEngine.Speech.{ConversationalSTT, Event, LocalTurnEnd}
   alias Vxpipe.Providers.Deepgram.STTSession
+
+  # Tokens stand for exact allocations after the wrapper validates the inner event.
+  laws "only the current preparing allocation can supply early usage evidence" do
+    law(current(), expects: Usage.accept_ack?(:first, :first, :preparing))
+    law(old(), expects: not Usage.accept_ack?(:second, :first, :preparing))
+    law(absent(), expects: not Usage.accept_ack?(nil, nil, :preparing))
+    law(ready(), expects: not Usage.accept_ack?(:first, :first, :ready))
+  end
 
   # Configuration has validated the provider options. Telemetry's closed module
   # mapping and the actual disconnect are exercised at the capability boundary.

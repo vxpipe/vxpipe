@@ -36,6 +36,22 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
   def input_active?(channel), do: is_pid(input_consumer(channel))
   def input_consumer(channel), do: GenServer.call(channel, :provider_input_consumer, 5_000)
 
+  # This is usage evidence only. A prepared allocation has no authorized consumer.
+  def recognizer_acknowledged(
+        %Allocation{consumer: consumer} = allocation,
+        %Event{kind: :ready, readiness: :provider_acknowledged} = event
+      )
+      when is_pid(consumer) do
+    if Allocation.valid?(allocation) do
+      send(
+        consumer,
+        {:vxpipe_stt_acknowledged, allocation, event}
+      )
+    end
+  end
+
+  def recognizer_acknowledged(_, _), do: :ok
+
   def configure(allocation, module, descriptor, usage?, timeout),
     do:
       GenServer.call(
