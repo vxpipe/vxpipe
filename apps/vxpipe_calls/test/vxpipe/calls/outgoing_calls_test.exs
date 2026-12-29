@@ -226,8 +226,8 @@ defmodule Vxpipe.Calls.OutgoingCallsTest do
         model_type: "llm",
         capabilities: %{
           llm: %{provider: "fixture", model: "test"},
-          text_to_speech: %{provider: "morse", model: "morse"},
-          speech_to_text: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{

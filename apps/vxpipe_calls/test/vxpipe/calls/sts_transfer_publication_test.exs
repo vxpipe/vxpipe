@@ -64,7 +64,7 @@ defmodule Vxpipe.Calls.STSTransferPublicationTest do
     staff = %{
       type: "human",
       connection: %{service: "web", mode: "receive", admission: "transfer"},
-      capabilities: %{text_to_speech: %{provider: "morse", model: "morse"}}
+      capabilities: %{text_to_speech: %{provider: "morse_code", model: "morse"}}
     }
 
     for opening <- [
@@ -102,7 +102,7 @@ defmodule Vxpipe.Calls.STSTransferPublicationTest do
         model_type: "speech_to_speech",
         capabilities: %{
           speech_to_speech: native(mode),
-          speech_to_text: %{provider: "morse", model: "morse"}
+          speech_to_text: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{
@@ -121,5 +121,5 @@ defmodule Vxpipe.Calls.STSTransferPublicationTest do
     }
   end
 
-  defp native(mode), do: %{provider: "morse", model: "morse", options: %{turn_control: mode}}
+  defp native(mode), do: %{provider: "morse_code", model: "morse", options: %{turn_control: mode}}
 end
