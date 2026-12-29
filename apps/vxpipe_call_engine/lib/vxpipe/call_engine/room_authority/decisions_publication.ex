@@ -17,7 +17,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.DecisionsPublication do
   alias Vxpipe.CallEngine.Guardrails.{Emission, Evidence}
 
   alias Vxpipe.CallEngine.Usage.{
-    ArchiveProjection,
     Attribution,
     Measurement,
     Observation,
@@ -64,12 +63,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.DecisionsPublication do
           Recorder.internal_fact(recorder, kind, attrs)
         end)
 
-      recorder =
-        Enum.reduce(observations, recorder, fn observation, acc ->
-          Recorder.internal_fact(acc, :usage_observed, ArchiveProjection.attributes(observation))
-        end)
-
-      %{state | archive_recorder: recorder}
+      %{state | archive_recorder: Recorder.usage(recorder, observations)}
     else
       _invalid -> state
     end
@@ -86,12 +80,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.DecisionsPublication do
         valid_late_observation?(state, observation)
       end)
 
-    recorder =
-      Enum.reduce(valid, state.archive_recorder, fn observation, acc ->
-        Recorder.internal_fact(acc, :usage_observed, ArchiveProjection.attributes(observation))
-      end)
-
-    %{state | archive_recorder: recorder}
+    %{state | archive_recorder: Recorder.usage(state.archive_recorder, valid)}
   end
 
   def record_usage(%{} = state, _observations), do: state

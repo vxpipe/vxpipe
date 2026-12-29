@@ -129,7 +129,7 @@ defmodule Vxpipe.CallEngine.CallVariables do
         requests: Vxpipe.CallEngine.DataRequest.Ledger.new(plan, options),
         grants: grants,
         archival_port: ArchivalPort.new(Keyword.get(options, :archive_handoff)),
-        inspection_port: InspectionPort.new(plan),
+        inspection_port: InspectionPort.new(plan, options),
         source_policy: Keyword.get(options, :archive_source_policy, %{"revision" => 0}),
         global_revision: 0
       }

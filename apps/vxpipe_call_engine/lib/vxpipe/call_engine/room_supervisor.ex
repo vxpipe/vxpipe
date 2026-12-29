@@ -59,9 +59,9 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
         with {:ok, plan} <- pin_agent_protocol(plan),
              {:ok, opening_audio} <- opening_audio_settings(),
              runtime_options = Keyword.put(options, :opening_audio, opening_audio),
-             :ok <- PlanStartup.validate(plan, plan_startup_options(runtime_options)) do
-          archive = prepare_archive(options)
-          start_planned_room(plan, runtime_options, archive)
+             :ok <- PlanStartup.validate(plan, plan_startup_options(runtime_options)),
+             {:ok, incarnation, options} <- inspection(plan, runtime_options) do
+          start_planned_room(plan, incarnation, options, prepare_archive(options))
         end
 
       [_room] ->
@@ -442,9 +442,34 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
     end
   end
 
-  defp start_planned_room(plan, runtime_options, archive) do
-    incarnation_id = Id.generate(:room_incarnation)
+  defp inspection(%ResolvedCallPlan{origin: :flow_editor_dialer} = plan, options) do
+    with {:ok, incarnation, port, expiry} <-
+           Vxpipe.CallEngine.LiveInspection.Buffer.claim(
+             Keyword.get(options, :dialer_buffer),
+             plan
+           ),
+         meter when is_pid(meter) <- Keyword.get(options, :dialer_meter) do
+      policy = archive_source_policy(options)
 
+      private =
+        Keyword.merge(options,
+          recording: [enabled: false],
+          archive_handoff: nil,
+          archive: [enabled: false, source_policy: policy],
+          dialer_inspection_port: port,
+          dialer_usage: {meter, expiry}
+        )
+
+      {:ok, incarnation, private}
+    else
+      nil -> {:error, :private_meter_required}
+      _ -> {:error, :private_inspection_required}
+    end
+  end
+
+  defp inspection(_plan, options), do: {:ok, Id.generate(:room_incarnation), options}
+
+  defp start_planned_room(plan, incarnation_id, runtime_options, archive) do
     options = [
       plan: plan,
       data_request_source: Vxpipe.CallEngine.DataRequest.Destination.source(runtime_options),
@@ -460,6 +485,8 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
       archive_source_policy: archive.source_policy,
       call_lifecycle: call_lifecycle_options(runtime_options),
       live_inspection: live_inspection_options(),
+      dialer_inspection_port: Keyword.get(runtime_options, :dialer_inspection_port),
+      dialer_usage: Keyword.get(runtime_options, :dialer_usage),
       recording_configured:
         Keyword.get(Keyword.get(runtime_options, :recording, []), :enabled, false),
       recording: recording_options(plan, runtime_options),

@@ -303,6 +303,21 @@ defmodule Vxpipe.CallEngine.Guardrails.EmissionPublicationTest do
     assert :decisions_attempt in kinds
     assert :usage_observed in kinds
 
+    deadline = DateTime.add(DateTime.utc_now(), 60)
+    private = trusted_state(%{recorder | dialer_usage: {self(), deadline}})
+
+    DecisionsPublication.record(private, %{
+      report
+      | tenant_id: "t1",
+        call_id: "c1",
+        room_id: "r1",
+        incarnation_id: "i1"
+    })
+
+    assert_received {:dialer_usage, ^deadline, observations}
+    assert observations != []
+    refute Enum.any?(drain_facts(), &(&1.kind == :usage_observed))
+
     for fact <- facts do
       if fact.kind in [:decisions_evaluation, :decisions_question_result, :decisions_attempt] do
         assert :ok == DecisionsFact.validate(fact.kind, fact.payload)
@@ -752,6 +767,13 @@ defmodule Vxpipe.CallEngine.Guardrails.EmissionPublicationTest do
       %{correction | attribution: %{correction.attribution | room_id: "other"}},
       %{correction | attribution: %{correction.attribution | incarnation_id: "other"}}
     ]
+
+    private =
+      trusted_state(%{recorder | dialer_usage: {self(), DateTime.add(DateTime.utc_now(), 60)}})
+
+    DecisionsPublication.record_usage(private, invalid ++ [correction])
+    assert_received {:dialer_usage, _, [^correction]}
+    assert drain_facts() == []
 
     DecisionsPublication.record_usage(state, invalid ++ [correction])
 

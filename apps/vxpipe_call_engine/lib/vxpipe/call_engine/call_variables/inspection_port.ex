@@ -12,9 +12,10 @@ defmodule Vxpipe.CallEngine.CallVariables.InspectionPort do
   @type snapshot :: BaselineSnapshot.t() | UpdateSnapshot.t()
   @type t :: %__MODULE__{port: nil | Port.t()}
 
-  @spec new(ResolvedCallPlan.t()) :: t()
-  def new(%ResolvedCallPlan{} = plan) do
-    case Buffer.port(plan.tenant_id, plan.call_id) do
+  def new(plan), do: new(plan, [])
+
+  def new(%ResolvedCallPlan{} = plan, options) do
+    case Buffer.for_plan(plan, options) do
       {:ok, port} -> %__MODULE__{port: port}
       {:error, :unavailable} -> %__MODULE__{port: nil}
     end

@@ -4,7 +4,7 @@ defmodule Vxpipe.Persistence.UsageObservationRecord do
   alias Vxpipe.CallEngine.Usage.Observation
   alias Vxpipe.Persistence.UsageValueCodec
 
-  @spec attributes(pos_integer(), Observation.t()) :: map()
+  @spec attributes(pos_integer() | String.t(), Observation.t()) :: map()
   def attributes(call_id, %Observation{} = observation) do
     %{
       public_id: observation.id,

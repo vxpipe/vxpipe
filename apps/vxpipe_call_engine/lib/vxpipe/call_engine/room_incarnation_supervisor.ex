@@ -97,6 +97,9 @@ defmodule Vxpipe.CallEngine.RoomIncarnationSupervisor do
 
   defp diagnostic_child(options) do
     case Keyword.get(options, :plan) do
+      %ResolvedCallPlan{origin: :flow_editor_dialer} ->
+        []
+
       %ResolvedCallPlan{} = plan ->
         identity = %{
           tenant_id: plan.tenant_id,
@@ -198,6 +201,9 @@ defmodule Vxpipe.CallEngine.RoomIncarnationSupervisor do
 
   defp live_inspection_child(options) do
     case Keyword.get(options, :plan) do
+      %ResolvedCallPlan{origin: :flow_editor_dialer} ->
+        []
+
       %ResolvedCallPlan{} = plan ->
         settings = Keyword.fetch!(options, :live_inspection)
 

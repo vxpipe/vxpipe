@@ -16,10 +16,11 @@ defmodule Vxpipe.CallEngine.Archive.Recorder do
 
   @derive {Inspect, except: [:port]}
   @enforce_keys [:port, :participant_activations]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [dialer_usage: nil]
 
   @type t :: %__MODULE__{
           port: nil | Port.t(),
+          dialer_usage: nil | {pid(), DateTime.t()},
           participant_activations: %{optional(String.t()) => String.t()}
         }
 
@@ -40,7 +41,7 @@ defmodule Vxpipe.CallEngine.Archive.Recorder do
     port =
       Port.new(
         Keyword.get(options, :archive_handoff),
-        live_inspection_port(plan),
+        live_inspection_port(plan, options),
         %{
           tenant_id: plan.tenant_id,
           call_id: plan.call_id,
@@ -56,7 +57,8 @@ defmodule Vxpipe.CallEngine.Archive.Recorder do
       |> Enum.reject(&is_nil(&1.activation_id))
       |> Map.new(&{&1.participant_id, &1.activation_id})
 
-    %__MODULE__{port: port, participant_activations: participant_activations}
+    meter = if ResolvedCallPlan.dialer?(plan), do: Keyword.fetch!(options, :dialer_usage)
+    %__MODULE__{port: port, participant_activations: participant_activations, dialer_usage: meter}
   end
 
   @doc false
@@ -258,6 +260,24 @@ defmodule Vxpipe.CallEngine.Archive.Recorder do
     %{recorder | port: Port.emit_event(recorder.port, event, attributes)}
   end
 
+  @doc "Route already-authorized observations to the private meter or the ordinary fact stream."
+  def usage(recorder, []), do: recorder
+
+  def usage(%__MODULE__{dialer_usage: {meter, expiry}} = recorder, observations) do
+    send(meter, {:dialer_usage, expiry, observations})
+    recorder
+  end
+
+  def usage(recorder, observations) do
+    Enum.reduce(observations, recorder, fn observation, acc ->
+      internal_fact(
+        acc,
+        :usage_observed,
+        Vxpipe.CallEngine.Usage.ArchiveProjection.attributes(observation)
+      )
+    end)
+  end
+
   @doc false
   @spec internal_fact(t(), atom(), keyword()) :: t()
   def internal_fact(%__MODULE__{} = recorder, kind, attributes)
@@ -273,8 +293,8 @@ defmodule Vxpipe.CallEngine.Archive.Recorder do
     participant_activation(recorder, participant_id)
   end
 
-  defp live_inspection_port(plan) do
-    case LiveInspectionBuffer.port(plan.tenant_id, plan.call_id) do
+  defp live_inspection_port(plan, options) do
+    case LiveInspectionBuffer.for_plan(plan, options) do
       {:ok, port} -> port
       {:error, :unavailable} -> nil
     end

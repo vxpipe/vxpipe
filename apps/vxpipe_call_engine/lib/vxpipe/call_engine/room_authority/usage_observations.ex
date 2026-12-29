@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.UsageObservations do
   alias Vxpipe.CallEngine.Archive.Recorder
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.RoomAuthority.{State, UsageSource}
-  alias Vxpipe.CallEngine.Usage.{ArchiveProjection, Observation}
+  alias Vxpipe.CallEngine.Usage.Observation
 
   def detach_speech(state, %{speech_to_text: %{capability: capability}}) do
     _ = SpeechToText.finish_usage(capability)
@@ -115,16 +115,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.UsageObservations do
   defp authorized_telephony?(_observation, _state), do: false
 
   defp archive(state, observations) do
-    archive_recorder =
-      Enum.reduce(observations, state.archive_recorder, fn observation, recorder ->
-        Recorder.internal_fact(
-          recorder,
-          :usage_observed,
-          ArchiveProjection.attributes(observation)
-        )
-      end)
-
-    %{state | archive_recorder: archive_recorder}
+    %{state | archive_recorder: Recorder.usage(state.archive_recorder, observations)}
   end
 
   defp present?(value), do: is_binary(value) and String.trim(value) != ""

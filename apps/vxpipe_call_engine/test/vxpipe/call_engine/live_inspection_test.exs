@@ -141,6 +141,137 @@ defmodule Vxpipe.CallEngine.LiveInspectionTest do
     Process.demonitor(next_room_monitor, [:flush])
   end
 
+  test "a dialer room fails closed without a single-use private inspection owner" do
+    plan = dialer()
+
+    assert {:error, :private_inspection_required} =
+             Vxpipe.CallEngine.TestCallStartup.start_call_raw(plan)
+
+    assert {:error, :call_not_live} = CallEngine.inspect_live_call(plan.tenant_id, plan.call_id)
+  end
+
+  test "private event and variable records survive teardown but are never publicly registered" do
+    plan = dialer()
+    buffer = start_supervised!(Buffer.dialer(plan, self(), DateTime.add(DateTime.utc_now(), 60)))
+
+    options = [
+      dialer_buffer: buffer,
+      dialer_meter: self(),
+      recording: [enabled: true],
+      archive: [enabled: true]
+    ]
+
+    assert {:error, :private_inspection_required} =
+             Vxpipe.CallEngine.TestCallStartup.start_call_raw(dialer(), options)
+
+    assert {:ok, room} = Vxpipe.CallEngine.TestCallStartup.start_call_raw(plan, options)
+    assert_receive {:dialer_changed, ^buffer}, 1000
+    assert {:error, :call_not_live} = CallEngine.inspect_live_call(plan.tenant_id, plan.call_id)
+    assert {:error, :unavailable} = Buffer.port(plan.tenant_id, plan.call_id)
+    assert {:ok, snapshot} = Buffer.private_snapshot(buffer)
+    assert snapshot.incarnation_id == room.incarnation_id
+    assert Enum.any?(snapshot.records, &match?(%Fact{kind: :room_opened}, &1))
+    assert Enum.any?(snapshot.records, &match?(%BaselineSnapshot{global_revision: 0}, &1))
+
+    refute GenServer.whereis(
+             Vxpipe.CallEngine.Diagnostics.RoomSupervisor.address(snapshot, :service)
+           )
+
+    assert {:ok, mon} = CallEngine.monitor_room(plan.tenant_id, plan.room_id, room.incarnation_id)
+    CallEngine.hangup_call(plan.tenant_id, plan.room_id, room.incarnation_id)
+    assert_receive {:DOWN, ^mon, :process, _, _}, 2000
+    assert {:ok, final} = Buffer.seal(buffer)
+    assert final.latest_fact_sequence >= snapshot.latest_fact_sequence
+    assert final.latest_variable_revision == 0
+    assert {:ok, ^final} = Buffer.private_snapshot(buffer)
+
+    assert {:error, :private_inspection_required} =
+             Vxpipe.CallEngine.TestCallStartup.start_call_raw(plan, options)
+
+    assert {:error, :call_not_live} = CallEngine.inspect_live_call(plan.tenant_id, plan.call_id)
+  end
+
+  test "the private meter accepts authorized usage without exposing provider IDs to inspection" do
+    alias Vxpipe.CallEngine.Usage.{ProviderContext, TelephonyAttempt}
+    plan = dialer()
+    deadline = DateTime.add(DateTime.utc_now(), 60)
+    buffer = start_supervised!(Buffer.dialer(plan, self(), deadline))
+
+    assert {:ok, room} =
+             Vxpipe.CallEngine.TestCallStartup.start_call_raw(plan,
+               dialer_buffer: buffer,
+               dialer_meter: self()
+             )
+
+    {:ok, provider} =
+      ProviderContext.new(
+        name: "telnyx",
+        integration_id: "primary-phone",
+        operation_id: "leg-private"
+      )
+
+    {:ok, _, evidence} =
+      TelephonyAttempt.start(
+        %{
+          tenant_id: plan.tenant_id,
+          call_id: plan.call_id,
+          room_id: plan.room_id,
+          incarnation_id: room.incarnation_id,
+          participant_id: plan.participants[plan.entry_caller].participant_id
+        },
+        "tleg-unique",
+        provider,
+        DateTime.utc_now(:millisecond)
+      )
+
+    wrong = Enum.map(evidence, &%{&1 | call_id: "other"})
+    assert :ok = CallEngine.record_telephony_usage(wrong)
+    assert :ok = CallEngine.record_telephony_usage(evidence)
+    assert_receive {:dialer_usage, ^deadline, ^evidence}, 1000
+    refute_received {:dialer_usage, _, _}
+    assert {:ok, snapshot} = Buffer.private_snapshot(buffer)
+    refute Enum.any?(snapshot.records, &match?(%Fact{kind: :usage_observed}, &1))
+    parent = self()
+
+    task =
+      start_supervised!(
+        {Task, fn -> send(parent, {:inspection, Buffer.private_snapshot(buffer)}) end}
+      )
+
+    assert is_pid(task)
+    assert_receive {:inspection, {:error, :call_not_live}}
+    CallEngine.hangup_call(plan.tenant_id, plan.room_id, room.incarnation_id)
+  end
+
+  test "an owner's death removes the bounded private copy" do
+    owner =
+      start_supervised!(
+        {Task,
+         fn ->
+           receive do
+             :close -> :ok
+           end
+         end}
+      )
+
+    buffer =
+      start_supervised!(Buffer.dialer(dialer(), owner, DateTime.add(DateTime.utc_now(), 60)))
+
+    mon = Process.monitor(buffer)
+    send(owner, :close)
+    assert_receive {:DOWN, ^mon, :process, ^buffer, _}, 1000
+  end
+
+  defp dialer do
+    plan = resolved_plan()
+
+    %{
+      plan
+      | origin: :flow_editor_dialer,
+        media_policy: %{plan.media_policy | record_audio: false}
+    }
+  end
+
   defp fact(sequence, kind) do
     payload =
       case kind do
