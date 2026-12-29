@@ -638,7 +638,17 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
   defp supported_channels?(%__MODULE__{media_format: format}, channels),
     do: channels == format.channels
 
+  def provider_failed(state, offset) do
+    %{cancel_stall_watch(state) | reported_stall: %{turn: :provider_failed, at_ms: offset}}
+  end
+
+  # Late acoustic evidence cannot revive a failed generation.
+  def acoustic_epoch(%{reported_stall: %{turn: :provider_failed}} = state, epoch),
+    do: %{state | acoustic_epoch: epoch}
+
   def acoustic_epoch(state, epoch), do: %{cancel_stall_watch(state) | acoustic_epoch: epoch}
+
+  def acoustic_activity(%{reported_stall: %{turn: :provider_failed}} = state, _, _, _), do: state
 
   def acoustic_activity(
         %{

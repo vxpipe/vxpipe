@@ -178,6 +178,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
         } = state
       )
       when turn == :provider_failed or is_map_key(state.turn_indexes, turn) do
+    maybe_report_provider_failure(turn, State.telemetry_provider(state))
+
     case state |> Usage.finish_session(:failed) |> State.restart_stalled() do
       {:ok, replacement} ->
         Watch.changed()
@@ -519,7 +521,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     )
 
     Process.send_after(self(), {:caller_recovery_failure_expired, state.session, offset}, 5_000)
-    {:noreply, %{state | reported_stall: %{turn: :provider_failed, at_ms: offset}}}
+    {:noreply, State.provider_failed(state, offset)}
   end
 
   defp observed_failure(state), do: stop_unavailable(:provider_failed, state)
@@ -557,12 +559,12 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     {:stop, :shutdown, %{state | private_allocation: nil}}
   end
 
-  defp maybe_report_provider_failure(reason, provider)
-       when reason in [:invalid_provider_message, :provider_failed] do
-    Telemetry.provider_failure(:stt, provider, reason)
-  end
+  @doc false
+  def provider_failure?(reason), do: reason in [:invalid_provider_message, :provider_failed]
 
-  defp maybe_report_provider_failure(_reason, _provider), do: :ok
+  defp maybe_report_provider_failure(reason, provider) do
+    if provider_failure?(reason), do: Telemetry.provider_failure(:stt, provider, reason)
+  end
 
   defp acknowledge_audio(ingress, reference, sequence_number, result) do
     send(
