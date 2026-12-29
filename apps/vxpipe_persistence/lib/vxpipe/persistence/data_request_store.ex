@@ -5,6 +5,7 @@ defmodule Vxpipe.Persistence.DataRequestStore do
   """
   import Ecto.Query
   alias Vxpipe.Persistence.DataDestinationRetirement
+  alias Vxpipe.Persistence.Dialer.RequestRoute
   alias Vxpipe.Persistence.Schema.{Call, DataDestination, DataRequest, Tenant}
   @private [log: false, telemetry_event: nil]
   @owner [:incarnation_id, :participant_key, :participant_id, :activation_id]
@@ -14,16 +15,33 @@ defmodule Vxpipe.Persistence.DataRequestStore do
   @commit [:event_id, :success, :global_revision, :section_revisions, :committed_at] ++ @delivery
 
   def register(repo, pin, %{token_digest: <<_::256>>} = request) do
-    repo.transaction(fn -> insert(repo, pin, request) end, @private)
+    guarded(repo, fn -> insert(repo, pin, request) end)
+  end
+
+  defp guarded(repo, operation) do
+    transaction = fn ->
+      {result, until} = operation.()
+      if RequestRoute.fresh?(until), do: {result, until}, else: repo.rollback(:not_found)
+    end
+
+    case repo.transaction(transaction, @private) do
+      {:ok, {result, until}} ->
+        if RequestRoute.fresh?(until), do: {:ok, result}, else: {:error, :not_found}
+
+      error ->
+        error
+    end
   end
 
   defp insert(repo, pin, request) do
     with true <- request.tenant_id == pin.tenant,
-         {call, facts} <- current_call(repo, pin, request) do
+         {parent, facts, until} <- current_call(repo, pin, request) do
       attributes =
-        Map.merge(Map.take(request, @owner ++ @times ++ [:token_digest]), %{
+        request
+        |> Map.take(@owner ++ @times ++ [:token_digest])
+        |> Map.merge(parent)
+        |> Map.merge(%{
           id: request.id,
-          call_id: call,
           destination_id: pin.id,
           destination_revision: pin.revision
         })
@@ -38,11 +56,14 @@ defmodule Vxpipe.Persistence.DataRequestStore do
 
       # Read from the same locked call. No routing addresses, caller SIP
       # URI, or synthetic fallback to the dialed number.
-      for {field, value} <- facts,
-          reported?(field),
-          is_binary(value),
-          into: %{},
-          do: {field, value}
+      reported =
+        for {field, value} <- facts,
+            reported?(field),
+            is_binary(value),
+            into: %{},
+            do: {field, value}
+
+      {reported, until}
     else
       _ -> repo.rollback(:not_found)
     end
@@ -53,6 +74,9 @@ defmodule Vxpipe.Persistence.DataRequestStore do
   def reported?(:caller_id_name), do: true
   def reported?(_), do: false
 
+  defp current_call(repo, pin, %{draft: _} = request),
+    do: RequestRoute.current(repo, pin, request)
+
   defp current_call(repo, pin, request) do
     query =
       from([c, _, d] in calls(pin),
@@ -62,11 +86,13 @@ defmodule Vxpipe.Persistence.DataRequestStore do
           c.public_id == ^request.call_id and c.room_id == ^request.room_id and
             c.incarnation_id == ^request.incarnation_id and c.incarnation_binding_verified and
             c.state == :running and is_nil(c.ended_at) and is_nil(c.hangup_requested_at),
-        select: {c.id, map(c, [:caller_id_number, :caller_id_name])}
+        select: {%{call_id: c.id}, map(c, [:caller_id_number, :caller_id_name]), :ordinary}
       )
 
     repo.one(query, @private)
   end
+
+  defdelegate deliverable(repo, pin, id, run_id), to: RequestRoute
 
   def fetch(repo, <<_::256>> = digest, id) do
     query =
@@ -76,45 +102,62 @@ defmodule Vxpipe.Persistence.DataRequestStore do
         select: {r, c.public_id, c.room_id, d.url, t.key}
       )
 
-    case repo.one(query, @private) do
+    case repo.one(query, @private) || RequestRoute.lookup(repo, digest, id) do
       {row, call, room, url, tenant} ->
-        pin = %{
-          tenant: tenant,
-          id: row.destination_id,
-          revision: row.destination_revision,
-          url: url
-        }
+        {:ok, project(row, call, room, url, tenant)}
 
-        target =
-          Map.merge(Map.take(row, @owner), %{tenant_id: pin.tenant, call_id: call, room_id: room})
-
+      {row, call, room, url, tenant, owner} ->
         {:ok,
-         %{
-           destination: pin,
-           target: target,
-           expires_at: row.expires_at,
-           receipt: receipt(row),
-           digest: row.response_digest
-         }}
+         Map.merge(project(row, call, room, url, tenant), %{
+           origin: :flow_editor_dialer,
+           owner: owner
+         })}
 
       nil ->
         {:error, :not_found}
     end
   end
 
+  defp project(row, call, room, url, tenant) do
+    pin = %{tenant: tenant, id: row.destination_id, revision: row.destination_revision, url: url}
+    target = Map.merge(Map.take(row, @owner), %{tenant_id: tenant, call_id: call, room_id: room})
+
+    %{
+      destination: pin,
+      target: target,
+      expires_at: row.expires_at,
+      receipt: receipt(row),
+      digest: row.response_digest
+    }
+  end
+
   def record(repo, pin, <<_::256>> = digest, %{request_id: id} = result) do
     ids = from([_, _, _, r] in scoped(pin, id), select: r.id)
-    query = from(r in DataRequest, where: r.id in subquery(ids), lock: "FOR UPDATE")
 
-    repo.transaction(
-      fn ->
-        case repo.one(query, @private) do
-          nil -> repo.rollback(:not_found)
-          row -> reconcile(repo, row, digest, result)
-        end
-      end,
-      @private
-    )
+    query =
+      from(r in DataRequest,
+        where:
+          r.id == ^id and
+            (r.id in subquery(ids) or not is_nil(r.dialer_run_id)),
+        lock: "FOR UPDATE"
+      )
+
+    guarded(repo, fn ->
+      case repo.one(query, @private) do
+        nil ->
+          repo.rollback(:not_found)
+
+        %{dialer_run_id: nil} = row ->
+          {reconcile(repo, row, digest, result), :ordinary}
+
+        row ->
+          until = RequestRoute.receipt_deadline(repo, pin, id)
+
+          if RequestRoute.fresh?(until),
+            do: {reconcile(repo, row, digest, result), until},
+            else: repo.rollback(:not_found)
+      end
+    end)
   end
 
   defp reconcile(repo, row, digest, result) do

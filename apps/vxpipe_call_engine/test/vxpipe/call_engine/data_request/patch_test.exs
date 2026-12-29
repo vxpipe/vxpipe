@@ -35,6 +35,18 @@ defmodule Vxpipe.CallEngine.DataRequest.PatchTest do
            } = CallVariables.briefing_values(server)
   end
 
+  test "an expired dialer callback in the writer mailbox cannot change variables" do
+    {server, context, destination} = data_room([])
+    assert {:dispatch, attempt} = CallVariables.request_data(server, context)
+    auth = callback(attempt, destination)
+    expired = Map.put(auth, :dialer_deadline, DateTime.add(DateTime.utc_now(), -1))
+    values = %{"customer" => %{"found" => true}}
+    original = CallVariables.briefing_values(server)
+    assert {:error, :expired} = CallVariables.patch(server, expired, attempt.id, values)
+    assert CallVariables.briefing_values(server) == original
+    assert {:ok, _} = CallVariables.patch(server, auth, attempt.id, values)
+  end
+
   test "a response validates every section then commits one private snapshot and replays its receipt" do
     {server, context, destination} = data_room(archive_handoff: open_archive())
     assert_receive {:test_archive_write, writer, %BaselineSnapshot{}}

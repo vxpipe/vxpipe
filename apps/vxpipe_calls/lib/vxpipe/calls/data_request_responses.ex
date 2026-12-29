@@ -11,24 +11,42 @@ defmodule Vxpipe.Calls.DataRequestResponses do
 
     with {:ok, digest} <- Vxpipe.CallEngine.external_variable_digest(values),
          {:ok, reserved} <- lookup(writer.data_request_target(pin, id), request.target),
-         {:ok, action} <- resolve(request.digest, reserved, digest) do
-      case action do
-        :apply ->
-          auth = Map.merge(request.target, %{source: :data_request, destination: pin})
+         {:ok, action} <- resolve(request.digest, reserved, digest),
+         :ok <- current(request),
+         result = complete(action, request, pin, id, values, digest, options),
+         :ok <- current(request) do
+      result
+    end
+  end
 
-          with {:ok, %{request_id: ^id} = receipt} <- writer.patch_variables(auth, id, values) do
-            persist(options, pin, digest, receipt)
-          else
-            {:error, _} = error -> error
-            _ -> {:error, :unavailable}
-          end
+  defp current(%{dialer_deadline: deadline}) do
+    if DateTime.before?(DateTime.utc_now(), deadline), do: :ok, else: {:error, :expired}
+  end
 
-        {:replay, receipt} when receipt === request.receipt ->
-          {:ok, receipt}
+  defp current(_), do: :ok
 
-        {:replay, receipt} ->
-          persist(options, pin, digest, receipt)
-      end
+  defp complete(action, request, pin, id, values, digest, options) do
+    writer = Keyword.get(options, :variable_writer, Vxpipe.CallEngine)
+
+    case action do
+      :apply ->
+        auth =
+          request.target
+          |> Map.merge(%{source: :data_request, destination: pin})
+          |> Map.merge(Map.take(request, [:dialer_deadline]))
+
+        with {:ok, %{request_id: ^id} = receipt} <- writer.patch_variables(auth, id, values) do
+          with :ok <- current(request), do: persist(options, pin, digest, receipt)
+        else
+          {:error, _} = error -> error
+          _ -> {:error, :unavailable}
+        end
+
+      {:replay, receipt} when receipt === request.receipt ->
+        {:ok, receipt}
+
+      {:replay, receipt} ->
+        persist(options, pin, digest, receipt)
     end
   end
 

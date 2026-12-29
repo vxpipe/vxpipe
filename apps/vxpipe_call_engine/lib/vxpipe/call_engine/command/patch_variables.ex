@@ -13,9 +13,15 @@ defmodule Vxpipe.CallEngine.Command.PatchVariables do
     }
   end
 
-  def current(%__MODULE__{deadline: deadline}) do
+  def current(%__MODULE__{deadline: deadline, principal: principal}) do
     if is_integer(deadline) and System.monotonic_time(:millisecond) < deadline,
-      do: :ok,
+      do: check_run(principal),
       else: {:error, :unavailable}
   end
+
+  defp check_run(%{dialer_deadline: until}) do
+    if DateTime.before?(DateTime.utc_now(), until), do: :ok, else: {:error, :expired}
+  end
+
+  defp check_run(_), do: :ok
 end

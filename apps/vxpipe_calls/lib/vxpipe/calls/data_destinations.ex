@@ -111,21 +111,53 @@ defmodule Vxpipe.Calls.DataDestinations do
     token = "vxdr_" <> Base.url_encode64(:crypto.strong_rand_bytes(32), padding: false)
     route = attempt |> Map.take(@route) |> Map.put(:token_digest, :crypto.hash(:sha256, token))
 
-    with {:ok, repo} <- Repositories.fetch(options, :data_request_repository),
+    with {:ok, route} <-
+           scope_request(Keyword.get(options, :dialer_run_id), attempt.binding, route),
+         {:ok, repo} <- Repositories.fetch(options, :data_request_repository),
          {:ok, facts} <- Repositories.call(repo, :register, [attempt.binding.destination, route]) do
       {:ok, Map.put(facts, :response_token, token)}
     end
   end
 
+  defp scope_request(
+         run,
+         %{flow: %{draft: true, draft_id: revision, flow_id: id}},
+         %{call_id: run} = route
+       )
+       when is_binary(run) do
+    {:ok, Map.put(route, :draft, %{flow_id: id, draft_id: revision})}
+  end
+
+  defp scope_request(_, %{flow: %{draft: _}}, _), do: {:error, :not_found}
+  defp scope_request(nil, _, route), do: {:ok, route}
+  defp scope_request(_, _, _), do: {:error, :not_found}
+
   # The repository checks the active destination on each delivery and
   # returns only signed headers. No private key enters the room.
   def sign(options, pin, id, body, timestamp) do
-    with {:ok, repo} <- Repositories.fetch(options, :data_destination_repository),
-         {:ok, headers} <- Repositories.call(repo, :sign_delivery, [pin, id, body, timestamp]) do
+    with :ok <- deliverable(options, pin, id),
+         {:ok, repo} <- Repositories.fetch(options, :data_destination_repository),
+         {:ok, headers} <- Repositories.call(repo, :sign_delivery, [pin, id, body, timestamp]),
+         :ok <- deliverable(options, pin, id) do
       {:ok, headers}
     else
       {:error, :not_found} -> {:error, :revoked}
       _ -> {:error, :unavailable}
+    end
+  end
+
+  defp deliverable(options, pin, id) do
+    case Keyword.get(options, :dialer_run_id) do
+      nil ->
+        :ok
+
+      run ->
+        with {:ok, repo} <- Repositories.fetch(options, :data_request_repository),
+             :ok <- Repositories.call(repo, :deliverable, [pin, id, run]) do
+          :ok
+        else
+          _ -> {:error, :expired}
+        end
     end
   end
 

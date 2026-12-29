@@ -5,6 +5,7 @@ defmodule Vxpipe.Persistence.Schema.DataRequest do
   @derive {Inspect, only: [:id, :requested_at, :expires_at]}
   schema "data_requests" do
     belongs_to(:call, Vxpipe.Persistence.Schema.Call)
+    field(:dialer_run_id, Ecto.UUID)
     belongs_to(:destination, Vxpipe.Persistence.Schema.DataDestination, type: Ecto.UUID)
     field(:destination_revision, :integer)
     field(:participant_key, :string)

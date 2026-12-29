@@ -47,6 +47,46 @@ defmodule Vxpipe.Calls.DataDestinationsTest do
     assert stored == Map.put(route, :token_digest, :crypto.hash(:sha256, token))
   end
 
+  def deliverable(pid, @pin, @id, run) do
+    send(pid, {:checked, run})
+    if run == "run", do: :ok, else: {:error, :not_found}
+  end
+
+  def sign_delivery(pid, @pin, @id, body, _) do
+    send(pid, {:signed, body})
+    {:ok, []}
+  end
+
+  test "a dialer signs only an authorized registered request for the pinned revision" do
+    options = [
+      data_request_repository: {__MODULE__, self()},
+      data_destination_repository: {__MODULE__, self()},
+      dialer_run_id: "run"
+    ]
+
+    flow = %{name: "Entry", draft: true, draft_id: 7, flow_id: "42"}
+    attempt = %{id: @id, call_id: "run", binding: %{destination: @pin, flow: flow}, draft_id: 11}
+    assert {:ok, _} = DataDestinations.register(options, attempt)
+    assert_received {:registered, %{draft: %{flow_id: "42", draft_id: 7}}}
+    assert {:error, _} = DataDestinations.register(options, %{attempt | call_id: "wrong"})
+    assert {:error, _} = DataDestinations.register([], attempt)
+    refute_received {:registered, _}
+    assert {:ok, []} = DataDestinations.sign(options, @pin, @id, "frozen", 0)
+    assert_received {:checked, "run"}
+    assert_received {:signed, "frozen"}
+
+    assert {:error, _} =
+             DataDestinations.sign(
+               Keyword.put(options, :dialer_run_id, "stopped"),
+               @pin,
+               @id,
+               "other",
+               0
+             )
+
+    refute_received {:signed, _}
+  end
+
   def resolve(pin, @tenant, @url), do: {:ok, pin}
   def list(pin, @tenant), do: [Map.put(pin, :ciphertext, "private")]
   def list(_, @tenant, "key"), do: {:ok, [%{flow_id: "1", fields: @fields}]}

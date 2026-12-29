@@ -1,6 +1,15 @@
 defmodule Vxpipe.Calls.VariablePatches do
   @moduledoc "Authenticates machine writers and targets the existing verified call incarnation."
-  alias Vxpipe.Calls.{ApiKeyAuthentication, PreparedCall, Principal, ProviderAuth, Repositories}
+  alias Vxpipe.Calls.{
+    ApiKeyAuthentication,
+    DataRequestResponses,
+    PreparedCall,
+    Principal,
+    ProviderAuth,
+    Repositories
+  }
+
+  alias Vxpipe.Calls.Dialer.Run
 
   @uuid ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
 
@@ -8,18 +17,8 @@ defmodule Vxpipe.Calls.VariablePatches do
     with {:ok, digest} <- response_digest(token),
          :ok <- identifier(id),
          {:ok, fields} <- variables(body),
-         {:ok, registered} <- Repositories.fetch(options, :data_request_repository),
-         {:ok,
-          %{destination: %{tenant: tenant} = destination, target: %{tenant_id: tenant} = target} =
-            request} <-
-           Repositories.call(registered, :fetch, [digest, id]),
-         :ok <- unexpired(DateTime.compare(request.expires_at, DateTime.utc_now())),
-         {:ok, call} <- fetch_call(tenant, target.call_id, options),
-         :ok <- authorize_response(destination, target, call.plan),
-         :ok <- active(call),
-         :ok <-
-           original(target.room_id == call.room_id, target.incarnation_id == call.incarnation_id) do
-      Vxpipe.Calls.DataRequestResponses.submit(request, destination, id, fields, options)
+         {:ok, request} <- authenticated(options, digest, id) do
+      respond_to(request, digest, id, fields, options)
     else
       error -> failure(error)
     end
@@ -28,6 +27,79 @@ defmodule Vxpipe.Calls.VariablePatches do
   catch
     _, _ -> {:error, :unavailable}
   end
+
+  defp authenticated(options, digest, id) do
+    with {:ok, registered} <- Repositories.fetch(options, :data_request_repository),
+         {:ok, %{destination: %{tenant: tenant}, target: %{tenant_id: tenant}} = request} <-
+           Repositories.call(registered, :fetch, [digest, id]),
+         :ok <- unexpired(DateTime.compare(request.expires_at, DateTime.utc_now())) do
+      {:ok, request}
+    else
+      error -> failure(error)
+    end
+  end
+
+  defp respond_to(
+         %{origin: :flow_editor_dialer, owner: node, target: target},
+         digest,
+         id,
+         fields,
+         options
+       ) do
+    with {:ok, router} <- Repositories.fetch(options, :dialer_callback) do
+      Repositories.call(router, :respond, [node, target.call_id, digest, id, fields])
+    else
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  defp respond_to(%{target: target, destination: destination} = request, _, id, fields, options)
+       when not is_map_key(request, :origin) do
+    with {:ok, call} <- fetch_call(target.tenant_id, target.call_id, options),
+         :ok <- authorize_response(destination, target, call.plan),
+         :ok <- active(call),
+         :ok <-
+           original(target.room_id == call.room_id, target.incarnation_id == call.incarnation_id) do
+      DataRequestResponses.submit(request, destination, id, fields, options)
+    else
+      error -> failure(error)
+    end
+  end
+
+  defp respond_to(_, _, _, _, _), do: {:error, :not_found}
+
+  @doc "Reauthenticate on the run owner, including after a cross-node handoff."
+  def respond_dialer(digest, id, fields, run, plan, options) do
+    with true <- plan.origin == :flow_editor_dialer and run.state == :active,
+         {:ok, %{origin: :flow_editor_dialer, target: target, destination: pin} = request} <-
+           authenticated(options, digest, id),
+         true <- Run.live?(run, DateTime.utc_now()),
+         true <-
+           private_target?(
+             run.owner == request.owner,
+             run.draft.tenant_key == target.tenant_id,
+             run.run_id == target.call_id
+           ),
+         :ok <-
+           original(target.room_id == run.room_id, target.incarnation_id == run.incarnation_id),
+         :ok <- authorize_response(pin, target, plan) do
+      deadline = Enum.min([run.lease_until, run.expires_at, request.expires_at], DateTime)
+
+      DataRequestResponses.submit(
+        Map.put(request, :dialer_deadline, deadline),
+        pin,
+        id,
+        fields,
+        options
+      )
+    else
+      false -> {:error, :expired}
+      error -> failure(error)
+    end
+  end
+
+  @doc false
+  def private_target?(owner, tenant, run), do: owner and tenant and run
 
   @doc false
   def original(true, true), do: :ok

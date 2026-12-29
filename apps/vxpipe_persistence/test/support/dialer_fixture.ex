@@ -11,7 +11,7 @@ defmodule Vxpipe.Persistence.Test.DialerFixture do
     draft = %Draft{
       tenant_key: tenant,
       flow_id: "42",
-      revision: 3,
+      revision: Keyword.get(options, :revision, 3),
       user_id: PublicId.uuid(),
       session_id: PublicId.uuid(),
       source_digest: String.duplicate("a", 64),

@@ -116,6 +116,94 @@ defmodule Vxpipe.Calls.VariablePatchesTest do
     Calls.respond_to_data_request(@token, @id, @api, opts(overrides))
   end
 
+  def respond(pid, "owner", @call, @response_digest, @id, @values) do
+    send(pid, :routed)
+    {:ok, @receipt}
+  end
+
+  test "a private callback is routed only to its authenticated owner and exact live writer" do
+    route = Map.merge(@registered, %{origin: :flow_editor_dialer, owner: "owner"})
+
+    options =
+      opts(route: route, call: %{state: :ended})
+      |> Keyword.put(:dialer_callback, {__MODULE__, self()})
+
+    assert {:error, :not_found} =
+             Calls.respond_to_data_request(
+               "vxdr_" <> String.duplicate("x", 43),
+               @id,
+               @api,
+               options
+             )
+
+    refute_received :routed
+    assert {:ok, @receipt} = Calls.respond_to_data_request(@token, @id, @api, options)
+    assert_received :routed
+    refute_received :resolved
+
+    run = %{
+      run_id: @call,
+      room_id: @target.room_id,
+      incarnation_id: @target.incarnation_id,
+      owner: "owner",
+      state: :active,
+      draft: %{tenant_key: @tenant},
+      lease_until: @registered.expires_at,
+      expires_at: @registered.expires_at
+    }
+
+    plan = %{
+      origin: :flow_editor_dialer,
+      participants: %{"intake" => %{participant_id: "part_intake"}},
+      data_requests: %{"intake" => %{destination: @destination}}
+    }
+
+    callback = fn run, plan ->
+      Calls.VariablePatches.respond_dialer(@response_digest, @id, @values, run, plan, options)
+    end
+
+    for changes <- [
+          %{run_id: @id},
+          %{incarnation_id: "other"},
+          %{owner: "other"},
+          %{state: :stopping},
+          %{lease_until: ~U[2020-01-01 10:00:00Z]},
+          %{draft: %{tenant_key: "other"}}
+        ] do
+      assert {:error, _} = callback.(Map.merge(run, changes), plan)
+    end
+
+    assert {:error, _} = callback.(run, %{plan | data_requests: %{}})
+    assert {:error, _} = callback.(run, %{plan | origin: :ordinary})
+    refute_received :resolved
+    first_deadline = DateTime.add(@registered.expires_at, -1)
+    assert {:ok, @receipt} = callback.(%{run | lease_until: first_deadline}, plan)
+
+    assert_received {:applied,
+                     %{
+                       source: :data_request,
+                       dialer_deadline: ^first_deadline,
+                       destination: @destination,
+                       call_id: @call
+                     }, @id, @values}
+
+    assert_received {:record, @decision, @receipt}
+  end
+
+  test "expiry while resolving the writer blocks application and cached results" do
+    expired = Map.put(@registered, :dialer_deadline, DateTime.add(DateTime.utc_now(), -1))
+
+    submit = fn route ->
+      Calls.DataRequestResponses.submit(route, @destination, @id, @values, opts([]))
+    end
+
+    assert {:error, :expired} = submit.(expired)
+    refute_received {:applied, _, _, _}
+    Process.put(:response, {:ok, @target, {@decision, @receipt}})
+    assert {:error, :expired} = submit.(%{expired | digest: @decision, receipt: @receipt})
+    refute_received {:record, _, _}
+  end
+
   test "authenticate a request token before looking up the original incarnation" do
     assert {:error, :unauthorized} = Calls.respond_to_data_request("invalid", @id, @api, opts([]))
     assert {:error, :unauthorized} = Calls.respond_to_data_request("example", @id, @api, opts([]))
