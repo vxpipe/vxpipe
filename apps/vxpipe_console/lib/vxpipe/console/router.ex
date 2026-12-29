@@ -698,6 +698,13 @@ defmodule Vxpipe.Console.Router do
         Vxpipe.Console.AdminFlowAuthoringController,
         :update
 
+    post "/tenants/:tenant_key/flows/:id/dialer/:operation",
+         Vxpipe.Console.FlowDialerController,
+         :execute,
+         log: false,
+         private: %{on_user_forbidden: Vxpipe.Console.FlowDialerController},
+         metadata: %{console_product_api: true}
+
     post "/tenants/:tenant_key/flows/:id/revisions/:revision/publish",
          Vxpipe.Console.AdminFlowAuthoringController,
          :publish

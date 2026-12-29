@@ -138,6 +138,14 @@ defmodule Vxpipe.Gateway.Dialer do
     end
   end
 
+  @doc false
+  def denied(scope, id, options) do
+    if Control.current(scope, options) == {:error, :forbidden},
+      do: revoke_review(scope, id, options)
+
+    :ok
+  end
+
   defp revoke_review(scope, id, options) do
     # Teardown still requires an exact match to the original login and tab.
     with {:ok, %{run_id: run_id} = run} when is_binary(run_id) <-

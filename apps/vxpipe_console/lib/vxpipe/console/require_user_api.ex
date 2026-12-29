@@ -19,8 +19,12 @@ defmodule Vxpipe.Console.RequireUserAPI do
     case UserSession.fetch(conn, backend: backend) do
       {:ok, principal} ->
         case authorize(principal, RoutePermission.for_request(conn.method, conn.path_info)) do
-          :ok -> Conn.assign(conn, :user_principal, principal)
-          {:error, _} -> reject(conn, 403, "forbidden")
+          :ok ->
+            Conn.assign(conn, :user_principal, principal)
+
+          {:error, _} ->
+            if handler = conn.private[:on_user_forbidden], do: handler.forbidden(conn, principal)
+            reject(conn, 403, "forbidden")
         end
 
       {:error, _} ->

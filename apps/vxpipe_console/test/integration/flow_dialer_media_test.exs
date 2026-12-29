@@ -151,6 +151,60 @@ defmodule Vxpipe.Console.Integration.FlowDialerMediaTest do
     await(ctx, second.id, :ended)
   end
 
+  test "the session-only HTTP boundary carries one private peer, ordered keys and the result",
+       ctx do
+    import Vxpipe.Console.Test.FlowDialerHTTP
+    ctx = mounted(ctx)
+    %{"request_id" => id} = action(ctx, :prepare)
+    req = %{request_id: id}
+    assert %{"run_id" => run_id} = action(ctx, :start, req)
+    assert {:ok, run} = Store.fetch(Repo, ctx.scope, id, &DateTime.utc_now/0)
+    track(run)
+    await(ctx, id, :awaiting_offer)
+    {client, channel, offer} = make_offer()
+    response = action(ctx, :offer, Map.put(req, :sdp, offer.sdp))
+    assert %{"sdp" => sdp, "type" => "answer"} = response
+    assert map_size(response) == 2
+    connect(client, channel, %SessionDescription{type: :answer, sdp: sdp})
+    await(ctx, id, :connected)
+
+    assert %{"activation_id" => menu, "media" => "connected", "run_id" => ^run_id} =
+             action(ctx, :status, req)
+
+    command = Map.merge(req, press(run, menu, 1, "1"))
+
+    assert action(ctx, :press, Map.put(command, :caller, "other"), 400)["error"]["code"] ==
+             "invalid_request"
+
+    assert action(%{ctx | tab: PublicId.uuid()}, :press, command, 404)["error"]["code"] ==
+             "not_found"
+
+    assert action(ctx, :press, command) == %{"status" => "applied"}
+    assert action(ctx, :press, command) == %{"status" => "applied"}
+
+    assert action(ctx, :key_status, Map.put(req, :command_id, command.command_id)) == %{
+             "status" => "applied"
+           }
+
+    assert action(ctx, :press, %{command | key: "9"}, 409)["error"]["code"] == "conflicting_key"
+    assert action(ctx, :stop, Map.put(req, :reason, "hangup"))["reason"] == "hangup"
+    await(ctx, id, :ended)
+    result = action(ctx, :observe, Map.put(req, :cursor, nil))
+    assert result["revision"] > 0
+    assert result["latest_variable_revision"] == 1
+    assert result["latest_fact_sequence"] > 0
+    assert result["run_id"] == run_id
+    assert result["snapshot"]["call"]["state"] == "ended"
+    assert result["snapshot"]["variables"]["value"]["sections"]["order"]["value"]["callback"]
+    assert Enum.count(result["snapshot"]["timeline"], & &1["value"]["keypad"]) == 1
+    assert result["snapshot"]["completeness"]["state"] == "complete"
+    encoded = JSON.encode!(result)
+
+    for private <- [ctx.tab, ctx.token, "source_digest", "session_id", "credential", "join_token"] do
+      refute encoded =~ private
+    end
+  end
+
   test "a committed hangup while checking the menu prevents first delivery", ctx do
     %{run: run} = ready(ctx)
     {client, channel, offer} = make_offer()
