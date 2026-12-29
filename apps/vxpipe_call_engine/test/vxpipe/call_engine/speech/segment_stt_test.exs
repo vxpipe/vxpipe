@@ -38,6 +38,7 @@ defmodule Vxpipe.CallEngine.Speech.SegmentSTTTest do
     {cap, wire, _} = start()
     monitor = Process.monitor(cap)
     frame(wire, "A", "partial", "unfinished")
+    assert signal(cap, :transcript_updated).text == "unfinished"
     frame(wire, "B", "final", "two")
     assert_receive {:DOWN, ^monitor, :process, ^cap, :provider_failed}, 2_000
     refute_received {:vxpipe_stt_signal, ^cap, _, %{kind: :turn_ended}}
