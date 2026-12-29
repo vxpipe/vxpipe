@@ -76,7 +76,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
       input_format: pcm(input_rate),
       format: pcm(output_rate),
       usage_identity: %{
-        provider: offer.provider,
+        provider: LocalBinding.usage_provider(offer),
         model: LocalBinding.usage_model(offer),
         provenance: profile.provenance
       },

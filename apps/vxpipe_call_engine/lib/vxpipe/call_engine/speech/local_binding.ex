@@ -4,10 +4,10 @@ defmodule Vxpipe.CallEngine.Speech.LocalBinding do
   protocol cannot inherit its permission to run without credentials.
   """
   alias Vxpipe.CallEngine.{CredentialSource, SpeechRuntimeOptions}
-  alias Vxpipe.CallEngine.Speech.Offering
+  alias Vxpipe.CallEngine.Speech.{Descriptor, Offering}
 
   @enforce_keys [:key, :usage_model, :implementation]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [usage_provider: nil]
 
   @invalid {:error, :invalid_configuration}
 
@@ -20,7 +20,9 @@ defmodule Vxpipe.CallEngine.Speech.LocalBinding do
   def admitted?(offer, %{auth: %__MODULE__{} = local, transport: :local}),
     do:
       permits?(local.key, key(offer), nil) and offer.id == offer.upstream and
-        Vxpipe.CallEngine.Speech.Descriptor.valid_model?(local.usage_model) and
+        Descriptor.valid_model?(local.usage_model) and
+        (is_nil(local.usage_provider) or
+           (offer.capability == :sts and Descriptor.valid_label?(local.usage_provider))) and
         Offering.implements?(local.implementation, configure: 1)
 
   def admitted?(_, %{auth: %__MODULE__{}}), do: false
@@ -39,6 +41,14 @@ defmodule Vxpipe.CallEngine.Speech.LocalBinding do
   def adapter?(offer, provider),
     do: match?(%__MODULE__{implementation: ^provider}, offer.protocol.speech_protocol().auth)
 
+  # A local test session may have a previously recorded provider label of its own.
+  def usage_provider(offer) do
+    case offer.protocol.speech_protocol().auth do
+      %__MODULE__{usage_provider: label} when not is_nil(label) -> label
+      _ -> offer.provider
+    end
+  end
+
   def usage_model(offer) do
     case offer.protocol.speech_protocol().auth do
       %__MODULE__{usage_model: model} -> model
@@ -55,7 +65,7 @@ defmodule Vxpipe.CallEngine.Speech.LocalBinding do
          {:ok, nil} <- CredentialSource.resolve(tenant, selection, options),
          {:ok, descriptor} <- offer.session.configure(public),
          true <- descriptor.kind == offer.capability,
-         true <- descriptor.usage_identity.provider == offer.provider,
+         true <- descriptor.usage_identity.provider == usage_provider(offer),
          true <- descriptor.usage_identity.model == local.usage_model do
       {:ok, {offer.session, public}, settings}
     else
@@ -71,7 +81,7 @@ defmodule Vxpipe.CallEngine.Speech.LocalBinding do
     matches =
       Enum.filter(catalog, fn offer ->
         is_struct(offer, Offering) and offer.capability == descriptor.kind and
-          offer.provider == identity.provider and usage_model(offer) == identity.model and
+          usage_provider(offer) == identity.provider and usage_model(offer) == identity.model and
           offer.protocol.speech_protocol().transport == :local
       end)
 

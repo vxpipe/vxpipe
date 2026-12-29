@@ -55,7 +55,7 @@ defmodule Vxpipe.CallEngine.Flow.DataRequest do
 
   @doc false
   def accepts_notices?(provider, model) do
-    case Offerings.resolve(:sts, provider, model) do
+    case Offerings.for_selection(:sts, provider, model) do
       {:ok, offer} -> accepts_notices?(offer)
       _ -> true
     end

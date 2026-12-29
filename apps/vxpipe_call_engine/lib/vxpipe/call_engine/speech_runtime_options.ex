@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   @moduledoc "Internal speech transport defaults and explicit per-call test overrides."
 
   alias Vxpipe.CallEngine.Speech.{LocalBinding, Synthesis, STTBinding}
-  alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.CallEngine.Speech.{Offering, TwoWay}
 
   @media_ingress [
@@ -62,9 +61,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
       _ -> {:error, :invalid_speech_runtime_options}
     end
   end
-
-  defp validate_options(DuplexSTSSession, :speech_to_speech, settings),
-    do: Keyword.validate(settings, [])
 
   defp validate_options(%Offering{capability: :sts}, :speech_to_speech, settings),
     do: Keyword.validate(settings, [])

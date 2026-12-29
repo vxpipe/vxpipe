@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Speech.{LocalBinding, NativeBinding, Offering, Offerings, STTBinding}
-  alias Vxpipe.CallEngine.{CapabilityCatalog, CredentialSource, SpeechRuntimeOptions}
+  alias Vxpipe.CallEngine.CapabilityCatalog
 
   def resolve_provider(nil, _tenant_id, _options, _kind), do: {:ok, nil}
 
@@ -40,13 +40,10 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   defp target(provider, selection, :text_to_speech),
     do: offering(:tts, provider, selection)
 
-  defp target(provider, selection, :speech_to_speech) do
-    if Offering.implements?(provider, offerings: 0),
-      do: offering(:sts, provider, selection),
-      else: {:ok, provider}
-  end
+  defp target(provider, selection, :speech_to_speech),
+    do: offering(:sts, provider, selection)
 
-  defp target(provider, _, _), do: {:ok, provider}
+  defp target(_, _, _), do: {:error, :unsupported_capability}
 
   defp offering(capability, provider, selection) do
     case Offerings.for_selection(capability, selection.provider, selection.model) do
@@ -65,33 +62,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   defp resolve_adapter(provider, selection, tenant, options, :speech_to_text),
     do: STTBinding.resolve(provider, selection, tenant, options)
 
-  defp resolve_adapter(provider, selection, tenant_id, options, kind),
-    do: resolve_native(provider, selection, tenant_id, options, kind)
-
-  defp resolve_native(provider, selection, tenant_id, options, kind) do
-    with {:ok, settings} <-
-           SpeechRuntimeOptions.resolve(Keyword.get(options, kind), provider, kind),
-         {:ok, credential} <- CredentialSource.resolve(tenant_id, selection, options),
-         {:ok, selected_options} <- CapabilityCatalog.speech_options(selection),
-         {:ok, selected_options} <- authenticate_speech(selected_options, credential),
-         true <- Code.ensure_loaded?(provider),
-         {:ok, provider_config} <- configure_provider(provider, selected_options, kind) do
-      settings =
-        if credential do
-          identity =
-            credential
-            |> Vxpipe.CallEngine.ProviderCredential.binding_identity()
-            |> Map.put("version", credential.version)
-
-          Keyword.put(settings, :credential_identity, identity)
-        else
-          settings
-        end
-
-      {:ok, {provider, provider_config}, settings}
-    end
-  end
-
   def usage_provider(tenant, selection, {:ok, identity}) do
     identity
     |> Keyword.put(:integration_id, CapabilitySelection.identity(selection, tenant))
@@ -99,29 +69,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   end
 
   def usage_provider(_tenant, _selection, _unavailable), do: {:error, :invalid_usage_identity}
-
-  defp configure_provider(provider, options, :speech_to_speech) do
-    Vxpipe.CallEngine.SpeechToSpeechRuntime.configure(provider, options)
-  end
-
-  defp configure_provider(provider, options, _kind),
-    do: configure_provider_struct(provider, options)
-
-  defp configure_provider_struct(provider, options) do
-    if function_exported?(provider, :new, 1),
-      do: provider.new(options),
-      else: {:error, :invalid_configuration}
-  end
-
-  defp authenticate_speech(options, nil), do: {:ok, options}
-
-  defp authenticate_speech(options, %Vxpipe.CallEngine.ProviderCredential{
-         auth_kind: "api_key",
-         payload: %{"api_key" => api_key}
-       }),
-       do: {:ok, Keyword.put(options, :api_key, api_key)}
-
-  defp authenticate_speech(_options, _credential), do: {:error, :unsupported_provider_auth}
 
   def unsupported_speech_configuration_reason(:speech_to_text),
     do: :unsupported_speech_to_text_configuration

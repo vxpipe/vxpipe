@@ -24,6 +24,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Local do
 
   @doc false
   def mode?(:turns, :untimed_control, :absent), do: true
+  def mode?(:continuous, :local_word, :required), do: true
   def mode?(_, _, _), do: false
 
   def valid_rates?(limits, rates) do

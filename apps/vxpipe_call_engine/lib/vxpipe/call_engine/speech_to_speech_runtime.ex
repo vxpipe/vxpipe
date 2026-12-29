@@ -46,13 +46,9 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
     end
   end
 
-  def provider({provider, options} = selected, []) do
-    if Offering.implements?(provider, offerings: 0) do
-      with {:ok, ^selected, [], _} <- LocalBinding.runtime(:sts, selected, []),
-           do: {:ok, selected, []}
-    else
-      with {:ok, _} <- describe(provider, options), do: {:ok, selected, []}
-    end
+  def provider({_, _} = selected, settings) do
+    with {:ok, ^selected, [], _} <- LocalBinding.runtime(:sts, selected, settings),
+         do: {:ok, selected, []}
   end
 
   def provider(_, _), do: {:error, :invalid_configuration}

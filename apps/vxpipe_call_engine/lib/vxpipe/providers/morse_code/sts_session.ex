@@ -10,6 +10,7 @@ defmodule Vxpipe.Providers.MorseCode.STSSession do
   alias Vxpipe.Providers.MorseCode.STS
 
   defdelegate offerings(), to: STS
+  defdelegate selection_only(), to: Vxpipe.Providers.MorseCode.DuplexSTS, as: :offerings
 
   def profile do
     %Profile{

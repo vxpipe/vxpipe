@@ -31,12 +31,25 @@ defmodule Vxpipe.CallEngine.Speech.Offerings do
     end
   end
 
+  # A provider may expose a session to explicit saved selections only. Keep
+  # ordinary discovery and the recommended model independent of these sessions.
+  def for_selection(:sts, provider, id) do
+    with {:ok, catalog} <- catalog(:sts, provider, :selection),
+         do: fetch(catalog, :sts, provider, id)
+  end
+
   def for_selection(kind, provider, id), do: resolve(kind, provider, id)
 
-  def installed(capability, provider) when capability in @capabilities and is_binary(provider) do
+  def installed(capability, provider), do: catalog(capability, provider, :public)
+
+  defp catalog(capability, provider, scope)
+       when capability in @capabilities and is_binary(provider) do
     with {:ok, adapter} <- Registry.resolve_capability(provider, capability),
          true <- function_exported?(adapter, :offerings, 0),
-         {:ok, [_ | _] = catalog} <- adapter.offerings(),
+         {:ok, [_ | _] = public} <- adapter.offerings(),
+         {:ok, extra} when is_list(extra) <- extra_sessions(adapter, scope),
+         catalog = public ++ extra,
+         true <- Enum.uniq_by(catalog, & &1.id) == catalog,
          true <-
            Enum.all?(
              catalog,
@@ -48,14 +61,25 @@ defmodule Vxpipe.CallEngine.Speech.Offerings do
     end
   end
 
-  def installed(_, _), do: @unsupported
+  defp catalog(_, _, _), do: @unsupported
+
+  defp extra_sessions(adapter, :selection) do
+    if function_exported?(adapter, :selection_only, 0),
+      do: adapter.selection_only(),
+      else: {:ok, []}
+  end
+
+  defp extra_sessions(_, _), do: {:ok, []}
 
   def fetch(catalog, capability, provider, id) do
     key = {capability, provider, id}
 
-    case Enum.find(catalog, &same_key?({&1.capability, Atom.to_string(&1.provider), &1.id}, key)) do
-      nil -> @unsupported
-      offer -> {:ok, offer}
+    case Enum.filter(
+           catalog,
+           &same_key?({&1.capability, Atom.to_string(&1.provider), &1.id}, key)
+         ) do
+      [offer] -> {:ok, offer}
+      _ -> @unsupported
     end
   end
 

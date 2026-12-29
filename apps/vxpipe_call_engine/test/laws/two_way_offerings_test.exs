@@ -21,6 +21,12 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayOfferingLawsTest do
     )
   end
 
+  laws "only continuous local words use the duplex signal mode" do
+    law(signal_duplex(), expects: TwoWay.Local.mode?(:continuous, :local_word, :required))
+    law(signal_missing(), expects: not TwoWay.Local.mode?(:continuous, :local_word, :absent))
+    law(signal_mixed(), expects: not TwoWay.Local.mode?(:turns, :local_word, :required))
+  end
+
   # The session supplies the timing evidence used for interruption. Usage labels are independent.
   laws "only two-way sessions declare how to cut interrupted output" do
     law(optional_words(), expects: Descriptor.valid_output_timing?(:sts, :optional_word))

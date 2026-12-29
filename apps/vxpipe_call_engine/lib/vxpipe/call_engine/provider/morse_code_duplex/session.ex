@@ -63,6 +63,8 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeDuplex.Session do
   @leading_silence_frames 10
   @trailing_silence_frames 60
 
+  defdelegate offerings(), to: Vxpipe.Providers.MorseCode.DuplexSTS
+
   @impl true
   defdelegate models(), to: Profile
 

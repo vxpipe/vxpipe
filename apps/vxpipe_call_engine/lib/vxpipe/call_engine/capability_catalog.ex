@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   @moduledoc "Closed mapping from inline capability selections to internal adapters."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.Registry
 
   def validate(%CapabilitySelection{
@@ -93,15 +92,8 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  def adapter(%CapabilitySelection{
-        kind: :speech_to_speech,
-        provider: "morse_code",
-        model: "morse-duplex"
-      }),
-      do: {:ok, DuplexSTSSession}
-
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model}) do
-    with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.resolve(:sts, provider, model),
+    with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.for_selection(:sts, provider, model),
          do: {:ok, offer.session}
   end
 
@@ -127,26 +119,8 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defdelegate speech_options(selection), to: Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions
 
-  defp validate_speech(
-         %{
-           provider: "morse_code",
-           credential_name: nil,
-           kind: :speech_to_speech,
-           model: "morse-duplex"
-         },
-         options
-       ) do
-    validate_provider(DuplexSTSSession, options)
-  end
-
-  defp validate_speech(%{kind: :speech_to_speech} = selection, options) do
-    with {:ok, offer} <-
-           Vxpipe.CallEngine.Speech.Offerings.resolve(:sts, selection.provider, selection.model),
-         do: validate_provider(offer.session, options)
-  end
-
   defp validate_speech(%{kind: kind} = selection, options)
-       when kind in [:speech_to_text, :text_to_speech] do
+       when kind in [:speech_to_text, :text_to_speech, :speech_to_speech] do
     with {:ok, provider} <- adapter(selection), do: validate_provider(provider, options)
   end
 

@@ -4,9 +4,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.Deepgram
 
-  alias Vxpipe.CallEngine.Provider.MorseCode.Config, as: MorseConfig
-  import Vxpipe.CallEngine.Speech.Offering, only: [normalize: 2]
-
   def speech_options(
         %CapabilitySelection{
           provider: "deepgram",
@@ -23,19 +20,10 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     )
   end
 
-  def speech_options(%CapabilitySelection{
-        kind: :speech_to_speech,
-        provider: "morse_code",
-        model: "morse-duplex",
-        options: input
-      }) do
-    normalize(input, MorseConfig.option_keys())
-  end
-
   def speech_options(%CapabilitySelection{kind: :speech_to_speech} = selection) do
     alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
 
-    with {:ok, offer} <- Offerings.resolve(:sts, selection.provider, selection.model),
+    with {:ok, offer} <- Offerings.for_selection(:sts, selection.provider, selection.model),
          do: Offering.selection_options(offer, selection)
   end
 
