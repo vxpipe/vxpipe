@@ -18,6 +18,44 @@ defmodule Vxpipe.Gateway.Telephony.IncomingLegActivationTest do
     %{admission: admission, claim: TestTelephonyCallBackend.claim(backend), leg: leg}
   end
 
+  test "Telnyx caller recovery is limited to human Scribe v2 with automatic or English input",
+       context do
+    configured = service("accept")
+    assert :recovery in configured.capabilities
+    disabled = %{configured | capabilities: List.delete(configured.capabilities, :recovery)}
+    v2 = "scribe_v2_realtime"
+    v3 = "scribe_v3_live"
+
+    for {model, fields, kind, service, expected} <- [
+          {v2, %{}, :human, configured, true},
+          {v2, %{languages: ["en"]}, :human, configured, true},
+          {v2, %{languages: ["eng"]}, :human, configured, true},
+          {v2, %{options: %{language_code: "en"}}, :human, configured, true},
+          {v2, %{options: %{language_code: "eng"}}, :human, configured, true},
+          {v2, %{options: %{language_code: "fr"}}, :human, configured, false},
+          {v2, %{languages: ["fr"]}, :human, configured, false},
+          {v2, %{languages: ["en", "es"]}, :human, configured, false},
+          {v3, %{}, :human, configured, false},
+          {v3, %{languages: ["en"]}, :human, configured, false},
+          {v2, %{languages: ["en"]}, :agent, configured, false},
+          {v2, %{languages: ["en"]}, :human, disabled, false}
+        ] do
+      input = Map.merge(%{provider: "elevenlabs", model: model}, fields)
+
+      assert {:ok, stt} =
+               Vxpipe.CallEngine.Flow.CapabilitySelection.new(input, :speech_to_text, [])
+
+      participant = %{kind: kind, capabilities: %{speech_to_text: stt}}
+      claim = context.claim
+      claim = put_in(claim.call.plan.participants, %{claim.participant_ref => participant})
+
+      assert {:ok, identity} = IncomingLegActivation.identify(service, claim, "inc", context.leg)
+
+      assert identity.binding.caller_recovery? == expected,
+             inspect({model, fields, kind, service.capabilities})
+    end
+  end
+
   test "direct answer bypasses socket admission and webhook endpoints", context do
     assert {:ok, service} =
              ConfiguredService.new(
