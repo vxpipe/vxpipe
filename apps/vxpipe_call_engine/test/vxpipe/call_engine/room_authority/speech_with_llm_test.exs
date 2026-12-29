@@ -58,6 +58,90 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
            ) == 1
   end
 
+  @tag :fish_usage
+  test "Live 3 archives only played speech and keeps separately reported LLM tokens on one attempt" do
+    {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, :archive)
+    caller(wire, "one", "Can you help?")
+    assert_receive {:test_agent_runtime_stream, model, _}, 2_000
+
+    answer(model, "Of course.",
+      usage: %{input_tokens: 17, output_tokens: 5, total_tokens: 22},
+      provider_metadata: %{request_id: "reasoning-request"}
+    )
+
+    hear(wire, sink, "Of course.", replay: true)
+    caller(wire, "two", "Next request")
+    assert_receive {:test_agent_runtime_stream, _, _}, 2_000
+
+    await_archived_caller("Next request")
+
+    facts =
+      for _ <- 1..4 do
+        assert_receive {:test_archive_fact, %{kind: :usage_observed} = fact}, 2_000
+        fact
+      end
+
+    refute_received {:test_archive_fact, %{kind: :usage_observed}}
+    {[speech], tokens} = Enum.split_with(facts, &(&1.payload["capability"] == "speech_to_speech"))
+
+    assert %{
+             "outcome" => "succeeded",
+             "provider" => %{"name" => "fish_audio", "model" => "live-3"},
+             "measurement" => %{
+               "quantity" => 20,
+               "component" => "egress_audio",
+               "unit" => "milliseconds",
+               "mode" => "delta",
+               "provenance" => "locally_measured",
+               "status" => "final"
+             }
+           } = speech.payload
+
+    refute Map.has_key?(speech.payload["provider"], "request_id")
+    assert is_binary(speech.activation_id)
+    assert is_binary(speech.participant_id)
+    assert [attempt] = Enum.uniq(Enum.map(tokens, & &1.payload["attempt_id"]))
+    assert is_binary(attempt) and attempt != speech.payload["attempt_id"]
+
+    measures =
+      for token <- tokens do
+        assert token.activation_id == speech.activation_id
+        assert token.participant_id == speech.participant_id
+
+        assert %{
+                 "capability" => "model_inference",
+                 "outcome" => "succeeded",
+                 "provider" => %{
+                   "name" => "fixture",
+                   "model" => "echo",
+                   "request_id" => "reasoning-request"
+                 },
+                 "measurement" => %{
+                   "quantity" => amount,
+                   "component" => component,
+                   "unit" => "tokens",
+                   "mode" => "cumulative",
+                   "status" => "final",
+                   "provenance" => "provider_reported"
+                 }
+               } = token.payload
+
+        if component == "total_tokens" do
+          refute Map.has_key?(token.payload["measurement"], "included_in")
+        else
+          assert token.payload["measurement"]["included_in"] == "total_tokens"
+        end
+
+        {component, amount}
+      end
+
+    assert Enum.sort(measures) == [
+             {"input_tokens", 17},
+             {"output_tokens", 5},
+             {"total_tokens", 22}
+           ]
+  end
+
   test "a fixed greeting is spoken once without asking the model for words" do
     {wire, sink} = start_room(%{mode: "fixed", text: "Hello there."})
     hear(wire, sink, "Hello there.")
@@ -65,13 +149,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
   end
 
   for stage <- [:streaming, :finished] do
+    @tag :fish_usage
     test "an interrupted #{stage} reply settles only the aligned prefix before the next request" do
       interrupt_reply(unquote(stage))
     end
   end
 
   defp interrupt_reply(stage) do
-    {wire, sink} = start_room(%{mode: "wait_for_input"})
+    {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, :archive)
     caller(wire, "one", "Can you help?")
     assert_receive {:test_agent_runtime_stream, model, _}, 2000
 
@@ -143,6 +228,44 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     hear(wire, sink, "Sure.")
     assert_receive {:test_agent_runtime_stream, _, third}, 2000
     assert List.last(third.messages).content =~ "Wait for me"
+    caller(wire, "four", "After resumption")
+    await_archived_caller("After resumption")
+
+    assert_receive {:test_archive_fact,
+                    %{
+                      kind: :usage_observed,
+                      payload: %{
+                        "capability" => "speech_to_speech",
+                        "provider" => %{"name" => "fish_audio", "model" => "live-3"},
+                        "attempt_id" => interrupted,
+                        "outcome" => "cancelled",
+                        "measurement" => %{
+                          "component" => "egress_audio",
+                          "quantity" => 20,
+                          "unit" => "milliseconds",
+                          "provenance" => "locally_measured",
+                          "status" => "final"
+                        }
+                      }
+                    }},
+                   2_000
+
+    assert_receive {:test_archive_fact,
+                    %{
+                      kind: :usage_observed,
+                      payload: %{
+                        "capability" => "speech_to_speech",
+                        "attempt_id" => resumed,
+                        "outcome" => "succeeded",
+                        "measurement" => %{"component" => "egress_audio", "quantity" => 20}
+                      }
+                    }},
+                   2_000
+
+    refute interrupted == resumed
+
+    refute_received {:test_archive_fact,
+                     %{kind: :usage_observed, payload: %{"capability" => "speech_to_speech"}}}
   end
 
   test "a model failure before speech releases the next turn" do
@@ -456,6 +579,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     command
   end
 
+  # Archive writes are asynchronous. Wait for a later fact before checking for duplicate usage.
+  defp await_archived_caller(text) do
+    assert_receive {:test_archive_fact,
+                    %{kind: :participant_transcription_final, payload: %{"text" => ^text}}},
+                   2_000
+  end
+
   defp caller(wire, id, text) do
     Wire.deliver(wire, %{"type" => "turn.speech_started", "turn_id" => id})
 
@@ -469,7 +599,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     assert_receive {:vxpipe_event, %ParticipantTranscription{final: true, text: ^text}}, 2000
   end
 
-  defp answer(model, text) do
+  defp answer(model, text, options \\ []) do
     json =
       JSON.encode!(%{
         "type" => "participant_message",
@@ -478,11 +608,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
         "message" => text
       })
 
-    {:ok, response} = ModelResponse.new(text: json, tool_calls: [])
+    {:ok, response} = ModelResponse.new([text: json, tool_calls: []] ++ options)
     send(model, {:test_agent_runtime_response, {:ok, response}})
   end
 
-  defp hear(wire, sink, text) do
+  defp hear(wire, sink, text, options \\ []) do
     assert_receive {:live_sent, ^wire,
                     %{"type" => "reply.text", "text" => ^text, "reply_id" => id}},
                    2000
@@ -496,14 +626,17 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     pcm = :binary.copy(<<1, 0>>, 480)
     Wire.deliver(wire, %{"type" => "audio", "data" => Msgpax.Bin.new(pcm)})
 
-    Wire.deliver(wire, %{
+    receipt = %{
       "type" => "reply.done",
       "status" => "completed",
       "reply_id" => id,
       "heard_text" => text,
       "basis" => "aligned",
       "audio_end_ms" => 420
-    })
+    }
+
+    Wire.deliver(wire, receipt)
+    if options[:replay], do: Wire.deliver(wire, receipt)
 
     assert_receive {:test_audio_output, ^sink, _}, 2000
     assert_receive {:test_audio_output_finish, ^sink, _}, 2000
@@ -566,7 +699,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
             CallEngine.TestDataRequestVoice.tools(%{})
           )
 
-        :plain ->
+        other when other in [:plain, :archive] ->
           source
       end
 
@@ -591,6 +724,19 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     options = [
       credential_source: {CallEngine.TestTenantCredentialSource, {:await, self(), bindings}}
     ]
+
+    options =
+      if fixture == :archive do
+        Keyword.put(options, :archive,
+          enabled: true,
+          writer: {CallEngine.TestCollectingArchiveWriter, self()},
+          maximum_pending_facts: 128,
+          retry_delay_ms: 5,
+          drain_timeout_ms: 1_000
+        )
+      else
+        options
+      end
 
     assert {:ok, room} = TestCallStartup.start_call(plan, options)
     [{authority, _}] = Registry.lookup(CallEngine.RoomRegistry, {plan.tenant_id, plan.room_id})

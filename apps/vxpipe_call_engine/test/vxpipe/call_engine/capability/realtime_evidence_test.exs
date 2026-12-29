@@ -8,11 +8,18 @@ defmodule Vxpipe.CallEngine.Capability.RealtimeEvidenceTest do
   alias Vxpipe.CallEngine.TestAudioOutputSink
   alias Vxpipe.CallEngine.TestElevenLabsRealtimeAPI, as: API
   alias Vxpipe.CallEngine.TestElevenLabsRealtimeTransport, as: Wire
-  alias Vxpipe.Providers.ElevenLabs.{Realtime, RealtimeSession}
+  alias Vxpipe.Providers.{ElevenLabs, FishAudio}
 
-  for id <- ~w(eleven_realtime_v1_mini eleven_realtime_v1_max) do
+  for {id, provider, session, codec, api} <- [
+        {"eleven_realtime_v1_mini", "elevenlabs", ElevenLabs.RealtimeSession, ElevenLabs.Realtime,
+         API},
+        {"eleven_realtime_v1_max", "elevenlabs", ElevenLabs.RealtimeSession, ElevenLabs.Realtime,
+         API},
+        {"realtime-1-mini", "fish_audio", FishAudio.RealtimeSession, FishAudio.Realtime,
+         FishAudio.Realtime}
+      ] do
     describe id do
-      @describetag model: id, provider: "elevenlabs", session: RealtimeSession, codec: Realtime
+      @describetag model: id, provider: provider, session: session, codec: codec, api: api
 
       test "partial playback cannot turn an untimed final into heard speech", ctx do
         %{capability: capability, sink: sink} = conversation = start_controller(ctx)
@@ -159,7 +166,7 @@ defmodule Vxpipe.CallEngine.Capability.RealtimeEvidenceTest do
              PrivateInit.open(
                [
                  config: config,
-                 api_module: API,
+                 api_module: ctx.api,
                  wire_module: Wire,
                  wire_options: [observer: self()]
                ],
@@ -182,8 +189,37 @@ defmodule Vxpipe.CallEngine.Capability.RealtimeEvidenceTest do
 
     capability = SpeechToSpeech.Tree.capability(tree)
     assert_receive {:realtime_wire, wire}, 1000
-    Wire.deliver(wire, %{"type" => "session.created", "session" => ctx.codec.session(config)})
+    acknowledge(ctx.codec, config, wire)
     assert_receive {:vxpipe_sts_ready, ^capability}, 1_000
     %{capability: capability, sink: sink, wire: wire}
+  end
+
+  defp acknowledge(ElevenLabs.Realtime, config, wire) do
+    Wire.deliver(wire, %{
+      "type" => "session.created",
+      "session" => ElevenLabs.Realtime.session(config)
+    })
+  end
+
+  defp acknowledge(FishAudio.Realtime, config, wire) do
+    Wire.deliver(wire, %{
+      "type" => "session.created",
+      "session" => %{
+        "id" => "initial",
+        "model" => config.model,
+        "type" => "realtime",
+        "audio" => %{}
+      }
+    })
+
+    assert_receive {:realtime_sent, ^wire, %{"type" => "session.update", "session" => update}},
+                   1_000
+
+    assert update == FishAudio.Realtime.session(config)
+
+    Wire.deliver(wire, %{
+      "type" => "session.updated",
+      "session" => Map.put(update, "model", config.model)
+    })
   end
 end
