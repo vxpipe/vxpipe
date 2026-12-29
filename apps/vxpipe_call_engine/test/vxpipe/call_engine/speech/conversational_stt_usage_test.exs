@@ -102,6 +102,18 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
     assert :sys.get_state(capability).stall_watch == nil
   end
 
+  test "only the owner can finalize an acknowledged session and only once" do
+    {capability, _, _, _, _} = start_capability(false)
+    other = Task.async(fn -> SpeechToText.finish_usage(capability) end)
+    assert Task.await(other) == {:error, :not_owner}
+    refute_received {:vxpipe_usage_observations, ^capability, _}
+    assert :ok = SpeechToText.finish_usage(capability)
+    assert :ok = SpeechToText.finish_usage(capability)
+    assert_received {:vxpipe_usage_observations, ^capability, [started, cancelled]}
+    assert {started.outcome, cancelled.outcome} == {:in_progress, :cancelled}
+    refute_received {:vxpipe_usage_observations, ^capability, _}
+  end
+
   test "an input source change fences a confirmed offset and late evidence from its previous source" do
     {capability, recognizer, _, _, _} = start_capability(true)
 

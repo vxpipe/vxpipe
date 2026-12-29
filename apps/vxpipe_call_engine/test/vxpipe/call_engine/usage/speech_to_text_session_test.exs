@@ -142,6 +142,10 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSessionTest do
              |> SpeechToTextSession.finish(:failed, @observed_at)
   end
 
+  test "cancelling an unused session without provider evidence emits nothing" do
+    assert {_, []} = SpeechToTextSession.finish(session(), :cancelled, @observed_at)
+  end
+
   defp session do
     SpeechToTextSession.start(
       %{

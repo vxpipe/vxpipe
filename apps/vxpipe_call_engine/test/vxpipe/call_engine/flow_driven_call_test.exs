@@ -338,31 +338,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
   end
 
   test "archives final audio input and distinguishes generated from delivered output" do
-    configure_agent_runtime_provider(self())
-    configure_speech_runtime()
-    room_id = unique_id("room-private-audio-history")
-    plan = compile_plan(room_id, speech?: true)
-    caller = Map.fetch!(plan.participants, plan.entry_caller)
-    receiver = Map.fetch!(plan.participants, plan.entry_receiver)
-
-    archive =
-      archive_options(
-        writer: {TestCollectingArchiveWriter, self()},
-        maximum_pending_facts: 64
-      )
-
-    assert {:ok, room} =
-             Vxpipe.CallEngine.TestCallStartup.start_call(plan,
-               archive: Keyword.put(archive, :enabled, true)
-             )
-
-    sink = start_supervised!({TestAudioOutputSink, observer: self()})
-
-    assert {:ok, %ConnectionAttachment{}} =
-             attach_caller(plan, room, caller, "conn-private-audio-history", sink)
-
-    assert_receive {:test_tts_transport_started, tts_transport, _connection}
-    assert_receive {:test_stt_transport_started, stt_transport, _connection}
+    {plan, room, caller, receiver, sink, tts_transport, stt_transport} = start_audio_history()
 
     TestSpeechToTextTransport.deliver(
       stt_transport,
@@ -529,6 +505,88 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
                fact.payload["provider"]["request_id"] == "speech-private" and
                fact.payload["provider"]["operation_id"] == nil
            end)
+
+    [terminal] = detach_audio_history(plan, room, caller)
+    assert terminal["outcome"] == "succeeded"
+    assert terminal["measurement"] == nil
+    assert Enum.all?(stt_usage, &(&1.payload["attempt_id"] == terminal["attempt_id"]))
+  end
+
+  test "detaching before audio cancels an acknowledged attempt without amounts" do
+    {plan, room, caller, _, _, _, _} = start_audio_history()
+    [started, terminal] = detach_audio_history(plan, room, caller)
+    assert started["outcome"] == "in_progress"
+    assert terminal["outcome"] == "cancelled"
+    assert started["attempt_id"] == terminal["attempt_id"]
+
+    for payload <- [started, terminal] do
+      assert payload["provider"]["request_id"] == "fixture-ready"
+      assert is_nil(payload["measurement"])
+    end
+  end
+
+  defp start_audio_history do
+    configure_agent_runtime_provider(self())
+    configure_speech_runtime()
+    room_id = unique_id("room-private-audio-history")
+    plan = compile_plan(room_id, speech?: true)
+    caller = Map.fetch!(plan.participants, plan.entry_caller)
+    receiver = Map.fetch!(plan.participants, plan.entry_receiver)
+
+    archive =
+      archive_options(
+        writer: {TestCollectingArchiveWriter, self()},
+        maximum_pending_facts: 64
+      )
+
+    assert {:ok, room} =
+             Vxpipe.CallEngine.TestCallStartup.start_call(plan,
+               archive: Keyword.put(archive, :enabled, true)
+             )
+
+    sink = start_supervised!({TestAudioOutputSink, observer: self()})
+
+    assert {:ok, %ConnectionAttachment{}} =
+             attach_caller(plan, room, caller, "conn-private-audio-history", sink)
+
+    assert_receive {:test_tts_transport_started, tts_transport, _connection}
+    assert_receive {:test_stt_transport_started, stt_transport, _connection}
+
+    {plan, room, caller, receiver, sink, tts_transport, stt_transport}
+  end
+
+  defp detach_audio_history(plan, room, caller) do
+    assert [{owner, _}] =
+             Registry.lookup(Vxpipe.CallEngine.RoomRegistry, {plan.tenant_id, plan.room_id})
+
+    capability =
+      Map.fetch!(:sys.get_state(owner).connections, "conn-private-audio-history").speech_to_text.capability
+
+    assert {:ok, _, :ready} = Vxpipe.CallEngine.Capability.SpeechToText.readiness(capability)
+    monitor = Process.monitor(capability)
+
+    assert {:ok, detach} =
+             AttachConnection.new(
+               id: "cmd-detach-audio-history",
+               tenant_id: plan.tenant_id,
+               actor_id: plan.actor_id,
+               room_id: plan.room_id,
+               incarnation_id: room.incarnation_id,
+               participant_id: caller.participant_id,
+               connection_id: "conn-private-audio-history",
+               deadline: future_deadline()
+             )
+
+    assert :ok =
+             Vxpipe.CallEngine.TestTransferConnection.run(detach, fn ->
+               RoomAuthority.detach_connection(owner, detach, self())
+             end)
+
+    assert_receive {:DOWN, ^monitor, :process, ^capability, _}, 2_000
+
+    for %Fact{kind: :usage_observed, payload: %{"capability" => "speech_to_text"} = payload} <-
+          collect_archive_facts_through(:connection_detached),
+        do: payload
   end
 
   test "applies a present participant's transcript routes and storage denial" do

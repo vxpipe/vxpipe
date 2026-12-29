@@ -23,6 +23,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ConnectionLifecycle do
     State,
     TextCapability,
     TurnState,
+    UsageObservations,
     VariableUpdates
   }
 
@@ -612,6 +613,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ConnectionLifecycle do
 
     state = TurnState.retire_connection_output(state, connection_id)
     state = SpeechToSpeech.source_disconnected(state, connection_id)
+    state = UsageObservations.detach_speech(state, connection)
     state = clear_speech_to_text(connection_id, false, state)
     {monitor, connection_monitors} = pop_monitor(connection_id, state)
 

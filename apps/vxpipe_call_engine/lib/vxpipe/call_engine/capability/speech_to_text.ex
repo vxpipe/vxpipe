@@ -36,6 +36,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     :exit, _reason -> {:error, :unavailable}
   end
 
+  @doc false
+  def finish_usage(capability) do
+    GenServer.call(capability, :finish_usage, 1_000)
+  catch
+    :exit, _reason -> {:error, :unavailable}
+  end
+
   def replace_stalled(capability, session, turn, offset) do
     GenServer.call(capability, {:replace_stalled, session, turn, offset}, @call_timeout)
   catch
@@ -165,6 +172,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
 
   @impl true
   def handle_call(:readiness, _from, state), do: {:reply, State.readiness(state), state}
+
+  def handle_call(:finish_usage, {owner, _}, %{owner: owner} = state),
+    do: {:reply, :ok, Usage.detach(state)}
+
+  def handle_call(:finish_usage, _from, state), do: {:reply, {:error, :not_owner}, state}
 
   def handle_call(
         {:replace_stalled, session, turn, offset},
