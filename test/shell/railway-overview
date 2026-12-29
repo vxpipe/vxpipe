@@ -73,9 +73,19 @@ class OverviewTest(unittest.TestCase):
             self.sync(self.api, version, True)
         self.api.assert_called_once()
 
-    def test_skip_outdated_image(self):
-        self.sync(self.api, "99.99.99", True)
-        self.api.assert_called_once()
+    def test_requires_exact_release_tag_even_when_overview_is_current(self):
+        self.template["readme"] = (root / "deploy/railway/README.md").read_text()
+        service = next(s for s in self.template["serializedConfig"]["services"].values()
+                       if s["name"] == "VxPipe")
+        for tag in ("0.0.1", "latest"):
+            service["source"]["image"] = f"ghcr.io/vxpipe/vxpipe:{tag}"
+            for update in (False, True):
+                with self.subTest(tag=tag, update=update):
+                    api = Mock(return_value={"template": self.template})
+                    with self.assertRaises(SystemExit) as error:
+                        self.sync(api, version, update)
+                    self.assertIn(f"ghcr.io/vxpipe/vxpipe:{version}", str(error.exception))
+                    api.assert_called_once()
 
     def test_updates_when_railway_omits_limits(self):
         for service in self.template["serializedConfig"]["services"].values():

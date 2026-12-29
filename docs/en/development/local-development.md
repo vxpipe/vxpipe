@@ -145,6 +145,21 @@ the tag backwards. Find the digest in the workflow summary.
 A branch push, a tag alone or a prerelease does not publish an image. Verify
 anonymous pulls before announcing the image.
 
+### Update the published Railway template
+
+After publishing the versioned image, open [Workspace templates](https://railway.com/workspace/templates)
+and edit the published **VxPipe** template. Select the **VxPipe** service,
+set its Docker source to `ghcr.io/vxpipe/vxpipe:X.Y.Z` using the exact version
+from `VERSION`, and save. This sets the default for new installations.
+Existing installations stay on their chosen version until the operator
+[upgrades manually](../usage/install/railway.md#upgrade-vxpipe).
+
+The `railway` job checks the published source before refreshing the marketplace
+overview. If it ran before you saved the new version, rerun that job in the
+**Docker image** workflow. Confirm the log shows the expected version.
+Editing `deploy/railway/template.json` only updates the repository example.
+The image option in `railway templates publish` controls the marketplace artwork.
+
 ## Run a production release
 
 After preparing the checkout, build the assets and named umbrella release:
