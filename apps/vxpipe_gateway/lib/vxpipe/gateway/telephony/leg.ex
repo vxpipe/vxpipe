@@ -19,6 +19,7 @@ defmodule Vxpipe.Gateway.Telephony.Leg do
     CallerRecoveryJournal,
     ConfiguredService,
     EndCommandRetry,
+    IncomingCancellation,
     IncomingLegActivationResult,
     IncomingLegActivationContext,
     IncomingLegIdentity,
@@ -226,7 +227,7 @@ defmodule Vxpipe.Gateway.Telephony.Leg do
           args = [state.claim, state.activation, source, event]
           {call_backend(state.backend, :handle_live_event, args), state}
         else
-          cancel_admission(state, :carrier_ended)
+          IncomingCancellation.cancel(state, :carrier_ended)
         end
 
       status = if result == :ok, do: :ended, else: :closing
@@ -684,32 +685,10 @@ defmodule Vxpipe.Gateway.Telephony.Leg do
   defp close(state, reason) do
     state = state |> CallerRecovery.cancel() |> revoke_media()
 
-    {_result, state} = cancel_admission(state, reason)
+    {_result, state} = IncomingCancellation.cancel(state, reason)
 
     state = %{state | status: :closing, end_reason: state.end_reason || reason}
     state |> request_end() |> reply_waiters(:ok)
-  end
-
-  # One leg owns one admission token. Its cancellation can finish before the
-  # room monitor fires. Only DOWN proves that the room has actually stopped.
-  defp cancel_admission(state, reason) do
-    if cancellation_required?(
-         state.incarnation_id,
-         state.cancelled_incarnation_id,
-         state.room_closed?
-       ) do
-      case call_backend(state.backend, :cancel_incoming, [state.claim, state.token, reason]) do
-        :ok -> {:ok, %{state | cancelled_incarnation_id: state.incarnation_id}}
-        error -> {error, state}
-      end
-    else
-      {:ok, state}
-    end
-  end
-
-  @doc false
-  def cancellation_required?(incarnation, cancelled, closed?) do
-    not closed? and not is_nil(incarnation) and incarnation !== cancelled
   end
 
   # During recovery the original owner may issue one same-ID end command after
