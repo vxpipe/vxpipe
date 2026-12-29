@@ -22,6 +22,34 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
     end
   end
 
+  # A caller can start a supervised session directly, outside Flow admission.
+  # Check the resolved offering again before preparing the local detector.
+  def validate_conversation(adapter, descriptor, vad) do
+    with :ok <- Descriptor.validate_conversational_stt(descriptor),
+         true <- supports_vad?(adapter, descriptor, vad) do
+      :ok
+    else
+      _ -> {:error, :invalid_configuration}
+    end
+  end
+
+  defp supports_vad?(_adapter, _descriptor, false), do: true
+
+  defp supports_vad?(adapter, descriptor, true) do
+    if function_exported?(adapter, :offerings, 0) do
+      identity = descriptor.usage_identity
+
+      with {:ok, catalog} <- adapter.offerings(),
+           {:ok, offer} <- fetch(catalog, :stt, Atom.to_string(identity.provider), identity.model) do
+        permitted_vad?(offer.vad, offer.protocol.features().boundary, descriptor.turn_finalize?)
+      else
+        _ -> false
+      end
+    else
+      true
+    end
+  end
+
   def new(host, defaults, entries) do
     with true <-
            fields?(host, @host) and is_atom(host.provider) and
@@ -125,6 +153,10 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
   end
 
   defp supported?(_, _), do: false
+
+  @doc false
+  def permitted_vad?(allowed, boundary, finalize?),
+    do: allowed and safe_vad?(true, boundary, finalize?)
 
   def safe_vad?(false, _, _), do: true
   def safe_vad?(true, :independent_segments, _), do: true

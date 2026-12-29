@@ -16,13 +16,13 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     ActivityBoundary,
     CapabilityTree,
     Channel,
-    Descriptor,
     Event,
     LocalTurnEnd,
     Session,
     SessionTree,
     Silero.Detector,
     STTActivityPCM,
+    STTOfferings,
     STTProvider,
     STTTurnStart
   }
@@ -46,7 +46,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
          true <- Code.ensure_loaded?(provider),
          vad when is_boolean(vad) <- Keyword.fetch!(options, :vad),
          {:ok, descriptor} <- provider.configure(Keyword.fetch!(options, :options)),
-         :ok <- Descriptor.validate_conversational_stt(descriptor) do
+         :ok <- STTOfferings.validate_conversation(provider, descriptor, vad) do
       {:ok,
        %{
          descriptor
