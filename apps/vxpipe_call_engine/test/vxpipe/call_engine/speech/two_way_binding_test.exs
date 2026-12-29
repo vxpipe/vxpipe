@@ -11,10 +11,13 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
     SpeechToSpeechRuntime,
     TestCallStartup,
     TestGoogleSTSTransport,
+    TestGPTLiveTransport,
     TestTenantCredentialSource
   }
 
   alias Vxpipe.Providers.Google.{DuplexSession, STSSession, TTSSession}
+
+  alias Vxpipe.Providers.OpenAI.GPTLiveSession
 
   @kind :speech_to_speech
   @activation %SpeechToSpeechActivation{
@@ -29,14 +32,32 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
     ]
   }
 
-  for {model, session} <- [
-        {"gemini-live-1", STSSession},
-        {"gemini-4-live", STSSession},
-        {"gemini-3.8-live", STSSession},
-        {"gemini-live-duplex-1", DuplexSession}
-      ] do
+  @google [
+    {"gemini-live-1", STSSession},
+    {"gemini-4-live", STSSession},
+    {"gemini-3.8-live", STSSession},
+    {"gemini-live-duplex-1", DuplexSession}
+  ]
+  @openai [
+    {"gpt-live-1", "gpt-5"},
+    {"gpt-live-1.1", "gpt-6-luna"},
+    {"gpt-live-1.2", "gpt-6-luna"}
+  ]
+
+  @sessions Enum.map(@google, fn {model, session} ->
+              {model, session, :google, TestGoogleSTSTransport}
+            end) ++
+              Enum.map(@openai, fn {model, _} ->
+                {model, GPTLiveSession, :openai, TestGPTLiveTransport}
+              end)
+
+  for {model, session, provider, transport} <- @sessions do
     describe model do
-      @describetag id: model, session: session
+      @describetag id: model,
+                   session: session,
+                   provider: provider,
+                   host: Atom.to_string(provider),
+                   transport: transport
 
       test "activation preserves the exact offering and credential but keeps the prompt and tools private",
            ctx do
@@ -62,7 +83,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
         assert {:ok, descriptor} = session.configure(public)
         assert descriptor.response_start?
         assert descriptor.usage_identity.model == ctx.id
-        assert descriptor.usage_identity.provider == :google
+        assert descriptor.usage_identity.provider == ctx.provider
         assert NativeBinding.authorized?(session, descriptor, private)
         refute NativeBinding.authorized?(session, %{descriptor | response_start?: false}, private)
         final = private[:config]
@@ -85,10 +106,10 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
           refute inspect(value) =~ "same-test-value"
         end
 
-        assert {:ok, [name: "google", model: id]} =
+        assert {:ok, [name: host, model: id]} =
                  SpeechToSpeechRuntime.usage_identity(session, public)
 
-        assert id == ctx.id
+        assert host == ctx.host and id == ctx.id
       end
 
       test "activation refuses a substituted tenant, version, attempt, transport or prompt",
@@ -128,7 +149,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
       test "no credential is resolved for a crossed transport and no unavailable pin can fall back",
            ctx do
         for overrides <- [
-              [wire_module: TestGoogleSTSTransport],
+              [wire_module: ctx.transport],
               [api_key: "other"],
               [transport: nil]
             ] do
@@ -140,7 +161,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
 
         for options <- [
               [pins: %{}],
-              [pins: %{{"google", "default"} => %{"id" => "wrong"}}],
+              [pins: %{{ctx.host, "default"} => %{"id" => "wrong"}}],
               [credential: [provider: "other"]],
               [credential: [tenant_id: "other"]],
               [credential: [name: "other"]],
@@ -163,7 +184,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
 
         fixture =
           TestCallStartup.sts_transport(private,
-            wire_module: TestGoogleSTSTransport,
+            wire_module: ctx.transport,
             wire_options: [observer: self()]
           )
 
@@ -190,22 +211,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
                    private: fixture
                  )
 
-        assert_receive {:test_google_sts_started, wire, _}, 1_000
-        monitor = Process.monitor(wire)
-        assert_receive {:test_google_sts_control, ^wire, encoded}, 1_000
-        refute_received {:vxpipe_speech, %{session: ^allocation, kind: :ready}}
-        setup = JSON.decode!(encoded)
-
-        acknowledgement =
-          if session == DuplexSession do
-            assert setup["event_type"] == "interaction.create" and setup["model"] == ctx.id
-            %{"event_type" => "interaction.created", "interaction_id" => "test-session"}
-          else
-            assert setup["setup"]["model"] == "models/" <> ctx.id
-            %{"setupComplete" => %{}}
-          end
-
-        TestGoogleSTSTransport.deliver_sync(wire, JSON.encode!(acknowledgement))
+        {wire, monitor} = acknowledge(ctx, allocation)
         assert_receive {:vxpipe_speech, %{session: ^allocation, kind: :ready} = ready}, 1_000
         assert :ok = Session.ack(allocation, ready)
         assert :ok = Session.close(allocation)
@@ -225,7 +231,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
         for bad <- [
               Keyword.delete(private, :speech_binding),
               Keyword.update!(private, :config, &%{&1 | system_prompt: "changed"}),
-              [wire_module: TestGoogleSTSTransport, wire_options: [observer: self()]] ++ private
+              [wire_module: ctx.transport, wire_options: [observer: self()]] ++ private
             ] do
           # A closed notification can precede release of the allocation slot.
           tree = start_supervised!({CapabilityTree, owner: self()}, id: make_ref())
@@ -237,9 +243,138 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
 
           assert_receive {:vxpipe_speech_closed, ^allocation, :initialization_failed}, 1_000
           refute_received {:test_google_sts_started, _, _}
+          refute_received {:test_gpt_live_started, _, _}
         end
       end
     end
+  end
+
+  for {model, backend} <- @openai do
+    @tag :gpt_handshake
+    @tag id: model, backend: backend, host: "openai", session: GPTLiveSession
+    test "#{model} accepts exact or missing optional echoes and rejects values from a sibling",
+         ctx do
+      sibling = if ctx.id == "gpt-live-1", do: "gpt-live-1.2", else: "gpt-live-1"
+
+      for {options, backend} <- [
+            {%{}, ctx.backend},
+            {%{"backend_model" => "gpt-custom.3"}, "gpt-custom.3"}
+          ],
+          echo <- [:exact, :omitted, :model, :voice, :backend] do
+        assert {:ok, prepared, settings} = prepare(ctx, options: options)
+
+        assert {:ok, {session, public}, private} =
+                 SpeechToSpeechRuntime.provider(prepared, settings, @activation)
+
+        fixture =
+          TestCallStartup.sts_transport(private,
+            wire_module: TestGPTLiveTransport,
+            wire_options: [observer: self()]
+          )
+
+        tree = start_supervised!({CapabilityTree, owner: self()}, id: make_ref())
+
+        assert {:ok, allocation, :starting} =
+                 Session.start(CapabilityTree.scope(tree),
+                   provider: session,
+                   options: public,
+                   private: fixture
+                 )
+
+        {wire, setup} = gpt_setup(ctx.id, backend)
+        provider = Session.provider(allocation)
+        monitor = Process.monitor(provider)
+        refute_received {:vxpipe_speech, %{session: ^allocation, kind: :ready}}
+
+        response =
+          case echo do
+            :exact -> setup
+            :omitted -> %{}
+            :model -> Map.put(setup, "model", sibling)
+            :voice -> put_in(setup, ["audio", "output", "voice"], "alloy")
+            :backend -> put_in(setup, ["delegation", "responses", "model"], "gpt-other")
+          end
+
+        gpt_started(wire, response)
+
+        if echo in [:omitted, :exact] do
+          assert_receive {:vxpipe_speech, %{session: ^allocation, kind: :ready} = ready}, 1_000
+          assert :ok = Session.ack(allocation, ready)
+          assert :ok = Session.push_audio(allocation, <<1, 0>>, response_context: make_ref())
+
+          assert_receive {:test_gpt_live_control, ^wire,
+                          %{"type" => "session.input_audio.append", "audio" => "AQA="}},
+                         1_000
+
+          TestGPTLiveTransport.deliver_sync(wire, %{
+            "type" => "session.closed",
+            "reason" => "remote_hangup"
+          })
+
+          assert_receive {:DOWN, ^monitor, :process, ^provider, :normal}, 1_000
+        else
+          assert_receive {:DOWN, ^monitor, :process, ^provider, {:shutdown, :model_mismatch}},
+                         1_000
+
+          refute_received {:vxpipe_speech, %{session: ^allocation, kind: :ready}}
+        end
+
+        assert :ok = Session.close(allocation)
+        refute_received {:test_gpt_live_started, _, _}
+      end
+    end
+  end
+
+  defp gpt_setup(id, backend) do
+    assert_receive {:test_gpt_live_started, wire, _connection}, 1_000
+
+    assert_receive {:test_gpt_live_control, ^wire,
+                    %{"type" => "session.start", "session" => setup}},
+                   1_000
+
+    assert setup["instructions"] == "private-prompt"
+    assert setup["model"] == id
+    assert setup["audio"]["format"] == %{"type" => "audio/pcm", "rate" => 24_000}
+    assert setup["audio"]["output"]["voice"] == "marin"
+    assert setup["delegation"]["responses"]["model"] == backend
+    assert [%{"name" => "echo"}] = setup["delegation"]["responses"]["tools"]
+    {wire, Map.take(setup, ["model", "audio", "delegation"])}
+  end
+
+  defp gpt_started(wire, echo) do
+    TestGPTLiveTransport.deliver_sync(wire, %{
+      "type" => "session.started",
+      "session" => Map.put(echo, "id", "test-session")
+    })
+  end
+
+  defp acknowledge(%{session: GPTLiveSession} = ctx, allocation) do
+    {_, backend} = List.keyfind(@openai, ctx.id, 0)
+    {wire, setup} = gpt_setup(ctx.id, backend)
+    monitor = Process.monitor(wire)
+    refute_received {:vxpipe_speech, %{session: ^allocation, kind: :ready}}
+    gpt_started(wire, setup)
+    {wire, monitor}
+  end
+
+  defp acknowledge(%{provider: :google} = ctx, allocation) do
+    assert_receive {:test_google_sts_started, wire, _}, 1_000
+    monitor = Process.monitor(wire)
+    assert_receive {:test_google_sts_control, ^wire, encoded}, 1_000
+    refute_received {:vxpipe_speech, %{session: ^allocation, kind: :ready}}
+    setup = JSON.decode!(encoded)
+
+    acknowledgement =
+      if ctx.session == DuplexSession do
+        assert setup["event_type"] == "interaction.create" and setup["model"] == ctx.id
+        %{"event_type" => "interaction.created", "interaction_id" => "test-session"}
+      else
+        assert setup["setup"]["model"] == "models/" <> ctx.id
+        %{"setupComplete" => %{}}
+      end
+
+    TestGoogleSTSTransport.deliver_sync(wire, JSON.encode!(acknowledgement))
+    {wire, monitor}
   end
 
   test "direct runtime options reject crossed recognition and synthesis adapters without raising" do
@@ -250,7 +385,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
                SpeechRuntimeOptions.resolve([], other, @kind)
     end
 
-    for session <- [STSSession, DuplexSession] do
+    for session <- [STSSession, DuplexSession, GPTLiveSession] do
       assert {:ok, []} = SpeechRuntimeOptions.resolve([], session, @kind)
     end
   end
@@ -266,12 +401,16 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
     tenant = Keyword.get(flags, :tenant, "one")
 
     assert {:ok, selection} =
-             CapabilitySelection.new(%{provider: "google", model: ctx.id}, @kind, [])
+             CapabilitySelection.new(
+               %{provider: ctx.host, model: ctx.id, options: Keyword.get(flags, :options, %{})},
+               @kind,
+               []
+             )
 
     credential = %ProviderCredential{
       id: "shared",
       tenant_id: tenant,
-      provider: "google",
+      provider: ctx.host,
       name: "default",
       version: Keyword.get(flags, :version, 1),
       auth_kind: "api_key",
@@ -280,7 +419,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
     }
 
     credential = struct!(credential, Keyword.get(flags, :credential, []))
-    saved = if flags[:missing], do: %{}, else: %{{tenant, "google", "default"} => credential}
+    saved = if flags[:missing], do: %{}, else: %{{tenant, ctx.host, "default"} => credential}
 
     options = [
       credential_source: {TestTenantCredentialSource, {self(), saved}},

@@ -24,6 +24,44 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     {"gemini-live-duplex-1", :duplex_1, AlternateTwoWay.Continuous}
   ]
 
+  @openai [
+    {"gpt-live-1", :live_1, AlternateTwoWay.Delegated},
+    {"gpt-live-1.1", :live_1_1, AlternateTwoWay.Delegated},
+    {"gpt-live-1.2", :live_1_2, AlternateTwoWay.Delegated}
+  ]
+
+  test "another host can replace one backend default without changing its siblings or direct host" do
+    for order <- [:forward, :reverse] do
+      assert {:ok, entries} = AlternateTwoWay.offerings(order)
+
+      for {id, direct, guest} <- [
+            {"gpt-live-1", "gpt-5", "gpt-5"},
+            {"gpt-live-1.1", "gpt-6-luna", "guest-model"},
+            {"gpt-live-1.2", "gpt-6-luna", "gpt-6-luna"}
+          ] do
+        assert {:ok, offer} = Offerings.fetch(entries, :sts, "guest", id)
+        assert {:ok, primary} = Offerings.resolve(:sts, "openai", id)
+        assert primary.rules.backend_default == direct
+        assert offer.rules.backend_default == guest
+        assert {:error, _} = Offerings.resolve(:sts, "guest", id)
+
+        for {options, backend} <- [{%{}, guest}, {%{"backend_model" => "manual"}, "manual"}] do
+          assert {:ok, {_, config}, _settings} = prepare(offer, options)
+          assert config.public == [model: id, voice: "marin", backend_model: backend]
+        end
+
+        for bad <- [nil, "not allowed"] do
+          assert {:error, _} =
+                   Vxpipe.CallEngine.Speech.TwoWay.narrow(
+                     offer.rules,
+                     [backend_default: bad],
+                     offer
+                   )
+        end
+      end
+    end
+  end
+
   test "a second host narrows exactly one sibling while retaining the other language and turn controls" do
     assert {:ok, first} = AlternateTwoWay.offerings()
     assert {:ok, last} = AlternateTwoWay.offerings(:reverse)
@@ -62,18 +100,19 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     end
   end
 
-  for {id, variant, protocol} <- @google do
+  for {id, variant, protocol} <- @google ++ @openai do
     @tag id: id, variant: variant, protocol: protocol
     test "#{id} on a different protocol binds its own wire identity and starts under its own credential",
          ctx do
       assert {:ok, all} = AlternateTwoWay.offerings()
       assert {:ok, offer} = Offerings.fetch(all, :sts, "guest", ctx.id)
       assert offer.variant == ctx.variant and offer.protocol == ctx.protocol
-      assert {:ok, primary} = Offerings.resolve(:sts, "google", ctx.id)
+      host = if ctx.protocol == AlternateTwoWay.Delegated, do: "openai", else: "google"
+      assert {:ok, primary} = Offerings.resolve(:sts, host, ctx.id)
       assert primary.model == offer.model and primary.variant == offer.variant
       refute primary.protocol == offer.protocol
       assert DataRequest.accepts_notices?(offer) == (ctx.variant != :duplex_1)
-      assert DataRequest.accepts_notices?("google", ctx.id) == (ctx.variant != :duplex_1)
+      assert DataRequest.accepts_notices?(host, ctx.id) == (ctx.variant != :duplex_1)
 
       opening = %{
         provider: offer.session,
@@ -87,10 +126,10 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
         }
       }
 
-      assert Opening.audio_only?(opening) == (ctx.variant != :duplex_1)
+      assert Opening.audio_only?(opening) == (ctx.protocol == AlternateTwoWay.Turns)
 
       assert Opening.audio_only?(%{opening | provider: primary.session}) ==
-               (ctx.variant != :duplex_1)
+               (ctx.protocol == AlternateTwoWay.Turns)
 
       refute Opening.audio_only?(%{opening | opening_turn: :other})
 
@@ -117,7 +156,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
         fn offer ->
           assert {:ok, {session, config}, _settings} = prepare(offer)
           assert session == offer.session
-          {offer.id, config.wire, config.public[:turn_control]}
+          assert {:ok, descriptor} = session.configure(config.public)
+          {offer.id, config.wire, descriptor.turn_control}
         end,
         max_concurrency: 4,
         timeout: 5000
@@ -127,7 +167,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     assert results == Enum.map(all, &{:ok, {&1.id, "alternate/" <> &1.id, "provider"}})
   end
 
-  test "four open sessions can acknowledge and handle input in reverse order without cross-talk" do
+  test "simultaneous open sessions can acknowledge and handle input in reverse order without cross-talk" do
     assert {:ok, all} = AlternateTwoWay.offerings()
     running = Enum.map(all, &boot/1)
     running |> Enum.reverse() |> Enum.each(&exercise/1)
@@ -186,6 +226,12 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 1_000
   end
 
+  defp check_timing(%{protocol: AlternateTwoWay.Delegated}, descriptor) do
+    assert descriptor.output_timing == :fragment
+    output = %{fragments: [{125, 222, " there"}, {0, 100, "Hello"}]}
+    assert OutputTranscript.prefix(output, 100, descriptor.output_timing) == "Hello"
+  end
+
   defp check_timing(offer, descriptor) do
     output = %{
       pending_text: "Hello there",
@@ -198,7 +244,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     assert OutputTranscript.prefix(output, 100, timing) == expected
   end
 
-  defp external?(offer), do: offer.variant in [:live_1, :live_3_8]
+  defp external?(offer),
+    do: offer.protocol == AlternateTwoWay.Turns and offer.variant in [:live_1, :live_3_8]
 
   defp activity(offer, allocation, pid, context, boundary) do
     result = Session.input_activity(allocation, boundary, response_context: context)
@@ -249,6 +296,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     credentials = %{
       {"tenant", "guest", "default"} => %{"api_key" => "guest-key"},
       {"other", "guest", "default"} => %{"api_key" => "other-key"},
+      {"tenant", "openai", "default"} => %{"api_key" => "direct-key"},
       {"tenant", "google", "default"} => %{"api_key" => "direct-key"}
     }
 

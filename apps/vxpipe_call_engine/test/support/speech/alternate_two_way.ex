@@ -1,13 +1,18 @@
 defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
-  @moduledoc "Unregistered test host with its own wire dialect and one restricted Live model."
+  @moduledoc "Unregistered test host with its own wire dialect and model-specific defaults."
   use GenServer
 
   alias Vxpipe.CallEngine.Speech.{Channel, Event, Models, Offering, TwoWay}
-  alias Vxpipe.CallEngine.Speech.AlternateTwoWay.{Continuous, Turns}
+  alias Vxpipe.CallEngine.Speech.AlternateTwoWay.{Continuous, Delegated, Turns}
   alias Vxpipe.CallEngine.VoiceCatalog.Query
 
   def offerings(order \\ :forward) do
-    host = %{provider: :guest, capability: :sts, limits: [], protocols: [Turns, Continuous]}
+    host = %{
+      provider: :guest,
+      capability: :sts,
+      limits: [],
+      protocols: [Turns, Continuous, Delegated]
+    }
 
     entries = [
       entry("gemini-live-1", Models.GeminiLive, :live_1, []),
@@ -16,7 +21,13 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
         languages: ["en-US"]
       ),
       entry("gemini-3.8-live", Models.GeminiLive, :live_3_8, []),
-      entry("gemini-live-duplex-1", Models.GeminiLive, :duplex_1, protocol: Continuous)
+      entry("gemini-live-duplex-1", Models.GeminiLive, :duplex_1, protocol: Continuous),
+      entry("gpt-live-1", Models.GPTLive, :live_1, protocol: Delegated),
+      entry("gpt-live-1.1", Models.GPTLive, :live_1_1,
+        protocol: Delegated,
+        backend_default: "guest-model"
+      ),
+      entry("gpt-live-1.2", Models.GPTLive, :live_1_2, protocol: Delegated)
     ]
 
     Offering.new(
@@ -94,8 +105,9 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
   def handle_call({:input, ctx, {:opening, _, opening}}, _, state),
     do: notify(state, :alternate_opening, ctx, opening)
 
-  def handle_call({:input, ctx, {:platform_event, _, event}}, _, %{protocol: Turns} = state),
-    do: notify(state, :alternate_notice, ctx, event.event)
+  def handle_call({:input, ctx, {:platform_event, _, event}}, _, %{protocol: protocol} = state)
+      when protocol in [Turns, Delegated],
+      do: notify(state, :alternate_notice, ctx, event.event)
 
   def handle_call({:input, ctx, {:audio, pcm}}, _, state),
     do: notify(state, :alternate_input, ctx, pcm)
