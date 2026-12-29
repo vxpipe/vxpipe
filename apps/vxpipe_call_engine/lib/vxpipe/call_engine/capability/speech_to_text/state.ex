@@ -102,10 +102,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
              owner,
              provider_module,
              provider_options,
-             allocation,
-             demanded?
+             allocation
            ) do
-      {:ok, state}
+      start_initial(state, demanded?)
     else
       {:error, reason} = error when reason in [:invalid_initial_policy, :invalid_preparation] ->
         error
@@ -114,6 +113,18 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
         {:error, :provider_start_failed, provider_module}
     end
   end
+
+  defp start_initial(state, false), do: {:ok, state}
+
+  defp start_initial(state, true) do
+    case start_session(state) do
+      {:ok, _state} = started -> started
+      {:error, _reason} -> startup_failure(state)
+    end
+  end
+
+  @doc false
+  def startup_failure(state), do: {:error, :provider_start_failed, telemetry_provider(state)}
 
   # ConversationalSTT validates the selected recognizer when configuring its descriptor.
   # Pass that module through the same bounded telemetry mapping as a native session.
@@ -465,7 +476,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
     state = close(state)
 
     if demanded?(state, snapshot) do
-      case start_replacement(state) do
+      case start_session(state) do
         {:ok, replacement} -> {:ok, put_policy(replacement, snapshot)}
         {:error, _reason} -> {:error, :provider_start_failed, state}
       end
@@ -532,24 +543,14 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
          owner,
          provider_module,
          provider_options,
-         allocation,
-         demanded?
+         allocation
        ) do
     with nil <- Keyword.get(options, :transport),
          %Vxpipe.CallEngine.Speech.Scope{} = scope <- Keyword.get(options, :speech_scope),
          true <- Code.ensure_loaded?(provider_module),
          true <- function_exported?(provider_module, :configure, 1),
          {:ok, descriptor} <- provider_module.configure(provider_options),
-         :ok <- Descriptor.validate_conversational_stt(descriptor),
-         {:ok, session} <-
-           start_native_session(
-             demanded?,
-             scope,
-             provider_module,
-             provider_options,
-             Keyword.get(options, :provider_private, []),
-             self()
-           ) do
+         :ok <- Descriptor.validate_conversational_stt(descriptor) do
       {:ok,
        %__MODULE__{
          activity_agent_id: Keyword.get(options, :activity_agent_id),
@@ -572,30 +573,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
          readiness_generation: make_ref(),
          readiness_status: :preparing,
          scope: scope,
-         session: session,
+         session: nil,
          turn_indexes: %{},
          usage: nil,
          usage_context: Keyword.get(options, :usage)
        }}
     else
       _invalid -> {:error, :provider_start_failed}
-    end
-  end
-
-  defp start_native_session(false, _scope, _provider, _options, _private, _consumer),
-    do: {:ok, nil}
-
-  defp start_native_session(true, scope, provider, options, private, consumer) do
-    case Session.start(scope,
-           owner: self(),
-           consumer: consumer,
-           provider: provider,
-           options: options,
-           private: private,
-           usage: false
-         ) do
-      {:ok, session, :starting} -> {:ok, session}
-      {:error, _reason} = error -> error
     end
   end
 
@@ -620,22 +604,22 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
     closed = close(state)
     closed = %{closed | next_turn_index: next_index, last_provider_sequence: -1}
 
-    case start_replacement(closed) do
+    case start_session(closed) do
       {:ok, replacement} -> {:ok, replacement}
       {:error, reason} -> {:error, reason, closed}
     end
   end
 
-  defp start_replacement(%__MODULE__{} = state) do
-    case start_native_session(
-           true,
-           state.scope,
-           state.provider_module,
-           state.provider_options,
-           state.provider_private,
-           self()
+  defp start_session(%__MODULE__{} = state) do
+    case Session.start(state.scope,
+           owner: self(),
+           consumer: self(),
+           provider: state.provider_module,
+           options: state.provider_options,
+           private: state.provider_private,
+           usage: false
          ) do
-      {:ok, session} -> {:ok, %{state | session: session}}
+      {:ok, session, :starting} -> {:ok, %{state | session: session}}
       {:error, _reason} = error -> error
     end
   end

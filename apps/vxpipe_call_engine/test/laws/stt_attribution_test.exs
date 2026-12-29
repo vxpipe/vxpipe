@@ -42,11 +42,35 @@ defmodule Vxpipe.CallEngine.STTAttributionTest do
     law(acoustic(), expects: wrapped_provider(true) == STTSession)
   end
 
-  defp wrapped_provider(vad) do
-    State.telemetry_provider(%{
+  # Before allocation we only unwrap a successfully configured recognizer.
+  # The supervised test separately checks rejected wrapper input.
+  laws "a failed initial reservation reports the same selected recognizer" do
+    law(reservation_native(),
+      expects:
+        State.startup_failure(%{provider_module: STTSession}) ==
+          {:error, :provider_start_failed, STTSession}
+    )
+
+    law(reservation_transcript(),
+      expects:
+        State.startup_failure(wrapped_state(false)) ==
+          {:error, :provider_start_failed, STTSession}
+    )
+
+    law(reservation_acoustic(),
+      expects:
+        State.startup_failure(wrapped_state(true)) ==
+          {:error, :provider_start_failed, STTSession}
+    )
+  end
+
+  defp wrapped_provider(vad), do: State.telemetry_provider(wrapped_state(vad))
+
+  defp wrapped_state(vad) do
+    %{
       provider_module: ConversationalSTT,
       provider_options: [provider: STTSession, options: [], vad: vad]
-    })
+    }
   end
 
   # Each allocation starts with no recognizer event. The session acknowledges

@@ -35,6 +35,8 @@
 
 - Provider failure and first-audio events identify built-in Morse sessions
   as `morse`. Remote Morse sessions keep the `morse_code_api` label.
+- Recognition failures report the selected provider when a validated
+  conversation cannot reserve its initial speech session.
 - When room audio fails, the connection can start closing immediately even
   if telemetry or logging is slow.
 - Recognition sessions verify that connection settings match the prepared
