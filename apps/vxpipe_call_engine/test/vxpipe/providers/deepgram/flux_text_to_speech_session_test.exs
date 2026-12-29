@@ -140,6 +140,39 @@ defmodule Vxpipe.Providers.Deepgram.FluxTextToSpeechSessionTest do
     assert :ok = Session.close(session)
   end
 
+  test "a matched receipt determines spoken text while usage keeps submitted text length and generated PCM" do
+    {session, wire} = start_session()
+    text = "heard remaining"
+    request = speak(session, wire, text)
+    accept_audio(session, wire, request, :binary.copy(<<1, 0>>, 3_200))
+    assert {:ok, ticket} = Session.fence_output(session, request)
+    assert {:ok, playback} = Session.cancel(session, ticket, 100)
+    assert_interrupt(wire, 100)
+    assert {:error, :busy} = Session.speak(session, "too early")
+    assert %Event{usage: usage} = interrupt(session, wire, request, "first", 100)
+
+    assert usage.usage_identity == %{
+             provider: :deepgram,
+             model: "flux-haley-en",
+             provenance: :provider_reported
+           }
+
+    assert usage.input_characters == 15
+    assert usage.generated_bytes == 6_400
+
+    assert_receive {:vxpipe_tts_timing, ^session, ^request,
+                    {:receipt, "heard", "remaining"} = receipt},
+                   1_000
+
+    alias Vxpipe.CallEngine.Speech.PlaybackText
+
+    assert {:cut, "heard", :receipt} =
+             PlaybackText.cut(PlaybackText.add(nil, receipt), text, playback.request_played_ms)
+
+    assert :no_cut = PlaybackText.cut(PlaybackText.add(nil, receipt), "other", 100)
+    assert :ok = Session.close(session)
+  end
+
   test "interrupts use cumulative locally confirmed playback across requests" do
     {session, wire} = start_session()
     first = speak(session, wire, "first")
@@ -500,6 +533,7 @@ defmodule Vxpipe.Providers.Deepgram.FluxTextToSpeechSessionTest do
     assert {:ok, session, :starting} =
              Session.start(scope,
                provider: FluxSession,
+               usage: true,
                options: [
                  model: config.model,
                  encoding: config.encoding
