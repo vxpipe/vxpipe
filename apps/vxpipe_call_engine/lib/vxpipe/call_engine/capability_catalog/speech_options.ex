@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.Providers.AssemblyAI.TTS, as: AssemblyAITTS
   alias Vxpipe.Providers.Cartesia.TTS, as: CartesiaTTS
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
@@ -15,27 +14,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
   alias Vxpipe.CallEngine.Provider.MorseCode.Config, as: MorseConfig
   import Vxpipe.CallEngine.Speech.Offering, only: [normalize: 2]
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "assemblyai",
-          kind: :text_to_speech,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
-         {:ok, public} <-
-           AssemblyAITTS.public_options(language ++ Keyword.put(options, :model, model)) do
-      {:ok,
-       language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
-    end
-  end
 
   def speech_options(
         %CapabilitySelection{

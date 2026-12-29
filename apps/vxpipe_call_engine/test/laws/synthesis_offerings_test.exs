@@ -14,6 +14,14 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
     law(missing(), expects: not NativeBinding.bound?({:a, :d, :x, :driver}, {:a, :d, :x, nil}))
   end
 
+  # The connection stores the emitted model name and rate before the socket
+  # starts. Atoms represent the opaque wire names carried by the Begin frame.
+  laws "a synthesis acknowledgement matches the emitted name and sample rate" do
+    law(translated_name(), expects: NativeBinding.bound?({:wire, 16_000}, {:wire, 16_000}))
+    law(public_name(), expects: not NativeBinding.bound?({:wire, 16_000}, {:public, 16_000}))
+    law(other_rate(), expects: not NativeBinding.bound?({:wire, 24_000}, {:wire, 16_000}))
+  end
+
   # The resolver computes membership after intersecting provider and model languages.
   laws "a required wire language cannot be omitted or escape the allowed set" do
     law(automatic(), expects: Synthesis.language?(false, nil, false))

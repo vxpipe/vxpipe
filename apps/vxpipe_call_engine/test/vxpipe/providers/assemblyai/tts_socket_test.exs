@@ -5,7 +5,7 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
   test "boundaries are optional and belong to the completed flush, even after the next generate" do
     for enabled <- [true, false] do
       {:ok, state} =
-        frame(Socket.initial_state(self(), 24_000), %{
+        frame(Socket.initial_state(self(), %{model: "assemblyai-tts-1", sample_rate: 24_000}), %{
           type: "Begin",
           configuration: %{
             model: "assemblyai-tts-1",
@@ -43,7 +43,7 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
   end
 
   test "only the pinned Begin admits audio, cancellation fences the old flush and reads the next id" do
-    state = Socket.initial_state(self(), 24_000)
+    state = Socket.initial_state(self(), %{model: "assemblyai-tts-1", sample_rate: 24_000})
 
     assert {:ok, state} =
              frame(state, %{
@@ -87,7 +87,12 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
           %{type: "Error", code: 3012},
           %{type: "Error", code: 3014}
         ] do
-      assert {:ok, _} = frame(Socket.initial_state(self(), 24_000), message)
+      assert {:ok, _} =
+               frame(
+                 Socket.initial_state(self(), %{model: "assemblyai-tts-1", sample_rate: 24_000}),
+                 message
+               )
+
       assert_receive {:vxpipe_tts_transport, _, {:control, {:error, :provider_failure}}}
     end
   end
@@ -98,7 +103,12 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
 
     opts = [
       owner: self(),
-      connection: %{url: TestSpeechWireServer.endpoint(server), headers: [], sample_rate: 16_000},
+      connection: %{
+        url: TestSpeechWireServer.endpoint(server),
+        headers: [],
+        model: "assemblyai-tts-1",
+        sample_rate: 16_000
+      },
       transport_options: []
     ]
 

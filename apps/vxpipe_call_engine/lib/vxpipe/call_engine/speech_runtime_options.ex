@@ -7,7 +7,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
   alias Vxpipe.CallEngine.Speech.Offering
-  alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
 
   alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
@@ -74,14 +73,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
       _ -> {:error, :invalid_speech_runtime_options}
     end
   end
-
-  defp validate_options(AssemblyAITTSSession, :text_to_speech, settings),
-    do:
-      Keyword.validate(settings,
-        maximum_requests: nil,
-        wire_module: Vxpipe.Providers.AssemblyAI.TTSSocket,
-        wire_options: []
-      )
 
   defp validate_options(Deepgram.TTSSession, :text_to_speech, settings) do
     Keyword.validate(settings,

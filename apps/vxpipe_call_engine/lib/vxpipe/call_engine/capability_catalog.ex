@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   @moduledoc "Closed mapping from inline capability selections to internal adapters."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITTSSession
   alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
@@ -111,7 +110,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: provider})
       when provider in [
-             "assemblyai",
              "cartesia",
              "mistral"
            ],
@@ -165,9 +163,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     do: provider not in ["fixture", "morse_code"]
 
   defdelegate speech_options(selection), to: Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions
-
-  defp validate_speech(%{provider: "assemblyai", kind: :text_to_speech}, options),
-    do: validate_provider(AssemblyAITTSSession, options)
 
   defp validate_speech(
          %{
