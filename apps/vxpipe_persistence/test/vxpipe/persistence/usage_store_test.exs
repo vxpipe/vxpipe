@@ -323,6 +323,79 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
              Vxpipe.Calls.fetch_usage_report(unauthorized, @call_id, context.options)
   end
 
+  for model <- ~w(gemini-live-1 gemini-4-live gemini-3.8-live gemini-live-duplex-1) do
+    @tag speech_model: model
+    test "#{model} keeps local speech time separate from provider duration through archive replay",
+         context do
+      model = context.speech_model
+      {:ok, provider} = ProviderContext.new(name: "google", model: model)
+      reports = if model == "gemini-live-duplex-1", do: [2_000, 250, 250], else: []
+
+      events = [
+        {"egress_audio", :locally_measured, 40}
+        | Enum.map(reports, &{"voice_audio", :provider_reported, &1})
+      ]
+
+      for {{component, source, ms}, seq} <- Enum.with_index(events, 1) do
+        {:ok, measurement} =
+          Measurement.new(
+            component: component,
+            unit: :milliseconds,
+            quantity: ms,
+            mode: :delta,
+            status: :final,
+            provenance: source
+          )
+
+        {:ok, attribution} =
+          Attribution.new(
+            room_id: @room_id,
+            incarnation_id: @incarnation_id,
+            participant_id: "participant-agent",
+            activation_id: "activation-agent"
+          )
+
+        {:ok, event} =
+          Observation.new(
+            id: "speech-#{seq}",
+            tenant_id: @tenant_key,
+            call_id: @call_id,
+            attempt_id: "turn-#{seq}",
+            capability: :speech_to_speech,
+            provider: provider,
+            attribution: attribution,
+            measurement: measurement,
+            outcome: :succeeded,
+            observed_at: DateTime.add(@observed_at, seq, :second)
+          )
+
+        fact = engine_fact(event, seq)
+        assert :ok = EctoStorage.write(context.options, fact)
+        assert :ok = EctoStorage.write(context.options, fact)
+      end
+
+      assert {:ok, report} =
+               Vxpipe.Calls.fetch_usage_report(context.principal, @call_id, context.options)
+
+      assert Enum.sort(Enum.map(report.amounts, &{&1.component, &1.provenance, &1.quantity})) ==
+               Enum.sort(events)
+
+      totals =
+        for total <- report.totals do
+          assert total.capability == :speech_to_speech
+          assert total.provider_name == "google" and total.model == model
+          assert total.unit == :milliseconds
+          {total.provenance, total.quantity, total.amount_count}
+        end
+
+      assert Enum.sort(totals) ==
+               if(reports == [],
+                 do: [{:locally_measured, 40, 1}],
+                 else: [{:locally_measured, 40, 1}, {:provider_reported, 2_500, 3}]
+               )
+    end
+  end
+
   test "incremental included components and exact currency remain honest", context do
     input =
       observation("usage-input", "model-attempt-included", 100, 1, :final,
