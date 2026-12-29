@@ -59,6 +59,16 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextProjection do
     build(session, "session", nil, nil, "terminal", outcome, observed_at)
   end
 
+  @spec session_terminal?(Observation.t()) :: boolean()
+  def session_terminal?(
+        %Observation{capability: :speech_to_text, measurement: nil, source_sequence: nil} =
+          observation
+      ) do
+    observation.id == observation_id(observation.attempt_id, "session", "terminal")
+  end
+
+  def session_terminal?(%Observation{}), do: false
+
   defp measurements(signal, retain_text_measurement?) do
     measurements =
       []

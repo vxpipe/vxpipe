@@ -1,7 +1,7 @@
 defmodule Vxpipe.Calls.BillingCandidates do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.Usage.{Observation, ProviderContext}
+  alias Vxpipe.CallEngine.Usage.{Observation, ProviderContext, SpeechToTextProjection}
   alias Vxpipe.Calls.BillingLookupRequest
 
   @external_fields [:request_id, :operation_id, :session_id]
@@ -71,7 +71,10 @@ defmodule Vxpipe.Calls.BillingCandidates do
   defp merge_provider_references([first | _rest] = observations) do
     values =
       Enum.reduce_while(@external_fields, {:ok, %{}}, fn field, {:ok, merged} ->
-        case observations |> Enum.map(&Map.fetch!(&1.provider, field)) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+        case observations
+             |> Enum.map(&Map.fetch!(&1.provider, field))
+             |> Enum.reject(&is_nil/1)
+             |> Enum.uniq() do
           [] -> {:cont, {:ok, Map.put(merged, field, nil)}}
           [value] -> {:cont, {:ok, Map.put(merged, field, value)}}
           _conflict -> {:halt, {:error, :conflicting_provider_reference}}
@@ -101,11 +104,19 @@ defmodule Vxpipe.Calls.BillingCandidates do
     Enum.max_by(observations, fn observation ->
       {
         DateTime.to_unix(observation.observed_at, :microsecond),
-        observation.source_sequence || -1,
+        tie_breaker(
+          SpeechToTextProjection.session_terminal?(observation),
+          observation.source_sequence
+        ),
         observation.id
       }
     end)
   end
+
+  @doc false
+  def tie_breaker(true, _sequence), do: {1, -1}
+  def tie_breaker(false, nil), do: {0, -1}
+  def tie_breaker(false, sequence), do: {0, sequence}
 
   defp valid_scope?(%Observation{tenant_id: tenant_key, call_id: call_id}, tenant_key, call_id),
     do: true

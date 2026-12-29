@@ -30,6 +30,8 @@
 
 ### Fixed
 
+- Billing lookups keep the final speech recognition outcome when a session
+  ends in the same millisecond it starts or completes a turn.
 - Speech recognition disconnects now identify the selected provider in
   failure telemetry with voice activity detection on or off. If a recognizer
   disconnects before audio arrives, both usage records keep the request ID
