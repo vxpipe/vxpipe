@@ -12,8 +12,11 @@ adapter.
 
 - **Register the adapter.** Implement `Speech.STSProvider` with pure
   `models/0` and `configure/1`. Register the `:sts` module in the provider
-  manifest and wire saved selections through capability lookup, option
-  validation and activation. Pass the pinned prompt, authorized tool
+  manifest. Bind each variant to its session with a
+  [two-way offering](providers-and-integrations.md#speech-model-offerings).
+  For a family with both continuous and turn-based models, verify the
+  selected protocol, hold behavior, transcript settlement and resumption
+  for each ID. Pass the pinned prompt, authorized tool
   declarations and credentials privately. Return public settings, native
   input and output PCM formats, readiness and usage identity in the
   descriptor.

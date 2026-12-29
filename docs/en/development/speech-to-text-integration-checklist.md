@@ -13,6 +13,11 @@ Apply the [shared setup checks](ai-model-integration-checklist.md) and the
   automatic detection, supported hints, hint limits and unsupported
   selections for the model in the supported region.
   [Model language policies](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/model_languages.ex)
+- **Declare recognition rules.** For a native recognizer, bind each model
+  variant to its provider protocol as in the [Scribe example](providers-and-integrations.md#speech-model-offerings).
+  Keep hint limits, endpointing and supported controls specific to the
+  selected variant. Test unsupported explicit settings independently of
+  call-wide language preferences.
 - **Bound ingress.** `push_audio/2` returns `:ok` when the bounded slot
   accepts the chunk. On `{:error, :busy}` the chunk was never accepted,
   earlier work remains valid, and the caller decides whether to retry.

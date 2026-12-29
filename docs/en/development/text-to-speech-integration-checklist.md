@@ -31,8 +31,11 @@ Apply the [shared setup checks](ai-model-integration-checklist.md) and the
   [Catalog dispatch](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/voice_catalog.ex),
   [Option binding](../../../apps/vxpipe_console/assets/src/admin/flowEditor/capability-fields.tsx),
   [Picker fallback and selection](../../../apps/vxpipe_console/assets/src/admin/flowEditor/voice-field.tsx)
-- **Choose the catalog policy.** Register remote catalogs in snapshot
-  policy dispatch. Implement snapshot fetching for cached catalogs. Test
+- **Choose the catalog policy.** Bind the voice catalog to the
+  [synthesis protocol](providers-and-integrations.md#speech-model-offerings).
+  Declare `catalog_policy/0` on the catalog adapter. A shared snapshot
+  across models needs a single source with `snapshot/2` that collects all
+  siblings. Otherwise the models use live lookup. Test
   credential isolation for `{:cached, :credential}` (ElevenLabs),
   provider-wide sharing for `{:cached, :public}` (Rime) and direct lookup
   for `:live` (Fish Audio), as applicable. Static named lists resolve
