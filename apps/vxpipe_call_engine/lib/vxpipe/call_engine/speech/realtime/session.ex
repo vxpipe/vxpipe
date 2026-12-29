@@ -33,6 +33,7 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
         input_transcript?: true,
         output_transcript?: true,
         response_start?: true,
+        output_timing: :untimed_final,
         output_settlement: :transcript_end,
         history_reconciliation?: false,
         output_shape: :turns,

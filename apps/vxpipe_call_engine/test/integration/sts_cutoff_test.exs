@@ -16,14 +16,16 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
   for {provider, model, basis} <- CutoffModels.hosted(:sts) do
     @tag live_model_cutoff: model, live_provider_cutoff: provider
     test "#{provider} #{model} checks interruption handling for live #{basis} evidence" do
-      check(unquote(provider), unquote(model))
+      check(unquote(provider), unquote(model), unquote(basis))
     end
   end
 
-  defp check(provider, model) do
+  defp check(provider, model, basis) do
     assert System.get_env("VXPIPE_LIVETESTS_RUNNER") == "1", "use bin/livetests run"
     tree = start_supervised!({CapabilityTree, owner: self()})
     {module, options, config} = configure(provider, model)
+
+    assert {:ok, %{output_timing: ^basis}} = module.configure(options)
 
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
@@ -50,7 +52,7 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
           cancelled?: false
         })
 
-      verify(session, provider, result)
+      verify(session, basis, result)
     after
       Session.close(session)
     end
@@ -189,16 +191,16 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
   defp track(_, %Event{kind: :failed}, _), do: flunk("provider session failed")
   defp track(_, _, result), do: result
 
-  defp verify(session, "fish_audio", output) do
+  defp verify(session, :receipt, output) do
     assert output.cancelled?
     assert [{0, ms, text}] = output.fragments
     played = div(output.bytes, 48)
     assert ms > 0
     assert String.starts_with?(@phrase, text) and text != "" and text != @phrase
-    assert OutputTranscript.prefix(output, ms, :fish_audio) == text
-    assert OutputTranscript.prefix(output, ms - 1, :fish_audio) == nil
+    assert OutputTranscript.prefix(output, ms, :receipt) == text
+    assert OutputTranscript.prefix(output, ms - 1, :receipt) == nil
     expected = if ms <= played, do: text
-    assert OutputTranscript.prefix(output, played, :fish_audio) == expected
+    assert OutputTranscript.prefix(output, played, :receipt) == expected
     assert :ok = Session.settle_output(session, output.handle, played)
 
     IO.puts(
@@ -206,18 +208,17 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
     )
   end
 
-  defp verify(session, "google", %{word_spans: nil} = output) do
+  defp verify(session, :optional_word, %{word_spans: nil} = output) do
     duration = div(output.bytes, 48)
     assert duration > 200
     assert is_binary(output.pending_text) and length(String.split(output.pending_text)) >= 3
     assert OutputTranscript.text(output, duration) == output.pending_text
-    assert OutputTranscript.prefix(output, div(duration, 2), :google) == nil
+    assert OutputTranscript.prefix(output, div(duration, 2), :optional_word) == nil
     assert :ok = Session.settle_output(session, output.handle, div(duration, 2))
     IO.puts("cutoff evidence google untimed, no cut at #{div(duration, 2)} ms")
   end
 
-  defp verify(session, provider, output) do
-    type = if provider == "google", do: :google, else: :openai
+  defp verify(session, type, output) do
     duration = div(output.bytes, 48)
     assert duration > 200
 
@@ -228,7 +229,7 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
 
     assert length(String.split(full)) >= 3, "provider session returned insufficient output"
     assert OutputTranscript.prefix(output, 0, type) == nil
-    if type == :openai, do: verify_opening(output, full)
+    if type == :fragment, do: verify_opening(output, full)
 
     # A provider may emit several words in one fragment. Check the first
     # actual change to a later word instead of assuming one delta per word.
@@ -244,7 +245,7 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
     assert String.starts_with?(full, prefix) and prefix != full and ms < duration
     assert length(String.split(prefix)) < length(String.split(full))
     assert :ok = Session.settle_output(session, output.handle, ms)
-    IO.puts("cutoff evidence #{provider} at #{ms} ms of #{duration} ms")
+    IO.puts("cutoff evidence #{type} at #{ms} ms of #{duration} ms")
   end
 
   defp verify_opening(output, full) do
@@ -254,8 +255,8 @@ defmodule Vxpipe.CallEngine.Integration.STSCutoffTest do
     {before, [onset | _]} = Enum.split(peaks, div(start_ms, 20))
     assert Enum.all?(before, &(&1 <= 1_000))
     assert onset > 300
-    assert OutputTranscript.prefix(output, start_ms, :openai) == nil
-    first = OutputTranscript.prefix(output, start_ms + 1, :openai)
+    assert OutputTranscript.prefix(output, start_ms, :fragment) == nil
+    first = OutputTranscript.prefix(output, start_ms + 1, :fragment)
     assert is_binary(first) and length(String.split(first)) == 1
     assert String.starts_with?(full, first)
 

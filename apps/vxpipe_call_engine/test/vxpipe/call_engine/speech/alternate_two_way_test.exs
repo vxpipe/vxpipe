@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
   use ExUnit.Case, async: true
 
-  alias Vxpipe.CallEngine.Capability.SpeechToSpeech.Opening
+  alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{Opening, OutputTranscript}
   alias Vxpipe.CallEngine.Flow.{CapabilitySelection, DataRequest}
   alias Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation
 
@@ -144,6 +144,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
 
     assert {:ok, descriptor} = session.configure(public)
     assert descriptor.usage_identity.provider == :guest
+    check_timing(offer, descriptor)
     assert descriptor.usage_identity.model == offer.id
 
     assert {:ok, [name: "guest", model: id]} =
@@ -183,6 +184,18 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     check_notice(offer, allocation, pid, context)
     assert :ok = Session.close(allocation)
     assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 1_000
+  end
+
+  defp check_timing(offer, descriptor) do
+    output = %{
+      pending_text: "Hello there",
+      word_spans: [{"Hello", 0, 100}, {" there", 125, 222}],
+      fragments: []
+    }
+
+    expected = if offer.variant == :duplex_1, do: nil, else: "Hello"
+    assert %{output_timing: timing} = descriptor
+    assert OutputTranscript.prefix(output, 100, timing) == expected
   end
 
   defp external?(offer), do: offer.variant in [:live_1, :live_3_8]

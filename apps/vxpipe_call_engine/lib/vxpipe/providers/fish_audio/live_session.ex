@@ -35,6 +35,7 @@ defmodule Vxpipe.Providers.FishAudio.LiveSession do
         output_transcript?: true,
         response_start?: true,
         llm_reply?: true,
+        output_timing: :receipt,
         output_settlement: :generation_boundary,
         history_reconciliation?: false,
         output_shape: :continuous,

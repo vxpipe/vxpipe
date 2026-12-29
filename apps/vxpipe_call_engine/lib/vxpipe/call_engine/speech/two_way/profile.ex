@@ -44,6 +44,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
     Offering.session?(session, STSProvider) and
       Offering.implements?(session, profile: 0, submit_input: 3) and
       session.profile() === profile and valid_rates?(profile) and
+      Descriptor.valid_output_timing?(:sts, profile.timing) and
       is_boolean(profile.private_notices?) and is_boolean(profile.tool_cancellation?) and
       is_boolean(profile.finish_usage?) and is_boolean(profile.audio_only_opening?) and
       (not profile.finish_usage? or Offering.implements?(session, finish_usage: 1)) and
@@ -78,6 +79,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
       response_start?: response_start?,
       input_transcript?: profile.input_transcript?,
       output_transcript?: profile.output_transcript?,
+      output_timing: profile.timing,
       output_settlement: profile.settlement,
       output_shape: profile.shape,
       barge_in: profile.barge_in,

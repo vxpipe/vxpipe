@@ -18,7 +18,7 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
   end
 
   test "aligned fragments publish only the part whose audio played" do
-    context = start_output()
+    context = start_output(output_timing: :local_word)
     assert :ok = aligned_transcript(context, "HELLO", 0, 20)
     assert :ok = aligned_transcript(context, " WORLD", 20, 40, true)
     finish_generation(context)
@@ -32,7 +32,7 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
   end
 
   test "an aligned fence reports only the played prefix" do
-    context = start_output()
+    context = start_output(output_timing: :local_word)
     assert :ok = aligned_transcript(context, "HELLO", 0, 20)
     assert :ok = aligned_transcript(context, " WORLD", 20, 40, true)
     assert :ok = TestAudioOutputSink.playback_progress(context.sink, 20, 40)
@@ -45,8 +45,19 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
                     {:aligned_prefix, "HELLO", _interval}, _}
   end
 
+  test "untimed output cannot gain a prefix by sending the same aligned fragments" do
+    context = start_output(output_timing: :untimed_control)
+    assert :ok = aligned_transcript(context, "HELLO", 0, 20)
+    assert :ok = aligned_transcript(context, " WORLD", 20, 40, true)
+    assert :ok = TestAudioOutputSink.playback_progress(context.sink, 20, 40)
+    assert {:ok, 20} = SpeechToSpeech.interrupt(context.capability)
+    capability = context.capability
+    turn = context.turn
+    assert_receive {:vxpipe_sts_interrupted, ^capability, "agent", ^turn, 20, :no_prefix, _}
+  end
+
   test "an aligned fence before playback publishes no prefix" do
-    context = start_output()
+    context = start_output(output_timing: :local_word)
     assert :ok = aligned_transcript(context, "HELLO", 0, 20, true)
     assert {:ok, 0} = SpeechToSpeech.interrupt(context.capability)
 
@@ -56,7 +67,7 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
   end
 
   test "a foreign aligned final cannot finalize the admitted output" do
-    context = start_output()
+    context = start_output(output_timing: :local_word)
     foreign = %{context | output: make_ref()}
     assert :ok = aligned_transcript(foreign, "FOREIGN", 0, 20, true)
     finish_generation(context)
@@ -67,7 +78,7 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
   end
 
   test "aligned transcript fragments have a bounded count" do
-    context = start_output()
+    context = start_output(output_timing: :local_word)
     capability = context.capability
     monitor = Process.monitor(capability)
 
@@ -269,7 +280,8 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
          human_id: "caller",
          provider:
            {SpeechSTSContractProvider,
-            [output_settlement: Keyword.get(options, :settlement, :transcript_end)]},
+            [output_settlement: Keyword.get(options, :settlement, :transcript_end)] ++
+              Keyword.take(options, [:output_timing])},
          provider_private: private,
          output_transcript_timeout_ms: Keyword.get(options, :timeout, 5_000),
          sink: sink,

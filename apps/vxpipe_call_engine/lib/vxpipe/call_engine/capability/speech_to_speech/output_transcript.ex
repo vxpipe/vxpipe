@@ -66,13 +66,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
 
   defp add_text(_output, _foreign_output), do: :ignore
 
-  # The first GPT-Live timestamp includes the retained lead. Only after the
+  # The first estimated fragment timestamp includes the retained lead. Only after the
   # entire output played can we accept an approximate end shifted beyond the
   # PCM by that lead. Interruptions and provider receipts stay on the strict clock.
   def completed_text(
         %{fragments: [_ | _] = fragments, input_samples: samples},
         played_ms,
-        %{usage_identity: %{provider: :openai}, format: format}
+        %{output_timing: :fragment, format: format}
       )
       when is_integer(played_ms) and samples > 0 and
              played_ms * format.sample_rate * format.channels >= samples * 1_000 do
@@ -102,7 +102,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
 
   def prefix(_, ms, _) when not is_integer(ms) or ms <= 0, do: nil
 
-  def prefix(%{word_spans: [_ | _] = spans, pending_text: text}, ms, :google) do
+  def prefix(%{word_spans: [_ | _] = spans, pending_text: text}, ms, :optional_word) do
     timing = PlaybackText.add(nil, {:word, spans})
 
     case PlaybackText.cut(timing, text, ms) do
@@ -111,10 +111,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
     end
   end
 
-  # Duplex Gemini captions are associated to an audio burst locally.
-  def prefix(_, _, :google), do: nil
-
-  def prefix(%{fragments: [_ | _] = reversed}, ms, :openai) do
+  def prefix(%{fragments: [_ | _] = reversed}, ms, :fragment) do
     fragments = Enum.reverse(reversed)
     all = Enum.map_join(fragments, "", &elem(&1, 2))
 
@@ -135,7 +132,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
     rounded_fragment(head, all)
   end
 
-  def prefix(%{fragments: [_ | _]} = output, ms, _), do: text(output, ms)
+  def prefix(%{fragments: [_ | _]} = output, ms, timing) when timing in [:receipt, :local_word],
+    do: text(output, ms)
+
+  # A local burst association or untimed final cannot prove a partial word was played.
   def prefix(_, _, _), do: nil
 
   defp rounded_fragment("", _), do: nil

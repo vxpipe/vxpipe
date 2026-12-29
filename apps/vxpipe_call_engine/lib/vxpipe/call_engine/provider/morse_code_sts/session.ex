@@ -55,6 +55,7 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeSTS.Session do
         turn_control_supported: @turn_controls,
         input_transcript?: true,
         output_transcript?: true,
+        output_timing: :untimed_control,
         output_settlement: :transcript_end,
         history_reconciliation?: false,
         output_shape: :turns,

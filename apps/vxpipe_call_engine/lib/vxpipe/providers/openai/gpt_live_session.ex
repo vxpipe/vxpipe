@@ -104,6 +104,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
         turn_control_supported: ["provider"],
         input_transcript?: true,
         output_transcript?: true,
+        output_timing: :fragment,
         output_settlement: :transcript_end,
         history_reconciliation?: false,
         output_shape: :continuous,

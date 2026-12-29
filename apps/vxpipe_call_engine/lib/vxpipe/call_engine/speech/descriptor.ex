@@ -22,6 +22,7 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
                 input_transcript?: false,
                 output_transcript?: false,
                 output_settlement: nil,
+                output_timing: nil,
                 history_reconciliation?: false,
                 output_shape: nil,
                 barge_in: nil,
@@ -50,6 +51,7 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
               :input_transcript?,
               :output_transcript?,
               :output_settlement,
+              :output_timing,
               :history_reconciliation?,
               :output_shape,
               :barge_in,
@@ -86,6 +88,15 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
           output_transcript?: boolean(),
           output_settlement: nil | :transcript_end | :generation_boundary,
           history_reconciliation?: boolean(),
+          output_timing:
+            nil
+            | :optional_word
+            | :fragment
+            | :receipt
+            | :local_word
+            | :local_burst
+            | :untimed_control
+            | :untimed_final,
           output_shape: :turns | :continuous | nil,
           barge_in: :room | :provider | nil,
           continuity: :resumption_handle | :history_reseed | :none | nil,
@@ -128,6 +139,7 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
          valid_turn_finalize?(descriptor) and
          (not descriptor.eager_end? or
             descriptor.endpointing in [:provider_semantic, :provider_gap]) and
+         valid_output_timing?(descriptor.kind, descriptor.output_timing) and
          valid_kind?(descriptor) do
       :ok
     else
@@ -136,6 +148,21 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
   end
 
   def validate(_descriptor), do: {:error, :invalid_descriptor}
+
+  @doc false
+  def valid_output_timing?(:sts, evidence),
+    do:
+      evidence in [
+        :optional_word,
+        :fragment,
+        :receipt,
+        :local_word,
+        :local_burst,
+        :untimed_control,
+        :untimed_final
+      ]
+
+  def valid_output_timing?(_, evidence), do: is_nil(evidence)
 
   defp valid_reply_capabilities?(descriptor) do
     is_boolean(descriptor.llm_reply?) and is_boolean(descriptor.response_start?) and

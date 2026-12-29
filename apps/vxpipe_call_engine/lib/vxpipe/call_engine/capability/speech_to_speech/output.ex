@@ -339,7 +339,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
         {:awaiting_receipt, output.transcript_interval}
 
       true ->
-        case OutputTranscript.prefix(output, ms, state.descriptor.usage_identity.provider) do
+        case OutputTranscript.prefix(output, ms, state.descriptor.output_timing) do
           nil -> :no_prefix
           text -> {:aligned_prefix, text, output.transcript_interval}
         end

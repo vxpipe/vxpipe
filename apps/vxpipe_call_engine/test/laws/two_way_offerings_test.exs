@@ -2,13 +2,24 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayOfferingLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Vxpipe.CallEngine.Speech.{NativeBinding, TwoWay}
+  alias Vxpipe.CallEngine.Speech.{Descriptor, NativeBinding, TwoWay}
   @moduletag :laws
 
   laws "only a conversational descriptor can supply the two-way usage identity" do
     law(conversation(), expects: TwoWay.descriptor_kind?(:sts))
     law(synthesis_descriptor(), expects: not TwoWay.descriptor_kind?(:tts))
     law(recognition_descriptor(), expects: not TwoWay.descriptor_kind?(:stt))
+  end
+
+  # The session supplies the timing evidence used for interruption. Usage labels are independent.
+  laws "only two-way sessions declare how to cut interrupted output" do
+    law(optional_words(), expects: Descriptor.valid_output_timing?(:sts, :optional_word))
+    law(continuous(), expects: Descriptor.valid_output_timing?(:sts, :local_burst))
+    law(no_default(), expects: not Descriptor.valid_output_timing?(:sts, nil))
+    law(no_host_dispatch(), expects: not Descriptor.valid_output_timing?(:sts, :google))
+    law(no_foreign_timing(), expects: not Descriptor.valid_output_timing?(:stt, :fragment))
+    law(separate_synthesis(), expects: not Descriptor.valid_output_timing?(:tts, :receipt))
+    law(no_two_way(), expects: Descriptor.valid_output_timing?(:stt, nil))
   end
 
   # A non-native registry entry can omit the session field.
