@@ -74,13 +74,20 @@ defmodule Vxpipe.CallEngine.Speech.MorseSTSConversationTest do
     end
   end
 
-  test "one morse input turn yields caller text plus agent reply audio and transcript" do
+  test "a single Morse session delivers and settles two independent exchanges" do
     session = start_session(provider: MorseSTS, owner: self())
     assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :ready} = ready}
     assert :ok = Session.ack(session, ready)
 
+    first = exchange(session, "HI")
+    second = exchange(session, "OK")
+    refute first == second
+    assert :ok = Session.close(session)
+  end
+
+  defp exchange(session, text) do
     {:ok, config} = Config.new([])
-    {:ok, pcm} = Encoder.encode(config, "HI")
+    {:ok, pcm} = Encoder.encode(config, text)
     push_chunks(session, pcm)
 
     assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :speech_started} = started}
@@ -91,7 +98,7 @@ defmodule Vxpipe.CallEngine.Speech.MorseSTSConversationTest do
     drain_input_transcripts(session)
 
     assert_receive {:vxpipe_speech,
-                    %Event{session: ^session, kind: :turn_ended, text: "HI"} = ended}
+                    %Event{session: ^session, kind: :turn_ended, text: ^text} = ended}
 
     assert :ok = Session.ack(session, ended)
 
@@ -100,7 +107,7 @@ defmodule Vxpipe.CallEngine.Speech.MorseSTSConversationTest do
     assert_receive {:vxpipe_speech,
                     %Event{session: ^session, kind: :output_transcript, text: reply} = output_text}
 
-    assert reply == "RECEIVED HI"
+    assert reply == "RECEIVED " <> text
     assert output_text.final == true
     assert :ok = Session.ack(session, output_text)
 
@@ -113,6 +120,7 @@ defmodule Vxpipe.CallEngine.Speech.MorseSTSConversationTest do
     assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :output_completed} = done}
     assert :ok = Session.ack(session, done)
     assert :ok = Session.settle_output(session, output, 0)
+    ended.turn_ref
   end
 
   defp start_session(options) do

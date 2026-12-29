@@ -5,6 +5,7 @@ defmodule Vxpipe.CallEngine.Speech.InstalledOfferingsTest do
   alias Vxpipe.CallEngine.{SpeechToSpeechRuntime, SpeechToTextRuntime, TextToSpeechRuntime}
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.PlanStartup.{SpeechProviderResolution, SpeechToSpeechActivation}
+  alias Vxpipe.CallEngine.{CutoffModels, SpeechWireIdentity}
   alias Vxpipe.Providers.Registry
 
   # Independent saved selections and observable contracts captured at 4519970fc.
@@ -32,6 +33,20 @@ defmodule Vxpipe.CallEngine.Speech.InstalledOfferingsTest do
     assert installed == expected
   end
 
+  test "every playable model has exactly one cutoff profile, including unsupported cases" do
+    actual =
+      for {provider, kind, _profile, models} <- CutoffModels.profiles(),
+          id <- models,
+          do: {provider, to_string(kind), id}
+
+    expected =
+      for item <- @inventory,
+          item["capability"] != "stt",
+          do: {item["provider"], item["capability"], item["model"]}
+
+    assert Enum.sort(actual) == Enum.sort(expected)
+  end
+
   for item <- @inventory do
     test "#{item["provider"]} #{item["capability"]} #{item["model"]} retains its saved identity and runtime" do
       item = unquote(Macro.escape(item))
@@ -46,10 +61,30 @@ defmodule Vxpipe.CallEngine.Speech.InstalledOfferingsTest do
       assert_contract(descriptor, item)
       assert_omitted_model(selection, public, item)
 
-      assert {:ok, {^session, options}, _private} = prepare(selection, item["requires_llm"])
+      assert {:ok, {^session, options}, private} = prepare(selection, item["requires_llm"])
       assert {:ok, configured} = session.configure(options)
       assert_contract(configured, item)
+      assert_request(item, private)
     end
+  end
+
+  defp assert_request(%{"provider" => "morse"}, private) do
+    refute Keyword.has_key?(private, :config)
+    refute Keyword.has_key?(private, :wire_module)
+    refute Keyword.has_key?(private, :request_module)
+  end
+
+  defp assert_request(item, private) do
+    expected =
+      case {item["provider"], item["capability"], item["model"]} do
+        {"fish_audio", "sts", "live-3"} -> "/v1/duplex/converse"
+        {"google", "sts", "gemini-live-duplex-1"} -> "gemini-live-duplex-1"
+        {"google", kind, id} when kind in ["stt", "sts"] -> "models/" <> id
+        {"deepgram", "tts", "flux"} -> "flux-hannah-en"
+        {_, _, id} -> id
+      end
+
+    assert SpeechWireIdentity.request(Keyword.fetch!(private, :config)) == expected
   end
 
   defp listed_models(provider, capability) do
