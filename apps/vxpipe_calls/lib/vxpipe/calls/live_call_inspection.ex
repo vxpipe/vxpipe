@@ -40,19 +40,14 @@ defmodule Vxpipe.Calls.LiveCallInspection do
   @spec from_engine(EngineSnapshot.t(), String.t(), String.t()) ::
           {:ok, t()} | {:error, :invalid_live_inspection}
   def from_engine(%EngineSnapshot{} = snapshot, tenant_key, call_id) do
-    with :ok <- validate_snapshot(snapshot, tenant_key, call_id),
-         {:ok, records} <- project_records(snapshot.records),
-         :ok <- validate_records(records, snapshot) do
-      {facts, variable_snapshots} = Enum.split_with(records, &match?(%CallFact{}, &1))
-
+    with {:ok, facts, variable_snapshots} <- records(snapshot, tenant_key, call_id) do
       {:ok,
        %__MODULE__{
          tenant_key: tenant_key,
          call_id: call_id,
          room_id: snapshot.room_id,
          incarnation_id: snapshot.incarnation_id,
-         timeline:
-           CallTimeline.project(facts, variable_snapshots, source: :live, order: :desc),
+         timeline: CallTimeline.project(facts, variable_snapshots, source: :live, order: :desc),
          latest_fact_sequence: snapshot.latest_fact_sequence,
          live_variable_revision: snapshot.latest_variable_revision,
          dropped_records: snapshot.dropped_records,
@@ -64,6 +59,16 @@ defmodule Vxpipe.Calls.LiveCallInspection do
   end
 
   def from_engine(_snapshot, _tenant_key, _call_id), do: {:error, :invalid_live_inspection}
+
+  @doc "Project only records belonging to the authorized engine snapshot."
+  def records(%EngineSnapshot{} = snapshot, tenant_key, call_id) do
+    with :ok <- validate_snapshot(snapshot, tenant_key, call_id),
+         {:ok, records} <- project_records(snapshot.records),
+         :ok <- validate_records(records, snapshot) do
+      {facts, variables} = Enum.split_with(records, &match?(%CallFact{}, &1))
+      {:ok, facts, variables}
+    end
+  end
 
   defp validate_snapshot(snapshot, tenant_key, call_id) do
     valid_identifiers? =

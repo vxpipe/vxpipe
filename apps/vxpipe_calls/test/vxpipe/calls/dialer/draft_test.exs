@@ -12,7 +12,7 @@ defmodule Vxpipe.Calls.Dialer.DraftTest do
     TestTelephonyServiceRepository
   }
 
-  alias Vxpipe.Calls.Dialer.Draft
+  alias Vxpipe.Calls.Dialer.{Draft, Inspection}
   alias Vxpipe.Identity.Principal
 
   setup do
@@ -80,6 +80,40 @@ defmodule Vxpipe.Calls.Dialer.DraftTest do
 
     assert {:error, :stale_revision} = Draft.build(ctx.actor, check, ctx.options)
     assert {:error, :stale_revision} = Draft.check(ctx.actor, ctx.tenant, ctx.id, 1, ctx.options)
+  end
+
+  test "a retained dialer result can describe the caller and models without retaining runtime bindings",
+       ctx do
+    {:ok, check} = Draft.check(ctx.actor, ctx.tenant, ctx.id, 1, ctx.options)
+    {:ok, call} = Draft.build(ctx.actor, check, ctx.options)
+    plan = call.plan
+
+    private = %{
+      plan
+      | credential_bindings: "runtime-only",
+        data_requests: %{"agent" => "runtime-only"},
+        wait_sound_assets: "runtime-only"
+    }
+
+    participant = Map.fetch!(private.participants, "agent")
+
+    participant = %{
+      participant
+      | tools: %{"lookup" => "runtime-only"},
+        briefing_template: "runtime-only",
+        opening: "runtime-only"
+    }
+
+    participant =
+      put_in(participant.capabilities.llm.provider_options, %{"value" => "runtime-only"})
+
+    private = %{private | participants: Map.put(private.participants, "agent", participant)}
+    assert {:ok, metadata} = Inspection.capture(private)
+    refute String.contains?(:erlang.term_to_binary(metadata), "runtime-only")
+    assert metadata.entry_caller == "visitor"
+    assert Map.fetch!(metadata.participants, "agent").capabilities.llm.model == "test"
+    assert Map.keys(Map.fetch!(metadata.participants, "agent").tools) == ["lookup"]
+    assert {:error, :not_found} = Inspection.capture(%{plan | origin: nil})
   end
 
   test "save authority and the same browser session are required even after a check", ctx do
