@@ -104,6 +104,13 @@ each checkout.
   with the version change before tagging. Start a new `## Unreleased` above
   the latest release with the first user-facing change after the tag.
 
+### Pull request descriptions
+
+- Write PR descriptions like short changelog entries. Lead with what changes
+  for the user and include a concrete example showing the effect of the fix.
+- Use short bullets for distinct cases. Keep verification to a brief summary
+  and leave detailed logs and implementation history in labnotes.
+
 ### Git and commit hygiene
 
 - Inspect `git status --short` and the relevant diffs before and after changes.
