@@ -3,7 +3,28 @@ defmodule Vxpipe.Gateway.Media.AudioOutputLawsTest do
   use Lynx.Case
   @moduletag :laws
 
-  alias Vxpipe.Gateway.Media.{AudioOutput, EgressAcceptance}
+  alias Vxpipe.Gateway.Media.{AudioOutput, EgressAcceptance, RoomAudioEgress}
+
+  # The egress executes the actions sequentially. The monitored integration
+  # test checks actual delivery order with a synchronous telemetry observer.
+  laws "a terminal output failure notifies the owner before synchronous reporting" do
+    law(release(),
+      expects:
+        RoomAudioEgress.failure_actions(:release, :output_release_uncertain) == [
+          {:notify,
+           {:vxpipe_connection_unavailable, {:room_audio_output, :output_release_uncertain}}},
+          {:report, :release, :output_release_uncertain}
+        ]
+    )
+
+    law(pipeline(),
+      expects:
+        RoomAudioEgress.failure_actions(:pipeline, :transport_closed) == [
+          {:notify, {:vxpipe_connection_unavailable, {:room_audio_output, :transport_closed}}},
+          {:report, :pipeline, :transport_closed}
+        ]
+    )
+  end
 
   # A paced phone frame lasts 20 ms. Times are monotonic milliseconds on
   # the room clock. Runtime tests cover the timer and acknowledgment order.
