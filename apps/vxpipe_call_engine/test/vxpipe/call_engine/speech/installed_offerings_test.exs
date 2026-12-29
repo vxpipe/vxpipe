@@ -6,6 +6,7 @@ defmodule Vxpipe.CallEngine.Speech.InstalledOfferingsTest do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.PlanStartup.{SpeechProviderResolution, SpeechToSpeechActivation}
   alias Vxpipe.CallEngine.{CutoffModels, SpeechWireIdentity}
+  alias Vxpipe.CallEngine.Speech.ConversationLanguages
   alias Vxpipe.Providers.Registry
 
   # Independent saved selections and observable contracts captured at 4519970fc.
@@ -13,6 +14,8 @@ defmodule Vxpipe.CallEngine.Speech.InstalledOfferingsTest do
   @inventory @external_resource |> File.read!() |> JSON.decode!()
   @kinds %{"stt" => :speech_to_text, "tts" => :text_to_speech, "sts" => :speech_to_speech}
   @tenant "speech-baseline"
+  # Per-key results for this same preference list captured on 6983e1315.
+  @preferences ~w(cmn-Hans-CN zh fr en es)
 
   test "the fixed registry and authoring catalog have exactly the captured models in order" do
     installed =
@@ -47,9 +50,63 @@ defmodule Vxpipe.CallEngine.Speech.InstalledOfferingsTest do
     assert Enum.sort(actual) == Enum.sort(expected)
   end
 
+  for {{provider, capability}, [_, _ | _] = siblings} <-
+        Enum.group_by(@inventory, &{&1["provider"], &1["capability"]}) do
+    for item <- siblings do
+      test "#{provider} #{capability} #{item["model"]} rejects an explicit unsupported locale at the language field" do
+        input = unquote(Macro.escape(Map.take(item, ~w(provider model options))))
+        kind = Map.fetch!(@kinds, unquote(capability))
+        explicit = Map.put(input, "languages", ["cmn-Hans-CN"])
+
+        assert {:error, %{code: :invalid_flow, details: %{"path" => ["selection", "languages"]}}} =
+                 CapabilitySelection.new(explicit, kind, ["selection"])
+      end
+    end
+
+    test "#{provider} #{capability} keeps the selected sibling and preferences in either order and concurrently" do
+      assert {:ok, @preferences} = ConversationLanguages.validate(@preferences)
+      siblings = unquote(Macro.escape(siblings))
+
+      for order <- [siblings, Enum.reverse(siblings)] do
+        expected = Enum.map(order, & &1["usage"])
+        assert Enum.map(order, &prepare_sibling/1) == expected
+
+        concurrent =
+          order
+          |> Task.async_stream(&prepare_sibling/1, max_concurrency: 4, timeout: 5_000)
+          |> Enum.map(fn {:ok, identity} -> identity end)
+
+        assert concurrent == expected
+      end
+    end
+  end
+
+  defp prepare_sibling(item) do
+    input = Map.take(item, ~w(provider model options))
+    kind = Map.fetch!(@kinds, item["capability"])
+    hints = resolve_hints(item)
+
+    assert {:ok, selection} =
+             CapabilitySelection.new(Map.put(input, "languages", hints), kind, ["selection"])
+
+    assert {:ok, {session, options}, private} = prepare(selection, item["requires_llm"])
+    assert inspect(session) == item["session"]
+    assert_request(item, private)
+    assert {:ok, descriptor} = session.configure(options)
+    json(descriptor.usage_identity)
+  end
+
+  defp resolve_hints(item) do
+    kind = String.to_existing_atom(item["capability"])
+    hints = ConversationLanguages.resolve(@preferences, kind, item["provider"], item["model"])
+    assert hints == Map.fetch!(item, "hints")
+    hints
+  end
+
   for item <- @inventory do
     test "#{item["provider"]} #{item["capability"]} #{item["model"]} retains its saved identity and runtime" do
       item = unquote(Macro.escape(item))
+      resolve_hints(item)
       kind = Map.fetch!(@kinds, item["capability"])
       input = Map.take(item, ~w(provider model options))
       assert {:ok, selection} = CapabilitySelection.new(input, kind, ["selection"])
