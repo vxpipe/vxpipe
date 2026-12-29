@@ -36,6 +36,8 @@
   it supplied at connection.
 - With local voice activity detection, an empty result between turns no
   longer adds its duration or request ID to the next turn.
+- Billing skips a speech recognition attempt when the recognizer supplies
+  conflicting request IDs, even if it later repeats the first ID.
 - The Railway release job now fails if the published template uses `latest`
   or a different version. It shows the template owner which Docker image
   to set for new installations.

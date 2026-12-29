@@ -43,6 +43,7 @@ defmodule Vxpipe.Calls.UsageObservationProjection do
       model: Map.get(provider, "model"),
       voice: Map.get(provider, "voice"),
       request_id: Map.get(provider, "request_id"),
+      request_id_conflict?: Map.get(provider, "request_id_conflict", false),
       operation_id: Map.get(provider, "operation_id"),
       session_id: Map.get(provider, "session_id")
     )

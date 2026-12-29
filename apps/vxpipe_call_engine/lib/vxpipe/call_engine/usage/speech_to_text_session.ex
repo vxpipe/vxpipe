@@ -153,10 +153,24 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
       when outcome in [:succeeded, :failed, :cancelled],
       do: {session, []}
 
+  @doc false
+  def request_id_conflict?(true, _, _), do: true
+  def request_id_conflict?(false, nil, _), do: false
+  def request_id_conflict?(false, _, nil), do: false
+  def request_id_conflict?(false, first, next), do: first != next
+
   defp observe_provider_evidence(session, signal, observed_at) do
+    previous = session.provider
+
     provider = %{
-      session.provider
-      | request_id: signal.request_id || session.provider.request_id
+      previous
+      | request_id: previous.request_id || signal.request_id,
+        request_id_conflict?:
+          request_id_conflict?(
+            previous.request_id_conflict?,
+            previous.request_id,
+            signal.request_id
+          )
     }
 
     session = put_start_evidence(session, observed_at, signal.provider_sequence)

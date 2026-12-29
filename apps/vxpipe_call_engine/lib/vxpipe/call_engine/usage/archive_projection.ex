@@ -38,6 +38,7 @@ defmodule Vxpipe.CallEngine.Usage.ArchiveProjection do
       "model" => provider.model,
       "voice" => provider.voice,
       "request_id" => provider.request_id,
+      "request_id_conflict" => if(provider.request_id_conflict?, do: true),
       "operation_id" => provider.operation_id,
       "session_id" => provider.session_id
     })

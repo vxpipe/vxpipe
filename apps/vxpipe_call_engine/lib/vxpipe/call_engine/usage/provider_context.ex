@@ -15,7 +15,8 @@ defmodule Vxpipe.CallEngine.Usage.ProviderContext do
     :voice,
     :request_id,
     :operation_id,
-    :session_id
+    :session_id,
+    request_id_conflict?: false
   ]
 
   @type t :: %__MODULE__{
@@ -23,6 +24,7 @@ defmodule Vxpipe.CallEngine.Usage.ProviderContext do
           integration_id: String.t() | nil,
           model: String.t() | nil,
           voice: String.t() | nil,
+          request_id_conflict?: boolean(),
           request_id: String.t() | nil,
           operation_id: String.t() | nil,
           session_id: String.t() | nil
@@ -42,7 +44,9 @@ defmodule Vxpipe.CallEngine.Usage.ProviderContext do
   def new(options) when is_list(options) do
     defaults = Enum.map(@fields -- [:name], &{&1, nil})
 
-    with {:ok, options} <- Keyword.validate(options, [:name | defaults]),
+    with {:ok, options} <-
+           Keyword.validate(options, [:name, {:request_id_conflict?, false} | defaults]),
+         true <- is_boolean(Keyword.get(options, :request_id_conflict?)),
          name when is_binary(name) <- Keyword.get(options, :name),
          true <- valid_value?(name),
          true <-
