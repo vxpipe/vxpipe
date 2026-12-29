@@ -338,6 +338,7 @@ test("an older save completes before saving the version requested for the call",
 
 test("dropped live events use the standard partial history indicator", () => {
   render(<editor.component scenario="default" theme="light" dialer="incomplete" />);
+  expect(screen.getByText("The menu changed before the key arrived")).toBeVisible();
   expect(button("Partial history")).toBeVisible();
   expect(button("Call again")).toBeEnabled();
 });

@@ -160,6 +160,7 @@ function MessageRow({
 
 const ignoredReasons = {
   opening_playing: "The opening was still playing",
+  stale_activation: "The menu changed before the key arrived",
   no_matching_action: "No matching action",
   no_active_participant: "No one was handling the call yet",
   transfer_in_progress: "A transfer was already in progress",

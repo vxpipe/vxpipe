@@ -52,6 +52,16 @@ defmodule Vxpipe.Console.Integration.FlowDialerMediaTest do
              Dialer.press(scope, id, press(run, activation, 6, "1"), opts)
 
     assert {:ok, %{status: :applied}} = Dialer.press(scope, id, press(run, next, 7, "1"), opts)
+    assert {:ok, observation} = Dialer.observe(scope, id, nil, opts)
+    panel = Vxpipe.Console.FlowDialerJSON.render(observation).snapshot
+
+    assert Enum.count(panel["timeline"], fn item ->
+             get_in(item, ["value", "keypad", "outcome"]) == %{
+               "status" => "ignored",
+               "reason" => "stale_activation"
+             }
+           end) == 1
+
     assert {:ok, _} = Dialer.stop(scope, id, :hangup, opts)
     assert %{run: %{reason: :hangup}} = await(ctx, id, :ended)
     assert {:ok, %{status: :applied}} = Dialer.press(scope, id, transfer, opts)

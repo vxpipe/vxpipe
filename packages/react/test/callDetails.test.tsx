@@ -80,6 +80,15 @@ test("a transfer jumps to its scoped tool card when invocation IDs repeat", () =
   expect(document.activeElement).toHaveTextContent("second");
 });
 
+test("a stale digit shows why the new menu did not receive it", () => {
+  const response = mockEndpointResponse();
+  response.timeline = [{ kind: "activity", id: "late", revision: 1,
+    value: { id: "late", occurredAt: response.call.createdAt, kind: "call", text: "Keypad press 1",
+      keypad: { key: "1", pressedBy: "caller", eventId: "late", outcome: {status: "ignored", reason: "stale_activation"} } } }];
+  render(<CallConsole inspectConversation initialHistoryFilters={{ events: "Call events" }} controller={{ details: createCallDetailsStore(response) }} />);
+  expect(screen.getByText("The menu changed before the key arrived")).toBeVisible();
+});
+
 test("labels entry transfer triggers by reason", () => {
   for (const [reason, label] of [
     ["opening_completed", "Entry: opening finished"],

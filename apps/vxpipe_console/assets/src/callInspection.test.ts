@@ -10,6 +10,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test("preserves a digit ignored across a menu change", () => {
+  const snapshot = responseFixture("running");
+  const keypad = {key: "1", pressed_by: "caller", event_id: "late", outcome: {status: "ignored", reason: "stale_activation"}};
+  const activity = {id: "late", kind: "activity", revision: 1, value: {
+    id: "late", text: "Keypad press 1", occurred_at: snapshot.call.created_at, kind: "call", keypad,
+  }};
+  const decoded = parseCallInspectionResponse({...snapshot, timeline: [activity]});
+  expect(decoded.timeline[0].value).toMatchObject({keypad: {outcome: keypad.outcome}});
+});
+
 test("decodes the automatic Entry handoff", () => {
   const response = responseFixture("ended");
   const trigger = { type: "entry", reason: "opening_completed" };

@@ -64,7 +64,7 @@ export interface ProtocolEvent {
 }
 
 type KeypadOutcome =
-  | { status: "ignored"; reason: "no_matching_action" | "no_active_participant" | "opening_playing" | "transfer_in_progress" }
+  | { status: "ignored"; reason: "no_matching_action" | "no_active_participant" | "opening_playing" | "transfer_in_progress" | "stale_activation" }
   | { status: "applied"; action: string }
   | { status: "failed"; action: string; reason: string };
 

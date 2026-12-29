@@ -85,14 +85,16 @@ function ongoingSnapshot() {
   return base.controller.details.getSnapshot();
 }
 
-function sample(original: CallDetailsSnapshot, callId: string, connection: DialerCaller, elapsed: number, presses: { digit: KeypadKey; second: number }[], ended: boolean): CallDetailsSnapshot {
+type SamplePress = { digit: KeypadKey; second: number; menuChanged?: boolean };
+
+function sample(original: CallDetailsSnapshot, callId: string, connection: DialerCaller, elapsed: number, presses: SamplePress[], ended: boolean): CallDetailsSnapshot {
   const timeline = [
     event(0, { id: "connected", kind: "call", text: "Call connected" }),
     message("opening", 0, "intake", "Welcome to reception. For a callback, press 1. For billing, press 6.", !ended && elapsed < 3),
   ];
   let billing = false;
   let setter: string | undefined;
-  presses.forEach(({ digit, second }, index) => {
+  presses.forEach(({ digit, second, menuChanged }, index) => {
     const eventId = "press-" + index;
     const trigger = { type: "dtmf", eventId, key: digit, pressedBy: "caller" } as const;
     const callback = !billing && digit === "1";
@@ -100,7 +102,7 @@ function sample(original: CallDetailsSnapshot, callId: string, connection: Diale
     timeline.push(event(second, {
       kind: "call", id: eventId, text: "Keypad press " + digit, eventKind: "keypad_pressed",
       keypad: { ...trigger, outcome: callback ? { status: "applied", action: "Set appointment.callback_requested = true" }
-        : transfer ? { status: "applied", action: "Transfer to Billing" } : { status: "ignored", reason: "no_matching_action" } },
+        : transfer ? { status: "applied", action: "Transfer to Billing" } : { status: "ignored", reason: menuChanged ? "stale_activation" : "no_matching_action" } },
     }));
     if (callback) {
       setter = eventId;
@@ -143,8 +145,9 @@ function sample(original: CallDetailsSnapshot, callId: string, connection: Diale
 
 function session(number: number, caller: DialerCaller, previous = false, ended = false, incomplete = false) {
   const id = "test-" + String(number).padStart(6, "0");
-  const presses: { digit: KeypadKey; second: number }[] = previous ? [{digit: "1", second: 6}] : [];
+  const presses: SamplePress[] = previous ? [{digit: "1", second: 6}] : [];
   if (ended) presses.push({digit: "6", second: 14});
+  if (incomplete) presses.push({digit: "1", second: 15, menuChanged: true});
   let elapsed = ended ? 28 : previous ? 12 : 0;
   const original = ongoingSnapshot();
   const details = createCallDetailsStore(sample(original, id, caller, elapsed, presses, ended));

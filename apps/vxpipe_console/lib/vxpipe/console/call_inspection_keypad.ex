@@ -85,7 +85,7 @@ defmodule Vxpipe.Console.CallInspectionKeypad do
   defp identity(_, _), do: nil
 
   defp outcome(%{"outcome" => "ignored", "reason" => reason}, _context)
-       when reason in ~w(no_matching_action no_active_participant transfer_in_progress opening_playing),
+       when reason in ~w(no_matching_action no_active_participant transfer_in_progress opening_playing stale_activation),
        do: %{"status" => "ignored", "reason" => reason}
 
   defp outcome(%{"outcome" => "applied", "action" => action}, context),
