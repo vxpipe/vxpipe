@@ -30,4 +30,21 @@ defmodule Vxpipe.Console.FlowDialerReservationLawsTest do
     law(withdrawn(), expects: not available(false, true, true))
     law(normal(), expects: available(false, true, false))
   end
+
+  # Model the browser delay after a status reply, excluding network latency.
+  # The shortest Entry interval is one second. A new menu activation never
+  # changes the binding of an already submitted press.
+  def next_status(connected, ready) do
+    cond do
+      not connected -> 300
+      ready -> 1000
+      true -> 200
+    end
+  end
+
+  laws "startup refreshes within the shortest keypad interval" do
+    law(entry(), expects: next_status(true, false) < 1000)
+    law(active(), expects: next_status(true, true) == 1000)
+    law(negotiating(ready), expects: next_status(false, ready) == 300)
+  end
 end

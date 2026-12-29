@@ -131,7 +131,10 @@ export function reserveCaller(api: Control, prepared: Prepared, events: Events) 
       // A brief ICE loss can be shorter than a status request. Reconfirm
       // the binding after recovery before making input available again.
       if (path !== connection) { schedule(0); return; }
-      schedule(current.media === "connected" ? 1000 : 300);
+      // Entry can open, arm a one-second menu and transfer before bot-ready.
+      // Refresh its binding promptly without delaying or replaying a key.
+      const interval = current.ready ? 1000 : 200;
+      schedule(current.media === "connected" ? interval : 300);
       events.status({...current, runId: runId!, expiresAt});
     } catch (error) {
       if (!signal.aborted && !terminalError(error)) schedule(1000);

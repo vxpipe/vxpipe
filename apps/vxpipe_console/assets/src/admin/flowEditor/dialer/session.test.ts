@@ -402,3 +402,30 @@ test.each(["edit", "redial", "denial"])("a resumed tab cannot republish expired 
   expect(f.state().inspection).toBeUndefined();
   f.session.leave();
 });
+
+test("an opening and a short Entry menu each get their current binding before bot-ready", async () => {
+  const f = setup();
+  f.api.status.mockResolvedValueOnce({...f.live, activationId: "waiting"})
+    .mockResolvedValue({...f.live, activationId: "opening:entry"});
+  f.start();
+  await turn(250);
+  expect(f.state().phase).toBe("active");
+  f.session.press("5");
+  await turn();
+  expect(f.api.press.mock.calls[0][1].activation_id).toBe("opening:entry");
+  f.api.status.mockResolvedValue(f.live);
+  await turn(250);
+  f.session.press("5");
+  await turn();
+  expect(f.api.press.mock.calls[1][1].activation_id).toBe("entry");
+  expect(f.media.expectReady).not.toHaveBeenCalled();
+  expect(f.api.press).toHaveBeenCalledTimes(2);
+  f.api.status.mockResolvedValue({...f.live, ready: true, activationId: "agent"});
+  await turn(250);
+  expect(f.media.expectReady).toHaveBeenCalled();
+  f.api.status.mockClear();
+  await turn(900);
+  expect(f.api.status).toHaveBeenCalledOnce();
+  f.session.leave();
+  expect(vi.getTimerCount()).toBe(0);
+});
