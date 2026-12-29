@@ -105,6 +105,21 @@ defmodule Vxpipe.Providers.Deepgram.CloseStreamProbeTest do
     assert Probe.run(context.options, hooks(after_finish: events)).passed?
   end
 
+  test "an empty subsequent turn adds no separator after the exact spoken tail", context do
+    events = [turn(1, @tail, "EndOfTurn"), turn(2, "", "Update", 1), :normal_close]
+    assert Probe.run(context.options, hooks(after_finish: events)).passed?
+  end
+
+  test "an empty correction to the same turn still retracts its tail", context do
+    events = [turn(1, @tail), turn(2, ""), :normal_close]
+    refute Probe.run(context.options, hooks(after_finish: events)).tail_verified?
+  end
+
+  test "a missing final period is still a different tail", context do
+    events = [turn(1, String.trim_trailing(@tail, ".")), :normal_close]
+    refute Probe.run(context.options, hooks(after_finish: events)).tail_verified?
+  end
+
   test "a matched earlier update cannot hide a later correction", context do
     result =
       Probe.run(

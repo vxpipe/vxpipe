@@ -42,6 +42,22 @@ or routine mechanical edits.
 
 Never read or modify `~/.config/vxpipe/live_providers.env` file
 
+### Debugging and reviewing fixes
+
+- Before changing behavior or approving a fix, trace the failing assumption
+  through the implementation, caller and test. Use `git blame -L` on the
+  relevant lines and `git log -S` or `git log -G` to find when the contract
+  changed. Read the commit message, diff and related tests with `git show`.
+  Follow renames and look past mechanical edits when needed.
+- Treat history as a lead. Reproduce the failure on current main with a
+  focused test or controlled event order. Compare with the relevant earlier
+  revision when that helps distinguish a regression from an outdated fixture.
+  Record the revisions, observed results and any uncertainty in labnotes.
+- Preserve the behavior the earlier change was intended to protect. For
+  example, if startup progress can precede a ready event, verify readiness
+  for the correct request within the original deadline. Keep a negative
+  check that fails when the required event is missing or incorrect.
+
 ### Labnotes
 
 - For research and implementation tasks, create a labnotes file with

@@ -185,7 +185,12 @@ defmodule Vxpipe.Gateway.Integration.RTVIDeepgramFluxTest do
         })
       )
 
-    assert %{"type" => "bot-ready"} = await_rtvi_message(client, client_channel, 5_000)
+    Vxpipe.Gateway.TestRTVIReadiness.assert_ready(
+      client,
+      client_channel,
+      output_track.id,
+      "client-ready-live"
+    )
 
     assert {:ok, reader} = Reader.open(@audio_path)
     on_exit(fn -> Reader.close(reader) end)
