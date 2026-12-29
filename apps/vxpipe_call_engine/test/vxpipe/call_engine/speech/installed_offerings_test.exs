@@ -1,0 +1,129 @@
+defmodule Vxpipe.CallEngine.Speech.InstalledOfferingsTest do
+  use ExUnit.Case, async: true
+
+  alias Vxpipe.CallEngine.{CapabilityCatalog, ModelCatalog, TestTenantCredentialSource}
+  alias Vxpipe.CallEngine.{SpeechToSpeechRuntime, SpeechToTextRuntime, TextToSpeechRuntime}
+  alias Vxpipe.CallEngine.Flow.CapabilitySelection
+  alias Vxpipe.CallEngine.PlanStartup.{SpeechProviderResolution, SpeechToSpeechActivation}
+  alias Vxpipe.Providers.Registry
+
+  # Independent saved selections and observable contracts captured at 4519970fc.
+  @external_resource Path.expand("../../../fixtures/speech/installed.json", __DIR__)
+  @inventory @external_resource |> File.read!() |> JSON.decode!()
+  @kinds %{"stt" => :speech_to_text, "tts" => :text_to_speech, "sts" => :speech_to_speech}
+  @tenant "speech-baseline"
+
+  test "the fixed registry and authoring catalog have exactly the captured models in order" do
+    installed =
+      for {provider, capabilities} <- Enum.sort(Registry.catalog()),
+          capability <- Enum.sort(capabilities),
+          capability in [:stt, :tts, :sts],
+          model <- listed_models(provider, capability) do
+        {provider, to_string(capability), model.id, model.name, model.default, defaults(model),
+         Map.get(model, :requires_llm, false)}
+      end
+
+    expected =
+      for item <- @inventory do
+        {item["provider"], item["capability"], item["model"], item["name"], item["default"],
+         item["options"], item["requires_llm"]}
+      end
+
+    assert installed == expected
+  end
+
+  for item <- @inventory do
+    test "#{item["provider"]} #{item["capability"]} #{item["model"]} retains its saved identity and runtime" do
+      item = unquote(Macro.escape(item))
+      kind = Map.fetch!(@kinds, item["capability"])
+      input = Map.take(item, ~w(provider model options))
+      assert {:ok, selection} = CapabilitySelection.new(input, kind, ["selection"])
+      assert CapabilitySelection.identity(selection, @tenant) == item["integration_id"]
+      assert {:ok, session} = CapabilityCatalog.adapter(selection)
+      assert inspect(session) == item["session"]
+      assert {:ok, public} = CapabilityCatalog.speech_options(selection)
+      assert {:ok, descriptor} = session.configure(public)
+      assert_contract(descriptor, item)
+      assert_omitted_model(selection, public, item)
+
+      assert {:ok, {^session, options}, _private} = prepare(selection, item["requires_llm"])
+      assert {:ok, configured} = session.configure(options)
+      assert_contract(configured, item)
+    end
+  end
+
+  defp listed_models(provider, capability) do
+    assert {:ok, adapter} = Registry.resolve_capability(provider, capability)
+    kind = Map.fetch!(@kinds, to_string(capability))
+    assert {:ok, models} = ModelCatalog.models(provider, to_string(kind))
+    assert Enum.map(models, & &1.id) == Enum.map(adapter.models(), & &1.id)
+    models
+  end
+
+  defp defaults(%{voices: nil} = model), do: Map.get(model, :options, %{})
+
+  defp defaults(%{voices: voices} = model) do
+    voice =
+      case voices do
+        %{type: :free_text, default: id} -> id
+        %{type: :list, values: values} -> Enum.find(values, & &1.default).id
+      end
+
+    Map.put(Map.get(model, :options, %{}), voices.parameter, voice)
+  end
+
+  defp assert_omitted_model(selection, public, item) do
+    capability = String.to_existing_atom(item["capability"])
+    assert {:ok, catalog} = Registry.resolve_capability(selection.provider, capability)
+    assert {:ok, descriptor} = catalog.configure(Keyword.delete(public, :model))
+    assert to_string(descriptor.usage_identity.model) == item["omitted"]
+  end
+
+  defp assert_contract(descriptor, item) do
+    assert to_string(descriptor.kind) == item["capability"]
+    assert to_string(descriptor.readiness) == item["readiness"]
+    assert to_string(descriptor.endpointing) == item["endpointing"]
+    assert descriptor.format.sample_rate == item["sample_rate"]
+    assert descriptor.turn_control_supported == item["turn_control"]
+    assert json(descriptor.usage_identity) == item["usage"]
+    assert json(descriptor.settings) == item["settings"]
+  end
+
+  defp json(%_{} = config), do: json(Map.from_struct(config))
+  defp json(map), do: map |> JSON.encode!() |> JSON.decode!()
+
+  defp prepare(selection, requires_llm) do
+    opts = credentials(selection.provider)
+
+    assert {:ok, selected, settings} =
+             SpeechProviderResolution.resolve_provider(selection, @tenant, opts, selection.kind)
+
+    case selection.kind do
+      :speech_to_text ->
+        SpeechToTextRuntime.provider(selected, settings)
+
+      :text_to_speech ->
+        assert {:ok, provider, private, _} = TextToSpeechRuntime.provider(selected, settings)
+        {:ok, provider, private}
+
+      :speech_to_speech ->
+        activation =
+          if requires_llm,
+            do: :speech_with_llm,
+            else: %SpeechToSpeechActivation{system_prompt: "", tools: []}
+
+        SpeechToSpeechRuntime.provider(selected, settings, activation)
+    end
+  end
+
+  defp credentials("morse"), do: []
+
+  defp credentials(provider) do
+    bindings = %{{@tenant, provider, "default"} => payload(provider)}
+    [credential_source: {TestTenantCredentialSource, {self(), bindings}}]
+  end
+
+  defp payload("morse_code_api"), do: %{"base_url" => "https://morsecode.vxpipe.com"}
+  defp payload("soniox"), do: %{"api_key" => "offline", "region" => "us"}
+  defp payload(_), do: %{"api_key" => "offline"}
+end
