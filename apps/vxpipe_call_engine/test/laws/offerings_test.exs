@@ -66,6 +66,7 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(restricted(), expects: Recognition.permits_vad?(true, false))
     law(disabled(), expects: Recognition.permits_vad?(false, false))
     law(widened(), expects: not Recognition.permits_vad?(false, true))
+    law(malformed(), expects: not Recognition.permits_vad?(true, :invalid))
   end
 
   # The private configuration tag includes the preparation reference.

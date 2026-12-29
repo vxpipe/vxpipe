@@ -2,8 +2,15 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   @moduledoc "Resolves pinned speech selections into privately authenticated provider configuration."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.CallEngine.Speech.{LocalBinding, NativeBinding, Offering, Offerings, STTBinding}
-  alias Vxpipe.CallEngine.CapabilityCatalog
+
+  alias Vxpipe.CallEngine.Speech.{
+    LocalBinding,
+    NativeBinding,
+    Offering,
+    Offerings,
+    STTBinding,
+    STTOffering
+  }
 
   def resolve_provider(nil, _tenant_id, _options, _kind), do: {:ok, nil}
 
@@ -26,28 +33,9 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
 
   # Planning must validate runtime overrides against the same variant as preparation.
   def target(selection) do
-    with {:ok, provider} <- CapabilityCatalog.adapter(selection) do
-      target(provider, selection, selection.kind)
-    end
-  end
-
-  defp target(provider, selection, :speech_to_text) do
-    if STTBinding.stream?(provider),
-      do: {:ok, provider},
-      else: offering(:stt, provider, selection)
-  end
-
-  defp target(provider, selection, :text_to_speech),
-    do: offering(:tts, provider, selection)
-
-  defp target(provider, selection, :speech_to_speech),
-    do: offering(:sts, provider, selection)
-
-  defp target(_, _, _), do: {:error, :unsupported_capability}
-
-  defp offering(capability, provider, selection) do
-    case Offerings.for_selection(capability, selection.provider, selection.model) do
-      {:ok, %Offering{session: ^provider}} = result -> result
+    case Offerings.select(selection) do
+      {:ok, adapter, %STTOffering{}, _} -> {:ok, adapter}
+      {:ok, session, %Offering{session: session} = offer, _} -> {:ok, offer}
       _ -> {:error, :unsupported_capability}
     end
   end

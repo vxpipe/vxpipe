@@ -6,6 +6,7 @@ defmodule Vxpipe.CallEngine.Speech.Offerings do
   their declarations and capability-specific resolver to build/4. The resulting
   list keeps the display order, independent of which entry is recommended.
   """
+  alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Speech.Descriptor
   alias Vxpipe.Providers.Registry
 
@@ -18,6 +19,44 @@ defmodule Vxpipe.CallEngine.Speech.Offerings do
   def resolve(capability, provider, id) do
     with {:ok, catalog} <- installed(capability, provider),
          do: fetch(catalog, capability, provider, id)
+  end
+
+  # Resolve the selected session once, including any saved language-dependent
+  # spelling. Only an installed stream adapter can translate a recognizer ID.
+  def select(%CapabilitySelection{kind: :speech_to_text} = selection) do
+    recognizer(selection.provider, selection.model, CapabilitySelection.languages(selection))
+  end
+
+  def select(%CapabilitySelection{kind: kind} = selection)
+      when kind in [:text_to_speech, :speech_to_speech] do
+    capability = if kind == :text_to_speech, do: :tts, else: :sts
+
+    with {:ok, offer} <- for_selection(capability, selection.provider, selection.model),
+         do: {:ok, offer.session, offer, []}
+  end
+
+  def select(_selection), do: @unsupported
+
+  @doc false
+  def recognizer(provider, model, languages) do
+    with {:ok, adapter, catalog} <- catalog(:stt, provider, :public),
+         {id, hints} <- recognition_id(adapter, model, languages),
+         {:ok, offer} <- fetch(catalog, :stt, provider, id) do
+      {:ok, adapter, offer, hints}
+    else
+      _ -> @unsupported
+    end
+  end
+
+  @doc false
+  def recognition_id(adapter, model, languages) do
+    if Code.ensure_loaded?(adapter) and function_exported?(adapter, :selection, 2),
+      do: adapter.selection(model, languages),
+      else: {model, languages}
+  end
+
+  def for_selection(:stt, provider, model) do
+    with {:ok, _, offer, _} <- recognizer(provider, model, []), do: {:ok, offer}
   end
 
   # Saved selections may contain an explicit wire name. Discovery and public
@@ -34,13 +73,15 @@ defmodule Vxpipe.CallEngine.Speech.Offerings do
   # A provider may expose a session to explicit saved selections only. Keep
   # ordinary discovery and the recommended model independent of these sessions.
   def for_selection(:sts, provider, id) do
-    with {:ok, catalog} <- catalog(:sts, provider, :selection),
+    with {:ok, _, catalog} <- catalog(:sts, provider, :selection),
          do: fetch(catalog, :sts, provider, id)
   end
 
   def for_selection(kind, provider, id), do: resolve(kind, provider, id)
 
-  def installed(capability, provider), do: catalog(capability, provider, :public)
+  def installed(capability, provider) do
+    with {:ok, _, catalog} <- catalog(capability, provider, :public), do: {:ok, catalog}
+  end
 
   defp catalog(capability, provider, scope)
        when capability in @capabilities and is_binary(provider) do
@@ -55,7 +96,7 @@ defmodule Vxpipe.CallEngine.Speech.Offerings do
              catalog,
              &(&1.capability == capability and Atom.to_string(&1.provider) == provider)
            ) do
-      {:ok, catalog}
+      {:ok, adapter, catalog}
     else
       _ -> @unsupported
     end

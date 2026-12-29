@@ -1,19 +1,12 @@
 defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   @moduledoc "Language selection contracts for installed speech models."
 
-  def descriptor(:stt, "deepgram", model),
-    do: Vxpipe.Providers.Deepgram.Recognition.language_field(model)
-
   def descriptor(:stt, provider, model) do
-    alias Vxpipe.CallEngine.Speech.{Offering, STTOffering, STTOfferings}
+    alias Vxpipe.CallEngine.Speech.{Offering, Offerings, STTOffering}
 
-    with {:ok, catalog} <- STTOfferings.installed(provider),
-         {:ok, offer} <- STTOfferings.fetch(catalog, :stt, provider, model) do
-      case offer do
-        %STTOffering{} -> STTOffering.languages(offer)
-        %Offering{} -> Offering.languages(offer)
-      end
-    else
+    case Offerings.recognizer(provider, model, []) do
+      {:ok, adapter, %STTOffering{} = offer, _} -> STTOffering.selection_languages(offer, adapter)
+      {:ok, _, %Offering{} = offer, _} -> Offering.languages(offer)
       _ -> nil
     end
   end
@@ -65,8 +58,8 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
     end
   end
 
-  def limit_hints(codes, %{max_hints: max}), do: Enum.take(codes, max)
-  def limit_hints(codes, _descriptor), do: codes
+  defp limit_hints(codes, %{max_hints: max}), do: Enum.take(codes, max)
+  defp limit_hints(codes, _descriptor), do: codes
 
   def option(nil), do: []
   def option(code), do: [language: code]

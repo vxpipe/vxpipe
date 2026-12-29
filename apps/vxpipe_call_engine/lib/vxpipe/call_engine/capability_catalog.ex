@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   @moduledoc "Closed mapping from inline capability selections to internal adapters."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
+  alias Vxpipe.CallEngine.Speech.{Offering, Offerings, STTOffering}
   alias Vxpipe.Providers.Registry
 
   def validate(%CapabilitySelection{
@@ -55,8 +56,12 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   def validate(%CapabilitySelection{provider_options: specific} = selection)
       when map_size(specific) == 0 do
-    with {:ok, options} <- speech_options(selection) do
-      validate_speech(selection, options)
+    with {:ok, session, offer, hints} <- Offerings.select(selection),
+         {:ok, options} <- speech_options(offer, selection, hints),
+         {:ok, _descriptor} <- session.configure(options) do
+      :ok
+    else
+      _ -> {:error, :unsupported_capability}
     end
   end
 
@@ -92,44 +97,23 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
     end
   end
 
-  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: provider, model: model}) do
-    with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.for_selection(:sts, provider, model),
-         do: {:ok, offer.session}
+  def adapter(selection) do
+    with {:ok, session, _, _} <- Offerings.select(selection), do: {:ok, session}
   end
-
-  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: provider}) do
-    with {:ok, _} <- Vxpipe.CallEngine.Speech.STTOfferings.installed(provider),
-         do: Registry.resolve_capability(provider, :stt)
-  end
-
-  def adapter(%CapabilitySelection{kind: :text_to_speech} = selection) do
-    with {:ok, offer} <-
-           Vxpipe.CallEngine.Speech.Offerings.for_selection(
-             :tts,
-             selection.provider,
-             selection.model
-           ),
-         do: {:ok, offer.session}
-  end
-
-  def adapter(_selection), do: {:error, :unsupported_capability}
 
   def credential_required?(%CapabilitySelection{provider: provider}),
     do: provider not in ["fixture", "morse_code"]
 
-  defdelegate speech_options(selection), to: Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions
-
-  defp validate_speech(%{kind: kind} = selection, options)
-       when kind in [:speech_to_text, :text_to_speech, :speech_to_speech] do
-    with {:ok, provider} <- adapter(selection), do: validate_provider(provider, options)
+  def speech_options(%CapabilitySelection{} = selection) do
+    with {:ok, _, offer, hints} <- Offerings.select(selection),
+         do: speech_options(offer, selection, hints)
   end
 
-  defp validate_speech(_selection, _options), do: {:error, :unsupported_capability}
+  def speech_options(_selection), do: {:error, :unsupported_capability}
 
-  defp validate_provider(provider, options) do
-    case provider.configure(options) do
-      {:ok, _descriptor} -> :ok
-      {:error, _reason} -> {:error, :unsupported_capability}
-    end
-  end
+  defp speech_options(%Offering{} = offer, selection, _hints),
+    do: Offering.selection_options(offer, selection)
+
+  defp speech_options(%STTOffering{} = offer, selection, hints),
+    do: STTOffering.selection_options(offer, selection, hints)
 end

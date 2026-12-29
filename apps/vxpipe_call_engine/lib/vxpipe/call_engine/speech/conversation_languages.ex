@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.ResolvedCallPlan
   alias Vxpipe.CallEngine.Speech.ModelLanguages
-  alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
+  alias Vxpipe.CallEngine.Speech.{Offering, Offerings, STTOffering}
 
   @external_resource Path.expand("../../../../priv/conversation_languages.json", __DIR__)
   @tags @external_resource |> File.read!() |> JSON.decode!()
@@ -46,10 +46,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
   defp pin_selection(nil, _, _), do: nil
 
   defp pin_selection(%CapabilitySelection{} = selection, kind, preferences) do
-    model =
-      if {kind, selection.provider} == {:stt, "deepgram"},
-        do: Vxpipe.Providers.Deepgram.Recognition.pinned_model(selection.model),
-        else: selection.model
+    model = pinned_model(kind, selection.provider, selection.model)
 
     options =
       case ModelLanguages.language_option(kind, selection.provider, model) do
@@ -65,6 +62,16 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
     |> Map.put(:options, options)
   end
 
+  # Call-wide preferences pin the model before filtering the languages.
+  defp pinned_model(:stt, provider, model) do
+    case Offerings.for_selection(:stt, provider, model) do
+      {:ok, offer} -> offer.id
+      _ -> model
+    end
+  end
+
+  defp pinned_model(_, _, model), do: model
+
   defp resolve_selection(preferences, :tts, provider, model, options) do
     case Offerings.resolve(:tts, provider, model) do
       {:ok, %Offering{} = offer} -> Offering.hints(offer, preferences, options)
@@ -77,31 +84,18 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
 
   def resolve(preferences, kind, _, _) when preferences in [nil, []] and kind != :tts, do: []
 
-  def resolve(preferences, :stt, "deepgram", model) do
-    case Vxpipe.Providers.Deepgram.Recognition.offering(model) do
-      {:ok, offer} -> Vxpipe.CallEngine.Speech.STTOffering.hints(offer, preferences)
+  def resolve(preferences, kind, provider, model) do
+    case language_offering(kind, provider, model) do
+      {:ok, %Offering{} = offer} -> Offering.hints(offer, preferences)
+      {:ok, %STTOffering{} = offer} -> STTOffering.hints(offer, preferences)
       _ -> []
     end
   end
 
-  def resolve(preferences, kind, provider, model) do
-    case Offerings.resolve(kind, provider, model) do
-      {:ok, %Offering{} = offer} -> Offering.hints(offer, preferences)
-      _ -> from_descriptor(preferences, kind, provider, model)
-    end
-  end
+  defp language_offering(:stt, provider, model),
+    do: Offerings.for_selection(:stt, provider, model)
 
-  defp from_descriptor(preferences, kind, provider, model) do
-    case ModelLanguages.descriptor(kind, provider, model) do
-      nil ->
-        []
-
-      %{values: values, multiple: multiple} = descriptor ->
-        (preferences || [])
-        |> resolve_supported(values, multiple)
-        |> ModelLanguages.limit_hints(descriptor)
-    end
-  end
+  defp language_offering(kind, provider, model), do: Offerings.resolve(kind, provider, model)
 
   def indian_locale(preferences, locales) do
     Enum.find_value(preferences, [], fn tag ->
