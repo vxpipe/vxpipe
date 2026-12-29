@@ -169,8 +169,6 @@ defmodule Vxpipe.CallEngine.Integration.SpeechSocketPrivacyTest do
                sample_rate: 48_000
              )
 
-    config = %{config | endpoint: endpoint}
-
     scope =
       start_supervised!(Supervisor.child_spec({CapabilityTree, owner: self()}, id: make_ref()))
       |> CapabilityTree.scope()
@@ -183,7 +181,11 @@ defmodule Vxpipe.CallEngine.Integration.SpeechSocketPrivacyTest do
                  encoding: config.encoding,
                  sample_rate: config.sample_rate
                ],
-               private: [config: config, wire_options: []]
+               private: [
+                 config: config,
+                 wire_module: __MODULE__,
+                 wire_options: [local_endpoint: endpoint]
+               ]
              )
 
     assert_receive {:speech_upgrade_connected, ^server}, 1_000
@@ -387,6 +389,24 @@ defmodule Vxpipe.CallEngine.Integration.SpeechSocketPrivacyTest do
     message = if trigger, do: Map.put(message, "trigger", trigger), else: message
     JSON.encode!(message)
   end
+
+  # Exercise the real socket and wire framing against the local upgrade server.
+  # The resolved provider configuration retains its approved destination.
+  def start_link(options) do
+    {transport, options} = Keyword.pop!(options, :transport_options)
+    {endpoint, transport} = Keyword.pop!(transport, :local_endpoint)
+
+    options
+    |> Keyword.update!(:connection, fn connection ->
+      %{connection | url: endpoint <> "?" <> URI.parse(connection.url).query}
+    end)
+    |> Keyword.put(:transport_options, transport)
+    |> STTSocket.start_link()
+  end
+
+  defdelegate send_audio(socket, audio), to: STTSocket
+  defdelegate force_end_turn(socket), to: STTSocket
+  defdelegate close(socket), to: STTSocket
 
   defp start_socket(module, endpoint, options \\ []) do
     start_supervised!(socket_spec(module, endpoint, options))

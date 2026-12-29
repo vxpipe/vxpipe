@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   @moduledoc "Resolves pinned speech selections into privately authenticated provider configuration."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
+  alias Vxpipe.CallEngine.Speech.STTBinding
   alias Vxpipe.CallEngine.{CapabilityCatalog, CredentialSource, SpeechRuntimeOptions}
 
   def resolve_provider(nil, _tenant_id, _options, _kind), do: {:ok, nil}
@@ -13,7 +14,25 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
         kind
       ) do
     with {:ok, provider} <- CapabilityCatalog.adapter(selection),
-         {:ok, settings} <-
+         {:ok, _, _} = resolved <- resolve_adapter(provider, selection, tenant_id, options, kind) do
+      resolved
+    else
+      _unsupported -> {:error, unsupported_speech_configuration_reason(kind)}
+    end
+  rescue
+    _exception -> {:error, unsupported_speech_configuration_reason(kind)}
+  end
+
+  defp resolve_adapter(provider, selection, tenant_id, options, kind) do
+    if kind == :speech_to_text and function_exported?(provider, :offerings, 0) do
+      STTBinding.resolve(provider, selection, tenant_id, options)
+    else
+      resolve_native(provider, selection, tenant_id, options, kind)
+    end
+  end
+
+  defp resolve_native(provider, selection, tenant_id, options, kind) do
+    with {:ok, settings} <-
            SpeechRuntimeOptions.resolve(Keyword.get(options, kind), provider, kind),
          {:ok, credential} <- CredentialSource.resolve(tenant_id, selection, options),
          {:ok, selected_options} <- CapabilityCatalog.speech_options(selection),
@@ -33,11 +52,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
         end
 
       {:ok, {provider, provider_config}, settings}
-    else
-      _unsupported -> {:error, unsupported_speech_configuration_reason(kind)}
     end
-  rescue
-    _exception -> {:error, unsupported_speech_configuration_reason(kind)}
   end
 
   def usage_provider(tenant, selection, {:ok, identity}) do
@@ -50,9 +65,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
 
   defp configure_provider(provider, options, :speech_to_text) do
     case provider do
-      Vxpipe.Providers.Deepgram.STTSession ->
-        Vxpipe.Providers.Deepgram.Flux.new(options)
-
       Vxpipe.Providers.Google.STTSession ->
         Vxpipe.Providers.Google.STT.new(options)
 
