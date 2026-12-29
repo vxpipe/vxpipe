@@ -497,6 +497,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSToolIdentityTest do
 
     assert {:stop, {:shutdown, :agent_hangup}, _} =
              RoomAuthority.handle_info({:timeout, second.sts_hangup.timer, :sts_hangup}, second)
+
+    assert_received :sts_usage_finished
+    refute_received :sts_usage_finished
   end
 
   @tag :shared_effects
