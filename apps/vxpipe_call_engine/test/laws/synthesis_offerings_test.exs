@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Vxpipe.CallEngine.Speech.{NativeBinding, Synthesis}
+  alias Vxpipe.CallEngine.Speech.{ContextTTSProvider, NativeBinding, Synthesis}
 
   @moduletag :laws
 
@@ -38,6 +38,15 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
     law(invented_words(), expects: not Synthesis.request_timing?(:word, :untimed_socket))
     law(lost_words(), expects: not Synthesis.request_timing?(:untimed_socket, :word))
     law(unsupported_basis(), expects: not Synthesis.request_timing?(:receipt, :receipt))
+  end
+
+  # Socket compatibility and codec-specific timing are checked at the binding boundary.
+  laws "a context uses its own terminal and never promises playback receipts" do
+    law(character(), expects: ContextTTSProvider.stream?(:context_end, :character, :cancel))
+    law(word_stream(), expects: ContextTTSProvider.stream?(:context_end, :word, :cancel))
+    law(no_receipt(), expects: not ContextTTSProvider.stream?(:context_end, :receipt, :cancel))
+    law(no_request(), expects: not ContextTTSProvider.stream?(:response_end, :word, :cancel))
+    law(no_ignore(), expects: not ContextTTSProvider.stream?(:context_end, :word, :ignore))
   end
 
   # A request task completes on response end and can be cancelled by its owner.

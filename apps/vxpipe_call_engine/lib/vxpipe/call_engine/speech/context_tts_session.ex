@@ -5,8 +5,10 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
 
   alias Vxpipe.CallEngine.Speech.{
     Channel,
+    ContextTTSProvider,
     ContextTTSSocket,
     Event,
+    Offering,
     Playback,
     SessionTree,
     TimingSpans,
@@ -82,9 +84,14 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     allocation = Keyword.fetch!(options, :allocation)
     cancel_timeout = Keyword.get(private, :cancel_timeout_ms, 5_000)
 
-    with {:ok, expected} <- provider.request_configuration(config),
+    with true <-
+           Offering.keywords?(private) and
+             Keyword.keys(private) --
+               [:config, :speech_binding, :wire_module, :wire_options, :cancel_timeout_ms] == [],
+         {:ok, expected} <- provider.request_configuration(config),
          true <- descriptor == expected,
-         true <- is_atom(wire_module) and is_list(wire_options) and Keyword.keyword?(wire_options),
+         true <- ContextTTSProvider.wire?(provider, wire_module),
+         true <- Keyword.keyword?(wire_options),
          true <- is_integer(cancel_timeout) and cancel_timeout in 1..5_000,
          :ok <- Channel.bind(channel) do
       {:ok,

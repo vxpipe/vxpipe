@@ -5,9 +5,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   @flash ~w(en ja zh de hi fr ko pt it es id nl tr fil pl sv bg ro ar cs el fi hr ms sk da ta uk ru hu no vi)
   @sonic ~w(en de es fr ja pt zh hi ko it nl pl ru sv tr tl bg ro ar cs el fi hr ms sk da ta uk hu no vi bn th he ka id te gu kn ml mr pa)
 
-  def descriptor(:tts, "soniox", "tts-rt-v2"),
-    do: field(false, "en", Vxpipe.CallEngine.Speech.Models.SonioxLanguages.codes())
-
   # Inworld evaluated TTS-2 languages, November 2026.
   @inworld_tts ~w(ar ar-001 ar-EG de de-DE en en-AU en-CA en-GB en-IE en-IN en-NZ en-SG en-US en-ZA es es-419 es-ES es-MX fr fr-CA fr-FR he he-IL hi hi-IN it it-IT ja ja-JP ko ko-KR nl nl-BE nl-NL pl pl-PL pt pt-BR pt-PT ru ru-RU zh zh-CN)
 

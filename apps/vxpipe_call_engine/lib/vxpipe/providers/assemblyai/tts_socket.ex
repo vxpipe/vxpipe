@@ -4,6 +4,8 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocket do
   alias Vxpipe.CallEngine.Speech.Socket
   alias Vxpipe.Providers.AssemblyAI.TTSSession
 
+  def accepts?(provider), do: provider == TTSSession
+
   def start_link(options),
     do:
       Socket.start_link(

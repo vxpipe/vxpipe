@@ -2,6 +2,8 @@ defmodule Vxpipe.CallEngine.LiveContextTTSSocket do
   @moduledoc false
   alias Vxpipe.CallEngine.Speech.ContextTTSSocket
 
+  defdelegate accepts?(provider), to: ContextTTSSocket
+
   def start_link(options) do
     observer = options |> Keyword.fetch!(:transport_options) |> Keyword.fetch!(:observer)
 

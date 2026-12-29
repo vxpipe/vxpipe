@@ -72,16 +72,6 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
     |> Map.put(:options, options)
   end
 
-  def resolve(preferences, :tts, "soniox", "tts-rt-v2" = model) do
-    %{values: values} = ModelLanguages.descriptor(:tts, "soniox", model)
-    preferences = Enum.map(preferences || [], &soniox_language(&1, :tts))
-
-    case resolve_supported(preferences, values, false) do
-      [] -> ["en"]
-      codes -> codes
-    end
-  end
-
   def resolve(preferences, kind, _, _) when preferences in [nil, []] and kind != :tts, do: []
 
   def resolve(preferences, :stt, "deepgram", model) do
@@ -139,27 +129,5 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
       |> Enum.uniq()
 
     if multiple, do: codes, else: Enum.take(codes, 1)
-  end
-
-  defp soniox_language(tag, kind) do
-    [base | subtags] = String.split(String.downcase(tag), "-")
-    base = if base == "cmn", do: "zh", else: base
-    scripts = Enum.filter(subtags, &(byte_size(&1) == 4))
-
-    case {kind, base} do
-      {:tts, "zh"} ->
-        if Enum.any?(subtags, &(&1 in ["tw", "hk", "mo", "hant"])) or scripts -- ["hans"] != [],
-          do: "",
-          else: base
-
-      {:tts, code} when code in ["sr", "bs"] ->
-        if scripts -- ["latn"] == [], do: base, else: ""
-
-      {:tts, "kk"} ->
-        if scripts -- ["cyrl"] == [], do: base, else: ""
-
-      _ ->
-        base
-    end
   end
 end

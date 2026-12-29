@@ -4,6 +4,8 @@ defmodule Vxpipe.Providers.Mistral.TTSSocket do
   alias Vxpipe.CallEngine.Speech.Socket
   alias Vxpipe.Providers.Mistral.WaveStream
 
+  def accepts?(provider), do: provider == Vxpipe.Providers.Mistral.TTSSession
+
   def start_link(options) do
     voice = Keyword.fetch!(options, :connection).voice
     settings = %{"voice" => voice, "response_format" => "wav", "streaming_mode" => "responsive"}

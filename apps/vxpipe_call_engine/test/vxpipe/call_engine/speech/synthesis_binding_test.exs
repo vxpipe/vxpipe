@@ -102,6 +102,25 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
         assert_receive {:vxpipe_speech_closed, ^session_id, :initialization_failed}, 1_000
       end
 
+      test "a low-level request cannot silently ignore a socket override", ctx do
+        assert {:ok, {session, bound}, _} = prepare(ctx, [])
+        protocol = bound.__struct__
+        assert {:ok, config} = protocol.new(api_key: ctx.key)
+
+        assert {:ok, allocation, :starting} =
+                 Session.start(ctx.scope,
+                   provider: session,
+                   options: protocol.settings(config),
+                   private: [
+                     config: config,
+                     wire_module: Vxpipe.CallEngine.Speech.ContextTTSSocket
+                   ]
+                 )
+
+        assert_receive {:vxpipe_speech_closed, ^allocation, :initialization_failed}, 1_000
+        refute_received {:vxpipe_speech, %Event{session: ^allocation, kind: :ready}}
+      end
+
       test "incompatible overrides fail before credential lookup", ctx do
         for bad <- [
               [request_module: ctx.wrong],
@@ -231,6 +250,15 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
   def run(config, text, consume) do
     [{pid, _}] = Registry.lookup(RoomRegistry, {__MODULE__, config.api_key})
     TestRequestTTS.run(%{config | endpoint: pid}, text, consume)
+  end
+
+  test "a missing private Bulbul language cannot be replaced with a public default" do
+    assert {:ok, config} = Sarvam.TTS.new(api_key: "fixture")
+    bad = %{config | language: nil}
+    assert {:error, :invalid_configuration} = Sarvam.TTSSession.request_configuration(bad)
+
+    assert {:error, :invalid_configuration} =
+             TextToSpeechRuntime.provider({Sarvam.TTSSession, bad}, [])
   end
 
   defp event(session, kind) do

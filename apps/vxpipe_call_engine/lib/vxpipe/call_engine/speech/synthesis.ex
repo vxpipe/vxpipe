@@ -7,7 +7,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Speech.{ConversationLanguages, Descriptor, LocalBinding, Model}
-  alias Vxpipe.CallEngine.Speech.{Offering, RequestTTSProvider, TTSProvider}
+  alias Vxpipe.CallEngine.Speech.{ContextTTSProvider, Offering, RequestTTSProvider, TTSProvider}
 
   @enforce_keys [:name, :voice_default, :sample_rate, :sample_rates, :timing]
   defstruct @enforce_keys ++
@@ -36,16 +36,24 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   def selection_kind, do: :text_to_speech
 
   def request_protocol(session, driver, cache, limits) do
+    Map.merge(profile(session, cache, limits), %{
+      transport: {:request, driver},
+      completion: :response_end,
+      timing: Keyword.get(limits, :timing, :untimed_socket),
+      interruption: :cancel,
+      readiness: :initialized
+    })
+  end
+
+  def context_protocol(session, cache, limits),
+    do: Map.merge(profile(session, cache, limits), session.stream())
+
+  defp profile(session, cache, limits) do
     %{
       capability: :tts,
       session: session,
       input: __MODULE__,
       auth: Keyword.get(limits, :auth, :api_key),
-      transport: {:request, driver},
-      completion: :response_end,
-      timing: Keyword.get(limits, :timing, :untimed_socket),
-      interruption: :cancel,
-      readiness: :initialized,
       provenance: :locally_measured,
       cache: cache,
       sample_rates: Keyword.fetch!(limits, :sample_rates),
@@ -55,35 +63,51 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     }
   end
 
-  def protocol?(%{
-        capability: :tts,
-        session: session,
-        input: input,
-        auth: auth,
-        transport: {:request, request},
-        completion: completion,
-        timing: timing,
-        interruption: interruption,
-        readiness: :initialized,
-        provenance: :locally_measured,
-        cache: {tag, version},
-        sample_rates: rates,
-        languages?: languages,
-        named_only: named,
-        voice_catalog: voices
-      }) do
-    Offering.session?(session, TTSProvider) and Offering.session?(session, RequestTTSProvider) and
-      auth in [:api_key, :optional_region] and
-      Offering.implements?(request, accepts?: 1, run: 3, timing: 0) and
-      request_timing?(timing, request.timing()) and
-      request?(completion, timing, interruption) and
+  def protocol?(
+        %{
+          capability: :tts,
+          session: session,
+          input: input,
+          provenance: :locally_measured,
+          cache: {tag, version},
+          sample_rates: rates,
+          languages?: languages,
+          named_only: named,
+          voice_catalog: voices
+        } = protocol
+      ) do
+    Offering.session?(session, TTSProvider) and
       Offering.implements?(input, selection: 2, public_options: 2) and
       Offering.implements?(voices, filters: 0, list: 4, get: 4) and
       Descriptor.valid_label?(tag) and is_integer(version) and version > 0 and
-      Offering.valid_rates?(rates) and is_boolean(languages) and is_boolean(named)
+      Offering.valid_rates?(rates) and is_boolean(languages) and is_boolean(named) and
+      transport?(protocol)
   end
 
   def protocol?(_), do: false
+
+  defp transport?(%{
+         transport: {:request, driver},
+         readiness: :initialized,
+         auth: auth,
+         session: session,
+         completion: completion,
+         timing: timing,
+         interruption: interruption
+       }) do
+    Offering.session?(session, RequestTTSProvider) and auth in [:api_key, :optional_region] and
+      Offering.implements?(driver, accepts?: 1, run: 3, timing: 0) and
+      request_timing?(timing, driver.timing()) and request?(completion, timing, interruption)
+  end
+
+  defp transport?(protocol), do: ContextTTSProvider.protocol?(protocol)
+
+  def transport(offer, options) do
+    case offer.protocol.speech_protocol().transport do
+      {:request, _} -> RequestTTSProvider.transport(offer, options)
+      {:context, _} -> ContextTTSProvider.transport(offer, options)
+    end
+  end
 
   @doc false
   def request?(completion, timing, interruption),
@@ -138,11 +162,17 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   end
 
   def admitted?(offer) do
-    {:request, driver} = offer.protocol.speech_protocol().transport
     matcher = offer.rules.preference
+    profile = offer.protocol.speech_protocol()
 
     (is_nil(matcher) or Offering.implements?(matcher, hints: 2)) and
-      RequestTTSProvider.driver?(offer.protocol, driver, offer.rules.timing)
+      case profile.transport do
+        {:request, driver} ->
+          RequestTTSProvider.driver?(offer.protocol, driver, offer.rules.timing)
+
+        {:context, _} ->
+          profile.protocol == offer.protocol
+      end
   end
 
   defp valid_voice?(offer, voice) do
@@ -243,8 +273,15 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
 
   def voice_settings(config) do
     language = Vxpipe.CallEngine.Speech.ModelLanguages.option(Map.get(config, :language))
-    language ++ [model: config.model, voice: config.voice, sample_rate: config.sample_rate]
+    language ++ voice_and_rate(config)
   end
+
+  # Revalidating a private config must preserve an invalid nil on the wire.
+  # Only an omitted public choice can receive the model's language default.
+  def required_voice_settings(config), do: [language: config.language] ++ voice_and_rate(config)
+
+  defp voice_and_rate(config),
+    do: [model: config.model, voice: config.voice, sample_rate: config.sample_rate]
 
   def configure(offer, options) do
     with {:ok, public} <- validate(offer, options), do: describe(offer, public)

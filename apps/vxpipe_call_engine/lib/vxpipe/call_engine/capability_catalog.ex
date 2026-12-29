@@ -15,7 +15,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Registry
   alias Vxpipe.Providers.Rime.TTSSession
-  alias Vxpipe.Providers.Soniox.TTSSession, as: SonioxTTSSession
 
   def validate(%CapabilitySelection{
         kind: :decisions,
@@ -114,7 +113,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: provider})
       when provider in [
              "assemblyai",
-             "soniox",
              "cartesia",
              "inworld",
              "mistral"
@@ -207,9 +205,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "rime", kind: :text_to_speech}, options),
     do: validate_provider(TTSSession, options)
-
-  defp validate_speech(%{provider: "soniox", kind: :text_to_speech}, options),
-    do: validate_provider(SonioxTTSSession, options)
 
   defp validate_speech(%{provider: "mistral", kind: :text_to_speech}, options),
     do: validate_provider(MistralTTSSession, options)

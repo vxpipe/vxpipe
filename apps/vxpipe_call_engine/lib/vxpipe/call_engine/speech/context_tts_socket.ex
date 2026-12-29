@@ -5,6 +5,9 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSocket do
 
   @behaviour Socket
 
+  def accepts?(provider),
+    do: Vxpipe.CallEngine.Speech.Offering.implements?(provider, decode_frame: 1)
+
   def start_link(options) do
     provider = Keyword.fetch!(options, :provider)
     owner = Keyword.fetch!(options, :owner)

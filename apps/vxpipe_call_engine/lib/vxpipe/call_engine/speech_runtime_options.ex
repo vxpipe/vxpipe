@@ -2,14 +2,13 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   @moduledoc "Internal speech transport defaults and explicit per-call test overrides."
 
   alias Vxpipe.CallEngine.Speech.ContextTTSSocket
-  alias Vxpipe.CallEngine.Speech.{LocalBinding, RequestTTSProvider, STTBinding}
+  alias Vxpipe.CallEngine.Speech.{LocalBinding, Synthesis, STTBinding}
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
   alias Vxpipe.CallEngine.Speech.Offering
   alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
   alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITTSSession
-  alias Vxpipe.Providers.Soniox.TTSSession, as: SonioxTTSSession
   alias Vxpipe.Providers.Mistral.TTSSession, as: MistralTTSSession
 
   alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
@@ -70,7 +69,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     with true <- Offering.keywords?(settings),
          count when is_integer(count) and count > 0 <- Keyword.get(settings, :maximum_requests),
          {:ok, transport} <-
-           RequestTTSProvider.transport(offer, Keyword.delete(settings, :maximum_requests)) do
+           Synthesis.transport(offer, Keyword.delete(settings, :maximum_requests)) do
       {:ok, [maximum_requests: count] ++ transport}
     else
       _ -> {:error, :invalid_speech_runtime_options}
@@ -97,7 +96,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     do: Keyword.validate(settings, maximum_requests: nil)
 
   defp validate_options(provider, :text_to_speech, settings)
-       when provider in [CartesiaTTSSession, SonioxTTSSession, InworldTTSSession],
+       when provider in [CartesiaTTSSession, InworldTTSSession],
        do:
          Keyword.validate(settings,
            maximum_requests: nil,

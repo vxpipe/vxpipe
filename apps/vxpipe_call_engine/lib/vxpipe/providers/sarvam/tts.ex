@@ -44,7 +44,7 @@ defmodule Vxpipe.Providers.Sarvam.TTS do
     with {:ok, offer} <- offering(options), do: Synthesis.validate(offer, options)
   end
 
-  defdelegate settings(config), to: Synthesis, as: :voice_settings
+  defdelegate settings(config), to: Synthesis, as: :required_voice_settings
   defdelegate validate_text(text), to: Bulbul
 
   def connection_options(config) do

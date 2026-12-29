@@ -5,7 +5,7 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
   reference. This proof never goes into a Flow or a public descriptor.
   """
   alias Vxpipe.CallEngine.{CredentialSource, ProviderCredential, SpeechRuntimeOptions}
-  alias Vxpipe.CallEngine.Speech.{Offering, RequestTTSProvider}
+  alias Vxpipe.CallEngine.Speech.{Offering, Synthesis}
 
   @derive {Inspect, only: [:tenant]}
   @enforce_keys [:offer, :tenant, :credential, :config, :descriptor, :transport]
@@ -150,7 +150,7 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
     options =
       Keyword.drop(settings, [:enabled, :maximum_requests, :speech_binding, :credential_identity])
 
-    RequestTTSProvider.transport(offer, options)
+    Synthesis.transport(offer, options)
   end
 
   defp transport(offer, settings) do

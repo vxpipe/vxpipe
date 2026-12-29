@@ -13,7 +13,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.MorseCode.Remote.TTS, as: RemoteMorseTTS
   alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Rime.TTS
-  alias Vxpipe.Providers.Soniox.TTS, as: SonioxTTS
 
   alias Vxpipe.CallEngine.Provider.MorseCode.Config, as: MorseConfig
   import Vxpipe.CallEngine.Speech.Offering, only: [normalize: 2]
@@ -105,27 +104,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
          {:ok, public} <- MistralTTS.public_options(Keyword.put(options, :model, model)) do
       {:ok, [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "soniox",
-          kind: :text_to_speech,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
-         {:ok, public} <-
-           SonioxTTS.public_options(language ++ Keyword.put(options, :model, model)) do
-      {:ok,
-       language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
     end
   end
 

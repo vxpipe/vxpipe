@@ -149,6 +149,10 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
     assert_receive {:speech_wire_frame, ^peer, :text, ~s({"type":"Terminate"})}, 1000
   end
 
+  defdelegate accepts?(provider), to: Socket
+  defdelegate send_control(socket, message), to: Socket
+  defdelegate close(socket, goodbye), to: Socket
+
   def start_link(options) do
     endpoint = options |> Keyword.fetch!(:transport_options) |> Keyword.fetch!(:endpoint)
     connection = %{Keyword.fetch!(options, :connection) | url: endpoint}

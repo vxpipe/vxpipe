@@ -5,6 +5,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestTTSSession do
   alias Vxpipe.CallEngine.Speech.{
     Channel,
     Event,
+    Offering,
     Playback,
     RequestTTSProvider,
     SessionTree,
@@ -52,7 +53,10 @@ defmodule Vxpipe.CallEngine.Speech.RequestTTSSession do
     config = Keyword.fetch!(private, :config)
     provider = Keyword.fetch!(options, :request_provider)
 
-    with {:ok, expected, default_request} <- provider.request_configuration(config),
+    with true <-
+           Offering.keywords?(private) and
+             Keyword.keys(private) -- [:config, :speech_binding, :request_module] == [],
+         {:ok, expected, default_request} <- provider.request_configuration(config),
          true <- descriptor == expected,
          request_module = Keyword.get(private, :request_module, default_request),
          true <-
