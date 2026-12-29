@@ -5,6 +5,8 @@ defmodule Vxpipe.Persistence.Schema.Flow do
   alias Vxpipe.Persistence.Schema.{FlowRevision, Tenant}
 
   schema "flows" do
+    field(:editor_creation_key, :binary, redact: true, load_in_query: false)
+    field(:editor_creation_input, :binary, redact: true, load_in_query: false)
     field(:published_at, :utc_datetime_usec)
     field(:published_version, :integer)
 

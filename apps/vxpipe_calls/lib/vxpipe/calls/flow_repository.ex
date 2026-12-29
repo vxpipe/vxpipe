@@ -29,6 +29,19 @@ defmodule Vxpipe.Calls.FlowRepository do
               [ParticipantRoute.t()],
               %{String.t() => String.t()}
             ) :: {:ok, FlowRevision.t()} | {:error, term()}
+  @type creation :: {binary(), binary()}
+  @callback created_revision(context(), String.t(), creation()) ::
+              {:ok, FlowRevision.t()} | {:error, term()}
+  @callback insert_revision(
+              context(),
+              String.t(),
+              FlowRevision.t(),
+              [ParticipantRoute.t()],
+              map(),
+              creation() | nil
+            ) ::
+              {:ok, FlowRevision.t()} | {:error, term()}
+  @optional_callbacks created_revision: 3, insert_revision: 6
   @callback fetch_revision(context(), String.t(), String.t(), pos_integer()) ::
               {:ok, FlowRevision.t()} | {:error, :not_found}
   @callback fetch_published_revision(context(), String.t(), String.t()) ::

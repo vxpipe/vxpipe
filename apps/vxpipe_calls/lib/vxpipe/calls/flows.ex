@@ -426,7 +426,12 @@ defmodule Vxpipe.Calls.Flows do
       options = Keyword.put(options, :caller_id_service_references, checked.references)
 
       FlowCredentials.with_active(flow, tenant_key, options, fn ->
-        Repositories.call(repository, :insert_revision, [tenant_key, revision, routes, renames])
+        args = [tenant_key, revision, routes, renames]
+
+        case Keyword.fetch(options, :editor_creation) do
+          {:ok, receipt} -> Repositories.call(repository, :insert_revision, args ++ [receipt])
+          :error -> Repositories.call(repository, :insert_revision, args)
+        end
       end)
     end
   end

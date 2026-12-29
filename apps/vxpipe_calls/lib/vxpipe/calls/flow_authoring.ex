@@ -6,7 +6,12 @@ defmodule Vxpipe.Calls.FlowAuthoring do
   def save(authority, tenant_key, source, options) do
     with {:ok, options} <- authorize(authority, tenant_key, options),
          :ok <- existing_target(tenant_key, options) do
-      Flows.save(tenant_key, source, browser_options(authority, options))
+      Vxpipe.Calls.EditorCreation.save(
+        authority,
+        tenant_key,
+        source,
+        browser_options(authority, options)
+      )
     end
   end
 

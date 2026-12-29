@@ -105,12 +105,28 @@ defmodule Vxpipe.Persistence.FlowStore do
   end
 
   @impl true
-  def insert_revision(repo, tenant_key, revision, routes, renames \\ %{}) do
+  def created_revision(repo, tenant_key, {key, input}) do
+    query =
+      from(f in Flow,
+        join: t in assoc(f, :tenant),
+        where: t.key == ^tenant_key and f.editor_creation_key == ^key,
+        select: {f.id, f.editor_creation_input}
+      )
+
+    case repo.one(query, log: false) do
+      nil -> {:error, :not_found}
+      {id, ^input} -> fetch_revision(repo, tenant_key, Integer.to_string(id), 1)
+      _ -> {:error, :revision_conflict}
+    end
+  end
+
+  @impl true
+  def insert_revision(repo, tenant_key, revision, routes, renames \\ %{}, creation \\ nil) do
     multi =
       Multi.new()
       |> Multi.run(:tenant, fn repo, _changes -> fetch_tenant(repo, tenant_key) end)
       |> Multi.run(:flow, fn repo, %{tenant: tenant} ->
-        fetch_or_insert_flow(repo, tenant, revision.flow_id)
+        fetch_or_insert_flow(repo, tenant, revision.flow_id, creation)
       end)
       |> Multi.run(:flow_lock, fn repo, %{flow: flow} ->
         {:ok, lock_flow(repo, flow.id)}
@@ -561,7 +577,20 @@ defmodule Vxpipe.Persistence.FlowStore do
     end
   end
 
-  defp fetch_or_insert_flow(repo, tenant, flow_id) do
+  defp fetch_or_insert_flow(repo, tenant, flow_id, {key, input}) do
+    changeset =
+      %Flow{id: FlowId.database_id(flow_id)}
+      |> Flow.changeset(%{tenant_id: tenant.id})
+      |> Ecto.Changeset.change(editor_creation_key: key, editor_creation_input: input)
+      |> Ecto.Changeset.unique_constraint(:editor_creation_key, name: :one_editor_creation)
+
+    case repo.insert(changeset, log: false) do
+      {:error, %{errors: [editor_creation_key: _]}} -> {:error, :creation_exists}
+      result -> result
+    end
+  end
+
+  defp fetch_or_insert_flow(repo, tenant, flow_id, nil) do
     id = FlowId.database_id(flow_id)
 
     if id == 0 do

@@ -43,12 +43,30 @@ defmodule Vxpipe.Gateway.HTTP.FlowWrites do
   defp perform(conn, options, author, tenant, operation) do
     with :ok <- ProviderAuth.tenant_key(tenant),
          {:ok, function, arguments, status} <- input(operation, conn.body_params),
+         {:ok, options} <- creation(conn, options, author, operation),
          {:ok, %FlowRevision{tenant_key: ^tenant} = revision} <-
            backend(options, function, [author, tenant | arguments]) do
       json(conn, status, %{flow: FlowJSON.write_revision(revision)})
     else
       {:error, reason} -> error(conn, reason)
       _invalid_result -> error(conn, :authoring_unavailable)
+    end
+  end
+
+  # A browser can recover an ambiguous first save. Ordinary writes and
+  # bearer-authenticated creation retain their existing contract.
+  defp creation(conn, options, author, operation) do
+    case {get_req_header(conn, "x-vxpipe-creation-id"), author, operation, options.backend} do
+      {[], _, _, _} ->
+        {:ok, options}
+
+      {[id], %{credential_kind: :browser_session}, {:save, nil},
+       {Vxpipe.Gateway.FlowAuthoring, config}} ->
+        backend = {Vxpipe.Gateway.FlowAuthoring, Keyword.put(config, :editor_creation_id, id)}
+        {:ok, %{options | backend: backend}}
+
+      _ ->
+        {:error, :invalid_request}
     end
   end
 
