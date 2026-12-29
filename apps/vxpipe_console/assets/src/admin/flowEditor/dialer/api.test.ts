@@ -115,3 +115,14 @@ test("cancelled permission cannot refresh or reuse an attempt", async () => {
   await expect(afterPermission(client, first, cancelled.signal)).rejects.toThrow();
   expect(fetch).toHaveBeenCalledOnce();
 });
+
+test("departure is one atomic keepalive request, including if its response is lost", async () => {
+  const {fetch, client} = setup();
+  fetch.mockRejectedValueOnce(new TypeError());
+  await expect(client.leave(attemptId, "cancelled")).rejects.toBeInstanceOf(DialerError);
+  expect(fetch).toHaveBeenCalledOnce();
+  const [path, init] = fetch.mock.calls[0];
+  expect(path).toBe("/admin/api/tenants/sales%20east/flows/123/dialer/leave");
+  expect(init?.keepalive).toBe(true);
+  expect(JSON.parse(String(init?.body))).toEqual({ editor: tabId, revision: 3, request_id: attemptId, reason: "cancelled" });
+});

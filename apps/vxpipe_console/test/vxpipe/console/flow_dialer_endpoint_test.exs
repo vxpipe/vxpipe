@@ -260,4 +260,32 @@ defmodule Vxpipe.Console.FlowDialerEndpointTest do
     assert action(c, :observe, Map.put(req, :cursor, nil), 404)["error"]["code"] == "not_found"
     refute Repo.exists?(Call)
   end
+
+  test "leaving ends the exact call and retires the review with one request", ctx do
+    ctx = %{ctx | options: Keyword.put(ctx.options, :dialer_check_ms, 30_000)}
+    %{run: run} = ready(ctx)
+    req = %{request_id: run.id, reason: "hangup"}
+    [{owner, _}] = Registry.lookup(Vxpipe.Gateway.Dialer.Registry, run.run_id)
+    ref = Process.monitor(owner)
+    assert action(%{ctx | tab: PublicId.uuid()}, :leave, req, 404)["error"]["code"] == "not_found"
+    assert action(ctx, :status, %{request_id: run.id})["state"] == "active"
+    assert action(ctx, :leave, req) == %{"discarded" => true}
+
+    assert action(ctx, :observe, %{request_id: run.id, cursor: nil}, 404)["error"]["code"] ==
+             "not_found"
+
+    assert_receive {:DOWN, ^ref, :process, ^owner, _}, 4000
+    assert %{state: :ended, reason: :hangup, review_replaced: true} = Repo.get!(DialerRun, run.id)
+    assert action(ctx, :leave, req) == %{"discarded" => true}
+  end
+
+  test "leaving before a delayed start fences it, including a retry after the browser is gone",
+       c do
+    %{"request_id" => id} = action(c, :prepare)
+    req = %{request_id: id, reason: "cancelled"}
+    assert action(c, :leave, req) == %{"discarded" => true}
+    assert action(c, :leave, req) == %{"discarded" => true}
+    assert %{"state" => "ended", "run_id" => nil} = action(c, :start, %{request_id: id})
+    assert %{state: :ended, reason: :cancelled, review_replaced: true} = Repo.get!(DialerRun, id)
+  end
 end

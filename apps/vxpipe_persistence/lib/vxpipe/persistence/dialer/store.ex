@@ -146,18 +146,27 @@ defmodule Vxpipe.Persistence.Dialer.Store do
     now = time(clock)
 
     with {:ok, query} <- scoped(scope, id, now) do
-      locked(repo, query, clock, verify, fn
-        %{state: :prepared} = row, now ->
-          end_run(repo, row, reason, now)
+      locked(repo, query, clock, verify, fn row, now ->
+        {reason, hidden} =
+          case reason do
+            {:leave, reason} -> {reason, retire_review?(true, row.review_replaced)}
+            reason -> {reason, retire_review?(false, row.review_replaced)}
+          end
 
-        %{state: state} = row, _now when state in [:starting, :active] ->
-          persist(repo, row, state: :stopping, reason: reason)
-
-        row, _now ->
-          DialerRun.project(row)
+        persist(repo, row, [review_replaced: hidden] ++ stop_changes(row.state, reason, now))
       end)
     end
   end
+
+  @doc false
+  def retire_review?(leaving, retired), do: leaving or retired
+
+  defp stop_changes(:prepared, reason, now), do: [state: :ended, ended_at: now, reason: reason]
+
+  defp stop_changes(state, reason, _) when state in [:starting, :active],
+    do: [state: :stopping, reason: reason]
+
+  defp stop_changes(_, _, _), do: []
 
   @impl true
   def finish(repo, run, reason, clock) do

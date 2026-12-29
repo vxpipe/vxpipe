@@ -149,6 +149,9 @@ export function dialerClient(tenant: string, csrf: string, fetch: EditorFetch) {
       async observe(id: string, run: string, cursor: number | null, signal: AbortSignal) {
         return readObservation(await send("observe", { request_id: id, cursor }, signal, 16_000), run);
       },
+      async leave(id: string, reason: StopReason) {
+        await send("leave", { request_id: id, reason });
+      },
       async discard(id: string) {
         await send("discard", { request_id: id });
       },

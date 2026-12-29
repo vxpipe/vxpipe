@@ -12,4 +12,10 @@ defmodule Vxpipe.Persistence.DialerStoreLawsTest do
     law(lapsed(), expects: not Store.replaceable?(:active, false))
     law(ended(), expects: not Store.replaceable?(:ended, false))
   end
+
+  laws "navigation hides the result even if the request is repeated" do
+    law(departed(previous), expects: Store.retire_review?(true, previous))
+    law(later_stop(), expects: Store.retire_review?(false, true))
+    law(hangup(), expects: not Store.retire_review?(false, false))
+  end
 end

@@ -262,7 +262,7 @@ defmodule Vxpipe.Console.RoutePermission do
     do: {:tenant, "flows.write", tenant}
 
   defp tenant_requirement("POST", tenant, ["flows", _id, "dialer", operation])
-       when operation in ~w(prepare start renew status offer press key_status stop observe discard),
+       when operation in ~w(prepare start renew status offer press key_status stop leave observe discard),
        do: {:tenant, "flows.write", tenant}
 
   defp tenant_requirement("POST", tenant, ["flows", _id, "revisions", _revision, "publish"]),

@@ -14,7 +14,8 @@ defmodule Vxpipe.Calls.Dialer.Repository do
   @callback replace_reviews(context(), %Scope{}, Run.t(), clock(), verify()) ::
               {:ok, [Run.t()]} | {:error, atom()}
   @callback renew(context(), %Scope{}, binary(), clock(), verify()) :: result()
-  @callback stop(context(), %Scope{}, binary(), atom(), clock(), verify()) :: result()
+  @callback stop(context(), %Scope{}, binary(), atom() | {:leave, atom()}, clock(), verify()) ::
+              result()
   @callback finish(context(), Run.t(), atom(), clock()) :: result()
   @callback abandoned(context(), DateTime.t(), pos_integer()) ::
               {:ok, [Run.t()]} | {:error, atom()}

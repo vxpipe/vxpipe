@@ -53,6 +53,17 @@ defmodule Vxpipe.Gateway.Dialer do
     end
   end
 
+  # Navigation revokes review in the same transaction that stops the run.
+  # Promptly drop the local buffer too. Recovery and the owner recheck the
+  # durable state even if the notification cannot reach the media node.
+  def leave(scope, id, reason, options) do
+    with {:ok, run} <- Control.leave(scope, id, reason, options) do
+      if run.state == :stopping, do: recover(run, options)
+      if run.run_id, do: request(run, {:editor, scope, :discard})
+      :ok
+    end
+  end
+
   def offer(scope, id, %ExWebRTC.SessionDescription{type: :offer, sdp: sdp} = offer, options)
       when is_binary(sdp) and byte_size(sdp) in 1..131_072 do
     with {:ok, run} <- Control.fetch(scope, id, options),

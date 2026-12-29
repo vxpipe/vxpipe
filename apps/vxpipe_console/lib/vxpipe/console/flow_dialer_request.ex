@@ -11,6 +11,7 @@ defmodule Vxpipe.Console.FlowDialerRequest do
     "status" => ~w(request_id),
     "offer" => ~w(request_id sdp),
     "stop" => ~w(request_id reason),
+    "leave" => ~w(request_id reason),
     "press" => ~w(request_id run_id command_id sequence activation_id key),
     "key_status" => ~w(request_id command_id),
     "observe" => ~w(request_id cursor),
@@ -63,6 +64,11 @@ defmodule Vxpipe.Console.FlowDialerRequest do
   def execute(scope, "stop", %{"request_id" => id, "reason" => reason}, options)
       when reason in ["hangup", "cancelled"] do
     Dialer.stop(scope, id, if(reason == "hangup", do: :hangup, else: :cancelled), options)
+  end
+
+  def execute(scope, "leave", %{"request_id" => id, "reason" => reason}, options)
+      when reason in ["hangup", "cancelled"] do
+    Dialer.leave(scope, id, if(reason == "hangup", do: :hangup, else: :cancelled), options)
   end
 
   def execute(scope, "press", %{"request_id" => id} = request, options) do

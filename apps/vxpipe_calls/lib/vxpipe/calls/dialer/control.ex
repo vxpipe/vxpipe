@@ -125,6 +125,16 @@ defmodule Vxpipe.Calls.Dialer.Control do
   def stop(scope, id, reason, options) when reason in [:hangup, :cancelled],
     do: store(options, :stop, [scope, id, reason, &DateTime.utc_now/0, verify(scope, options)])
 
+  def leave(scope, id, reason, options) when reason in [:hangup, :cancelled],
+    do:
+      store(options, :stop, [
+        scope,
+        id,
+        {:leave, reason},
+        &DateTime.utc_now/0,
+        verify(scope, options)
+      ])
+
   defp verify(scope, options) do
     fn _attempt -> with {:ok, _} <- current(scope, options), do: :ok end
   end
