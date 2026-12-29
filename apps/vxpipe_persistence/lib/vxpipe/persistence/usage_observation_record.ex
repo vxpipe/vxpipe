@@ -13,12 +13,22 @@ defmodule Vxpipe.Persistence.UsageObservationRecord do
       capability: observation.capability,
       delivery_id: observation.delivery_id,
       source_sequence: observation.source_sequence,
-      provider: UsageValueCodec.encode_provider(observation.provider),
+      provider: provider_evidence(observation),
       attribution: UsageValueCodec.encode_attribution(observation.attribution),
       measurement: UsageValueCodec.encode_measurement(observation.measurement),
       outcome: observation.outcome,
       observed_at: observation.observed_at
     }
+  end
+
+  # Store the flag with the observation's provider evidence, outside the provider
+  # identity used for grouping amounts and deriving stable public IDs.
+  defp provider_evidence(observation) do
+    provider = UsageValueCodec.encode_provider(observation.provider)
+
+    if observation.request_id_conflict?,
+      do: Map.put(provider, "request_id_conflict", true),
+      else: provider
   end
 
   @spec decode(struct(), String.t(), String.t()) ::
@@ -39,6 +49,7 @@ defmodule Vxpipe.Persistence.UsageObservationRecord do
              delivery_id: stored.delivery_id,
              source_sequence: stored.source_sequence,
              provider: provider,
+             request_id_conflict?: Map.get(stored.provider, "request_id_conflict", false),
              attribution: attribution,
              measurement: measurement,
              outcome: outcome,

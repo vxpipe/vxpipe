@@ -69,7 +69,7 @@ defmodule Vxpipe.Calls.BillingCandidates do
   end
 
   defp merge_provider_references(observations) do
-    if Enum.any?(observations, & &1.provider.request_id_conflict?) do
+    if Enum.any?(observations, & &1.request_id_conflict?) do
       {:error, :conflicting_provider_reference}
     else
       merge_external_fields(observations)

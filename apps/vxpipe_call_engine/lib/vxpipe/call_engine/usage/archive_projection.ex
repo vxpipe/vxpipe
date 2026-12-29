@@ -26,6 +26,7 @@ defmodule Vxpipe.CallEngine.Usage.ArchiveProjection do
       "source_sequence" => observation.source_sequence,
       "outcome" => Atom.to_string(observation.outcome),
       "provider" => provider(observation.provider),
+      "request_id_conflict" => if(observation.request_id_conflict?, do: true),
       "attribution" => attribution(observation.attribution),
       "measurement" => measurement(observation.measurement)
     })
@@ -38,7 +39,6 @@ defmodule Vxpipe.CallEngine.Usage.ArchiveProjection do
       "model" => provider.model,
       "voice" => provider.voice,
       "request_id" => provider.request_id,
-      "request_id_conflict" => if(provider.request_id_conflict?, do: true),
       "operation_id" => provider.operation_id,
       "session_id" => provider.session_id
     })

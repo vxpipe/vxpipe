@@ -26,7 +26,13 @@ defmodule Vxpipe.CallEngine.Usage.Observation do
     :observed_at
   ]
 
-  defstruct @enforce_keys ++ [delivery_id: nil, source_sequence: nil, measurement: nil]
+  defstruct @enforce_keys ++
+              [
+                delivery_id: nil,
+                source_sequence: nil,
+                measurement: nil,
+                request_id_conflict?: false
+              ]
 
   @type capability ::
           :model_inference
@@ -48,6 +54,7 @@ defmodule Vxpipe.CallEngine.Usage.Observation do
           attempt_id: String.t(),
           capability: capability(),
           provider: ProviderContext.t(),
+          request_id_conflict?: boolean(),
           attribution: Attribution.t(),
           measurement: Measurement.t() | nil,
           outcome: outcome(),
@@ -56,7 +63,12 @@ defmodule Vxpipe.CallEngine.Usage.Observation do
 
   @spec new(keyword()) :: {:ok, t()} | {:error, :invalid_observation}
   def new(options) when is_list(options) do
-    defaults = [delivery_id: nil, source_sequence: nil, measurement: nil]
+    defaults = [
+      delivery_id: nil,
+      source_sequence: nil,
+      measurement: nil,
+      request_id_conflict?: false
+    ]
 
     required = [
       :id,
@@ -76,6 +88,7 @@ defmodule Vxpipe.CallEngine.Usage.Observation do
              valid_identifier?(Keyword.get(options, field))
            end),
          true <- valid_optional_identifier?(Keyword.get(options, :delivery_id)),
+         true <- is_boolean(Keyword.get(options, :request_id_conflict?)),
          true <- valid_sequence?(Keyword.get(options, :source_sequence)),
          capability when capability in @capabilities <- Keyword.get(options, :capability),
          %ProviderContext{} <- Keyword.get(options, :provider),

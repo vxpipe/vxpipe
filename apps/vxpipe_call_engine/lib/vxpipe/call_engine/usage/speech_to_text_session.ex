@@ -30,7 +30,7 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
     :terminal?,
     :finalized_turns
   ]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [request_id_conflict?: false]
 
   @type t :: %__MODULE__{
           identity: map(),
@@ -40,6 +40,7 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
           activation_id: String.t() | nil,
           provider: ProviderContext.t(),
           provider_evidence?: boolean(),
+          request_id_conflict?: boolean(),
           started_at: DateTime.t() | nil,
           started_source_sequence: non_neg_integer() | nil,
           start_emitted?: boolean(),
@@ -160,21 +161,11 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
   def request_id_conflict?(false, first, next), do: first != next
 
   defp observe_provider_evidence(session, signal, observed_at) do
-    previous = session.provider
-
-    provider = %{
-      previous
-      | request_id: previous.request_id || signal.request_id,
-        request_id_conflict?:
-          request_id_conflict?(
-            previous.request_id_conflict?,
-            previous.request_id,
-            signal.request_id
-          )
-    }
-
+    first = session.provider.request_id
+    conflict? = request_id_conflict?(session.request_id_conflict?, first, signal.request_id)
+    provider = %{session.provider | request_id: first || signal.request_id}
     session = put_start_evidence(session, observed_at, signal.provider_sequence)
-    %{session | provider: provider, provider_evidence?: true}
+    %{session | provider: provider, provider_evidence?: true, request_id_conflict?: conflict?}
   end
 
   defp put_start_evidence(%{started_at: nil} = session, observed_at, source_sequence) do
