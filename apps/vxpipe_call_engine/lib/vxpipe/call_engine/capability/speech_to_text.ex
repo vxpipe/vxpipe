@@ -521,7 +521,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     )
 
     Process.send_after(self(), {:caller_recovery_failure_expired, state.session, offset}, 5_000)
-    {:noreply, %{state | reported_stall: %{turn: :provider_failed, at_ms: offset}}}
+    {:noreply, State.provider_failed(state, offset)}
   end
 
   defp observed_failure(state), do: stop_unavailable(:provider_failed, state)

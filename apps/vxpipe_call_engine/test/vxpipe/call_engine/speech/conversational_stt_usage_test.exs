@@ -23,6 +23,54 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
     end
   end
 
+  @tag :capture_log
+  test "a provider failure supersedes an armed turn watch and late acoustic evidence" do
+    {capability, recognizer, _, _, _} = start_capability(true)
+    send(capability, {:caller_recovery_enabled, self(), true})
+
+    :ok =
+      GenServer.call(recognizer, {:emit, :transcript, [turn_ref: make_ref(), text: "partial"]})
+
+    assert_receive {:vxpipe_stt_signal, ^capability, _, %{kind: :turn_started, turn_ref: turn}}
+    session = :sys.get_state(capability).session
+    now = System.monotonic_time(:millisecond)
+    send(capability, {:vxpipe_acoustic_activity, session, turn, :speech_ended, evidence(now)})
+    watch = :sys.get_state(capability).stall_watch
+    handler = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:vxpipe, :call_engine, :provider, :failure],
+        &__MODULE__.forward_failure/4,
+        {self(), capability}
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    :ok = SpeechOnsetProbe.close(recognizer)
+
+    assert_receive {:vxpipe_stt_stalled, ^capability, _, ^session, :provider_failed, offset},
+                   1_000
+
+    send(capability, {:stt_stall_timeout, watch.token})
+
+    send(
+      capability,
+      {:vxpipe_acoustic_activity, session, turn, :speech_started, evidence(now + 1)}
+    )
+
+    send(capability, {:vxpipe_acoustic_epoch, session, 2})
+    assert {:ok, _} = SpeechToText.replace_stalled(capability, session, :provider_failed, offset)
+
+    assert {:error, :stale_stall} =
+             SpeechToText.replace_stalled(capability, session, :provider_failed, offset)
+
+    refute_received {:vxpipe_stt_stalled, ^capability, _, ^session, _, _}
+    assert_received :provider_failure
+    refute_received :provider_failure
+  end
+
   test "resumed speech invalidates the old stall timeout without another transcript" do
     {capability, recognizer, _inner, _identity, _policy} = start_capability(true)
     native = make_ref()
@@ -179,7 +227,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
 
       on_exit(fn -> :telemetry.detach(handler) end)
       result = SpeechToText.replace_stalled(capability, session, turn, offset)
-      refute_received :unexpected_provider_failure
+      refute_received :provider_failure
 
       if @outcome == :replace do
         assert_receive {:vxpipe_usage_observations, ^capability, [original]}
@@ -411,7 +459,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
   end
 
   def forward_failure(_, _, _, {observer, capability}) do
-    if self() == capability, do: send(observer, :unexpected_provider_failure)
+    if self() == capability, do: send(observer, :provider_failure)
   end
 
   defp evidence(ms),
