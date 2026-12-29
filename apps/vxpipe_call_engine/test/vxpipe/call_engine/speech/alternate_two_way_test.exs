@@ -30,6 +30,32 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     {"gpt-live-1.2", :live_1_2, AlternateTwoWay.Delegated}
   ]
 
+  @elevenlabs [
+    {"eleven_realtime_v1_mini", :v1_mini, AlternateTwoWay.Realtime},
+    {"eleven_realtime_v1_max", :v1_max, AlternateTwoWay.Realtime}
+  ]
+
+  test "a Realtime language limit applies only to guest Max, including direct session syntax" do
+    for order <- [:forward, :reverse] do
+      assert {:ok, entries} = AlternateTwoWay.offerings(order)
+      assert {:ok, limited} = Offerings.fetch(entries, :sts, "guest", "eleven_realtime_v1_max")
+      assert {:ok, sibling} = Offerings.fetch(entries, :sts, "guest", "eleven_realtime_v1_mini")
+      assert {:ok, direct} = Offerings.resolve(:sts, "elevenlabs", limited.id)
+      assert Offering.hints(limited, ["pt-BR", "en-US"]) == ["en"]
+
+      for code <- ["fr-ca", "pt-br"] do
+        assert {:error, _} = limited.session.configure(model: limited.id, language: code)
+        assert {:ok, _} = sibling.session.configure(model: sibling.id, language: code)
+        assert {:ok, _} = direct.session.configure(model: direct.id, language: code)
+      end
+
+      assert {:error, _} =
+               Offering.selection_options(limited, selection(limited.id, %{}, ["pt-br"]))
+
+      assert {:ok, _} = Offering.selection_options(sibling, selection(sibling.id, %{}, ["pt-br"]))
+    end
+  end
+
   test "another host can replace one backend default without changing its siblings or direct host" do
     for order <- [:forward, :reverse] do
       assert {:ok, entries} = AlternateTwoWay.offerings(order)
@@ -100,19 +126,19 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     end
   end
 
-  for {id, variant, protocol} <- @google ++ @openai do
-    @tag id: id, variant: variant, protocol: protocol
+  for {host, cases} <- [{"google", @google}, {"openai", @openai}, {"elevenlabs", @elevenlabs}],
+      {id, variant, protocol} <- cases do
+    @tag id: id, variant: variant, protocol: protocol, host: host
     test "#{id} on a different protocol binds its own wire identity and starts under its own credential",
          ctx do
       assert {:ok, all} = AlternateTwoWay.offerings()
       assert {:ok, offer} = Offerings.fetch(all, :sts, "guest", ctx.id)
       assert offer.variant == ctx.variant and offer.protocol == ctx.protocol
-      host = if ctx.protocol == AlternateTwoWay.Delegated, do: "openai", else: "google"
-      assert {:ok, primary} = Offerings.resolve(:sts, host, ctx.id)
+      assert {:ok, primary} = Offerings.resolve(:sts, ctx.host, ctx.id)
       assert primary.model == offer.model and primary.variant == offer.variant
       refute primary.protocol == offer.protocol
       assert DataRequest.accepts_notices?(offer) == (ctx.variant != :duplex_1)
-      assert DataRequest.accepts_notices?(host, ctx.id) == (ctx.variant != :duplex_1)
+      assert DataRequest.accepts_notices?(ctx.host, ctx.id) == (ctx.variant != :duplex_1)
 
       opening = %{
         provider: offer.session,
@@ -239,7 +265,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
       fragments: []
     }
 
-    expected = if offer.variant == :duplex_1, do: nil, else: "Hello"
+    expected = if offer.protocol == AlternateTwoWay.Turns, do: "Hello", else: nil
     assert %{output_timing: timing} = descriptor
     assert OutputTranscript.prefix(output, 100, timing) == expected
   end
@@ -296,6 +322,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     credentials = %{
       {"tenant", "guest", "default"} => %{"api_key" => "guest-key"},
       {"other", "guest", "default"} => %{"api_key" => "other-key"},
+      {"tenant", "elevenlabs", "default"} => %{"api_key" => "direct-key"},
       {"tenant", "openai", "default"} => %{"api_key" => "direct-key"},
       {"tenant", "google", "default"} => %{"api_key" => "direct-key"}
     }

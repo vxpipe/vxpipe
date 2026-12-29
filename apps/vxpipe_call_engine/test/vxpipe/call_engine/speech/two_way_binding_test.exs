@@ -18,6 +18,9 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
   alias Vxpipe.Providers.Google.{DuplexSession, STSSession, TTSSession}
 
   alias Vxpipe.Providers.OpenAI.GPTLiveSession
+  alias Vxpipe.CallEngine.TestElevenLabsRealtimeTransport, as: RealtimeWire
+  alias Vxpipe.CallEngine.Speech.Realtime.RealtimeOpening
+  alias Vxpipe.Providers.ElevenLabs.RealtimeSession
 
   @kind :speech_to_speech
   @activation %SpeechToSpeechActivation{
@@ -44,11 +47,15 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
     {"gpt-live-1.2", "gpt-6-luna"}
   ]
 
+  @elevenlabs ~w(eleven_realtime_v1_mini eleven_realtime_v1_max)
   @sessions Enum.map(@google, fn {model, session} ->
               {model, session, :google, TestGoogleSTSTransport}
             end) ++
               Enum.map(@openai, fn {model, _} ->
                 {model, GPTLiveSession, :openai, TestGPTLiveTransport}
+              end) ++
+              Enum.map(@elevenlabs, fn model ->
+                {model, RealtimeSession, :elevenlabs, RealtimeWire}
               end)
 
   for {model, session, provider, transport} <- @sessions do
@@ -88,7 +95,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
         refute NativeBinding.authorized?(session, %{descriptor | response_start?: false}, private)
         final = private[:config]
         assert final.speech_ref == config.speech_ref
-        assert final.system_prompt == "private-prompt"
+        assert final.system_prompt == expected_prompt(ctx)
 
         assert [%{"name" => "echo", "parametersJsonSchema" => %{"type" => "object"}}] =
                  final.tools
@@ -137,7 +144,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
               Keyword.delete(settings, :credential_identity),
               Keyword.update!(settings, :credential_identity, &Map.put(&1, "version", 2)),
               Keyword.update!(settings, :credential_identity, &Map.put(&1, "version", 1.0)),
-              Keyword.put(settings, :wire_module, TestGoogleSTSTransport),
+              Keyword.put(settings, :wire_module, ctx.transport),
               Keyword.put(settings, :transport, :other),
               Keyword.put(settings, :system_prompt, "overridden")
             ] do
@@ -150,6 +157,8 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
            ctx do
         for overrides <- [
               [wire_module: ctx.transport],
+              [api_module: __MODULE__],
+              [api_options: []],
               [api_key: "other"],
               [transport: nil]
             ] do
@@ -182,11 +191,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
 
         assert {:ok, descriptor} = session.configure(public)
 
-        fixture =
-          TestCallStartup.sts_transport(private,
-            wire_module: ctx.transport,
-            wire_options: [observer: self()]
-          )
+        fixture = TestCallStartup.sts_transport(private, transport_options(ctx))
 
         assert NativeBinding.authorized?(session, descriptor, fixture)
 
@@ -228,10 +233,13 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
 
         assert {:ok, descriptor} = session.configure(public)
 
+        options = transport_options(ctx)
+        fixture = TestCallStartup.sts_transport(private, options)
+
         for bad <- [
-              Keyword.delete(private, :speech_binding),
-              Keyword.update!(private, :config, &%{&1 | system_prompt: "changed"}),
-              [wire_module: ctx.transport, wire_options: [observer: self()]] ++ private
+              Keyword.delete(fixture, :speech_binding),
+              Keyword.update!(fixture, :config, &%{&1 | system_prompt: "changed"}),
+              options ++ private
             ] do
           # A closed notification can precede release of the allocation slot.
           tree = start_supervised!({CapabilityTree, owner: self()}, id: make_ref())
@@ -244,7 +252,64 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
           assert_receive {:vxpipe_speech_closed, ^allocation, :initialization_failed}, 1_000
           refute_received {:test_google_sts_started, _, _}
           refute_received {:test_gpt_live_started, _, _}
+          refute_received {:realtime_wire, _}
+          refute_received {:realtime_request, _}
         end
+      end
+    end
+  end
+
+  for model <- @elevenlabs do
+    @tag :eleven_handshake
+    @tag id: model, host: "elevenlabs", provider: :elevenlabs, session: RealtimeSession
+    test "#{model} cannot open with a missing or crossed model, media or turn policy", ctx do
+      sibling = Enum.find(@elevenlabs, &(&1 != ctx.id))
+
+      cases = [
+        :missing_model,
+        {["model"], sibling},
+        {["audio", "input", "format", "type"], "audio/pcmu"},
+        {["audio", "input", "format", "rate"], 16_000},
+        {["audio", "input", "transcription"], nil},
+        {["audio", "output", "format", "type"], "audio/pcmu"},
+        {["audio", "input", "turn_detection", "type"], "server_vad"},
+        {["audio", "input", "turn_detection", "create_response"], false},
+        {["audio", "input", "turn_detection", "interrupt_response"], true}
+      ]
+
+      for change <- cases do
+        assert {:ok, prepared, settings} = prepare(ctx)
+
+        assert {:ok, {session, public}, private} =
+                 SpeechToSpeechRuntime.provider(prepared, settings, @activation)
+
+        fixture = TestCallStartup.sts_transport(private, transport_options(ctx))
+        tree = start_supervised!({CapabilityTree, owner: self()}, id: make_ref())
+
+        assert {:ok, allocation, :starting} =
+                 Session.start(CapabilityTree.scope(tree),
+                   provider: session,
+                   options: public,
+                   private: fixture
+                 )
+
+        assert_receive {:realtime_request, setup}, 1_000
+        assert setup["model"] == ctx.id
+        assert_receive {:realtime_wire, wire}, 1_000
+        monitor = Process.monitor(wire)
+
+        changed =
+          case change do
+            :missing_model -> Map.delete(setup, "model")
+            {path, value} -> put_in(setup, path, value)
+          end
+
+        RealtimeWire.deliver(wire, %{"type" => "session.created", "session" => changed})
+        assert_receive {:vxpipe_speech_closed, ^allocation, _}, 1_000
+        assert_receive {:DOWN, ^monitor, :process, ^wire, _}, 1_000
+        refute_received {:vxpipe_speech, %{session: ^allocation, kind: :ready}}
+        refute_received {:realtime_request, _}
+        refute_received {:realtime_wire, _}
       end
     end
   end
@@ -346,6 +411,54 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
       "type" => "session.started",
       "session" => Map.put(echo, "id", "test-session")
     })
+  end
+
+  defp expected_prompt(%{provider: :elevenlabs}),
+    do: RealtimeOpening.session_instructions("private-prompt", "Welcome")
+
+  defp expected_prompt(_), do: "private-prompt"
+
+  defp transport_options(%{provider: :elevenlabs}) do
+    observer = self()
+
+    plug = fn conn ->
+      assert conn.method == "POST"
+      assert conn.request_path == "/v1/convai/realtime/client_secrets"
+      assert Plug.Conn.get_req_header(conn, "xi-api-key") == ["same-test-value"]
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      send(observer, {:realtime_request, JSON.decode!(body)["session"]})
+
+      Req.Test.json(conn, %{
+        "value" => "synthetic-ephemeral",
+        "expires_at" => System.os_time(:second) + 60
+      })
+    end
+
+    [wire_module: RealtimeWire, wire_options: [observer: self()], api_options: [plug: plug]]
+  end
+
+  defp transport_options(ctx), do: [wire_module: ctx.transport, wire_options: [observer: self()]]
+
+  defp acknowledge(%{provider: :elevenlabs} = ctx, allocation) do
+    assert_receive {:realtime_request, setup}, 1_000
+    assert setup["model"] == ctx.id
+    assert setup["instructions"] == expected_prompt(ctx)
+    assert [%{"name" => "echo"}] = setup["tools"]
+    assert setup["audio"]["output"]["voice"] == "brian"
+    assert setup["audio"]["input"]["format"] == %{"type" => "audio/pcm", "rate" => 24_000}
+    assert setup["audio"]["input"]["transcription"] == %{}
+
+    assert setup["audio"]["input"]["turn_detection"] == %{
+             "type" => "semantic_vad",
+             "create_response" => true,
+             "interrupt_response" => false
+           }
+
+    assert_receive {:realtime_wire, wire}, 1_000
+    monitor = Process.monitor(wire)
+    refute_received {:vxpipe_speech, %{session: ^allocation, kind: :ready}}
+    RealtimeWire.deliver(wire, %{"type" => "session.created", "session" => setup})
+    {wire, monitor}
   end
 
   defp acknowledge(%{session: GPTLiveSession} = ctx, allocation) do

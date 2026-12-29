@@ -12,7 +12,12 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay.Protocol do
       def offerings, do: AlternateTwoWay.entries(__MODULE__)
 
       def speech_protocol,
-        do: TwoWay.protocol(__MODULE__, %{named: AlternateTwoWay, extended: AlternateTwoWay})
+        do:
+          TwoWay.protocol(__MODULE__, %{
+            named: AlternateTwoWay,
+            extended: AlternateTwoWay,
+            account: AlternateTwoWay
+          })
 
       def public_settings(_, public), do: public
       def new(options), do: AlternateTwoWay.prepare(__MODULE__, options)
