@@ -19,6 +19,7 @@ defmodule Vxpipe.Gateway.Telephony.Leg do
     CallerRecoveryJournal,
     ConfiguredService,
     EndCommandRetry,
+    IncomingCancellation,
     IncomingLegActivationResult,
     IncomingLegActivationContext,
     IncomingLegIdentity,
@@ -111,6 +112,7 @@ defmodule Vxpipe.Gateway.Telephony.Leg do
       service: service,
       initial_event: Keyword.fetch!(options, :event),
       incarnation_id: nil,
+      cancelled_incarnation_id: nil,
       room_monitor: nil,
       room_closed?: false,
       result: nil,
@@ -220,24 +222,12 @@ defmodule Vxpipe.Gateway.Telephony.Leg do
         |> observe_usage(event)
         |> revoke_media()
 
-      result =
+      {result, state} =
         if state.activation do
-          call_backend(state.backend, :handle_live_event, [
-            state.claim,
-            state.activation,
-            source,
-            event
-          ])
+          args = [state.claim, state.activation, source, event]
+          {call_backend(state.backend, :handle_live_event, args), state}
         else
-          if state.incarnation_id && not state.room_closed? do
-            call_backend(state.backend, :cancel_incoming, [
-              state.claim,
-              state.token,
-              :carrier_ended
-            ])
-          else
-            :ok
-          end
+          IncomingCancellation.cancel(state, :carrier_ended)
         end
 
       status = if result == :ok, do: :ended, else: :closing
@@ -695,9 +685,7 @@ defmodule Vxpipe.Gateway.Telephony.Leg do
   defp close(state, reason) do
     state = state |> CallerRecovery.cancel() |> revoke_media()
 
-    if state.incarnation_id do
-      _cancel = call_backend(state.backend, :cancel_incoming, [state.claim, state.token, reason])
-    end
+    {_result, state} = IncomingCancellation.cancel(state, reason)
 
     state = %{state | status: :closing, end_reason: state.end_reason || reason}
     state |> request_end() |> reply_waiters(:ok)

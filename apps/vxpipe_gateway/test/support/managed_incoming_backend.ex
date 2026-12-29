@@ -82,8 +82,24 @@ defmodule Vxpipe.Gateway.TestManagedIncomingBackend do
      }}
   end
 
-  def cancel_incoming(_agent, claim, token, reason),
-    do: IncomingCallAdmission.cancel(claim, token, reason)
+  def cancel_incoming(agent, claim, token, reason) do
+    current = state(agent)
+
+    mode = Map.get(current, :cancel_mode)
+
+    if mode, do: send(current.observer, {:cancel_incoming, self(), reason})
+
+    if mode == :control or (mode == :queue and reason == :admission_failed) do
+      receive do
+        :perform_cancel -> IncomingCallAdmission.cancel(claim, token, reason)
+        :fail_cancel -> {:error, :room_unavailable}
+      after
+        2_000 -> {:error, :cancel_not_released}
+      end
+    else
+      IncomingCallAdmission.cancel(claim, token, reason)
+    end
+  end
 
   def release_incoming(_agent, claim, token), do: IncomingCallAdmission.release(claim, token)
   def mark_incoming_failed(_agent, claim, _reason), do: {:ok, claim}
