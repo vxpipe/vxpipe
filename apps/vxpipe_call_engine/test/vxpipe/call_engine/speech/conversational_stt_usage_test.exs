@@ -8,6 +8,21 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
   alias Vxpipe.CallEngine.SpeechOnsetProbe
   alias Vxpipe.CallEngine.Usage.ProviderContext
 
+  @tag :capture_log
+  test "a recognizer that supplies no request ID leaves both pre-audio observations unmeasured" do
+    {capability, recognizer, _, _, _} = start_capability(false)
+    monitor = Process.monitor(capability)
+    :ok = SpeechOnsetProbe.close(recognizer)
+    assert_receive {:DOWN, ^monitor, :process, ^capability, :provider_failed}, 1_000
+    assert_received {:vxpipe_usage_observations, ^capability, [started, failed]}
+    assert {started.outcome, failed.outcome} == {:in_progress, :failed}
+
+    for observation <- [started, failed] do
+      assert is_nil(observation.provider.request_id)
+      assert is_nil(observation.measurement)
+    end
+  end
+
   test "resumed speech invalidates the old stall timeout without another transcript" do
     {capability, recognizer, _inner, _identity, _policy} = start_capability(true)
     native = make_ref()
@@ -305,7 +320,8 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
       assert :ok =
                GenServer.call(
                  old_recognizer,
-                 {:emit, :transcript, [turn_ref: native, text: "old"]}
+                 {:emit, :transcript,
+                  [turn_ref: native, text: "old", provider_request_id: "old-id"]}
                )
 
       assert_receive {:vxpipe_stt_signal, ^capability, _,
@@ -315,6 +331,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
                       %{kind: :transcript_updated, text: "old"}}
 
       assert_receive {:vxpipe_usage_observations, ^capability, [old_attempt]}
+      assert old_attempt.provider.request_id == "old-id"
       monitor = Process.monitor(old_recognizer)
       denied = %{policy | revision: 1, present_participant_ids: MapSet.new()}
       assert :ok = Enforcer.apply(capability, denied, 500)
@@ -326,7 +343,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
       assert :ok = Enforcer.apply(capability, %{policy | revision: 2}, 500)
       assert_receive {:recognizer, recognizer, inner}
       refute recognizer == old_recognizer
-      assert_receive {:vxpipe_stt_signal, ^capability, _, %{kind: :connected}}
+      assert_receive {:vxpipe_stt_signal, ^capability, _, %{kind: :connected, request_id: nil}}
 
       assert :ok =
                GenServer.call(recognizer, {:emit, :transcript, [turn_ref: native, text: "new"]})
@@ -342,6 +359,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTTUsageTest do
 
       assert_receive {:vxpipe_usage_observations, ^capability, [new_attempt]}
       refute new_attempt.attempt_id == old_attempt.attempt_id
+      assert is_nil(new_attempt.provider.request_id)
 
       send(
         inner.owner,

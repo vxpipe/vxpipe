@@ -29,7 +29,8 @@ defmodule Vxpipe.CallEngine.Speech.LocalTurnEnd do
 
   The turn end carries the latest provider request identity and the summed
   provider-reported audio duration of its segments, so caller usage stays
-  attributed to the turn.
+  attributed to the turn. An empty final while idle retires its native
+  reference without contributing evidence to a later turn.
   """
 
   alias Vxpipe.CallEngine.Speech.Event
@@ -123,10 +124,9 @@ defmodule Vxpipe.CallEngine.Speech.LocalTurnEnd do
         {:ok, state, [], []}
 
       kind == :transcript and is_binary(event.text) ->
-        text(identify(state, event), native, event.text)
+        text(state, native, event)
 
       kind == :turn_ended and is_binary(event.text) ->
-        state = state |> identify(event) |> add_duration(event.audio_duration_ms)
         final(state, native, event)
 
       kind in [:speech_started, :eager_turn_ended, :turn_resumed] ->
@@ -139,19 +139,25 @@ defmodule Vxpipe.CallEngine.Speech.LocalTurnEnd do
 
   def native(%__MODULE__{}, _event), do: {:error, :invalid_event}
 
+  @doc false
+  def attribute_final(%{active: nil} = state, _event, false), do: state
+
+  def attribute_final(state, %Event{audio_duration_ms: ms} = event, _has_text?),
+    do: state |> identify(event) |> add_duration(ms)
+
   defp identify(state, %Event{provider_request_id: id}) when is_binary(id),
     do: %{state | request_id: id}
 
   defp identify(state, _event), do: state
 
-  defp add_duration(state, ms) when is_integer(ms) and ms >= 0,
-    do: %{state | duration: (state.duration || 0) + ms}
+  defp add_duration(%{duration: duration} = state, ms) when is_integer(ms) and ms >= 0,
+    do: %{state | duration: (duration || 0) + ms}
 
   defp add_duration(state, _ms), do: state
 
-  defp text(state, native, text) do
+  defp text(state, native, %{text: text} = event) do
     if nonempty?(text) do
-      state = switch_segment(state, native)
+      state = state |> identify(event) |> switch_segment(native)
       {state, starts, actions} = ensure_open(state)
       state = %{state | segment: native, segment_text: text}
       {state, transcripts} = publish(state)
@@ -169,8 +175,11 @@ defmodule Vxpipe.CallEngine.Speech.LocalTurnEnd do
         true -> ""
       end
 
+    has_text? = nonempty?(final_text)
+    state = attribute_final(state, event, has_text?)
+
     cond do
-      nonempty?(final_text) ->
+      has_text? ->
         state = switch_segment(state, native)
         {state, starts, actions} = ensure_open(state)
 
@@ -255,6 +264,7 @@ defmodule Vxpipe.CallEngine.Speech.LocalTurnEnd do
          segment: nil,
          segment_text: "",
          published: "",
+         request_id: nil,
          duration: nil
      }, emissions ++ [ended], [:cancel_timers]}
   end

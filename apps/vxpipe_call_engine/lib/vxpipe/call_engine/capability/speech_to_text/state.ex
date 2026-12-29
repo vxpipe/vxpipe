@@ -7,7 +7,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
   alias Vxpipe.CallEngine.MediaPolicy.{Snapshot, SpeechToTextDemand}
   alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
   alias Vxpipe.CallEngine.Readiness.Resource
-  alias Vxpipe.CallEngine.Speech.{Allocation, Descriptor, Event, Session}
+  alias Vxpipe.CallEngine.Speech.{Allocation, ConversationalSTT, Descriptor, Event, Session}
 
   @maximum_audio_bytes 131_072
 
@@ -114,6 +114,14 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
         {:error, :provider_start_failed, provider_module}
     end
   end
+
+  # ConversationalSTT validates the selected recognizer when configuring its descriptor.
+  # Pass that module through the same bounded telemetry mapping as a native session.
+  @spec telemetry_provider(t()) :: module()
+  def telemetry_provider(%{provider_module: ConversationalSTT, provider_options: options}),
+    do: Keyword.get(options, :provider)
+
+  def telemetry_provider(%{provider_module: module}), do: module
 
   @spec send_audio(t(), AudioFrame.t()) ::
           :ok | {:error, :policy_denied | :unsupported_audio | :unavailable}

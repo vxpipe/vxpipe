@@ -222,7 +222,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
     cleanup(pending, if(failed?, do: :failed, else: :cancelled))
 
     if failed? and pending.state != nil and not pending.failed?,
-      do: Telemetry.provider_failure(:stt, pending.state.provider_module, reason)
+      do: Telemetry.provider_failure(:stt, State.telemetry_provider(pending.state), reason)
 
     session =
       if pending.state do

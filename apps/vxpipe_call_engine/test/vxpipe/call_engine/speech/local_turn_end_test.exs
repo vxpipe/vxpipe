@@ -114,8 +114,9 @@ defmodule Vxpipe.CallEngine.Speech.LocalTurnEndTest do
   test "empty and repeated provider text emits nothing and eager marks are ignored" do
     state = LocalTurnEnd.new(finalize?: true)
     native = make_ref()
-    {state, [], []} = ok(LocalTurnEnd.native(state, transcript(native, "  ")))
-    {state, [{:speech_started, _}], []} = ok(LocalTurnEnd.acoustic_started(state))
+    blank = %{transcript(native, "  ") | provider_request_id: "idle"}
+    {state, [], []} = ok(LocalTurnEnd.native(state, blank))
+    {state, [{:speech_started, [turn_ref: _]}], []} = ok(LocalTurnEnd.acoustic_started(state))
     {state, [{:transcript, _}], []} = ok(LocalTurnEnd.native(state, transcript(native, "same")))
     {state, [], []} = ok(LocalTurnEnd.native(state, transcript(native, "same")))
 
@@ -129,15 +130,52 @@ defmodule Vxpipe.CallEngine.Speech.LocalTurnEndTest do
     assert {:ok, _state, [], []} = LocalTurnEnd.native(state, eager)
   end
 
+  test "an empty final while idle cannot contribute duration or identity to the next turn" do
+    idle = LocalTurnEnd.new(finalize?: false)
+    empty = %{ended(make_ref(), "") | audio_duration_ms: 400, provider_request_id: "idle"}
+    {idle, [], []} = ok(LocalTurnEnd.native(idle, empty))
+    {state, [speech_started: start], []} = ok(LocalTurnEnd.acoustic_started(idle))
+    {state, [], []} = ok(LocalTurnEnd.native(state, %{empty | text: "late"}))
+    next = %{ended(make_ref(), "next") | audio_duration_ms: 600}
+    {state, [transcript: _], []} = ok(LocalTurnEnd.native(state, next))
+    {state, [], [:arm_hangover]} = ok(LocalTurnEnd.acoustic_ended(state))
+    {_, [turn_ended: fields], [:cancel_timers]} = ok(LocalTurnEnd.hangover_elapsed(state))
+
+    assert Keyword.fetch!(fields, :text) == "next"
+    assert Keyword.fetch!(fields, :audio_duration_ms) == 600
+    refute Keyword.has_key?(start, :provider_request_id)
+    refute Keyword.has_key?(fields, :provider_request_id)
+  end
+
+  test "an empty final sealing provisional words contributes its own measurement and identity" do
+    state = LocalTurnEnd.new(finalize?: true)
+    {state, [speech_started: _], []} = ok(LocalTurnEnd.acoustic_started(state))
+    first = %{ended(make_ref(), "one") | audio_duration_ms: 400, provider_request_id: "first"}
+    {state, [transcript: _], []} = ok(LocalTurnEnd.native(state, first))
+    native = make_ref()
+    {state, [transcript: _], []} = ok(LocalTurnEnd.native(state, transcript(native, "two")))
+    {state, [], [:arm_hangover]} = ok(LocalTurnEnd.acoustic_ended(state))
+    {state, [], [:finalize, :arm_final_wait]} = ok(LocalTurnEnd.hangover_elapsed(state))
+    seal = %{ended(native, "") | audio_duration_ms: 600, provider_request_id: "seal"}
+    {state, [turn_ended: fields], [:cancel_timers]} = ok(LocalTurnEnd.native(state, seal))
+
+    assert Keyword.fetch!(fields, :text) == "one two"
+    assert Keyword.fetch!(fields, :audio_duration_ms) == 1_000
+    assert Keyword.fetch!(fields, :provider_request_id) == "seal"
+    {_, [speech_started: next], []} = ok(LocalTurnEnd.acoustic_started(state))
+    refute Keyword.has_key?(next, :provider_request_id)
+  end
+
   test "the turn end carries summed provider audio duration and the latest request identity" do
     state = LocalTurnEnd.new(finalize?: true)
     {state, [{:speech_started, [turn_ref: turn]}], []} = ok(LocalTurnEnd.acoustic_started(state))
 
-    first = %{ended(make_ref(), "one") | audio_duration_ms: 20, provider_request_id: "req-1"}
+    first = %{ended(make_ref(), "one") | audio_duration_ms: 400, provider_request_id: "req-1"}
     {state, [{:transcript, fields}], []} = ok(LocalTurnEnd.native(state, first))
     assert fields == [turn_ref: turn, text: "one", provider_request_id: "req-1"]
+    assert {:ok, ^state, [], []} = LocalTurnEnd.native(state, first)
 
-    second = %{ended(make_ref(), "two") | audio_duration_ms: 15, provider_request_id: "req-2"}
+    second = %{ended(make_ref(), "two") | audio_duration_ms: 600, provider_request_id: "req-2"}
     {state, _emissions, []} = ok(LocalTurnEnd.native(state, second))
     {state, [], [:arm_hangover]} = ok(LocalTurnEnd.acoustic_ended(state))
 
@@ -149,7 +187,7 @@ defmodule Vxpipe.CallEngine.Speech.LocalTurnEndTest do
              text: "one two",
              endpointing: :local_gap,
              provider_request_id: "req-2",
-             audio_duration_ms: 35
+             audio_duration_ms: 1_000
            ]
   end
 

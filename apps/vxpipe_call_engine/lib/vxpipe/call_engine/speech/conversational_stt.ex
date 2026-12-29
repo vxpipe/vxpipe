@@ -92,16 +92,12 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     hangover = Keyword.get(private, :endpoint_hangover_ms, @endpoint_hangover_ms)
     final_wait = Keyword.get(private, :final_wait_ms, @final_wait_ms)
     recognizer = Keyword.fetch!(private, :recognizer)
+    inner_options = Keyword.fetch!(private, :recognizer_options)
+    vad = descriptor.settings.vad
 
-    with {:ok, expected} <-
-           configure(
-             provider: Keyword.fetch!(private, :recognizer),
-             options: Keyword.fetch!(private, :recognizer_options),
-             vad: descriptor.settings.vad
-           ),
+    with {:ok, expected} <- configure(provider: recognizer, options: inner_options, vad: vad),
          true <- expected == descriptor,
-         {:ok, inner_descriptor} <-
-           recognizer.configure(Keyword.fetch!(private, :recognizer_options)),
+         {:ok, inner_descriptor} <- recognizer.configure(inner_options),
          true <- is_integer(boundary_timeout) and boundary_timeout in 1..@orphan_timeout_ms,
          true <- is_integer(hangover) and hangover in 1..5_000,
          true <- is_integer(final_wait) and final_wait in 1..10_000,
@@ -132,18 +128,15 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
          odd_pcm: "",
          cursor: 0,
          ready?: false,
-         recognizer_ready?: false,
-         detector_ready?: not descriptor.settings.vad,
+         recognizer_ready: nil,
+         detector_ready?: not vad,
          stream: nil,
          boundary: nil,
          orphan: nil,
          boundary_timeout: boundary_timeout,
          ignored_refs: MapSet.new(),
          turns: STTTurnStart.new(),
-         local:
-           if(descriptor.settings.vad,
-             do: LocalTurnEnd.new(finalize?: inner_descriptor.turn_finalize?)
-           ),
+         local: if(vad, do: LocalTurnEnd.new(finalize?: inner_descriptor.turn_finalize?)),
          endpoint_timer: nil,
          endpoint_barrier: nil,
          pending_links: [],
@@ -409,8 +402,8 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     end
   end
 
-  defp recognition(state, %Event{kind: :ready}) do
-    case activate(%{state | recognizer_ready?: true}) do
+  defp recognition(state, %Event{kind: :ready} = event) do
+    case activate(%{state | recognizer_ready: {event.readiness, event.provider_request_id}}) do
       {:noreply, state} -> {:ok, state}
       _failure -> {:error, :session_failed}
     end
@@ -577,15 +570,22 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     end)
   end
 
-  defp activate(%{ready?: false, recognizer_ready?: true, detector_ready?: true} = state) do
-    case Event.emit(state.channel, :ready, readiness: state.descriptor.readiness) do
-      :ok -> {:noreply, %{state | ready?: true}}
-      :discarded -> {:noreply, %{state | ready?: true}}
+  # Either side can finish first. Only the acknowledged recognizer supplies an ID.
+  @doc false
+  def ready_fields(%{ready?: false, detector_ready?: true, recognizer_ready: {mode, id}}),
+    do: [readiness: mode, provider_request_id: id]
+
+  def ready_fields(_state), do: :waiting
+
+  defp activate(state) do
+    with fields when is_list(fields) <- ready_fields(state),
+         result when result in [:ok, :discarded] <- Event.emit(state.channel, :ready, fields) do
+      {:noreply, %{state | ready?: true, recognizer_ready: nil}}
+    else
+      :waiting -> {:noreply, state}
       _failure -> fail(state)
     end
   end
-
-  defp activate(state), do: {:noreply, state}
 
   defp frame_pcm(%{runtime: nil}, _frame), do: {:ok, "", nil}
 
