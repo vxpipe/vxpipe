@@ -138,6 +138,14 @@ defmodule Vxpipe.CallEngine.Speech.RecognitionOfferingTest do
     refute Recognition.compatible?(%{rules | vad: false}, profile)
     refute Recognition.compatible?(%{rules | max_hints: 0}, profile)
     assert Recognition.compatible?(%{rules | max_hints: 0, vad: false}, profile)
+    refute Recognition.protocol?(%{profile | auth: :unsupported})
+    refute Recognition.protocol?(%{profile | transport: {:wire, String}})
+
+    refute Recognition.protocol?(%{
+             profile
+             | transport: {:wire, Vxpipe.Providers.Cartesia.STTSocket}
+           })
+
     refute Recognition.protocol?(%{profile | session: String})
     refute Recognition.protocol?(%{profile | controls: [:force_end_turn]})
   end

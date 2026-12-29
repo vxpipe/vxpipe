@@ -3,7 +3,7 @@ defmodule Vxpipe.Providers.Soniox.STT do
   alias Vxpipe.CallEngine.Speech.{Models, Offering, Recognition}
   alias Vxpipe.Providers.Soniox
   @derive {Inspect, only: [:model, :sample_rate]}
-  defstruct [:api_key, :endpoint, :model, :languages, :encoding, :sample_rate]
+  defstruct [:speech_ref, :api_key, :endpoint, :model, :languages, :encoding, :sample_rate]
 
   @default "stt-rt-v6"
 
@@ -17,6 +17,8 @@ defmodule Vxpipe.Providers.Soniox.STT do
     do: %{
       capability: :stt,
       session: Soniox.STTSession,
+      auth: :regional,
+      transport: {:wire, Soniox.STTSocket},
       controls: [:finite_input],
       max_hints: :all,
       vad: true,

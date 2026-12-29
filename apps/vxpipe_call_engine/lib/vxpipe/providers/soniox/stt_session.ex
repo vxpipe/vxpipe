@@ -26,6 +26,7 @@ defmodule Vxpipe.Providers.Soniox.STTSession do
   defdelegate models(), to: Vxpipe.Providers.Soniox.STT
 
   defdelegate offerings(), to: STT
+  def wire_contract, do: [start_link: 1, configure: 2, send_audio: 2, finish_input: 1]
 
   @impl true
   def configure(options) do

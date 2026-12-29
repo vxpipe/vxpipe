@@ -9,7 +9,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.Google.TTSSession, as: GoogleTTSSession
   alias Vxpipe.Providers.Zenmux.TTSSession, as: ZenmuxTTSSession
   alias Vxpipe.Providers.Google.STSSession, as: GoogleSTSSession
-  alias Vxpipe.Providers.Soniox.STTSession, as: SonioxSTTSession
+  alias Vxpipe.CallEngine.Speech.Offering
   alias Vxpipe.Providers.Inworld.STTSession, as: InworldSTTSession
   alias Vxpipe.Providers.Inworld.TTSSession, as: InworldTTSSession
   alias Vxpipe.Providers.Sarvam.STTSession, as: SarvamSTTSession
@@ -44,7 +44,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   def resolve(overrides, provider, kind) when is_list(overrides) do
     with {:ok, overrides} <- Keyword.validate(overrides, providers: %{}),
          providers when is_map(providers) <- Keyword.fetch!(overrides, :providers),
-         settings when is_list(settings) <- Map.get(providers, provider, []),
+         settings when is_list(settings) <- Map.get(providers, adapter(provider), []),
          true <- Keyword.keyword?(settings) do
       # Retired enablement flags in old test overrides have no authority.
       settings = settings |> Keyword.delete(:enabled) |> defaults(kind)
@@ -55,6 +55,9 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   end
 
   def resolve(_overrides, _provider, _kind), do: {:error, :invalid_speech_runtime_options}
+
+  defp adapter(%Offering{session: session}), do: session
+  defp adapter(provider), do: provider
 
   defp defaults(settings, :speech_to_text),
     do: Keyword.put_new(settings, :media_ingress, @media_ingress)
@@ -68,6 +71,19 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
       )
 
   defp defaults(settings, _kind), do: settings
+
+  defp validate_options(%Offering{capability: :stt} = offer, :speech_to_text, settings) do
+    with {:wire, wire} <- offer.protocol.speech_protocol().transport,
+         true <- Offering.keywords?(settings),
+         {:ok, resolved} <-
+           Keyword.validate(settings, media_ingress: nil, wire_module: wire, wire_options: []),
+         true <- Offering.wire?(offer.session, resolved[:wire_module]),
+         true <- Keyword.keyword?(resolved[:wire_options]) do
+      {:ok, resolved}
+    else
+      _ -> {:error, :invalid_speech_runtime_options}
+    end
+  end
 
   defp validate_options(AssemblyAITTSSession, :text_to_speech, settings),
     do:
@@ -120,14 +136,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     Keyword.validate(settings,
       media_ingress: nil,
       wire_module: Vxpipe.Providers.Mistral.STTSocket,
-      wire_options: []
-    )
-  end
-
-  defp validate_options(SonioxSTTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Vxpipe.Providers.Soniox.STTSocket,
       wire_options: []
     )
   end
@@ -298,7 +306,13 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
         wire_options: []
       )
     else
-      {:error, :invalid_speech_runtime_options}
+      with true <- Code.ensure_loaded?(provider) and function_exported?(provider, :offerings, 0),
+           {:ok, catalog} <- provider.offerings(),
+           %Offering{} = offer <- Enum.find(catalog, &(&1.session == provider and &1.default)) do
+        validate_options(offer, :speech_to_text, settings)
+      else
+        _ -> {:error, :invalid_speech_runtime_options}
+      end
     end
   end
 

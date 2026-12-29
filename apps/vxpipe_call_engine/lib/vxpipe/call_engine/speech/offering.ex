@@ -123,6 +123,11 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
   def hints(offer, preferences), do: offer.rules.__struct__.hints(offer.rules, preferences || [])
 
   @doc false
+  def wire?(session, wire) do
+    implements?(session, wire_contract: 0) and implements?(wire, session.wire_contract())
+  end
+
+  @doc false
   def session?(module, behaviour) do
     required =
       behaviour.behaviour_info(:callbacks) -- behaviour.behaviour_info(:optional_callbacks)

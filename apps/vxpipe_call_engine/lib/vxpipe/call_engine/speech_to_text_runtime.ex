@@ -1,10 +1,9 @@
 defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.Speech.STTBinding
+  alias Vxpipe.CallEngine.Speech.{NativeBinding, STTBinding}
   alias Vxpipe.Providers.Google.STT, as: GoogleSTT
   alias Vxpipe.Providers.Google.STTSession, as: GoogleSTTSession
-  alias Vxpipe.Providers.Soniox.STT, as: SonioxSTT
   alias Vxpipe.Providers.Inworld.STT, as: InworldSTT
   alias Vxpipe.Providers.Inworld.STTSession, as: InworldSTTSession
   alias Vxpipe.Providers.Sarvam.STT, as: SarvamSTT
@@ -12,7 +11,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
   alias Vxpipe.Providers.AssemblyAI.STT, as: AssemblyAISTT
   alias Vxpipe.Providers.AssemblyAI.STTSession, as: AssemblyAISTTSession
   alias Vxpipe.Providers.Cartesia.STT, as: CartesiaSTT
-  alias Vxpipe.Providers.Soniox.STTSession, as: SonioxSTTSession
   alias Vxpipe.Providers.Mistral.STT, as: MistralSTT
   alias Vxpipe.Providers.Mistral.STTSession, as: MistralSTTSession
   alias Vxpipe.Providers.FishAudio.STT, as: FishAudioSTT
@@ -161,22 +159,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
     end
   end
 
-  def provider({SonioxSTTSession, %SonioxSTT{} = config}, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         wire_module when is_atom(wire_module) <-
-           Keyword.get(settings, :wire_module, Vxpipe.Providers.Soniox.STTSocket),
-         wire_options when is_list(wire_options) <- Keyword.get(settings, :wire_options, []),
-         true <- Keyword.keyword?(wire_options) do
-      public = SonioxSTT.settings(config)
-
-      {:ok, {SonioxSTTSession, public},
-       [config: config, wire_module: wire_module, wire_options: wire_options]}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
-
   def provider({CartesiaSTTSession, %CartesiaSTT{} = config}, settings) do
     with nil <- Keyword.get(settings, :transport),
          nil <- Keyword.get(settings, :transport_options),
@@ -249,7 +231,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
   def provider({provider, config}, settings) when is_struct(config) do
     if STTBinding.stream?(provider),
       do: STTBinding.runtime(provider, config, settings),
-      else: {:error, :invalid_configuration}
+      else: NativeBinding.runtime(provider, config, settings)
   end
 
   def provider({provider, options} = selected, settings) do
@@ -289,9 +271,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
     )
   end
 
-  def usage_identity(SonioxSTTSession, %SonioxSTT{} = config),
-    do: usage_identity(SonioxSTTSession, SonioxSTT.settings(config))
-
   def usage_identity(MistralSTTSession, %MistralSTT{} = config) do
     usage_identity(MistralSTTSession,
       model: config.model,
@@ -328,9 +307,14 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
       )
 
   def usage_identity(provider, config) when is_struct(config) do
-    if STTBinding.stream?(provider),
-      do: usage_identity(provider, provider.public_options(config)),
-      else: {:error, :invalid_usage_identity}
+    if STTBinding.stream?(provider) do
+      usage_identity(provider, provider.public_options(config))
+    else
+      case NativeBinding.public(provider, config) do
+        {:ok, _offer, public} -> usage_identity(provider, public)
+        _ -> {:error, :invalid_usage_identity}
+      end
+    end
   end
 
   def usage_identity(provider, options) do

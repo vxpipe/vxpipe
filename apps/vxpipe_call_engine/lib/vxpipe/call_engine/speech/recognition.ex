@@ -23,6 +23,8 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   def protocol?(%{
         capability: :stt,
         session: session,
+        auth: auth,
+        transport: {:wire, wire},
         controls: controls,
         vad: vad,
         max_hints: max_hints,
@@ -30,7 +32,8 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
         readiness: readiness,
         endpointing: endpointing
       }) do
-    is_boolean(vad) and allowed_hints?(max_hints, :all) and
+    auth == :regional and Offering.wire?(session, wire) and
+      is_boolean(vad) and allowed_hints?(max_hints, :all) and
       Offering.subset?(controls, @controls) and
       readiness in [:initialized, :provider_acknowledged] and
       endpointing in [:provider_semantic, :provider_gap, :local_gap, :inferred_gap] and

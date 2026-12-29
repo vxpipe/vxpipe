@@ -1,0 +1,160 @@
+defmodule Vxpipe.CallEngine.Speech.NativeBinding do
+  @moduledoc """
+  Private proof of a prepared native session. Two tenants can share identical
+  credentials, so each preparation also stamps its configuration with a fresh
+  reference. This proof never goes into a Flow or a public descriptor.
+  """
+  alias Vxpipe.CallEngine.{CredentialSource, ProviderCredential, SpeechRuntimeOptions}
+  alias Vxpipe.CallEngine.Speech.Offering
+
+  @derive {Inspect, only: [:tenant]}
+  @enforce_keys [:offer, :tenant, :credential, :config, :descriptor, :transport]
+  defstruct @enforce_keys
+  @invalid {:error, :invalid_configuration}
+
+  def resolve(offer, selection, tenant, options) do
+    protocol = offer.protocol
+    kind = selection.kind
+
+    with {:ok, public} <- Offering.selection_options(offer, selection),
+         {:ok, descriptor} <- describe(offer, public),
+         {:ok, settings} <- SpeechRuntimeOptions.resolve(Keyword.get(options, kind), offer, kind),
+         {:ok, %ProviderCredential{} = credential} <-
+           CredentialSource.resolve(tenant, selection, options),
+         {:ok, auth} <- authenticate(protocol.speech_protocol().auth, credential),
+         {:ok, %^protocol{} = config} <- protocol.new(auth ++ public),
+         {:ok, ^descriptor} <- describe(offer, protocol.settings(config)) do
+      bind(offer, tenant, credential, config, descriptor, settings)
+    else
+      _ -> @invalid
+    end
+  end
+
+  defp describe(offer, public) do
+    with {:ok, descriptor} <- offer.session.configure(public),
+         true <- descriptor.kind == offer.capability,
+         true <- descriptor.usage_identity.provider == offer.provider,
+         true <- descriptor.usage_identity.model == offer.id do
+      {:ok, descriptor}
+    else
+      _ -> @invalid
+    end
+  end
+
+  defp authenticate(:regional, %{
+         auth_kind: "api_key",
+         payload: %{"api_key" => key, "region" => region}
+       }),
+       do: {:ok, [api_key: key, region: region]}
+
+  defp authenticate(_, _), do: @invalid
+
+  defp bind(offer, tenant, credential, config, descriptor, settings) do
+    config = Map.replace!(config, :speech_ref, make_ref())
+
+    identity =
+      ProviderCredential.binding_identity(credential) |> Map.put("version", credential.version)
+
+    proof = %__MODULE__{
+      offer: offer,
+      tenant: tenant,
+      credential:
+        Map.merge(identity, %{"name" => credential.name, "provider" => credential.provider}),
+      descriptor: descriptor,
+      transport: selected_transport(settings),
+      config: config
+    }
+
+    settings =
+      settings
+      |> Keyword.put(:credential_identity, identity)
+      |> Keyword.put(:speech_binding, proof)
+
+    {:ok, {offer.session, config}, settings}
+  end
+
+  def runtime(session, config, settings) do
+    with {:ok, offer, public} <- public(session, config),
+         {:ok, descriptor} <- describe(offer, public),
+         true <- prepared?(settings, offer),
+         {:ok, private} <- transport(offer, settings),
+         private = [config: config] ++ Keyword.take(settings, [:speech_binding]) ++ private,
+         true <- authorized?(session, descriptor, private) do
+      {:ok, {session, public}, private}
+    else
+      _ -> @invalid
+    end
+  end
+
+  def public(session, %protocol{model: id} = config) do
+    with true <- Code.ensure_loaded?(session) and function_exported?(session, :offerings, 0),
+         {:ok, catalog} <- session.offerings(),
+         %Offering{} = offer <-
+           Enum.find(
+             catalog,
+             &(&1.session == session and &1.protocol == protocol and &1.id == id)
+           ) do
+      {:ok, offer, protocol.settings(config)}
+    else
+      _ -> @invalid
+    end
+  end
+
+  def public(_, _), do: @invalid
+
+  defp prepared?(settings, offer) do
+    identity = Keyword.get(settings, :credential_identity)
+
+    case Keyword.get(settings, :speech_binding) do
+      %__MODULE__{offer: ^offer, credential: credential} ->
+        identity == Map.drop(credential, ["provider", "name"])
+
+      nil ->
+        is_nil(identity)
+
+      _ ->
+        false
+    end
+  end
+
+  defp selected_transport(options),
+    do: options |> Keyword.take([:wire_module, :wire_options]) |> Map.new()
+
+  defp transport(offer, settings) do
+    with {:wire, default} <- offer.protocol.speech_protocol().transport,
+         nil <- Keyword.get(settings, :transport),
+         nil <- Keyword.get(settings, :transport_options),
+         module when is_atom(module) and not is_nil(module) <-
+           Keyword.get(settings, :wire_module, default),
+         true <- Offering.wire?(offer.session, module),
+         options = Keyword.get(settings, :wire_options, []),
+         true <- Keyword.keyword?(options) do
+      {:ok, [wire_module: module, wire_options: options]}
+    else
+      _ -> @invalid
+    end
+  end
+
+  @doc false
+  def bound?(expected, actual), do: expected === actual
+
+  def authorized?(session, descriptor, private) do
+    config = Keyword.get(private, :config)
+
+    case Keyword.get(private, :speech_binding) do
+      %__MODULE__{} = proof ->
+        Offering.keywords?(private) and proof.transport === selected_transport(private) and
+          bound?(
+            {proof.offer.session, proof.descriptor, proof.config},
+            {session, descriptor, config}
+          ) and
+          is_reference(config.speech_ref)
+
+      nil ->
+        not match?(%{speech_ref: ref} when not is_nil(ref), config)
+
+      _ ->
+        false
+    end
+  end
+end

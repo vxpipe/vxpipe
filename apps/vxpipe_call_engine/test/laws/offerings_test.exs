@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Vxpipe.CallEngine.Speech.{Offerings, Recognition}
+  alias Vxpipe.CallEngine.Speech.{NativeBinding, Offerings, Recognition}
 
   @moduletag :laws
 
@@ -19,5 +19,13 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(restricted(), expects: Recognition.permits_vad?(true, false))
     law(disabled(), expects: Recognition.permits_vad?(false, false))
     law(widened(), expects: not Recognition.permits_vad?(false, true))
+  end
+
+  # The private configuration tag includes the preparation reference.
+  laws "only the resolved native session, descriptor and private attempt may start" do
+    law(original(), expects: NativeBinding.bound?({:a, :d, :x}, {:a, :d, :x}))
+    law(session(), expects: not NativeBinding.bound?({:a, :d, :x}, {:b, :d, :x}))
+    law(descriptor(), expects: not NativeBinding.bound?({:a, :d, :x}, {:a, :e, :x}))
+    law(attempt(), expects: not NativeBinding.bound?({:a, :d, :x}, {:a, :d, :y}))
   end
 end
