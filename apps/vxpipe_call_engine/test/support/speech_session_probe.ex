@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.SpeechSessionProbe do
   @moduledoc false
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
+  @behaviour Vxpipe.CallEngine.Speech.DiagnosticSubscription
 
   alias Vxpipe.CallEngine.Provider.MorseCodeSTT.Session, as: MorseSession
   alias Vxpipe.CallEngine.Speech.{Channel, Event}
@@ -16,6 +17,10 @@ defmodule Vxpipe.CallEngine.SpeechSessionProbe do
       :error -> MorseSession.configure(options)
     end
   end
+
+  # Only the 24 kHz test profile has a capture endpoint.
+  @impl true
+  def diagnostic_subscription?(descriptor), do: descriptor.format.sample_rate == 24_000
 
   @impl true
   def start_link(options) do
@@ -102,4 +107,15 @@ defmodule Vxpipe.CallEngine.SpeechSessionProbe do
     do: {:reply, Event.emit(state.channel, kind, fields), state}
 
   def handle_call(:close, _from, state), do: {:stop, :normal, :ok, state}
+
+  @impl true
+  def handle_info({:diagnostic_observer, _, _, _} = message, state) do
+    send(state.observer, {:probe_diagnostic, message})
+    {:noreply, state}
+  end
+
+  def handle_info({:diagnostic_profile, _, _, _, _} = message, state) do
+    send(state.observer, {:probe_diagnostic, message})
+    {:noreply, state}
+  end
 end

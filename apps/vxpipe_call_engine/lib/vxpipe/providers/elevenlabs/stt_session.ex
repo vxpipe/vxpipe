@@ -2,7 +2,7 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
   @moduledoc false
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
-  alias Vxpipe.CallEngine.Diagnostics.CaptureHandoff
+  @behaviour Vxpipe.CallEngine.Speech.DiagnosticSubscription
 
   alias Vxpipe.CallEngine.Speech.{
     Silero.Detector,
@@ -66,8 +66,13 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
   defdelegate configure(options), to: Scribe
 
   @impl true
+  def diagnostic_subscription?(descriptor), do: continuous?(descriptor)
+
+  defp continuous?(descriptor), do: descriptor.settings.commit_strategy == :vad
+
+  @impl true
   def start_link(options) do
-    if Keyword.fetch!(options, :descriptor).settings.commit_strategy == :vad,
+    if continuous?(Keyword.fetch!(options, :descriptor)),
       do: Vxpipe.Providers.ElevenLabs.ContinuousSTT.start_link(options),
       else: STTProvider.start_link(__MODULE__, options)
   end
@@ -189,21 +194,6 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
   end
 
   @impl true
-  def handle_info(
-        {:diagnostic_profile, generation, canonical, %CaptureHandoff{} = handoff, channel},
-        state
-      )
-      when generation == state.allocation.generation and channel == state.channel do
-    if state.ready? and CaptureHandoff.current?(handoff),
-      do:
-        CaptureHandoff.offer(
-          handoff,
-          {:provider_profile, canonical, generation, :unsupported}
-        )
-
-    {:noreply, state}
-  end
-
   def handle_info({ref, {:ok, detector}}, %{model_task: %Task{ref: ref}} = state) do
     Process.demonitor(ref, [:flush])
     activate(%{state | model_task: nil, model_ready?: true, runtime: detector})

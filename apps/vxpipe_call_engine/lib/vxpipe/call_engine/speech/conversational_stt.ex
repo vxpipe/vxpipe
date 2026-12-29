@@ -8,6 +8,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
   """
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
+  @behaviour Vxpipe.CallEngine.Speech.DiagnosticSubscription
 
   alias Vxpipe.CallEngine.Speech.STTEndpointTimer
   alias Vxpipe.CallEngine.Diagnostics.{CaptureHandoff, InferenceTap, ProviderTiming}
@@ -55,6 +56,9 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
   rescue
     _error -> {:error, :invalid_configuration}
   end
+
+  @impl true
+  def diagnostic_subscription?(_descriptor), do: true
 
   @impl true
   def start_link(options), do: STTProvider.start_link(__MODULE__, options)

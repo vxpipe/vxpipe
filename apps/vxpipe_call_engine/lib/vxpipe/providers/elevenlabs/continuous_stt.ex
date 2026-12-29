@@ -14,6 +14,7 @@ defmodule Vxpipe.Providers.ElevenLabs.ContinuousSTT do
   """
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
+  @behaviour Vxpipe.CallEngine.Speech.DiagnosticSubscription
   alias Vxpipe.CallEngine.Diagnostics.{CaptureHandoff, ProviderSamples, ProviderTiming}
   alias Vxpipe.CallEngine.Speech.{Channel, Event, SessionTree, STTProvider}
   alias Vxpipe.Providers.ElevenLabs.{Scribe, ScribeSocket}
@@ -34,6 +35,9 @@ defmodule Vxpipe.Providers.ElevenLabs.ContinuousSTT do
       _ -> {:error, :invalid_configuration}
     end
   end
+
+  @impl true
+  def diagnostic_subscription?(_descriptor), do: true
 
   @impl true
   def start_link(options), do: STTProvider.start_link(__MODULE__, options)
