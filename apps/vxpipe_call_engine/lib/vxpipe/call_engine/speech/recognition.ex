@@ -32,7 +32,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
         readiness: readiness,
         endpointing: endpointing
       }) do
-    auth == :regional and Offering.wire?(session, wire) and
+    valid_auth?(auth) and Offering.wire?(session, wire) and
       is_boolean(vad) and allowed_hints?(max_hints, :all) and
       Offering.subset?(controls, @controls) and
       readiness in [:initialized, :provider_acknowledged] and
@@ -43,6 +43,9 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   end
 
   def protocol?(_), do: false
+
+  @doc false
+  def valid_auth?(auth), do: auth in [:regional, :api_key]
 
   defp valid_boundary?({:direct, provider, protocol, entries}),
     do: is_atom(provider) and is_atom(protocol) and is_list(entries)

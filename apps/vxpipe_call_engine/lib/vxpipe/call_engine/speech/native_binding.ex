@@ -47,6 +47,10 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
        }),
        do: {:ok, [api_key: key, region: region]}
 
+  defp authenticate(:api_key, %{auth_kind: "api_key", payload: %{"api_key" => key}})
+       when is_binary(key) and byte_size(key) > 0,
+       do: {:ok, [api_key: key]}
+
   defp authenticate(_, _), do: @invalid
 
   defp bind(offer, tenant, credential, config, descriptor, settings) do
