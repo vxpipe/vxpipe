@@ -20,6 +20,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateCharacters do
   defstruct [:model, :sample_rate, :voice, :language, :api_key, :speech_ref]
 
   @variants [
+    {"eleven_flash_v2_5", Models.ElevenTTS, :flash_v2_5, [languages: ["es"]]},
+    {"eleven_multilingual_v2", Models.ElevenTTS, :multilingual_v2, [sample_rates: [16_000]]},
     {"tts-rt-v2", Models.SonioxTTS, :v2, [sample_rates: [16_000], languages: ["en", "fr"]]}
   ]
 

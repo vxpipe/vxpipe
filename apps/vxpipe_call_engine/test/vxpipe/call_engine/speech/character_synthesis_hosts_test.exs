@@ -23,7 +23,11 @@ defmodule Vxpipe.CallEngine.Speech.CharacterSynthesisHostsTest do
 
   alias Vxpipe.Providers.Registry, as: Providers
 
-  @cells [{"soniox", "tts-rt-v2"}]
+  @cells [
+    {"soniox", "tts-rt-v2"},
+    {"elevenlabs", "eleven_flash_v2_5"},
+    {"elevenlabs", "eleven_multilingual_v2"}
+  ]
 
   test "an unregistered host restricts the model without changing the original" do
     refute Map.has_key?(Providers.catalog(), "letters")
@@ -116,7 +120,8 @@ defmodule Vxpipe.CallEngine.Speech.CharacterSynthesisHostsTest do
       model: offer.id,
       kind: :text_to_speech,
       credential_name: "default",
-      options: %{},
+      options:
+        if(offer.rules.voice_required?, do: %{"voice" => offer.rules.voice_default}, else: %{}),
       provider_options: %{}
     }
 

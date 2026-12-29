@@ -2,11 +2,80 @@ defmodule Vxpipe.Providers.ElevenLabs.TTSSessionTest do
   use ExUnit.Case, async: true
   @moduletag :capture_log
 
-  alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
+  alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, PlaybackText, Session}
   alias Vxpipe.CallEngine.TestTextToSpeechTransport
   alias Vxpipe.Providers.ElevenLabs.{TTS, TTSSession}
 
   @voice "JBFqnCBsd6RMkjVDRZzb"
+
+  for model <- ~w(eleven_flash_v2_5 eleven_multilingual_v2) do
+    @tag model: model
+    test "#{model} drains an already closed context after a character-timed interruption", %{
+      model: id
+    } do
+      {session, wire} = start_session(16_000, id)
+      assert {:ok, %{ref: request}} = Session.speak(session, "One two")
+      context = assert_open(wire, "One two")
+      assert %Event{kind: :input_submitted, request_ref: ^request} = next_event(session)
+
+      pcm = :binary.copy(<<1, 0>>, 3_200)
+
+      payload =
+        JSON.encode!(%{
+          contextId: context,
+          audio: Base.encode64(pcm),
+          alignment: %{
+            chars: String.graphemes("One two"),
+            charStartTimesMs: [0, 20, 40, 60, 120, 140, 160],
+            charDurationsMs: List.duplicate(20, 7)
+          }
+        })
+
+      assert {:ok, {:timed, {:audio, ^context, ^pcm}, evidence}} = TTS.decode_frame(payload)
+      TestTextToSpeechTransport.deliver_control(wire, {:timing, context, evidence})
+      delivery = TestTextToSpeechTransport.deliver_audio_with_result(wire, {context, pcm})
+      assert_receive {:vxpipe_tts_timing, ^session, ^request, {:character, _} = timing}, 1_000
+
+      assert_receive {:vxpipe_speech_audio, %Audio{request_ref: ^request, payload: ^pcm} = audio},
+                     1_000
+
+      assert audio.usage.usage_identity.model == id
+      assert :ok = Session.ack_audio(session, audio)
+      assert_receive {:test_tts_audio_result, ^delivery, :ok}
+      assert {:ok, ticket} = Session.fence_output(session, request)
+      assert {:ok, playback} = Session.cancel(session, ticket, 80)
+      assert playback.request_played_ms == 80
+
+      assert {:cut, "One", :character} =
+               PlaybackText.cut(
+                 PlaybackText.add(nil, timing),
+                 "One two",
+                 playback.request_played_ms
+               )
+
+      TestTextToSpeechTransport.deliver_control(wire, {:timing, context, evidence})
+      late = TestTextToSpeechTransport.deliver_audio_with_result(wire, {context, <<9, 0>>})
+      assert_receive {:test_tts_audio_result, ^late, :ok}, 1_000
+      assert {:error, :busy} = Session.speak(session, "Too early")
+      refute_received {:vxpipe_speech, %Event{kind: :cancelled, request_ref: ^request}}
+      refute_received {:vxpipe_speech_audio, %Audio{request_ref: ^request}}
+
+      # Each request was already flushed and closed by assert_open. Do not send a second close.
+      TestTextToSpeechTransport.deliver_control(wire, {:final, context})
+      assert %Event{kind: :cancelled, request_ref: ^request, usage: usage} = next_event(session)
+      assert usage.generated_bytes == 6_400 and usage.input_characters == 7
+      refute_received {:test_tts_control, ^wire, _}
+
+      assert {:ok, %{ref: replacement}} = Session.speak(session, "Next")
+      active = assert_open(wire, "Next")
+      refute active == context
+      assert %Event{kind: :input_submitted, request_ref: ^replacement} = next_event(session)
+      TestTextToSpeechTransport.deliver_control(wire, {:timing, context, evidence})
+      complete_utterance(session, wire, replacement, active, <<2, 0>>)
+      refute_received {:vxpipe_tts_timing, ^session, _, _}
+      assert :ok = Session.close(session)
+    end
+  end
 
   test "reuses one transport across two utterances with per-utterance completion" do
     {session, wire} = start_session()
@@ -157,16 +226,22 @@ defmodule Vxpipe.Providers.ElevenLabs.TTSSessionTest do
     assert %Event{kind: :completed, request_ref: ^request} = next_event(session)
   end
 
-  defp start_session(rate \\ 16_000) do
+  defp start_session(rate \\ 16_000, model \\ "eleven_flash_v2_5") do
     tree = start_supervised!({CapabilityTree, owner: self()})
 
     assert {:ok, config} =
-             TTS.new(api_key: "synthetic-elevenlabs", voice: @voice, sample_rate: rate)
+             TTS.new(
+               api_key: "synthetic-elevenlabs",
+               model: model,
+               voice: @voice,
+               sample_rate: rate
+             )
 
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
                provider: TTSSession,
-               options: [model: "eleven_flash_v2_5", voice: @voice, sample_rate: rate],
+               options: [model: model, voice: @voice, sample_rate: rate],
+               usage: true,
                private: [
                  config: config,
                  wire_module: TestTextToSpeechTransport,

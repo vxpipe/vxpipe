@@ -28,6 +28,7 @@ defmodule Vxpipe.Providers.ElevenLabs.SynthesisOfferingTest do
       refute_received {:tenant_credential_resolved, _, _, _}
       assert {:ok, {TTSSession, config}, settings} = prepare(selection)
       assert settings[:speech_binding].offer == offer
+      assert settings[:wire_module] == Vxpipe.CallEngine.Speech.ContextTTSSocket
       assert TTSSession.cancel_utterance(config, "ctx") == nil
     end
 
