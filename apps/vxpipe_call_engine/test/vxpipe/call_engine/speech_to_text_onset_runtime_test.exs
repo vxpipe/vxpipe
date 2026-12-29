@@ -5,7 +5,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextOnsetRuntimeTest do
   alias Vxpipe.CallEngine.Speech.ConversationalSTT
   alias Vxpipe.CallEngine.{CapabilityCatalog, SpeechToTextRuntime}
 
-  test "new human selections compose default transcript onset and explicit VAD without changing identity" do
+  test "both caller VAD settings compose conversational STT with the recognizer identity" do
     for vad <- [false, true] do
       assert {:ok, selection} =
                CapabilitySelection.new(
@@ -28,24 +28,20 @@ defmodule Vxpipe.CallEngine.SpeechToTextOnsetRuntimeTest do
       assert descriptor.endpointing == if(vad, do: :local_gap, else: :provider_gap)
       assert descriptor.settings.vad == vad
       refute descriptor.finite_input?
-      historical = Map.delete(selection, :vad)
-
-      assert {:ok, ^selected, ^private} =
-               SpeechToTextRuntime.conversation(historical, selected, private)
     end
   end
 
-  test "new human Scribe uses VAD commits while pinned historical selections retain manual settings" do
-    assert {:ok, selection} =
-             CapabilitySelection.new(
-               %{provider: "elevenlabs", model: "scribe_v2_realtime"},
-               :speech_to_text,
-               ["speech_to_text"]
-             )
+  test "Scribe uses provider VAD commits independently of local VAD" do
+    input = %{provider: "elevenlabs", model: "scribe_v2_realtime"}
 
-    assert {:ok, new_options} = CapabilityCatalog.speech_options(selection)
-    assert Keyword.get(new_options, :commit_strategy) == :vad
-    assert {:ok, historical} = CapabilityCatalog.speech_options(Map.delete(selection, :vad))
-    assert Keyword.get(historical, :commit_strategy) == :manual
+    for fields <- [%{}, %{vad: false}, %{vad: true}] do
+      assert {:ok, selection} =
+               CapabilitySelection.new(Map.merge(input, fields), :speech_to_text, [
+                 "speech_to_text"
+               ])
+
+      assert {:ok, options} = CapabilityCatalog.speech_options(selection)
+      assert Keyword.fetch!(options, :commit_strategy) == :vad
+    end
   end
 end

@@ -50,6 +50,11 @@
 - Recordings keep a single copy of shared speech and wait sounds when
   listeners join at different times or their playback clocks drift apart.
 
+### Removed
+
+- Call startup now rejects pre-release speech-to-text plans missing the
+  compiled `vad` field. Flows can still omit `vad` and default to `false`.
+
 ## 0.8.3 - 2026-12-27
 
 ### Fixed

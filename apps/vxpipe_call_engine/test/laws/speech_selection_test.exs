@@ -2,9 +2,26 @@ defmodule Vxpipe.CallEngine.SpeechSelectionTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
+  alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.OpenAI.GPTLive
 
   @moduletag :laws
+
+  # Flow parsing supplies false for omitted input. These cases start at the compiled plan.
+  laws "a compiled caller selection requires a boolean VAD setting" do
+    law(transcript(),
+      expects: CapabilitySelection.valid_vad?(%{kind: :speech_to_text, vad: false})
+    )
+
+    law(acoustic(), expects: CapabilitySelection.valid_vad?(%{kind: :speech_to_text, vad: true}))
+    law(missing(), expects: not CapabilitySelection.valid_vad?(%{kind: :speech_to_text}))
+
+    law(invalid(),
+      expects: not CapabilitySelection.valid_vad?(%{kind: :speech_to_text, vad: nil})
+    )
+
+    law(other(), expects: not CapabilitySelection.valid_vad?(%{kind: :text_to_speech, vad: true}))
+  end
 
   laws "a speech revision chooses its own delegated default" do
     law(original(), expects: GPTLive.default_backend("gpt-live-1") == "gpt-5")

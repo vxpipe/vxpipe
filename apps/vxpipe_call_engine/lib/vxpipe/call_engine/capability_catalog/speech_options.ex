@@ -74,7 +74,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
                [
                  model: selection.model,
                  language_codes: CapabilitySelection.languages(selection),
-                 mode: if(CapabilitySelection.vad?(selection), do: :manual, else: :automatic)
+                 mode: if(selection.vad, do: :manual, else: :automatic)
                ]
            ) do
       {:ok, Map.to_list(public)}
@@ -114,7 +114,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
          {:ok, public} <-
            SarvamSTT.public_options(
              [
-               turn_detection: if(Map.get(selection, :vad, false), do: :manual, else: :automatic),
+               turn_detection: if(selection.vad, do: :manual, else: :automatic),
                language: List.first(CapabilitySelection.languages(selection)),
                model: model
              ] ++
@@ -157,7 +157,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
          {:ok, public} <-
            InworldSTT.public_options(
              [
-               turn_detection: if(Map.get(selection, :vad, false), do: :manual, else: :automatic),
+               turn_detection: if(selection.vad, do: :manual, else: :automatic),
                language: List.first(CapabilitySelection.languages(selection)),
                model: model
              ] ++
@@ -301,8 +301,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
           options: input
         } = selection
       ) do
-    strategy = if Map.has_key?(selection, :vad), do: :vad, else: :manual
-
     {input, secondary} =
       case CapabilitySelection.languages(selection) do
         [primary | secondary] -> {Map.put(input, "language_code", primary), secondary}
@@ -314,7 +312,7 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
            Scribe.public_options(
              Keyword.merge(options,
                model: model,
-               commit_strategy: strategy,
+               commit_strategy: :vad,
                secondary_languages: secondary
              )
            ) do

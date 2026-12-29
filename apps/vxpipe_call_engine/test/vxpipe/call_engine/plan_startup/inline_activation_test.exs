@@ -60,7 +60,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     refute :erlang.term_to_binary(plan) =~ "private-marker"
   end
 
-  test "human startup composes API-selected onset while old pinned plans retain native behavior" do
+  test "human startup uses conversational STT with either local VAD setting" do
     alias Vxpipe.CallEngine.Speech.ConversationalSTT
 
     for vad <- [false, true] do
@@ -85,22 +85,23 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
 
       assert runtime.provider_private[:recognizer_private][:config].api_key ==
                "deepgram-tenant-private-marker"
-
-      # A byte-decoded pre-change plan keeps the historical absence of the field.
-      if not vad do
-        old_selection = Map.delete(caller.capabilities.speech_to_text, :vad)
-
-        old_caller = %{
-          caller
-          | capabilities: %{caller.capabilities | speech_to_text: old_selection}
-        }
-
-        historical = %{plan | participants: Map.put(plan.participants, "caller", old_caller)}
-        assert {:ok, startup} = PlanStartup.new(historical, options())
-        runtime = Map.fetch!(startup.speech_to_text_runtimes, caller.participant_id)
-        assert {FluxSession, _options} = runtime.provider
-      end
     end
+  end
+
+  test "startup and connection preparation reject a compiled STT selection missing vad" do
+    plan = plan()
+    caller = Map.fetch!(plan.participants, "caller")
+    assert caller.capabilities.speech_to_text.vad == false
+    incomplete = Map.delete(caller.capabilities.speech_to_text, :vad)
+    caller = %{caller | capabilities: %{caller.capabilities | speech_to_text: incomplete}}
+    plan = %{plan | participants: Map.put(plan.participants, "caller", caller)}
+    path = ["participants", "caller", "capabilities", "speech_to_text"]
+
+    assert {:error, %{code: :unsupported_call_plan, details: %{"path" => ^path}}} =
+             PlanStartup.new(plan, options())
+
+    assert {:error, %{code: :unsupported_call_plan, details: %{"path" => ^path}}} =
+             PlanStartup.connection_speech_to_text(plan, caller, options())
   end
 
   test "Rime TTS activation resolves its own credential and exposes only public options" do
