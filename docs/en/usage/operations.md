@@ -127,6 +127,15 @@ that origin as the connection’s **Base URL**. The hosted service uses
 
 ## Health check
 
+On a cold start, VxPipe prepares the bundled language model catalog before
+the gateway accepts requests. Allow time for this local step in startup
+probes, especially on hosts with a CPU limit. It needs no provider credentials
+and keeps catalog loading outside the MCP flow validation deadline. If the
+catalog fails its integrity check, the gateway stops during startup and logs
+`LLMDB.LoadError`. Restore an intact release before restarting.
+Hosts that explicitly disable automatic catalog loading with
+`skip_packaged_load` remain responsible for loading their own snapshot.
+
 `GET /healthz` returns `200 ok` when the HTTP handler is running. It does not query
 PostgreSQL, validate provider credentials or establish media readiness. Check
 login, a saved-resource read and an actual call separately after configuration

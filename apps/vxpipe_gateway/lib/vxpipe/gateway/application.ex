@@ -12,6 +12,10 @@ defmodule Vxpipe.Gateway.Application do
   def start(_type, _args) do
     settings = Application.fetch_env!(:vxpipe_gateway, __MODULE__)
 
+    # Keep the first catalog load outside the MCP handler deadline, including
+    # when Console hosts the endpoint instead of a standalone HTTP listener.
+    :ok = Vxpipe.CallEngine.ModelCatalog.preload_language_models()
+
     Supervisor.start_link(child_specs(settings),
       strategy: :one_for_one,
       name: Vxpipe.Gateway.Supervisor

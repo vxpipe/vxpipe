@@ -18,6 +18,13 @@ defmodule Vxpipe.AgentRuntime.ModelCatalog do
     "fireworks" => {:fireworks_ai, "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"}
   }
 
+  @doc "Prepare bundled model and provider metadata without fetching any tenant catalogs."
+  def preload do
+    # A first query respects a host's existing snapshot and skip_packaged_load setting.
+    _ = LLMDB.providers()
+    :ok
+  end
+
   def repository, do: Application.get_env(:vxpipe_agent_runtime, :provider_catalog_repository)
 
   def native_provider!(provider), do: @providers |> Map.fetch!(provider) |> elem(0)
