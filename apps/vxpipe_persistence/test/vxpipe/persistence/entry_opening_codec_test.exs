@@ -35,18 +35,24 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
 
   test "released Morse plan bytes reopen, start, and retain their replay digest" do
     {_, plan} = compile_entry_flow(%{type: "text", text: "Hello."})
-    pinned = plan |> ResolvedPlanCodec.encode() |> :erlang.binary_to_term([:safe])
-
-    original =
-      put_in(pinned.participants["__entry__"].capabilities.text_to_speech.provider, "morse")
-
-    bytes = :erlang.term_to_binary(original, [:deterministic])
+    bytes = legacy_bytes(plan)
 
     assert {:ok, decoded} = ResolvedPlanCodec.decode(bytes)
     assert {:ok, _} = PlanStartup.opening_runtime(decoded, [])
     assert decoded.participants["__entry__"].capabilities.text_to_speech.provider == "morse_code"
     assert decoded == plan
-    assert pinned.participants["caller"].capabilities.speech_to_text.provider == "morse"
+    assert decoded.participants["caller"].capabilities.speech_to_text.provider == "morse_code"
+    assert ResolvedPlanCodec.encode(decoded) == bytes
+    assert_started(decoded)
+  end
+
+  test "a released two-way Morse agent starts with the same replay digest" do
+    {_, plan} = compile_entry_flow(%{type: "none"}, receiver: :two_way)
+    bytes = legacy_bytes(plan)
+
+    assert {:ok, decoded} = ResolvedPlanCodec.decode(bytes)
+    assert decoded.participants["receiver"].capabilities.speech_to_speech.provider == "morse_code"
+    assert decoded == plan
     assert ResolvedPlanCodec.encode(decoded) == bytes
     assert_started(decoded)
   end
@@ -105,31 +111,7 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
   test "legacy plan bytes and digests survive the staff timer upgrade" do
     {_, plan} = compile_entry_flow(%{type: "none"})
 
-    legacy =
-      plan
-      |> Map.drop([:phone_handler, :diagnostic, :data_requests])
-      |> Map.update!(:participants, fn participants ->
-        Map.new(participants, fn {id, participant} ->
-          {binding, fields} = Map.pop!(participant.capabilities, :llm)
-          stored = if binding, do: %{binding | kind: :model_inference}
-
-          fields =
-            Map.new(Map.to_list(fields), fn
-              {kind, %CapabilitySelection{provider: "morse_code"} = value} ->
-                {kind, %{value | provider: "morse"}}
-
-              entry ->
-                entry
-            end)
-
-          {id, %{participant | capabilities: Map.put(fields, :model_inference, stored)}}
-        end)
-      end)
-      |> update_in(
-        [Access.key(:participants), "caller", Access.key(:connection)],
-        &Map.drop(&1, [:ring_timeout_ms, :connection_type, :sip_credential_id])
-      )
-      |> :erlang.term_to_binary([:deterministic])
+    legacy = legacy_bytes(plan)
 
     assert {:ok, ^plan} = ResolvedPlanCodec.decode(legacy)
     assert legacy == ResolvedPlanCodec.encode(plan)
@@ -277,6 +259,34 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
              PlanStartup.validate(tampered, [])
   end
 
+  # Construct the stored layout independently of the current encoder.
+  defp legacy_bytes(plan) do
+    plan
+    |> Map.drop([:phone_handler, :diagnostic, :data_requests])
+    |> Map.update!(:participants, fn participants ->
+      Map.new(participants, fn {id, participant} ->
+        {binding, fields} = Map.pop!(participant.capabilities, :llm)
+        stored = if binding, do: %{binding | kind: :model_inference}
+
+        fields =
+          Map.new(Map.to_list(fields), fn
+            {kind, %CapabilitySelection{provider: "morse_code"} = value} ->
+              {kind, %{value | provider: "morse"}}
+
+            entry ->
+              entry
+          end)
+
+        {id, %{participant | capabilities: Map.put(fields, :model_inference, stored)}}
+      end)
+    end)
+    |> update_in(
+      [Access.key(:participants), "caller", Access.key(:connection)],
+      &Map.drop(&1, [:ring_timeout_ms, :connection_type, :sip_credential_id])
+    )
+    |> :erlang.term_to_binary([:deterministic])
+  end
+
   defp assert_started(plan) do
     assert {:ok, room} = TestCallStartup.start_call(plan, speech_runtime: [])
     assert room.room_id == plan.room_id
@@ -313,6 +323,17 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
         "receiver" => agent_receiver(options)
       }
     }
+
+    source =
+      if Keyword.get(options, :receiver) == :two_way do
+        source
+        |> Map.put(:defaults, %{model_type: "speech_to_speech", capabilities: %{}})
+        |> put_in([:participants, "receiver", :capabilities], %{
+          speech_to_speech: %{provider: "morse", model: "morse"}
+        })
+      else
+        source
+      end
 
     assert {:ok, flow} = Flow.new(source, resource_id: "entry-codec", revision: 1)
 
