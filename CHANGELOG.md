@@ -33,6 +33,8 @@
 
 ### Fixed
 
+- A caller can interrupt a pending lookup without ending the call if the
+  agent restarts after the interrupted turn was already settled.
 - Normal call shutdown no longer reports the room mixer or transcript router
   as a failed media policy enforcer. Losing either during a call still ends it.
 - Provider failure and first-audio events identify built-in Morse sessions

@@ -156,6 +156,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
   end
 
   @spec failed(pid(), struct(), term(), State.t()) :: State.t()
+  # The interrupt reply already settled the turn or reserved its playback
+  # receipt. A missed reply leaves it tracked and still needs the failure.
+  def failed(capability, %SendText{} = command, :room_interrupted, %State{} = state) do
+    if TurnState.active?(state, command),
+      do: failed(capability, command, :interrupted, state),
+      else: IdleWait.acknowledgment_failed(capability, command, state)
+  end
+
   def failed(capability, command, reason, %State{} = state) do
     state = IdleWait.acknowledgment_failed(capability, command, state)
 
