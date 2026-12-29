@@ -13,6 +13,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   defstruct @enforce_keys ++
               [
                 voice_parameter: :voice,
+                voice_required?: false,
                 voice_names: [],
                 named_only: false,
                 languages: [],
@@ -270,7 +271,8 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   def public_options(offer, options) do
     rules = offer.rules
     voice = rules.voice_parameter
-    defaults = [model: offer.id] ++ [{voice, rules.voice_default}]
+    default_voice = if rules.voice_required?, do: nil, else: rules.voice_default
+    defaults = [model: offer.id] ++ [{voice, default_voice}]
     rates = if rules.rate_option?, do: [sample_rate: rules.sample_rate], else: []
     default = if rules.language_required?, do: rules.language_default
     languages = if language_parameter?(offer), do: [language: default], else: []

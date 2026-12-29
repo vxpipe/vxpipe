@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   @moduledoc "Closed mapping from inline capability selections to internal adapters."
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
@@ -107,12 +106,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "rime"}),
     do: Registry.resolve_capability("rime", :tts)
 
-  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: provider})
-      when provider in [
-             "cartesia"
-           ],
-      do: Registry.resolve_capability(provider, :tts)
-
   def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "elevenlabs"}),
     do: Registry.resolve_capability("elevenlabs", :tts)
 
@@ -193,9 +186,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "rime", kind: :text_to_speech}, options),
     do: validate_provider(TTSSession, options)
-
-  defp validate_speech(%{provider: "cartesia", kind: :text_to_speech}, options),
-    do: validate_provider(CartesiaTTSSession, options)
 
   defp validate_speech(%{provider: "elevenlabs", kind: :text_to_speech}, options),
     do: validate_provider(ElevenLabsTTSSession, options)

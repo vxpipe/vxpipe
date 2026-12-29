@@ -1,7 +1,7 @@
 defmodule Vxpipe.Providers.Cartesia.TTS do
-  alias Vxpipe.CallEngine.Speech.TimingSpans
   @moduledoc false
-  alias Vxpipe.CallEngine.Speech.ModelLanguages
+  alias Vxpipe.CallEngine.Speech.{Models.Sonic, Offering, Synthesis, TimingSpans}
+  alias Vxpipe.Providers.Cartesia.{TTSSession, Voices}
 
   @endpoint "https://api.cartesia.ai/tts/bytes"
   @websocket_endpoint "wss://api.cartesia.ai/tts/websocket"
@@ -9,41 +9,37 @@ defmodule Vxpipe.Providers.Cartesia.TTS do
   @rates [8_000, 16_000, 24_000, 48_000]
   @enforce_keys [:api_key, :model, :voice, :sample_rate]
   @derive {Inspect, only: [:model, :voice, :sample_rate]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, language: nil]
+  defstruct @enforce_keys ++ [:speech_ref, endpoint: @endpoint, language: nil]
 
-  alias Vxpipe.CallEngine.Speech.Model
+  @default "sonic-3.6"
 
-  def models do
-    [
-      Model.new(
-        "sonic-3.6",
-        "Sonic 3.6",
-        true,
-        Model.free_voice("db6b0ed5-d5d3-463d-ae85-518a07d3c2b4")
-      ),
-      Model.new(
-        "sonic-3.6-2026-08-27",
-        "Sonic 3.6 (2026-08-27)",
-        false,
-        Model.free_voice("db6b0ed5-d5d3-463d-ae85-518a07d3c2b4")
-      ),
-      Model.new(
-        "sonic-3.5",
-        "Sonic 3.5",
-        false,
-        Model.free_voice("db6b0ed5-d5d3-463d-ae85-518a07d3c2b4")
-      ),
-      Model.new(
-        "sonic-3",
-        "Sonic 3",
-        false,
-        Model.free_voice("db6b0ed5-d5d3-463d-ae85-518a07d3c2b4")
-      )
-    ]
+  def offerings do
+    host = %{capability: :tts, provider: :cartesia, protocols: [__MODULE__], limits: []}
+
+    Offering.new(host, [protocol: __MODULE__, encoding: :language], [
+      Offering.entry(@default, Sonic, :v3_6, true, encoding: :locale),
+      Offering.entry("sonic-3.6-2026-08-27", Sonic, :v3_6_2026_08_27, false, encoding: :locale),
+      Offering.entry("sonic-3.5", Sonic, :v3_5, false),
+      Offering.entry("sonic-3", Sonic, :v3, false)
+    ])
   end
 
+  def speech_protocol,
+    do:
+      Synthesis.context_protocol(TTSSession, {:cartesia_tts, 1},
+        sample_rates: @rates,
+        language_source: :parameter,
+        named_only: false,
+        voice_catalog: Voices
+      )
+
+  def valid_encoding?(setting), do: setting in [:locale, :language]
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @default)
+
   def new(options) when is_list(options) do
-    with {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
+    with true <- Offering.keywords?(options),
+         {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
          key <- Keyword.get(options, :api_key),
          :ok <- Vxpipe.Providers.APIKeyCredential.validate("api_key", %{"api_key" => key}) do
       {:ok, struct(__MODULE__, Map.put(public, :api_key, key))}
@@ -54,42 +50,12 @@ defmodule Vxpipe.Providers.Cartesia.TTS do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with {:ok, options} <-
-           Keyword.validate(options,
-             model: "sonic-3.6",
-             voice: nil,
-             language: nil,
-             sample_rate: 16_000
-           ),
-         model <- Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         voice when is_binary(voice) <- Keyword.fetch!(options, :voice),
-         true <- Regex.match?(~r/\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z/, voice),
-         code = Keyword.get(options, :language),
-         true <- is_nil(code) or ModelLanguages.valid?(:tts, "cartesia", model, [code]),
-         rate <- Keyword.fetch!(options, :sample_rate),
-         true <- rate in @rates do
-      {:ok,
-       Map.new(ModelLanguages.option(code) ++ [model: model, voice: voice, sample_rate: rate])}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Synthesis.validate(offer, options)
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
-
-  def settings(config),
-    do:
-      ModelLanguages.option(config.language) ++
-        [model: config.model, voice: config.voice, sample_rate: config.sample_rate]
-
-  def validate_text(text) when is_binary(text) do
-    if String.valid?(text) and String.trim(text) != "" and byte_size(text) <= 4_000 and
-         String.length(text) <= 1_000, do: :ok, else: {:error, :invalid_text}
-  end
-
-  def validate_text(_text), do: {:error, :invalid_text}
+  defdelegate settings(config), to: Synthesis, as: :voice_settings
+  defdelegate validate_text(text), to: Sonic
 
   def cartesia_version, do: @cartesia_version
 
@@ -108,10 +74,12 @@ defmodule Vxpipe.Providers.Cartesia.TTS do
 
   def open_utterance(%__MODULE__{} = config, context, text)
       when is_binary(context) and is_binary(text) do
+    {:ok, offer} = offering(model: config.model)
+
     [
       JSON.encode!(
-        Map.merge(language_field(config), %{
-          "model_id" => config.model,
+        Map.merge(language_field(offer.encoding, config.language), %{
+          "model_id" => offer.upstream,
           "add_timestamps" => true,
           "transcript" => text,
           "voice" => %{"id" => config.voice},
@@ -127,9 +95,9 @@ defmodule Vxpipe.Providers.Cartesia.TTS do
     ]
   end
 
-  defp language_field(%{language: nil}), do: %{}
-  defp language_field(%{model: "sonic-3.6" <> _, language: code}), do: %{"locale" => code}
-  defp language_field(%{language: code}), do: %{"language" => code}
+  defp language_field(_, nil), do: %{}
+  defp language_field(:locale, code), do: %{"locale" => code}
+  defp language_field(:language, code), do: %{"language" => code}
 
   def close_utterance(%__MODULE__{}, context) when is_binary(context),
     do: JSON.encode!(%{"context_id" => context, "cancel" => true})

@@ -4,7 +4,17 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
 
   alias Vxpipe.CallEngine.Speech.{ContextTTSProvider, NativeBinding, Synthesis}
 
+  alias Vxpipe.Providers.Cartesia.TTS, as: SonicProtocol
+
   @moduletag :laws
+
+  # Wire settings are trusted declaration tags. Public language values never select the tag.
+  laws "Sonic language encoding must be known even when no language is sent" do
+    law(base(), expects: SonicProtocol.valid_encoding?(:language))
+    law(regional(), expects: SonicProtocol.valid_encoding?(:locale))
+    law(no_default(), expects: not SonicProtocol.valid_encoding?(nil))
+    law(no_other(), expects: not SonicProtocol.valid_encoding?(:other))
+  end
 
   # The host, descriptor, private configuration and transport are selected before allocation.
   # Atoms stand in for opaque runtime identities. Integration tests exercise actual handoffs.

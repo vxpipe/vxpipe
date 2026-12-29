@@ -3,7 +3,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
 
   @realtime ~w(af am ar as ast az be bg bn bs ca ceb ckb cs cy da de el en es et fa ff fi fil fr gl gu ha he hi hr hu hy id is it ja jv ka kam kk kn ko ky lb lg ln lo lt lv mi mk ml mn mr ms mt my ne nl no oc or pa pl ps pt pt-br ro ru sd sk sl sn so sr sv sw ta te tg th tr uk ur uz vi wo yue zh zu)
   @flash ~w(en ja zh de hi fr ko pt it es id nl tr fil pl sv bg ro ar cs el fi hr ms sk da ta uk ru hu no vi)
-  @sonic ~w(en de es fr ja pt zh hi ko it nl pl ru sv tr tl bg ro ar cs el fi hr ms sk da ta uk hu no vi bn th he ka id te gu kn ml mr pa)
 
   def descriptor(:stt, "deepgram", model),
     do: Vxpipe.Providers.Deepgram.Recognition.language_field(model)
@@ -26,18 +25,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   def descriptor(:sts, "elevenlabs", model)
       when model in ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"],
       do: field(false, "en", @realtime)
-
-  def descriptor(:tts, "cartesia", model) when model in ["sonic-3.6", "sonic-3.6-2026-08-27"],
-    do:
-      field(
-        false,
-        "provider",
-        @sonic ++
-          ~w(or ur bg-BG bn-IN cs-CZ da-DK de-DE el-GR en-AU en-CA en-GB en-IE en-IN en-NZ en-SG en-US en-ZA es-ES es-MX es-US fi-FI fr-CA fr-FR gu-IN he-IL hi-IN hr-HR hu-HU id-ID it-IT ja-JP ka-GE kn-IN ko-KR ml-IN mr-IN ms-MY nl-BE nl-NL no-NO or-IN pa-IN pl-PL pt-BR pt-PT ro-RO ru-RU sk-SK sv-SE ta-IN te-IN th-TH tl-PH tr-TR uk-UA ur-IN vi-VN zh-CN)
-      )
-
-  def descriptor(:tts, "cartesia", model) when model in ["sonic-3", "sonic-3.5"],
-    do: field(false, "provider", @sonic)
 
   def descriptor(:tts, "elevenlabs", "eleven_flash_v2_5"), do: field(false, "automatic", @flash)
 

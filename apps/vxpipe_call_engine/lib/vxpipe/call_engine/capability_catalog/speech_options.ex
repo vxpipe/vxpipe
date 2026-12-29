@@ -2,7 +2,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.Providers.Cartesia.TTS, as: CartesiaTTS
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
@@ -47,27 +46,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
          {:ok, public} <- TTS.public_options(language ++ Keyword.put(options, :model, "coda")) do
       {:ok,
        language ++ [model: public.model, speaker: public.speaker, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "cartesia",
-          kind: :text_to_speech,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    language =
-      Vxpipe.CallEngine.Speech.ModelLanguages.option(
-        List.first(CapabilitySelection.languages(selection))
-      )
-
-    with {:ok, options} <- normalize(input, [:voice, :sample_rate]),
-         {:ok, public} <-
-           CartesiaTTS.public_options(language ++ Keyword.put(options, :model, model)) do
-      {:ok,
-       language ++ [model: public.model, voice: public.voice, sample_rate: public.sample_rate]}
     end
   end
 

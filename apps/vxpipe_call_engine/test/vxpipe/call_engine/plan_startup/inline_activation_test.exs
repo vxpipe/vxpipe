@@ -198,6 +198,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
 
     assert [
              config: config,
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
              wire_module: Vxpipe.CallEngine.Speech.ContextTTSSocket,
              wire_options: []
            ] =
@@ -239,15 +240,20 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
 
   test "compiled Cartesia configuration starts a credited session with measured usage" do
     alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session, TTSUsage}
-    assert {:ok, startup} = PlanStartup.new(cartesia_plan(), cartesia_options())
+
+    transport = [
+      wire_module: Vxpipe.CallEngine.TestTextToSpeechTransport,
+      wire_options: [observer: self()]
+    ]
+
+    options =
+      Keyword.put(cartesia_options(), :text_to_speech,
+        providers: %{CartesiaTTSSession => transport}
+      )
+
+    assert {:ok, startup} = PlanStartup.new(cartesia_plan(), options)
     {provider, public} = startup.text_to_speech.provider
     private = startup.text_to_speech.provider_private
-
-    private =
-      Keyword.merge(private,
-        wire_module: Vxpipe.CallEngine.TestTextToSpeechTransport,
-        wire_options: [observer: self()]
-      )
 
     tree = start_supervised!({CapabilityTree, owner: self()})
 

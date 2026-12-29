@@ -18,7 +18,7 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
     :session,
     :rules
   ]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [:encoding]
 
   @invalid {:error, :invalid_offering}
   @unsupported {:error, :unsupported_capability}
@@ -43,7 +43,8 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
          true <- is_list(protocols) and protocols != [] and Enum.uniq(protocols) == protocols,
          true <- Enum.all?(protocols, &protocol?(&1, contract)),
          true <- keywords?(limits) and keywords?(defaults),
-         true <- Keyword.get(defaults, :protocol) in protocols do
+         true <- Keyword.get(defaults, :protocol) in protocols,
+         true <- default_encoding?(defaults) do
       Offerings.build(kind, provider, entries, &bind(&1, contract, host, defaults))
     else
       _ -> @invalid
@@ -57,17 +58,39 @@ defmodule Vxpipe.CallEngine.Speech.Offering do
       contract.protocol?(module.speech_protocol())
   end
 
+  # Encodings are closed protocol settings, independent of the model limits.
+  # Check the host default even if every entry overrides it.
+  defp default_encoding?(defaults) do
+    not Keyword.has_key?(defaults, :encoding) or encoding?(defaults[:protocol], defaults)
+  end
+
+  defp encoding?(protocol, options) do
+    if function_exported?(protocol, :valid_encoding?, 1),
+      do: protocol.valid_encoding?(options[:encoding]) == true,
+      else: not Keyword.has_key?(options, :encoding)
+  end
+
   defp bind(entry, contract, host, defaults) do
     with true <- implements?(entry.model, variant: 1) and keywords?(entry.settings),
          rules when is_struct(rules, contract) <- entry.model.variant(entry.variant),
          {:ok, allowed} <- contract.narrow(rules, host.limits, entry),
-         {:ok, _} <- contract.narrow(allowed, Keyword.delete(defaults, :protocol), entry),
+         {:ok, _} <-
+           contract.narrow(allowed, Keyword.drop(defaults, [:protocol, :encoding]), entry),
          {protocol, overrides} <- Keyword.pop(Keyword.merge(defaults, entry.settings), :protocol),
          true <- protocol in host.protocols,
+         true <- encoding?(protocol, overrides),
+         {encoding, overrides} = Keyword.pop(overrides, :encoding),
          profile = protocol.speech_protocol(),
          {:ok, effective} <- contract.narrow(allowed, overrides, entry),
          true <- contract.compatible?(effective, profile),
-         offer = resolved(entry, host, protocol, profile.session, effective),
+         offer =
+           resolved(
+             Map.put(entry, :encoding, encoding),
+             host,
+             protocol,
+             profile.session,
+             effective
+           ),
          true <- LocalBinding.admitted?(offer, profile),
          true <- contract.admitted?(offer) do
       {:ok, offer}

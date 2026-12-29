@@ -107,9 +107,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   defp configure_provider(Vxpipe.Providers.Rime.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.Rime.TTS.new(options)
 
-  defp configure_provider(Vxpipe.Providers.Cartesia.TTSSession, options, :text_to_speech),
-    do: Vxpipe.Providers.Cartesia.TTS.new(options)
-
   defp configure_provider(Vxpipe.Providers.ElevenLabs.TTSSession, options, :text_to_speech),
     do: Vxpipe.Providers.ElevenLabs.TTS.new(options)
 
