@@ -189,7 +189,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.VerdictsTest do
                state
              )
 
-    short = entry(%{expires_at_ms: System.monotonic_time(:millisecond) + 50})
+    # Start the short lifetime after building the policy and its digest.
+    short = %{entry() | expires_at_ms: System.monotonic_time(:millisecond) + 200}
+    key = {short.command_id, short.invocation_id}
 
     assert {:reply, :ok, bound} =
              RoomAuthority.handle_call(
@@ -198,8 +200,16 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.VerdictsTest do
                state
              )
 
-    assert_receive {:timeout, _timer, {:transfer_verdict, _key}} = expiry
-    assert {:error, _, _} = Verdicts.consume(bound, request())
+    assert %{^key => %{expiry_timer: timer}} = bound.transfer_verdicts
+    assert_receive {:timeout, ^timer, {:transfer_verdict, ^key}} = expiry, 1_000
+
+    # A caller cannot spend an expired approval even before the room handles its timer.
+    assert {:error, :stale, unused} = Verdicts.consume(bound, request())
+    assert unused.transfer_verdicts == %{}
+
+    assert {:noreply, ^bound} =
+             RoomAuthority.handle_info({:timeout, make_ref(), {:transfer_verdict, key}}, bound)
+
     assert {:noreply, %{transfer_verdicts: empty}} = RoomAuthority.handle_info(expiry, bound)
     assert empty == %{}
   end
