@@ -50,6 +50,33 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
     end
   end
 
+  test "a failed Flux dial reports one provider failure without opening an attempt" do
+    handler = {__MODULE__, make_ref()}
+    :ok = :telemetry.attach(handler, @failure, &__MODULE__.forward_dial/4, self())
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    runtime = runtime(:omitted)
+
+    private =
+      Keyword.update!(runtime.provider_private, :recognizer_private, fn inner ->
+        Keyword.put(inner, :wire_module, Vxpipe.CallEngine.TestFailingSpeechToTextTransport)
+      end)
+
+    capability = start_recognizer(%{runtime | provider_private: private}, :omitted, true)
+    monitor = Process.monitor(capability)
+    assert_receive :test_failing_stt_start_attempted, 2_000
+    assert_receive {:vxpipe_stt_unavailable, ^capability, _, :provider_failed}, 2_000
+    assert_receive {:dial_failure, ^capability, %{count: 1}, metadata}, 2_000
+    assert_receive {:DOWN, ^monitor, :process, ^capability, _}, 2_000
+    assert metadata == %{capability: :stt, provider: :deepgram, category: :unavailable}
+    refute_received {:dial_failure, ^capability, _, _}
+    refute_received {:vxpipe_usage_observations, ^capability, _}
+    refute_received :test_failing_stt_start_attempted
+  end
+
+  def forward_dial(_, measurements, metadata, observer),
+    do: send(observer, {:dial_failure, self(), measurements, metadata})
+
   for scenario <- [:terminal, :expiry, :replaced] do
     @scenario scenario
     test "disconnect with #{scenario} emits one failure and one failed usage attempt" do
@@ -222,6 +249,12 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
 
   defp start_connection(mode, usage?) do
     runtime = runtime(mode)
+    capability = start_recognizer(runtime, mode, usage?)
+    assert_receive {:test_stt_transport_started, transport, _}, 2_000
+    {capability, transport, runtime.usage_provider}
+  end
+
+  defp start_recognizer(runtime, mode, usage?) do
     assert {ConversationalSTT, _options} = runtime.provider
     tree = start_supervised!({CapabilityTree, owner: self()})
 
@@ -240,25 +273,21 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
         ]
       end
 
-    capability =
-      start_supervised!(
-        {SpeechToText,
-         [
-           owner: self(),
-           tenant_id: "tenant-demo",
-           room_id: "room-demo",
-           incarnation_id: "incarnation-demo",
-           participant_id: runtime.participant_id,
-           connection_id: "connection-demo",
-           speech_scope: CapabilityTree.scope(tree),
-           provider: runtime.provider,
-           provider_private: private,
-           usage: usage
-         ]}
-      )
-
-    assert_receive {:test_stt_transport_started, transport, _}, 2_000
-    {capability, transport, runtime.usage_provider}
+    start_supervised!(
+      {SpeechToText,
+       [
+         owner: self(),
+         tenant_id: "tenant-demo",
+         room_id: "room-demo",
+         incarnation_id: "incarnation-demo",
+         participant_id: runtime.participant_id,
+         connection_id: "connection-demo",
+         speech_scope: CapabilityTree.scope(tree),
+         provider: runtime.provider,
+         provider_private: private,
+         usage: usage
+       ]}
+    )
   end
 
   defp delayed_detector do
