@@ -5,7 +5,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   """
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Speech.{ConversationLanguages, Model, ModelLanguages, Offering}
-  alias Vxpipe.CallEngine.Speech.TwoWay.Profile
+  alias Vxpipe.CallEngine.Speech.TwoWay.{Delegation, Profile}
 
   @enforce_keys [
     :name,
@@ -19,9 +19,15 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
     :reasoning
   ]
   defstruct @enforce_keys ++
-              [languages: [], language_default: nil, language_required?: false, voice_names: []]
+              [
+                languages: [],
+                language_default: nil,
+                language_required?: false,
+                voice_names: [],
+                backend_default: nil
+              ]
 
-  @fields [:languages, :voice_default, :controls]
+  @fields [:languages, :voice_default, :controls, :backend_default]
   @invalid {:error, :invalid_configuration}
 
   def selection_kind, do: :speech_to_speech
@@ -92,6 +98,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
          result = struct!(rules, options),
          true <- Offering.subset?(result.languages, rules.languages),
          true <- valid_language_default?(result),
+         true <- Delegation.valid?(result, entry),
          true <-
            Offering.subset?(result.controls, rules.controls) and "provider" in result.controls,
          true <- Offering.implements?(entry.model, valid_voice?: 2),
@@ -132,6 +139,9 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   def hints(rules, preferences),
     do: ConversationLanguages.resolve_supported(preferences, rules.languages, false)
 
+  def selection_options(%{rules: %{reasoning: :delegated}} = offer, %{vad: false} = selection),
+    do: Delegation.selection_options(offer, selection)
+
   def selection_options(offer, %{vad: false} = selection) do
     with {:ok, options} <- Offering.normalize(selection.options, [:voice, :turn_control]),
          {:ok, language} <- selected_language(CapabilitySelection.languages(selection)),
@@ -148,6 +158,9 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
   defp selected_language([]), do: {:ok, []}
   defp selected_language([code]) when is_binary(code), do: {:ok, [language: code]}
   defp selected_language(_), do: @invalid
+
+  def validate(%{rules: %{reasoning: :delegated}} = offer, options),
+    do: Delegation.validate(offer, options)
 
   def validate(offer, options) do
     rules = offer.rules

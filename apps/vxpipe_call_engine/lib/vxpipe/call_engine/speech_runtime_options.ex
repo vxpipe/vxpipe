@@ -6,7 +6,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.CallEngine.Speech.{Offering, TwoWay}
 
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-  alias Vxpipe.Providers.OpenAI.GPTLiveSession
 
   @media_ingress [
     maximum_frames: 50,
@@ -74,9 +73,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
        do: Keyword.validate(settings, [])
 
   defp validate_options(DuplexSTSSession, :speech_to_speech, settings),
-    do: Keyword.validate(settings, [])
-
-  defp validate_options(GPTLiveSession, :speech_to_speech, settings),
     do: Keyword.validate(settings, [])
 
   defp validate_options(%Offering{capability: :sts}, :speech_to_speech, settings),

@@ -4,7 +4,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.MorseCode.DuplexSTSSession
-  alias Vxpipe.Providers.OpenAI.GPTLive
   alias Vxpipe.Providers.Registry
 
   def validate(%CapabilitySelection{
@@ -104,9 +103,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "elevenlabs"}),
     do: Registry.resolve_capability("elevenlabs", :sts)
 
-  def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "openai"}),
-    do: Registry.resolve_capability("openai", :sts)
-
   def adapter(%CapabilitySelection{
         kind: :speech_to_speech,
         provider: "morse_code",
@@ -161,13 +157,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
          options
        ) do
     validate_provider(Vxpipe.Providers.MorseCode.STSSession, options)
-  end
-
-  defp validate_speech(%{provider: "openai", kind: :speech_to_speech}, options) do
-    case GPTLive.public_options(options) do
-      {:ok, _public} -> :ok
-      {:error, _reason} -> {:error, :unsupported_capability}
-    end
   end
 
   defp validate_speech(%{provider: "fish_audio", kind: :speech_to_speech}, options),

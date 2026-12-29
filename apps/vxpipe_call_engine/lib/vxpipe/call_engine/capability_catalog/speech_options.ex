@@ -4,7 +4,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-  alias Vxpipe.Providers.OpenAI.GPTLive
 
   alias Vxpipe.CallEngine.Provider.MorseCode.Config, as: MorseConfig
   import Vxpipe.CallEngine.Speech.Offering, only: [normalize: 2]
@@ -52,18 +51,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
 
       {:ok,
        language ++ [model: public.model, voice: public.voice, turn_control: public.turn_control]}
-    end
-  end
-
-  def speech_options(%CapabilitySelection{
-        kind: :speech_to_speech,
-        provider: "openai",
-        model: model,
-        options: input
-      }) do
-    with {:ok, options} <- normalize(input, [:voice, :backend_model]),
-         {:ok, public} <- GPTLive.public_options(Keyword.put(options, :model, model)) do
-      {:ok, [model: public.model, voice: public.voice, backend_model: public.backend_model]}
     end
   end
 

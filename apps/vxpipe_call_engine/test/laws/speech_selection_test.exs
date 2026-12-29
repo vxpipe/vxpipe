@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.SpeechSelectionTest do
   use Lynx.Case
 
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.Providers.OpenAI.GPTLive
+  alias Vxpipe.CallEngine.Speech.Models.GPTLive
 
   @moduletag :laws
 
@@ -24,9 +24,10 @@ defmodule Vxpipe.CallEngine.SpeechSelectionTest do
   end
 
   laws "a speech revision chooses its own delegated default" do
-    law(original(), expects: GPTLive.default_backend("gpt-live-1") == "gpt-5")
-    law(first_revision(), expects: GPTLive.default_backend("gpt-live-1.1") == "gpt-6-luna")
-    law(current(), expects: GPTLive.default_backend("gpt-live-1.2") == "gpt-6-luna")
+    law(unlisted(), expects: is_nil(GPTLive.default_backend(:unknown)))
+    law(original(), expects: GPTLive.default_backend(:live_1) == "gpt-5")
+    law(first_revision(), expects: GPTLive.default_backend(:live_1_1) == "gpt-6-luna")
+    law(current(), expects: GPTLive.default_backend(:live_1_2) == "gpt-6-luna")
   end
 
   alias Vxpipe.Providers.Google.Speech

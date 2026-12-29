@@ -14,11 +14,11 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
 
   alias Vxpipe.CallEngine.Speech.{
     Channel,
-    Descriptor,
     Event,
     ReseedHistoryBarrier,
     SessionTree,
-    STSProvider
+    STSProvider,
+    TwoWay
   }
 
   alias Vxpipe.Providers.OpenAI.{
@@ -83,37 +83,31 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
   @impl true
   defdelegate models(), to: Vxpipe.Providers.OpenAI.GPTLive
 
+  defdelegate offerings(), to: GPTLive
+
+  def profile do
+    %TwoWay.Profile{
+      protocol: GPTLive,
+      input_rate: 24_000,
+      output_rate: 24_000,
+      reasoning: :delegated,
+      endpointing: :inferred_gap,
+      controls: ["provider"],
+      timing: :fragment,
+      settlement: :transcript_end,
+      shape: :continuous,
+      barge_in: :provider,
+      continuity: :history_reseed,
+      tool_cancellation?: false,
+      hold: :mute,
+      provenance: :provider_reported,
+      private_notices?: true
+    }
+  end
+
   @impl true
   def configure(options) do
-    with {:ok, public} <- GPTLive.public_options(options) do
-      Descriptor.new(
-        kind: :sts,
-        settings: public,
-        input_format: GPTLive.pcm_format(),
-        format: GPTLive.pcm_format(),
-        usage_identity: %{
-          provider: :openai,
-          model: public.model,
-          provenance: :provider_reported
-        },
-        readiness: :provider_acknowledged,
-        endpointing: :inferred_gap,
-        speech_start?: true,
-        response_start?: true,
-        turn_control: "provider",
-        turn_control_supported: ["provider"],
-        input_transcript?: true,
-        output_transcript?: true,
-        output_timing: :fragment,
-        output_settlement: :transcript_end,
-        history_reconciliation?: false,
-        output_shape: :continuous,
-        barge_in: :provider,
-        continuity: :history_reseed,
-        tool_cancellation?: false,
-        hold: :mute
-      )
-    end
+    with {:ok, offer} <- GPTLive.offering(options), do: TwoWay.configure(offer, options)
   end
 
   @impl true
@@ -169,15 +163,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLiveSession do
     output_gap_ms = Keyword.get(private, :output_gap_ms, 800)
 
     with :ok <- GPTLive.validate(config),
-         {:ok, expected} <-
-           configure(
-             model: config.model,
-             voice: config.voice,
-             backend_model: config.backend_model,
-             input_sample_rate: config.input_sample_rate,
-             output_sample_rate: config.output_sample_rate
-           ),
-         true <- descriptor == expected,
+         {:ok, ^descriptor} <- configure(GPTLive.settings(config)),
          true <- is_atom(wire_module) and is_list(wire_options) and Keyword.keyword?(wire_options),
          true <- is_integer(output_gap_ms) and output_gap_ms in 40..2_000,
          true <- rem(output_gap_ms, 20) == 0,

@@ -93,9 +93,6 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   defp adapter("fish_audio", "speech_to_speech", _),
     do: {:ok, Vxpipe.Providers.FishAudio.Voices}
 
-  defp adapter("openai", "speech_to_speech", _),
-    do: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
-
   defp adapter(provider, "speech_to_speech", %{id: model}) do
     with {:ok, offer} <- Vxpipe.CallEngine.Speech.Offerings.resolve(:sts, provider, model),
          do: {:ok, Vxpipe.CallEngine.Speech.TwoWay.voice_catalog(offer)}

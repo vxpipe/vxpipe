@@ -63,7 +63,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
 
   def describe(offer, public, response_start?) do
     profile = offer.session.profile()
-    turn = public.turn_control
+    turn = if profile.reasoning == :delegated, do: "provider", else: public.turn_control
 
     Descriptor.new(
       kind: :sts,

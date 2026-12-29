@@ -3,8 +3,6 @@ defmodule Vxpipe.Providers.OpenAI.GPTLive do
 
   @endpoint "wss://api.openai.com/v1/live/sessions"
   @model "gpt-live-1.2"
-  @voice_pattern ~r/\A[A-Za-z][A-Za-z0-9_-]*\z/
-  @backend_pattern ~r/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/
   @maximum_message_bytes 262_144
   @maximum_audio_bytes 65_536
   @maximum_text_bytes 65_536
@@ -13,6 +11,7 @@ defmodule Vxpipe.Providers.OpenAI.GPTLive do
   @derive {Inspect, only: [:model, :voice, :backend_model]}
   defstruct @enforce_keys ++
               [
+                :speech_ref,
                 endpoint: @endpoint,
                 input_sample_rate: 24_000,
                 output_sample_rate: 24_000,
@@ -20,52 +19,47 @@ defmodule Vxpipe.Providers.OpenAI.GPTLive do
                 tools: []
               ]
 
-  alias Vxpipe.CallEngine.Speech.Model
+  alias Vxpipe.CallEngine.Speech.{Models, Offering, TwoWay}
+  alias Vxpipe.Providers.OpenAI.GPTLiveSession
 
-  def default_backend("gpt-live-1"), do: "gpt-5"
-  def default_backend(_model), do: "gpt-6-luna"
-
-  def models do
-    [
-      Model.new(@model, "GPT-Live 1.2", true, Model.free_voice("marin")),
-      Model.new("gpt-live-1.1", "GPT-Live 1.1", false, Model.free_voice("marin")),
-      Model.new("gpt-live-1", "GPT-Live 1", false, Model.free_voice("marin"))
-    ]
+  def offerings do
+    Offering.direct(:sts, :openai, __MODULE__, [
+      Offering.entry(@model, Models.GPTLive, :live_1_2, true),
+      Offering.entry("gpt-live-1.1", Models.GPTLive, :live_1_1, false),
+      Offering.entry("gpt-live-1", Models.GPTLive, :live_1, false)
+    ])
   end
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- length(options) == length(Enum.uniq(Keyword.keys(options))),
-         {:ok, options} <-
-           Keyword.validate(options,
-             model: @model,
-             voice: "marin",
-             backend_model: default_backend(Keyword.get(options, :model, @model)),
-             input_sample_rate: 24_000,
-             output_sample_rate: 24_000
-           ),
-         model <- Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         voice when is_binary(voice) <- Keyword.fetch!(options, :voice),
-         true <- byte_size(voice) in 1..64 and Regex.match?(@voice_pattern, voice),
-         backend when is_binary(backend) <- Keyword.fetch!(options, :backend_model),
-         true <- byte_size(backend) in 1..128 and Regex.match?(@backend_pattern, backend),
-         24_000 <- Keyword.fetch!(options, :input_sample_rate),
-         24_000 <- Keyword.fetch!(options, :output_sample_rate) do
-      {:ok,
-       %{
-         model: model,
-         voice: voice,
-         backend_model: backend,
-         input_sample_rate: 24_000,
-         output_sample_rate: 24_000
-       }}
-    else
-      _invalid -> {:error, :invalid_configuration}
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @model)
+
+  def speech_protocol,
+    do: TwoWay.protocol(GPTLiveSession, %{named: Vxpipe.CallEngine.VoiceCatalog.NamedVoices})
+
+  def default_backend(id) do
+    case offering(model: id) do
+      {:ok, offer} -> offer.rules.backend_default
+      _ -> nil
     end
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: TwoWay.validate(offer, options)
+  end
+
+  def public_settings(_offer, public), do: public
+
+  def settings(config),
+    do: [
+      model: config.model,
+      voice: config.voice,
+      backend_model: config.backend_model,
+      input_sample_rate: config.input_sample_rate,
+      output_sample_rate: config.output_sample_rate
+    ]
+
+  def activate(config, activation, tools),
+    do: %{config | system_prompt: activation.system_prompt, tools: tools}
 
   def new(options) when is_list(options) do
     with true <- Keyword.keyword?(options),
@@ -91,7 +85,8 @@ defmodule Vxpipe.Providers.OpenAI.GPTLive do
   def new(_options), do: {:error, :invalid_configuration}
 
   def validate(%__MODULE__{endpoint: @endpoint} = config) do
-    options = config |> Map.from_struct() |> Map.delete(:endpoint) |> Map.to_list()
+    config = %{config | speech_ref: nil}
+    options = config |> Map.from_struct() |> Map.drop([:endpoint, :speech_ref]) |> Map.to_list()
 
     case new(options) do
       {:ok, ^config} -> :ok
@@ -100,17 +95,6 @@ defmodule Vxpipe.Providers.OpenAI.GPTLive do
   end
 
   def validate(_config), do: {:error, :invalid_configuration}
-
-  def pcm_format do
-    %{
-      encoding: :linear16,
-      container: :raw,
-      sample_rate: 24_000,
-      channels: 1,
-      byte_order: :little,
-      signed?: true
-    }
-  end
 
   def connection_options(%__MODULE__{} = config),
     do: %{url: config.endpoint, headers: [{"authorization", "Bearer " <> config.api_key}]}
