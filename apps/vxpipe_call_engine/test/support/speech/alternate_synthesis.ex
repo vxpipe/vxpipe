@@ -24,6 +24,10 @@ defmodule Vxpipe.CallEngine.Speech.AlternateSynthesis do
      [languages: [], language_default: "input_text", named_only: true]},
     {"fish_audio", "s2.1-pro", Models.FishS2, :pro_2_1, [sample_rates: [16_000]]},
     {"sarvam", "bulbul:v4-flash", Models.Bulbul, :flash_v4, []},
+    {"inworld", "inworld-tts-2", Models.InworldTTS, :v2,
+     [protocol: __MODULE__.Words, sample_rates: [16_000, 24_000]]},
+    {"assemblyai", "assemblyai-tts-1", Models.AssemblyAITTS, :v1, [protocol: __MODULE__.Words]},
+    {"mistral", "voxtral-mini-tts-3-0", Models.VoxtralTTS, :mini_3, []},
     {"minimax", "speech-2.8-turbo", Models.MiniMaxSpeech, :turbo_2_8,
      [protocol: __MODULE__.Words]}
   ]

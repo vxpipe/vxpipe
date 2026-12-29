@@ -19,10 +19,10 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
   @external_resource Path.expand("../../../fixtures/speech/installed.json", __DIR__)
   @choices for row <- @external_resource |> File.read!() |> JSON.decode!(),
                row["capability"] == "tts",
-               row["provider"] in ~w(google zenmux fish_audio sarvam minimax),
+               row["provider"] in ~w(google zenmux fish_audio sarvam minimax inworld assemblyai mistral),
                do: {row["provider"], row["model"]}
 
-  test "all request models can run on a second host without joining the installed catalog" do
+  test "a second host serves request and context models without joining the installed catalog" do
     assert {:ok, direct} = AlternateSynthesis.offerings()
     assert {:ok, reversed} = AlternateSynthesis.offerings(:reverse)
     assert reversed == Enum.reverse(direct)
@@ -92,6 +92,15 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
     end
   end
 
+  test "a text-driven direct session can use an explicit language on a second protocol" do
+    offer = guest("mistral")
+    assert {:ok, {AlternateSynthesis, public}, _, _} = prepare(offer, %{languages: ["fr"]})
+    assert public[:language] == "fr"
+    assert {:ok, direct} = Offerings.resolve(:tts, "mistral", "voxtral-mini-tts-3-0")
+    assert direct.protocol.speech_protocol().language_source == :input_text
+    assert {:error, _} = direct.protocol.public_options(language: "fr")
+  end
+
   test "a single offering limits rates while a sibling keeps both and the direct source is unchanged" do
     fish = guest("fish_audio")
     sarvam = guest("sarvam")
@@ -124,7 +133,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
     assert :ok = Session.ack_audio(session, audio)
     assert %Event{request_ref: ^request} = event(session, :completed)
 
-    if ctx.host == "minimax" do
+    if ctx.host in ["minimax", "assemblyai", "inworld"] do
       assert_receive {:vxpipe_tts_timing, ^session, ^request, {:word, [{^text, 0, 1}]}}, 1000
     else
       refute_received {:vxpipe_tts_timing, ^session, ^request, _}
