@@ -107,14 +107,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
     )
   end
 
-  defp validate_options(Deepgram.STTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Deepgram.STTSocket,
-      wire_options: []
-    )
-  end
-
   defp validate_options(GoogleSTTSession, :speech_to_text, settings) do
     Keyword.validate(settings,
       media_ingress: nil,
@@ -296,6 +288,18 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
               Vxpipe.Providers.FishAudio.LiveSession
             ],
        do: Keyword.validate(settings, [])
+
+  defp validate_options(provider, :speech_to_text, settings) do
+    if Code.ensure_loaded?(provider) and function_exported?(provider, :offerings, 0) do
+      Keyword.validate(settings,
+        media_ingress: nil,
+        wire_module: provider.wire_module(),
+        wire_options: []
+      )
+    else
+      {:error, :invalid_speech_runtime_options}
+    end
+  end
 
   defp validate_options(_provider, _kind, _settings),
     do: {:error, :invalid_speech_runtime_options}

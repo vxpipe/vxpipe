@@ -96,7 +96,10 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferings do
 
   defp valid_limits?(host, settings) do
     is_list(host.protocols) and settings.protocol in host.protocols and
-      implements?(settings.protocol, features: 0) and
+      implements?(
+        settings.protocol,
+        Vxpipe.CallEngine.Speech.STTProtocol.behaviour_info(:callbacks)
+      ) and
       settings.encodings != [] and subset?(settings.encodings, host.encodings) and
       subset?(settings.controls, host.controls) and within?(settings.max_hints, host.max_hints) and
       is_boolean(settings.vad) and is_boolean(host.vad) and (host.vad or not settings.vad) and

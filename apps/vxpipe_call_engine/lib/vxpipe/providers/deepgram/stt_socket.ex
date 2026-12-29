@@ -2,6 +2,7 @@ defmodule Vxpipe.Providers.Deepgram.STTSocket do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Speech.Socket
+  alias Vxpipe.CallEngine.Speech.Protocols.Flux
 
   @behaviour Socket
 
@@ -15,10 +16,10 @@ defmodule Vxpipe.Providers.Deepgram.STTSocket do
   end
 
   def force_end_turn(socket),
-    do: Socket.send_frame(socket, {:text, JSON.encode!(%{"type" => "ForceEndTurn"})})
+    do: Socket.send_frame(socket, {:text, Flux.finalize_frame()})
 
   def close(socket) do
-    Socket.close(socket, JSON.encode!(%{"type" => "CloseStream"}))
+    Socket.close(socket, Flux.close_frame())
   end
 
   @impl true

@@ -40,7 +40,8 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     assert [
              config: stt_config,
              wire_module: Vxpipe.Providers.Deepgram.STTSocket,
-             wire_options: []
+             wire_options: [],
+             stt_binding: %Vxpipe.CallEngine.Speech.STTBinding{}
            ] = stt.provider_private
 
     assert stt_config.api_key == "deepgram-tenant-private-marker"
@@ -521,7 +522,8 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     assert [
              config: configuration,
              wire_module: Vxpipe.Providers.Deepgram.STTSocket,
-             wire_options: []
+             wire_options: [],
+             stt_binding: %Vxpipe.CallEngine.Speech.STTBinding{}
            ] =
              runtime.provider_private
 
