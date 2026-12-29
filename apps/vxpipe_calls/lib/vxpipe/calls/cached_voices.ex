@@ -50,12 +50,8 @@ defmodule Vxpipe.Calls.CachedVoices do
       :describe ->
         {:ok, Map.merge(description(scope, voices), %{cached: true, freshness: freshness(row)})}
 
-      {:get, "brian"}
-      when scope.provider == "elevenlabs" and scope.capability == "speech_to_speech" ->
-        {:ok, %{id: "brian", name: "Brian", attributes: []}}
-
       {:get, id} ->
-        {:ok, Enum.find(voices, &(&1.id == id))}
+        VoiceCatalog.cached_get(scope, id, voices)
 
       :list ->
         with {:ok, parsed} <- Query.parse(query, description(scope, voices).filters),

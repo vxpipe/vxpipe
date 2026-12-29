@@ -49,10 +49,19 @@ defmodule Vxpipe.Providers.ElevenLabs.Voices do
 
   # The official Realtime schema documents this named default; catalog choices
   # otherwise keep the account voice ID, never a name-derived slug.
-  def get(%{capability: "speech_to_speech"}, "brian", _payload, _options),
-    do: {:ok, %{id: "brian", name: "Brian", attributes: []}}
+  def preset(%{capability: "speech_to_speech"}, "brian"),
+    do: %{id: "brian", name: "Brian", attributes: []}
+
+  def preset(_, _), do: nil
 
   def get(scope, id, payload, options) do
+    case preset(scope, id) do
+      nil -> account_voice(scope, id, payload, options)
+      voice -> {:ok, voice}
+    end
+  end
+
+  defp account_voice(scope, id, payload, options) do
     case HTTP.get("https://api.elevenlabs.io/v1/voices/" <> id, headers(payload), %{}, options) do
       {:ok, body} ->
         with {:ok, entry} <- entry(body) do

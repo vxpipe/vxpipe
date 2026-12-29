@@ -4,6 +4,7 @@ defmodule Vxpipe.Providers.Google.Voices do
   alias Vxpipe.CallEngine.Speech.Models.GeminiLive
   @endpoint "https://generativelanguage.googleapis.com/v1beta/voices"
 
+  def language_codes(locales), do: locales
   def filters, do: [%{key: "language", label: "Language", type: "language"}]
 
   def list(_scope, query, payload, options) do

@@ -76,6 +76,22 @@ defmodule Vxpipe.Calls.VoiceCatalogTest do
     end
   end
 
+  test "Realtime built-in voices keep their name on a miss, fresh snapshot and stale snapshot" do
+    rows = [%{id: "brian", name: "Account voice", attributes: []}]
+    plug = fn _ -> flunk("built-in voice lookup reached the network") end
+
+    for id <- ~w(eleven_realtime_v1_mini eleven_realtime_v1_max),
+        state <- [:miss, :fresh, :stale] do
+      scope = %{@scope | provider: "elevenlabs", model: id, capability: "speech_to_speech"}
+      opts = voice_options(plug, state, rows)
+
+      assert {:ok, %{id: "brian", name: "Brian"}} =
+               VoiceCatalog.request(actor(), @tenant, scope, {:get, "brian"}, %{}, opts)
+
+      assert_received {:catalog_read, @key, @scope_key}
+    end
+  end
+
   test "a rotated ElevenLabs credential misses the old voice snapshot and cannot cross tenants" do
     scope = %{@scope | provider: "elevenlabs", model: @flash}
     plug = voice_plug(@multi, @flash)
