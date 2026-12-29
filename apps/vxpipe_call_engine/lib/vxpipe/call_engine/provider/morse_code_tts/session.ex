@@ -3,46 +3,15 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeTTS.Session do
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.TTSProvider
 
-  alias Vxpipe.CallEngine.Provider.MorseCode.{Config, Encoder}
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, TTSProvider}
+  alias Vxpipe.CallEngine.Provider.MorseCode.Encoder
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, TTSProvider}
+  alias Vxpipe.Providers.MorseCode.TTS
 
+  defdelegate offerings(), to: TTS
   @impl true
-  def models, do: [Vxpipe.CallEngine.Speech.Model.new("morse", "Morse", true)]
-
+  defdelegate models(), to: TTS
   @impl true
-  def configure(options) do
-    allowed = [:model | Config.option_keys()]
-
-    with true <- is_list(options) and Keyword.keyword?(options),
-         true <- length(Keyword.keys(options)) == length(Enum.uniq(Keyword.keys(options))),
-         true <- Enum.all?(Keyword.keys(options), &(&1 in allowed)),
-         {model, options} = Keyword.pop(options, :model, "morse"),
-         true <- Vxpipe.CallEngine.Speech.Model.supported?(models(), model),
-         {:ok, config} <- Config.new(options) do
-      Descriptor.new(
-        kind: :tts,
-        settings: config,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: config.sample_rate,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{
-          provider: :morse_code,
-          model: :morse_code,
-          provenance: :locally_measured
-        },
-        readiness: :initialized,
-        endpointing: :none,
-        cache_identity: :crypto.hash(:sha256, :erlang.term_to_binary({:morse_tts, 1, config}))
-      )
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
+  defdelegate configure(options), to: TTS, as: :new
 
   @impl true
   def start_link(options), do: TTSProvider.start_link(__MODULE__, options)

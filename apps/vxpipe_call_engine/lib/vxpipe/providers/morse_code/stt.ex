@@ -22,7 +22,7 @@ defmodule Vxpipe.Providers.MorseCode.STT do
         usage_model: :morse_code
       },
       transport: :local,
-      input: Models.MorseSTT,
+      input: Models.MorseOptions,
       controls: [:finite_input],
       sample_rates: Config.sample_rates(),
       max_hints: 0,

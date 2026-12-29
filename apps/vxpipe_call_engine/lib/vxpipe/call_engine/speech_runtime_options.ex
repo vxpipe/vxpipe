@@ -68,20 +68,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   end
 
   defp validate_options(
-         Vxpipe.CallEngine.Provider.MorseCodeTTS.Session,
-         :text_to_speech,
-         settings
-       ),
-       do: Keyword.validate(settings, maximum_requests: nil)
-
-  defp validate_options(
-         Vxpipe.Providers.MorseCode.TTSSession,
-         :text_to_speech,
-         settings
-       ),
-       do: Keyword.validate(settings, maximum_requests: nil)
-
-  defp validate_options(
          Vxpipe.Providers.MorseCode.STSSession,
          :speech_to_speech,
          settings

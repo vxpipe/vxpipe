@@ -6,6 +6,7 @@ defmodule Vxpipe.CallEngine.Provider.MorseCode.Config do
   @default_maximum_utterance_ms 60_000
   @maximum_configured_audio_bytes 16_777_216
   @maximum_configured_text_bytes 4_096
+  @default_sample_rate 16_000
   @sample_rates [8_000, 16_000, 24_000, 48_000]
 
   @enforce_keys [
@@ -52,7 +53,7 @@ defmodule Vxpipe.CallEngine.Provider.MorseCode.Config do
       maximum_text_bytes: Keyword.get(options, :maximum_text_bytes, @default_maximum_text_bytes),
       maximum_utterance_ms:
         Keyword.get(options, :maximum_utterance_ms, @default_maximum_utterance_ms),
-      sample_rate: Keyword.get(options, :sample_rate, 16_000),
+      sample_rate: Keyword.get(options, :sample_rate, @default_sample_rate),
       unit_duration_ms: Keyword.get(options, :unit_duration_ms, 60),
       window_duration_ms: Keyword.get(options, :window_duration_ms, 10)
     }
@@ -66,6 +67,7 @@ defmodule Vxpipe.CallEngine.Provider.MorseCode.Config do
   def option_keys, do: Map.keys(Map.from_struct(__MODULE__.__struct__()))
 
   def sample_rates, do: @sample_rates
+  def default_sample_rate, do: @default_sample_rate
 
   defp valid?(config) do
     config.sample_rate in @sample_rates and

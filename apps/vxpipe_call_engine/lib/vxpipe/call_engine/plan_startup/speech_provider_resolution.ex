@@ -37,11 +37,8 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
       else: offering(:stt, provider, selection)
   end
 
-  defp target(provider, selection, :text_to_speech) do
-    if Offering.implements?(provider, offerings: 0),
-      do: offering(:tts, provider, selection),
-      else: {:ok, provider}
-  end
+  defp target(provider, selection, :text_to_speech),
+    do: offering(:tts, provider, selection)
 
   defp target(provider, _, _), do: {:ok, provider}
 
@@ -96,13 +93,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
   end
 
   def usage_provider(_tenant, _selection, _unavailable), do: {:error, :invalid_usage_identity}
-
-  defp configure_provider(provider, options, :text_to_speech) do
-    case provider.configure(options) do
-      {:ok, _descriptor} -> {:ok, options}
-      {:error, _reason} = error -> error
-    end
-  end
 
   defp configure_provider(provider, options, :speech_to_speech) do
     Vxpipe.CallEngine.SpeechToSpeechRuntime.configure(provider, options)

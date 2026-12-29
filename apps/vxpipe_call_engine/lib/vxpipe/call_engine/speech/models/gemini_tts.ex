@@ -13,6 +13,7 @@ defmodule Vxpipe.CallEngine.Speech.Models.GeminiTTS do
       sample_rates: [24_000],
       languages: @languages,
       language_default: "automatic",
+      input_text_fallback?: true,
       timing: :untimed_socket
     }
   end

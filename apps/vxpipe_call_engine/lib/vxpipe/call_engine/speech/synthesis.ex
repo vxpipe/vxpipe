@@ -26,6 +26,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
                 languages: [],
                 language_default: nil,
                 language_required?: false,
+                input_text_fallback?: false,
                 preference: nil,
                 rate_option?: false,
                 input: __MODULE__
@@ -66,7 +67,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     %{
       capability: :tts,
       session: session,
-      input: __MODULE__,
+      input: Keyword.get(limits, :input, __MODULE__),
       auth: Keyword.get(limits, :auth, :api_key),
       provenance: :locally_measured,
       cache: cache,
@@ -102,8 +103,28 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
   @doc false
   def finite_voices?(named, nonempty), do: named and nonempty
 
+  defp voice_catalog?(:none, named), do: not named
   defp voice_catalog?(:finite, named), do: named
   defp voice_catalog?(catalog, _), do: Offering.implements?(catalog, filters: 0, list: 4, get: 4)
+
+  @doc false
+  def local_stream?(completion, timing, interruption, readiness),
+    do:
+      completion == :encoded and timing == :untimed_control and interruption == :cancel and
+        readiness == :initialized
+
+  defp transport?(%{
+         transport: :local,
+         auth: %LocalBinding{},
+         provenance: :locally_measured,
+         completion: completion,
+         timing: timing,
+         interruption: interruption,
+         readiness: readiness,
+         voice_catalog: :none,
+         language_source: :none
+       }),
+       do: local_stream?(completion, timing, interruption, readiness)
 
   defp transport?(%{
          transport: {:request, driver},
@@ -127,6 +148,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
 
   def transport(offer, options) do
     case offer.protocol.speech_protocol().transport do
+      :local -> Keyword.validate(options, [])
       {:request, _} -> RequestTTSProvider.transport(offer, options)
       {:context, _} -> ContextTTSProvider.transport(offer, options)
       {:persistent, _} -> PersistentTTSProvider.transport(offer, options)
@@ -163,6 +185,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
 
   def compatible?(rules, protocol) do
     rules.input == protocol.input and rules.timing == protocol.timing and
+      is_nil(rules.voice_parameter) == (protocol.voice_catalog == :none) and
       language_source?(protocol.language_source, rules.language_required?, rules.languages != []) and
       voice_policy?(protocol.named_only, rules.named_only) and
       Offering.subset?(rules.sample_rates, protocol.sample_rates)
@@ -196,8 +219,18 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
        }),
        do: value not in original or value in choices
 
-  defp language_default?(%{language_default: "input_text", languages: []}, _), do: true
+  defp language_default?(%{language_default: "input_text", languages: languages}, rules),
+    do: input_text_fallback?(rules.input_text_fallback?, languages != [])
+
   defp language_default?(_, _), do: false
+
+  @doc false
+  def input_text_fallback?(allowed, listed), do: allowed == true and not listed
+
+  defp valid_default?(_, %{voice_parameter: nil} = rules),
+    do:
+      is_nil(rules.voice_default) and rules.voice_names == [] and not rules.named_only and
+        not rules.voice_required?
 
   defp valid_default?(entry, rules) do
     Offering.implements?(entry.model, valid_voice?: 2) and
@@ -213,6 +246,9 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       (is_nil(matcher) or Offering.implements?(matcher, hints: 2) or
          Offering.implements?(matcher, hints: 3)) and
       case profile.transport do
+        :local ->
+          true
+
         {:request, driver} ->
           RequestTTSProvider.driver?(offer.protocol, driver, offer.rules.timing)
 
@@ -241,6 +277,8 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     catalog = offer.protocol.speech_protocol().voice_catalog
     Model.new(offer.id, offer.rules.name, offer.default, picker(offer, catalog))
   end
+
+  defp picker(_, :none), do: nil
 
   defp picker(%{rules: rules, model: model}, :finite) do
     values =
@@ -338,12 +376,18 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     with true <- Offering.keywords?(options),
          {:ok, public} <- offer.rules.input.public_options(offer, options),
          true <- public.model == offer.id and public.sample_rate in offer.rules.sample_rates,
-         true <- valid_voice?(offer, Map.fetch!(public, offer.rules.voice_parameter)) do
+         true <- valid_selected_voice?(offer, public) do
       {:ok, public}
     else
       _ -> @invalid
     end
   end
+
+  defp valid_selected_voice?(%{rules: %{voice_parameter: nil}}, public),
+    do: not Map.has_key?(public, :voice) and not Map.has_key?(public, :speaker)
+
+  defp valid_selected_voice?(offer, public),
+    do: valid_voice?(offer, Map.fetch!(public, offer.rules.voice_parameter))
 
   def public_options(offer, options) do
     rules = offer.rules
@@ -392,13 +436,15 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
     end
   end
 
-  def describe(offer, public) do
+  def describe(offer, public), do: describe(offer, public, public)
+
+  def describe(offer, public, settings) do
     protocol = offer.protocol.speech_protocol()
     {tag, version} = protocol.cache
 
     Descriptor.new(
       kind: :tts,
-      settings: public,
+      settings: settings,
       format: %{
         encoding: :linear16,
         container: :raw,
@@ -414,7 +460,7 @@ defmodule Vxpipe.CallEngine.Speech.Synthesis do
       },
       readiness: protocol.readiness,
       endpointing: :none,
-      cache_identity: :crypto.hash(:sha256, :erlang.term_to_binary({tag, version, public}))
+      cache_identity: :crypto.hash(:sha256, :erlang.term_to_binary({tag, version, settings}))
     )
   end
 end

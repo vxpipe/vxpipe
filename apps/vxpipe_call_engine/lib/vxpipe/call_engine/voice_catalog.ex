@@ -79,7 +79,7 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
 
     with {:ok, speech} <- Vxpipe.Providers.Registry.resolve_capability(provider, kind),
          %{} = model <- Enum.find(speech.models(), &(&1.id == id)),
-         {:ok, adapter} <- adapter(provider, capability, model) do
+         {:ok, adapter} when adapter != :none <- adapter(provider, capability, model) do
       {:ok, model, adapter}
     else
       _ -> {:error, :invalid_voice_scope}

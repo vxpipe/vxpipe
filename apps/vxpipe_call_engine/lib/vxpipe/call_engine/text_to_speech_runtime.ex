@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.Speech.NativeBinding
+  alias Vxpipe.CallEngine.Speech.{LocalBinding, NativeBinding}
   @derive {Inspect, only: [:maximum_requests, :asset_cache_identity]}
   @enforce_keys [
     :provider,
@@ -29,19 +29,7 @@ defmodule Vxpipe.CallEngine.TextToSpeechRuntime do
   def provider({provider, config}, settings) when is_struct(config),
     do: NativeBinding.runtime(:tts, provider, config, settings)
 
-  def provider({provider, options} = selected, settings) do
-    with false <- function_exported?(provider, :offerings, 0),
-         nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         nil <- Keyword.get(settings, :wire_module),
-         nil <- Keyword.get(settings, :wire_options),
-         true <- function_exported?(provider, :configure, 1),
-         {:ok, %{kind: :tts} = descriptor} <- provider.configure(options) do
-      {:ok, selected, [], descriptor}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
+  def provider(selected, settings), do: LocalBinding.runtime(:tts, selected, settings)
 
   # Public descriptors exclude private origins. Host-specific opening audio
   # must still be partitioned by the endpoint used for the request.

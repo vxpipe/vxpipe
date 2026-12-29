@@ -118,9 +118,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   def adapter(%CapabilitySelection{kind: :speech_to_speech, provider: "morse_code"}),
     do: Registry.resolve_capability("morse_code", :sts)
 
-  def adapter(%CapabilitySelection{kind: :text_to_speech, provider: "morse_code"}),
-    do: Registry.resolve_capability("morse_code", :tts)
-
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: provider}) do
     with {:ok, _} <- Vxpipe.CallEngine.Speech.STTOfferings.installed(provider),
          do: Registry.resolve_capability(provider, :stt)
@@ -160,13 +157,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
          options
        ) do
     validate_provider(Vxpipe.Providers.MorseCode.STSSession, options)
-  end
-
-  defp validate_speech(
-         %{provider: "morse_code", credential_name: nil, kind: :text_to_speech},
-         options
-       ) do
-    validate_provider(Vxpipe.Providers.MorseCode.TTSSession, options)
   end
 
   defp validate_speech(%{provider: "openai", kind: :speech_to_speech}, options) do

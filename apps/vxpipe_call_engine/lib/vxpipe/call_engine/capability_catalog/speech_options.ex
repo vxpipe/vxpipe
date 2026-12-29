@@ -90,15 +90,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     end
   end
 
-  def speech_options(%CapabilitySelection{
-        kind: :text_to_speech,
-        provider: "morse_code",
-        credential_name: nil,
-        model: "morse",
-        options: input
-      }),
-      do: normalize(input, MorseConfig.option_keys())
-
   def speech_options(%CapabilitySelection{kind: :speech_to_speech, provider: "morse_code"}) do
     {:error, :unsupported_capability}
   end

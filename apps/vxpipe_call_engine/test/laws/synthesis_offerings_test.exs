@@ -10,6 +10,26 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
 
   @moduletag :laws
 
+  # Local synthesis emits untimed PCM and cancels in the encoder.
+  laws "only initialized untimed encoding can use local synthesis" do
+    law(local(),
+      expects: Synthesis.local_stream?(:encoded, :untimed_control, :cancel, :initialized)
+    )
+
+    law(no_socket(),
+      expects: not Synthesis.local_stream?(:encoded, :untimed_socket, :cancel, :initialized)
+    )
+
+    law(no_encoder_drain(),
+      expects: not Synthesis.local_stream?(:encoded, :untimed_control, :drain, :initialized)
+    )
+
+    law(no_provider(),
+      expects:
+        not Synthesis.local_stream?(:encoded, :untimed_control, :cancel, :provider_acknowledged)
+    )
+  end
+
   # Whether the catalog declares a finite list and whether its model enforces it.
   laws "a fixed synthesis picker is backed by an enforced, nonempty voice list" do
     law(fixed(), expects: Synthesis.finite_voices?(true, true))
@@ -101,6 +121,13 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
     law(translated_name(), expects: NativeBinding.bound?({:wire, 16_000}, {:wire, 16_000}))
     law(public_name(), expects: not NativeBinding.bound?({:wire, 16_000}, {:public, 16_000}))
     law(other_rate(), expects: not NativeBinding.bound?({:wire, 24_000}, {:wire, 16_000}))
+  end
+
+  # The host can indicate language inference only if its model supports it.
+  laws "a fallback to input text needs permission and no explicit choices" do
+    law(text_fallback(), expects: Synthesis.input_text_fallback?(true, false))
+    law(undeclared_fallback(), expects: not Synthesis.input_text_fallback?(false, false))
+    law(explicit_choices(), expects: not Synthesis.input_text_fallback?(true, true))
   end
 
   # A model may name supported text languages without a socket language field.

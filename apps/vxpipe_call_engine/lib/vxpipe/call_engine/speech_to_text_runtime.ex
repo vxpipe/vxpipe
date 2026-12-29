@@ -60,7 +60,10 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
     end
   end
 
-  def provider(selected, settings), do: LocalBinding.runtime(selected, settings, [:media_ingress])
+  def provider(selected, settings) do
+    with {:ok, public, private, _} <- LocalBinding.runtime(:stt, selected, settings),
+         do: {:ok, public, private}
+  end
 
   def usage_identity(provider, config) when is_struct(config) do
     if STTBinding.stream?(provider) do

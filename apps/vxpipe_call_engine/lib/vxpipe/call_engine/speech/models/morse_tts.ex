@@ -1,6 +1,19 @@
 defmodule Vxpipe.CallEngine.Speech.Models.MorseTTS do
-  @moduledoc "Fixed 700 Hz Morse synthesis with untimed playback."
-  alias Vxpipe.CallEngine.Speech.Synthesis
+  @moduledoc "Adjustable Morse encoding and the fixed hosted 700 Hz synthesis profile."
+  alias Vxpipe.CallEngine.Provider.MorseCode.Config
+  alias Vxpipe.CallEngine.Speech.{Models.MorseOptions, Synthesis}
+
+  def variant(:local) do
+    %Synthesis{
+      name: "Morse",
+      voice_parameter: nil,
+      voice_default: nil,
+      sample_rate: Config.default_sample_rate(),
+      sample_rates: Config.sample_rates(),
+      input: MorseOptions,
+      timing: :untimed_control
+    }
+  end
 
   def variant(:v1) do
     %Synthesis{

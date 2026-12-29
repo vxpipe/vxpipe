@@ -81,16 +81,23 @@ defmodule Vxpipe.CallEngine.Speech.LocalBinding do
     end
   end
 
-  def runtime({provider, options} = selected, settings, allowed) do
-    with true <- Offering.keywords?(settings) and Keyword.keys(settings) -- allowed == [],
+  def runtime(kind, {provider, options} = selected, settings) do
+    with true <- Offering.keywords?(settings) and runtime_options?(kind, settings),
          true <- Offering.implements?(provider, offerings: 0, configure: 1),
          {:ok, catalog} <- provider.offerings(),
-         {:ok, descriptor} <- provider.configure(options),
+         {:ok, %{kind: ^kind} = descriptor} <- provider.configure(options),
          {:ok, offer} <- fetch(catalog, descriptor),
          true <- adapter?(offer, provider) do
-      {:ok, selected, []}
+      {:ok, selected, [], descriptor}
     else
       _ -> @invalid
     end
+  end
+
+  defp runtime_options?(:stt, settings), do: Keyword.keys(settings) -- [:media_ingress] == []
+
+  defp runtime_options?(:tts, settings) do
+    limit = Keyword.get(settings, :maximum_requests, 1)
+    Keyword.keys(settings) -- [:maximum_requests] == [] and is_integer(limit) and limit > 0
   end
 end
