@@ -33,7 +33,7 @@ jobs:
       - run: bin/build-image --verify vxpipe:pr
 
   publish:
-    if: github.event_name == 'release' && !github.event.release.prerelease && github.repository == 'vxpipe/vxpipe'
+    if: github.event_name == 'release' && github.repository == 'vxpipe/vxpipe'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -48,8 +48,9 @@ jobs:
       - name: Validate release tag and commit
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
-          bin/check-docker-release "$RELEASE_TAG"
+          bin/check-docker-release "$RELEASE_TAG" --prerelease "$PRERELEASE"
           echo "IMAGE=ghcr.io/vxpipe/vxpipe:$(cat VERSION)" >> "$GITHUB_ENV"
       - name: Build and verify the release
         run: bin/build-image --verify "$IMAGE"
@@ -65,7 +66,8 @@ jobs:
     # Dispatch skips publish. A release must have successfully published its image.
     if: >-
       !cancelled() && github.repository == 'vxpipe/vxpipe' &&
-      ((github.event_name == 'release' && !github.event.release.prerelease && needs.publish.result == 'success') ||
+      ((github.event_name == 'release' && !github.event.release.prerelease &&
+        !contains(github.event.release.tag_name, '-') && needs.publish.result == 'success') ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Exercise the publisher against a local GitHub CLI double.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cat > "$work/gh" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ "$*" == "api repos/vxpipe/vxpipe/releases/latest --jq .tag_name" ]]
+printf '%s\n' "$TAG"
+exit "${STATUS:-0}"
+STUB
+chmod +x "$work/gh"
+export PATH="$work:$PATH"
+file="$work/latest-version.txt"
+TAG=v1.20.3 bin/docs-latest-version "$file"
+printf '1.20.3\n' > "$work/expected"
+cmp "$work/expected" "$file"
+TAG=v1.20.3 bin/docs-latest-version "$file" v1.20.3
+cmp "$work/expected" "$file"
+
+reject() {
+  if TAG="$1" STATUS="$2" bin/docs-latest-version "$file" "${3:-}" 2>/dev/null; then
+    echo "Expected the publisher to reject the release" >&2
+    exit 1
+  fi
+  cmp "$work/expected" "$file"
+}
+
+reject 'v0.9.4-rc.2' 0
+reject 'v01.0.0' 0
+reject '1.2.3' 0
+reject $'v1.2.3\nv1.2.4' 0
+reject 'v2.3.4' 1
+# A delayed release run must never publish an older handbook.
+reject 'v2.3.4' 0 'v1.20.3'

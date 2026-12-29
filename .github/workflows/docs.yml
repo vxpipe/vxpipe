@@ -1,10 +1,8 @@
 name: Publish documentation
 
 on:
-  push:
-    paths:
-      - 'docs/**'
-      - '.github/workflows/docs.yml'
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -16,13 +14,20 @@ concurrency:
 
 jobs:
   publish:
-    if: github.repository == 'vxpipe/vxpipe' && github.ref_type == 'branch' && github.ref_name == (vars.DOCS_PUBLISH_BRANCH || 'main')
+    if: >-
+      github.repository == 'vxpipe/vxpipe' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease &&
+        !contains(github.event.release.tag_name, '-')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' &&
+        github.ref_name == (vars.DOCS_PUBLISH_BRANCH || 'main')))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Check out canonical documentation
         uses: actions/checkout@v7
         with:
+          # Use the released commit or the selected branch's commit for a manual run.
+          ref: ${{ github.sha }}
           path: source
           persist-credentials: false
 
@@ -41,14 +46,26 @@ jobs:
           cache: npm
           cache-dependency-path: site/package-lock.json
 
+      - name: Write the latest stable version for Console update checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          source/test/shell/docs-latest-version
+          source/bin/docs-latest-version site/public/latest-version.txt "$RELEASE_TAG"
+
       - name: Import and build the handbook
         working-directory: site
         run: |
           npm ci
           npm run docs:import -- ../source/docs
-          node --test test/skills.test.mjs
-          npm run skills:import
+          # Manual publications reuse the website's verified skill catalogue.
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            node --test test/skills.test.mjs
+            npm run skills:import
+          fi
           npm run build
+          cmp public/latest-version.txt dist/latest-version.txt
           cmp public/.well-known/agent-skills/index.json dist/.well-known/agent-skills/index.json
           test -s dist/en/docs/skills/index.html
           grep -q '^/docs/skills ' dist/_redirects
@@ -60,6 +77,7 @@ jobs:
           DOCS_SOURCE_SHA: ${{ github.sha }}
         run: |
           git add -- src/content/docs src/content/docs-locales.json src/content/docs-source.json public/docs-assets public/.well-known/agent-skills/index.json
+          git add -- public/latest-version.txt
           if git diff --cached --quiet; then
             echo 'Documentation is already current.'
             exit 0

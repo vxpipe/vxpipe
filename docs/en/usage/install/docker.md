@@ -19,6 +19,9 @@ the version number without the leading `v` (for example, `0.8.3`). The `latest`
 tag follows the latest stable GitHub Release after its image passes verification.
 Pin a version or digest for repeatable deployments.
 
+To try a prerelease, use the exact image tag from the release, for example
+`ghcr.io/vxpipe/vxpipe:0.8.4-rc.1`. The `latest` tag stays on the stable release.
+
 ## Configure the application
 
 In a private directory outside the checkout, save a copy of

@@ -123,27 +123,49 @@ access, external providers and media connectivity need separate checks.
 
 ### Publish the Docker image
 
-Pull requests to `main` build, scan and smoke-test the image without publishing it.
-Before creating a stable GitHub Release, merge the release commit into `main`,
-date its changelog and match the Git tag `vX.Y.Z` to the root `VERSION` and both SDK versions.
-You can check the release commit locally with a current `origin/main`.
+Publishing a GitHub Release starts the **Docker image** workflow. Pull requests
+to `main` build, scan and smoke-test the image. Branch and tag pushes alone
+leave the registry unchanged.
+
+Use the full version in `VERSION`, both SDK manifests, React's exact Core
+dependency, the Console assets package and the corresponding lockfiles.
+Date the changelog and merge the release commit into `main`. On that commit,
+with a current `origin/main`, validate the versions and create the local tag.
 
 ```shell
-bin/check-docker-release "v$(cat VERSION)"
+bin/release
 ```
 
-After the release changes have landed on `main`, `bin/release` creates the
-local tag from the committed `VERSION`. It does not push or publish anything.
+Only the Git tag has a leading `v`. The workflow checks the tag, GitHub
+prerelease setting and commit before building for Linux AMD64. It scans and
+smoke-tests the exact image before pushing to GHCR. Find its digest in the
+workflow summary and verify anonymous pulls before announcing the image.
 
-Publishing the GitHub Release triggers the Docker image workflow. It checks
-the tag and commit, builds for Linux AMD64, scans and smoke-tests the resulting
-image, then pushes it to `ghcr.io/vxpipe/vxpipe:X.Y.Z`. Mark the new stable
-release as latest on GitHub. Once the versioned push succeeds, the workflow
-tags the same image as `ghcr.io/vxpipe/vxpipe:latest` if GitHub still lists it
-as the latest release. This prevents a retry of an older release from moving
-the tag backwards. Find the digest in the workflow summary.
-A branch push, a tag alone or a prerelease does not publish an image. Verify
-anonymous pulls before announcing the image.
+#### Prerelease
+
+Use a [SemVer prerelease](https://semver.org/spec/v2.0.0.html#spec-item-9)
+such as `0.8.4-alpha.1`, `0.8.4-beta.2` or `0.8.4-rc.1` (release candidate).
+Increment the final number for another build. Leave the Railway example
+pinned to its stable image. For a committed `VERSION` of `0.8.4-rc.1`,
+publish the tag created above as a GitHub prerelease.
+
+```shell
+git push origin refs/tags/v0.8.4-rc.1
+gh release create v0.8.4-rc.1 --verify-tag --prerelease --generate-notes
+```
+
+This publishes only `ghcr.io/vxpipe/vxpipe:0.8.4-rc.1`. The floating
+`latest` tag, Railway template, website, handbook and `latest-version.txt`
+stay unchanged. To ship the final version, prepare a new release commit and
+tag such as `v0.8.4`.
+
+#### Stable release
+
+Use `X.Y.Z` and update the Railway reference image to match. Push the
+`vX.Y.Z` tag and publish a stable GitHub Release marked as latest. Once
+the versioned push succeeds, the workflow tags the same image as
+`ghcr.io/vxpipe/vxpipe:latest` if GitHub still lists it as the latest
+release. This prevents a retry of an older release from moving the tag backwards.
 
 ### Update the published Railway template
 
@@ -275,9 +297,8 @@ A regional `en-US` adds no benefit for this handbook. Add future languages to
 Keep code identifiers and URLs unchanged when translating.
 
 The website imports canonical content into `src/content/docs/<lang>/docs/`.
-Do not edit those generated copies. Publication is selected by the application
-repository's `DOCS_PUBLISH_BRANCH` variable: `docs` during this work, then `main`
-after merge.
+Edit the source in `docs/`. Preview builds and ordinary pushes leave the
+published handbook unchanged.
 
 From the sibling website checkout, preview canonical edits with:
 
@@ -295,30 +316,39 @@ generated `src/content/docs-source.json` records that revision.
 
 ## Publish and recover documentation
 
-The `Publish documentation` GitHub workflow imports and builds a documentation
-push from the selected branch, then commits the generated files to
-`HashNuke/vxpipe-web` on `main`. Its existing Cloudflare Workers Builds integration
-deploys that website commit. The workflow uses a write-enabled deploy key scoped
-to the website repository, stored as `DOCS_WEBSITE_DEPLOY_KEY` in the canonical
-repository's Actions secrets. Rotate the matching website deploy key and source
-secret together.
+Publishing a stable GitHub release runs **Publish documentation** using the
+release commit. The workflow checks that the tag still matches the latest
+stable release. Prereleases and ordinary branch or tag pushes do not publish
+the handbook.
 
-After merging this documentation work, switch the publishing source:
+To publish a documentation change between releases, open
+[Actions → Publish documentation](https://github.com/vxpipe/vxpipe/actions/workflows/docs.yml),
+choose **Run workflow**, select the publishing branch and confirm.
+The branch defaults to `main` and can be set with `DOCS_PUBLISH_BRANCH`.
+For the default branch, the same action is available from the GitHub CLI.
 
 ```shell
-gh variable set DOCS_PUBLISH_BRANCH --repo vxpipe/vxpipe --body main
+gh workflow run docs.yml --repo vxpipe/vxpipe --ref main
 ```
 
-This setting does not merge branches. Push a documentation change on `main` to
-publish from it; once the workflow is on the default branch, it can also be run
-manually through GitHub Actions.
+A manual run builds the handbook using the website's verified skill catalogue.
+It runs independently of application CI and leaves the release unchanged.
+Both paths publish the latest stable version at
+`https://vxpipe.com/latest-version.txt`. A tag such as `v0.8.3` produces the
+single line `0.8.3`. A failed lookup or invalid tag stops publication.
+
+After the website build passes, the workflow commits the generated content to
+`HashNuke/vxpipe-web` on `main`. Cloudflare Workers Builds deploys that website
+commit. The workflow uses a write-enabled deploy key scoped to the website,
+stored as `DOCS_WEBSITE_DEPLOY_KEY` in the canonical repository's Actions
+secrets. Rotate the website key and the source secret together.
 
 For a failed publication, inspect the `Publish documentation` run in the source
 repository. An import/build failure leaves the website branch unchanged. Fix
-broken links, frontmatter or build errors in their owning repository, then push
-the correction or rerun the failed run with `gh run rerun RUN_ID --failed --repo
-vxpipe/vxpipe`. A concurrent website push can reject the publisher's push; rerun
-to import onto the latest website revision. Never force-push generated content.
+broken links, frontmatter or build errors in their owning repository. Publish
+corrections manually or retry a transient failure with `gh run rerun RUN_ID --failed --repo
+vxpipe/vxpipe`. If a concurrent website push causes a conflict, rerun the
+publisher against the latest website revision. Never force-push generated content.
 
 After publication succeeds, check the website commit's Cloudflare build separately.
 A successful import is not proof of a successful hosted deployment. Confirm the

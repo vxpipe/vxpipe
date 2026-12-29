@@ -4,6 +4,11 @@
 
 ### Added
 
+- Try a prerelease with its exact container image tag, such as
+  `ghcr.io/vxpipe/vxpipe:0.8.4-rc.1`. Publishing a GitHub prerelease leaves
+  `latest`, Railway and the documentation website unchanged.
+- Check the latest stable VxPipe release at `https://vxpipe.com/latest-version.txt`.
+  The documentation workflow publishes the version as one line of plain text.
 - When a caller interrupts an agent, Call Details can show the spoken part
   of the reply. Vxpipe uses the model's timing or interruption receipt and
   the confirmed playback position to keep the next reply in context.
@@ -24,6 +29,9 @@
 
 ### Changed
 
+- The handbook publishes automatically with stable GitHub releases. Use
+  **Actions → Publish documentation → Run workflow** to publish corrections
+  between releases without running application CI.
 - Configure the language model with `defaults.capabilities.llm` or override it
   for one agent with `participants.<agent>.capabilities.llm`. Provider discovery
   and validation use the same `llm` key.

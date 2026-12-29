@@ -10,10 +10,14 @@ echo "$*" >> "$LOG"
 if [[ $1 == push && ${FAIL_PUSH:-} ]]; then exit 1; fi
 if [[ $1 == image ]]; then echo 'ghcr.io/vxpipe/vxpipe@sha256:example'; fi
 STUB
-printf '#!/bin/sh\necho "$LATEST"\n' > "$work/gh"
+printf '#!/bin/sh\necho gh >> "$LOG"\necho "$LATEST"\n' > "$work/gh"
 chmod +x "$work/docker" "$work/gh"
 export PATH="$work:$PATH" LOG="$work/log" GITHUB_STEP_SUMMARY="$work/summary"
-version=$(cat VERSION)
+mkdir "$work/bin"
+cp bin/publish-docker-release "$work/bin/"
+cd "$work"
+version=1.2.3
+echo "$version" > VERSION
 image="ghcr.io/vxpipe/vxpipe:$version"
 latest=ghcr.io/vxpipe/vxpipe:latest
 export LATEST="v$version"
@@ -26,3 +30,12 @@ if grep -q ':latest' "$LOG"; then exit 1; fi
 : > "$LOG"
 if FAIL_PUSH=1 bin/publish-docker-release; then exit 1; fi
 [[ $(cat "$LOG") == "push $image" ]]
+
+# Even a mistaken "latest" designation cannot promote a prerelease.
+: > "$LOG"
+: > "$GITHUB_STEP_SUMMARY"
+echo 1.2.4-rc.1 > VERSION
+candidate=ghcr.io/vxpipe/vxpipe:1.2.4-rc.1
+LATEST=v1.2.4-rc.1 bin/publish-docker-release
+grep -E '^(gh|push|tag)' "$LOG" | diff -u - <(echo "push $candidate")
+grep -Fxq 'ghcr.io/vxpipe/vxpipe@sha256:example' "$GITHUB_STEP_SUMMARY"

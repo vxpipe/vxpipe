@@ -3,6 +3,7 @@
 import copy
 import json
 from pathlib import Path
+import re
 import runpy
 import unittest
 from unittest.mock import Mock, patch
@@ -10,6 +11,13 @@ from unittest.mock import Mock, patch
 root = Path(__file__).resolve().parents[2]
 config = json.loads((root / "deploy/railway/template.json").read_text())
 version = (root / "VERSION").read_text().strip()
+# A candidate leaves the Railway template pinned to its previous stable image.
+if "-" in version:
+    service = next(item for item in config["services"].values() if item["name"] == "VxPipe")
+    pinned = re.fullmatch(r"ghcr\.io/vxpipe/vxpipe:(\d+\.\d+\.\d+)", service["source"]["image"])
+    if not pinned:
+        raise ValueError("The Railway reference must stay pinned to a stable image")
+    version = pinned[1]
 
 
 class OverviewTest(unittest.TestCase):
