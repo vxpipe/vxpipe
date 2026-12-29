@@ -24,6 +24,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateRecognition do
     %{
       capability: :stt,
       session: __MODULE__,
+      input: Recognition,
       transport: {:wire, NativeWire},
       auth: :api_key,
       controls: [],

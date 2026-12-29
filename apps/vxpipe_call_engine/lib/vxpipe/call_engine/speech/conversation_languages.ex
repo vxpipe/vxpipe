@@ -52,9 +52,10 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
         else: selection.model
 
     options =
-      if kind == :stt and selection.provider == "elevenlabs",
-        do: Map.delete(selection.options, "language_code"),
-        else: selection.options
+      case ModelLanguages.language_option(kind, selection.provider, model) do
+        nil -> selection.options
+        key -> Map.delete(selection.options, key)
+      end
 
     languages =
       case {kind, selection.provider, model} do
@@ -115,8 +116,6 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
 
   def resolve(preferences, :stt, provider, model)
       when {provider, model} in [
-             {"elevenlabs", "scribe_v2_realtime"},
-             {"elevenlabs", "scribe_v3_live"},
              {"assemblyai", "assemblyai-stt-3-7-realtime-agent"}
            ] do
     %{values: values} = ModelLanguages.descriptor(:stt, provider, model)

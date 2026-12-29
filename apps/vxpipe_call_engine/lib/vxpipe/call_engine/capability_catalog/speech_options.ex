@@ -7,7 +7,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
   alias Vxpipe.Providers.Cartesia.TTS, as: CartesiaTTS
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-  alias Vxpipe.Providers.ElevenLabs.Scribe
   alias Vxpipe.Providers.ElevenLabs.TTS, as: ElevenLabsTTS
   alias Vxpipe.Providers.FishAudio.STT, as: FishAudioSTT
   alias Vxpipe.Providers.FishAudio.TTS, as: FishAudioTTS
@@ -254,41 +253,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog.SpeechOptions do
     with {:ok, options} <- normalize(input, [:encoding, :sample_rate]),
          {:ok, public} <- FishAudioSTT.public_options(Keyword.put(options, :model, model)) do
       {:ok, [model: public.model, encoding: public.encoding, sample_rate: public.sample_rate]}
-    end
-  end
-
-  def speech_options(
-        %CapabilitySelection{
-          provider: "elevenlabs",
-          kind: :speech_to_text,
-          model: model,
-          options: input
-        } = selection
-      ) do
-    {input, secondary} =
-      case CapabilitySelection.languages(selection) do
-        [primary | secondary] -> {Map.put(input, "language_code", primary), secondary}
-        [] -> {input, []}
-      end
-
-    with {:ok, options} <- normalize(input, [:language_code]),
-         {:ok, public} <-
-           Scribe.public_options(
-             Keyword.merge(options,
-               model: model,
-               commit_strategy: :vad,
-               secondary_languages: secondary
-             )
-           ) do
-      {:ok,
-       [
-         model: public.model,
-         encoding: public.encoding,
-         sample_rate: public.sample_rate,
-         language_code: public.language_code,
-         secondary_languages: public.secondary_languages,
-         commit_strategy: public.commit_strategy
-       ]}
     end
   end
 

@@ -7,7 +7,6 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
   alias Vxpipe.CallEngine.Speech.{
     Silero.Detector,
     Channel,
-    Descriptor,
     Event,
     SessionTree,
     Silero,
@@ -60,44 +59,11 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
   @impl true
   defdelegate models(), to: Vxpipe.Providers.ElevenLabs.Scribe
 
+  defdelegate offerings(), to: Scribe
+  def wire_contract, do: [start_link: 1, send_audio: 2, commit: 1]
+
   @impl true
-  def configure(options) when is_list(options) do
-    if Keyword.keyword?(options) and Keyword.get(options, :commit_strategy, :manual) == :vad do
-      Vxpipe.Providers.ElevenLabs.ContinuousSTT.configure(options)
-    else
-      configure_manual(options)
-    end
-  end
-
-  def configure(_options), do: {:error, :invalid_configuration}
-
-  defp configure_manual(options) do
-    with {:ok, public} <- Scribe.public_options(options),
-         :manual <- public.commit_strategy do
-      Descriptor.new(
-        kind: :stt,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: 16_000,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{
-          provider: :elevenlabs,
-          model: public.model,
-          provenance: :locally_measured
-        },
-        readiness: :provider_acknowledged,
-        endpointing: :local_gap,
-        speech_start?: true
-      )
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
+  defdelegate configure(options), to: Scribe
 
   @impl true
   def start_link(options) do
@@ -131,21 +97,7 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
 
     with %Scribe{commit_strategy: :manual} <- config,
          {:ok, descriptor} <-
-           configure(
-             Map.to_list(
-               Map.take(
-                 config,
-                 [
-                   :model,
-                   :encoding,
-                   :sample_rate,
-                   :language_code,
-                   :secondary_languages,
-                   :commit_strategy
-                 ]
-               )
-             )
-           ),
+           configure(Scribe.settings(config)),
          true <- descriptor == Keyword.fetch!(options, :descriptor),
          :ok <- Channel.bind(channel) do
       {:ok,

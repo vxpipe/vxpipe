@@ -94,9 +94,6 @@ defmodule Vxpipe.CallEngine.PlanStartup.SpeechProviderResolution do
       Vxpipe.Providers.FishAudio.STTSession ->
         Vxpipe.Providers.FishAudio.STT.new(options)
 
-      Vxpipe.Providers.ElevenLabs.STTSession ->
-        Vxpipe.Providers.ElevenLabs.Scribe.new(options)
-
       Vxpipe.Providers.MorseCodeApi.STTSession ->
         Vxpipe.Providers.MorseCodeApi.STT.new(options)
 

@@ -5,9 +5,17 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
 
   @enforce_keys [:name, :languages, :max_hints, :controls]
   defstruct @enforce_keys ++
-              [vad: true, preference: :standard, detected: [], numeric_rate?: false]
+              [
+                vad: true,
+                preference: :standard,
+                detected: [],
+                numeric_rate?: false,
+                aliases: [],
+                input: __MODULE__,
+                language_option: nil
+              ]
 
-  @controls [:finite_input, :force_end_turn, :eager_end, :resume]
+  @controls [:finite_input, :force_end_turn, :frame_input, :eager_end, :resume]
   @fields [:languages, :max_hints, :controls, :vad]
   @invalid {:error, :invalid_configuration}
   @format %{
@@ -25,6 +33,7 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
         capability: :stt,
         session: session,
         auth: auth,
+        input: input,
         transport: {:wire, wire},
         controls: controls,
         vad: vad,
@@ -33,12 +42,14 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
         readiness: readiness,
         endpointing: endpointing
       }) do
-    valid_auth?(auth) and Offering.wire?(session, wire) and
+    valid_auth?(auth) and Offering.implements?(input, selection: 2, public_options: 2) and
+      Offering.wire?(session, wire) and
       is_boolean(vad) and allowed_hints?(max_hints, :all) and
       Offering.subset?(controls, @controls) and
       readiness in [:initialized, :provider_acknowledged] and
       endpointing in [:provider_semantic, :provider_gap, :local_gap, :inferred_gap] and
       valid_boundary?(boundary) and Offering.session?(session, STTProvider) and
+      (:frame_input not in controls or function_exported?(session, :push_frame, 2)) and
       (:finite_input not in controls or function_exported?(session, :finish_input, 1)) and
       (:force_end_turn not in controls or function_exported?(session, :input_activity, 2))
   end
@@ -73,10 +84,15 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   end
 
   def compatible?(rules, protocol) do
-    permits_vad?(protocol.vad, rules.vad) and
+    same_input?(rules.input, protocol.input) and
+      permits_vad?(protocol.vad, rules.vad) and
       allowed_hints?(rules.max_hints, protocol.max_hints) and
       Offering.subset?(rules.controls, protocol.controls)
   end
+
+  # Narrowing commands does not change the settings accepted by a protocol.
+  @doc false
+  def same_input?(model, protocol), do: model == protocol
 
   @doc false
   def permits_vad?(allowed, requested),
@@ -89,7 +105,8 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
          true <- Offering.subset?(result.controls, rules.controls),
          true <- allowed_hints?(result.max_hints, rules.max_hints),
          true <- permits_vad?(rules.vad, result.vad) do
-      {:ok, result}
+      aliases = if result.languages == rules.languages, do: rules.aliases, else: []
+      {:ok, %{result | aliases: aliases}}
     else
       _ -> @invalid
     end
@@ -134,38 +151,58 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
 
   defp language(tag, :standard), do: tag
 
-  def selection_options(offer, selection) do
-    input = selection.options
+  def valid_hints?(rules, hints) do
+    Offering.subset?(hints, rules.languages ++ rules.aliases) and
+      allowed_hints?(length(hints), rules.max_hints)
+  end
 
-    with true <- is_map(input) and Map.keys(input) -- ["sample_rate", "encoding"] == [],
-         true <- permits_vad?(offer.rules.vad, selection.vad),
-         options = [
-           model: offer.id,
-           languages: CapabilitySelection.languages(selection),
-           sample_rate: Map.get(input, "sample_rate", 16_000),
-           encoding: Map.get(input, "encoding", :linear16)
-         ],
-         {:ok, public} <- public_options(offer, options) do
+  def selection_options(offer, selection) do
+    with true <- is_map(selection.options) and permits_vad?(offer.rules.vad, selection.vad),
+         {:ok, options} <- offer.rules.input.selection(offer, selection),
+         {:ok, public} <- validate(offer, options) do
       {:ok, offer.protocol.settings(public)}
     else
       _ -> {:error, :unsupported_capability}
     end
   end
 
-  def public_options(offer, options) do
+  def selection(offer, selection) do
+    input = selection.options
+
+    if Map.keys(input) -- ["sample_rate", "encoding"] == [] do
+      {:ok,
+       [
+         model: offer.id,
+         languages: CapabilitySelection.languages(selection),
+         sample_rate: Map.get(input, "sample_rate", 16_000),
+         encoding: Map.get(input, "encoding", :linear16)
+       ]}
+    else
+      @invalid
+    end
+  end
+
+  def validate(offer, options) do
     with true <- Offering.keywords?(options),
-         {:ok, opts} <-
+         {:ok, public} <- offer.rules.input.public_options(offer, options),
+         true <-
+           public.model == offer.id and public.encoding == :linear16 and
+             valid_rate?(public.sample_rate, offer.rules) do
+      {:ok, public}
+    else
+      _ -> @invalid
+    end
+  end
+
+  def public_options(offer, options) do
+    with {:ok, opts} <-
            Keyword.validate(options,
              model: offer.id,
              sample_rate: 16_000,
              encoding: :linear16,
              languages: []
            ),
-         true <-
-           opts[:model] == offer.id and opts[:encoding] == :linear16 and
-             valid_rate?(opts[:sample_rate], offer.rules),
-         true <- Offering.subset?(opts[:languages], offer.rules.languages),
-         true <- allowed_hints?(length(opts[:languages]), offer.rules.max_hints) do
+         true <- valid_hints?(offer.rules, opts[:languages]) do
       {:ok, Map.new(opts)}
     else
       _ -> @invalid
@@ -176,26 +213,32 @@ defmodule Vxpipe.CallEngine.Speech.Recognition do
   defp valid_rate?(rate, _rules), do: rate === 16_000
 
   def configure(offer, options) do
-    with {:ok, public} <- public_options(offer, options) do
-      protocol = offer.protocol.speech_protocol()
+    with {:ok, public} <- validate(offer, options), do: describe(offer, public)
+  end
 
-      Descriptor.new(
-        kind: :stt,
-        settings: public,
-        format: @format,
-        usage_identity: %{
-          provider: offer.provider,
-          model: offer.id,
-          provenance: :locally_measured
-        },
-        readiness: protocol.readiness,
-        endpointing: protocol.endpointing,
-        finite_input?: :finite_input in offer.rules.controls,
-        speech_start?: true,
-        eager_end?: :eager_end in offer.rules.controls,
-        resume?: :resume in offer.rules.controls,
-        speech_start_evidence: Map.get(protocol, :speech_start_evidence)
-      )
-    end
+  def describe(offer, public, overrides \\ []) do
+    protocol = offer.protocol.speech_protocol()
+    controls = offer.rules.controls -- Keyword.get(overrides, :without, [])
+
+    Descriptor.new(
+      kind: :stt,
+      settings: public,
+      format: @format,
+      usage_identity: %{
+        provider: offer.provider,
+        model: offer.id,
+        provenance: :locally_measured
+      },
+      readiness: protocol.readiness,
+      endpointing: Keyword.get(overrides, :endpointing, protocol.endpointing),
+      frame_input?: :frame_input in controls,
+      turn_finalize?: :force_end_turn in controls,
+      finite_input?: :finite_input in controls,
+      speech_start?: true,
+      eager_end?: :eager_end in controls,
+      resume?: :resume in controls,
+      speech_start_evidence:
+        Keyword.get(overrides, :speech_start_evidence, Map.get(protocol, :speech_start_evidence))
+    )
   end
 end

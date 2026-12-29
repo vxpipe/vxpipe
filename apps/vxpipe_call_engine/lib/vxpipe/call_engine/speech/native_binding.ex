@@ -122,7 +122,7 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
   end
 
   defp selected_transport(options),
-    do: options |> Keyword.take([:wire_module, :wire_options]) |> Map.new()
+    do: options |> Keyword.take([:wire_module, :wire_options, :activity_options]) |> Map.new()
 
   defp transport(offer, settings) do
     with {:wire, default} <- offer.protocol.speech_protocol().transport,
@@ -132,11 +132,21 @@ defmodule Vxpipe.CallEngine.Speech.NativeBinding do
            Keyword.get(settings, :wire_module, default),
          true <- Offering.wire?(offer.session, module),
          options = Keyword.get(settings, :wire_options, []),
-         true <- Keyword.keyword?(options) do
-      {:ok, [wire_module: module, wire_options: options]}
+         true <- Keyword.keyword?(options),
+         {:ok, activity} <- activity_options(offer.protocol.speech_protocol(), settings) do
+      {:ok, [wire_module: module, wire_options: options] ++ activity}
     else
       _ -> @invalid
     end
+  end
+
+  defp activity_options(%{activity_options: true}, settings) do
+    value = Keyword.get(settings, :activity_options, [])
+    if Keyword.keyword?(value), do: {:ok, [activity_options: value]}, else: @invalid
+  end
+
+  defp activity_options(_, settings) do
+    if Keyword.has_key?(settings, :activity_options), do: @invalid, else: {:ok, []}
   end
 
   @doc false

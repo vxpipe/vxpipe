@@ -1,8 +1,6 @@
 defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
   @moduledoc "Language selection contracts for installed speech models."
 
-  @scribe ~w(af am ar as ast az be bg bn bs ca ceb cs cy da de el en es et fa ff fi fil fr ga gl gu ha he hi hr hu hy id ig is it ja jv ka kea kk km kn ko ku ky lb lg ln lo lt luo lv mi mk ml mn mr ms mt my ne nl no nso ny oc or pa pl ps pt ro ru sd si sk sl sn so sr sv sw ta te tg th tr uk umb ur uz vi wo xh yue zh zu)
-  @aliases ~w(afr amh ara asm aze bel ben bos bul cat ces cym dan deu ell eng est fas fin fra ful gle glg guj hau heb hin hrv hun hye ibo ind isl ita jav jpn kan kat kaz khm kir kor kur lao lav lin lit ltz lug mal mar mkd mlt mon mri msa mya nep nld nor nya oci ori pan pol por pus ron rus sin slk slv sna snd som spa srp swa swe tam tel tgk tha tur ukr urd uzb vie wol xho zho zul)
   @realtime ~w(af am ar as ast az be bg bn bs ca ceb ckb cs cy da de el en es et fa ff fi fil fr gl gu ha he hi hr hu hy id is it ja jv ka kam kk kn ko ky lb lg ln lo lt lv mi mk ml mn mr ms mt my ne nl no oc or pa pl ps pt pt-br ro ru sd sk sl sn so sr sv sw ta te tg th tr uk ur uz vi wo yue zh zu)
   @flash ~w(en ja zh de hi fr ko pt it es id nl tr fil pl sv bg ro ar cs el fi hr ms sk da ta uk ru hu no vi)
   @sonic ~w(en de es fr ja pt zh hi ko it nl pl ru sv tr tl bg ro ar cs el fi hr ms sk da ta uk hu no vi bn th he ka id te gu kn ml mr pa)
@@ -47,10 +45,6 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
 
   def descriptor(:stt, "google", "gemini-3.5-transcribe-live"),
     do: field(true, "automatic", Vxpipe.Providers.Google.STT.languages())
-
-  def descriptor(:stt, "elevenlabs", model)
-      when model in ["scribe_v2_realtime", "scribe_v3_live"],
-      do: field(true, "automatic", @scribe)
 
   def descriptor(:tts, "mistral", "voxtral-mini-tts-3-0"),
     do:
@@ -139,24 +133,41 @@ defmodule Vxpipe.CallEngine.Speech.ModelLanguages do
 
   def descriptor(_kind, _provider, _model), do: nil
 
+  def language_option(:stt, provider, model) do
+    case Vxpipe.CallEngine.Speech.Offerings.resolve(:stt, provider, model) do
+      {:ok, %{rules: %{language_option: key}}} -> key
+      _ -> nil
+    end
+  end
+
+  def language_option(_, _, _), do: nil
+
   def valid?(_kind, _provider, _model, []), do: true
 
-  def valid?(kind, provider, model, codes) when is_list(codes) do
+  def valid?(:stt, provider, model, codes) when is_list(codes) do
+    alias Vxpipe.CallEngine.Speech.{Offering, Offerings, Recognition}
+
+    case Offerings.resolve(:stt, provider, model) do
+      {:ok, %Offering{rules: rules}} -> Recognition.valid_hints?(rules, codes)
+      _ -> listed?(:stt, provider, model, codes)
+    end
+  end
+
+  def valid?(kind, provider, model, codes) when is_list(codes),
+    do: listed?(kind, provider, model, codes)
+
+  def valid?(_kind, _provider, _model, _codes), do: false
+
+  defp listed?(kind, provider, model, codes) do
     case descriptor(kind, provider, model) do
       %{multiple: multiple, values: values} = descriptor ->
-        allowed =
-          if kind == :stt and provider == "elevenlabs", do: @aliases ++ values, else: values
-
         (multiple or length(codes) == 1) and limit_hints(codes, descriptor) == codes and
-          Enum.uniq(codes) == codes and
-          Enum.all?(codes, &(&1 in allowed))
+          Enum.uniq(codes) == codes and Enum.all?(codes, &(&1 in values))
 
       nil ->
         false
     end
   end
-
-  def valid?(_kind, _provider, _model, _codes), do: false
 
   def limit_hints(codes, %{max_hints: max}), do: Enum.take(codes, max)
   def limit_hints(codes, _descriptor), do: codes

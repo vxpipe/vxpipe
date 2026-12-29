@@ -25,7 +25,7 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
   alias Vxpipe.Providers.FishAudio.TTSSession, as: FishAudioTTSSession
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
-  alias Vxpipe.Providers.ElevenLabs.{STTSession, RealtimeSession}
+  alias Vxpipe.Providers.ElevenLabs.RealtimeSession
   alias Vxpipe.Providers.MorseCodeApi.STTSession, as: MorseCodeApiSTTSession
   alias Vxpipe.Providers.MorseCodeApi.TTSSession, as: MorseCodeApiTTSSession
   alias Vxpipe.Providers.OpenAI.GPTLiveSession
@@ -72,10 +72,17 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
   defp defaults(settings, _kind), do: settings
 
   defp validate_options(%Offering{capability: :stt} = offer, :speech_to_text, settings) do
-    with {:wire, wire} <- offer.protocol.speech_protocol().transport,
+    protocol = offer.protocol.speech_protocol()
+    extras = if Map.get(protocol, :activity_options, false), do: [activity_options: []], else: []
+
+    with {:wire, wire} <- protocol.transport,
          true <- Offering.keywords?(settings),
          {:ok, resolved} <-
-           Keyword.validate(settings, media_ingress: nil, wire_module: wire, wire_options: []),
+           Keyword.validate(
+             settings,
+             [media_ingress: nil, wire_module: wire, wire_options: []] ++ extras
+           ),
+         true <- Keyword.keyword?(Keyword.get(resolved, :activity_options, [])),
          true <- Offering.wire?(offer.session, resolved[:wire_module]),
          true <- Keyword.keyword?(resolved[:wire_options]) do
       {:ok, resolved}
@@ -144,15 +151,6 @@ defmodule Vxpipe.CallEngine.SpeechRuntimeOptions do
       media_ingress: nil,
       wire_module: Vxpipe.Providers.FishAudio.STTSocket,
       wire_options: []
-    )
-  end
-
-  defp validate_options(STTSession, :speech_to_text, settings) do
-    Keyword.validate(settings,
-      media_ingress: nil,
-      wire_module: Vxpipe.Providers.ElevenLabs.ScribeSocket,
-      wire_options: [],
-      activity_options: []
     )
   end
 

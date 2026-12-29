@@ -15,7 +15,7 @@ defmodule Vxpipe.Providers.ElevenLabs.ContinuousSTT do
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
   alias Vxpipe.CallEngine.Diagnostics.{CaptureHandoff, ProviderSamples, ProviderTiming}
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, SessionTree, STTProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, SessionTree, STTProvider}
   alias Vxpipe.Providers.ElevenLabs.{Scribe, ScribeSocket}
 
   @maximum_audio_bytes 96_000
@@ -29,33 +29,9 @@ defmodule Vxpipe.Providers.ElevenLabs.ContinuousSTT do
 
   @impl true
   def configure(options) do
-    with {:ok, public} <- Scribe.public_options(options),
-         :vad <- public.commit_strategy do
-      Descriptor.new(
-        kind: :stt,
-        frame_input?: true,
-        turn_finalize?: true,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: 16_000,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{
-          provider: :elevenlabs,
-          model: public.model,
-          provenance: :locally_measured
-        },
-        readiness: :provider_acknowledged,
-        endpointing: :provider_gap,
-        speech_start?: true,
-        speech_start_evidence: :transcript
-      )
-    else
-      _invalid -> {:error, :invalid_configuration}
+    case Scribe.configure(options) do
+      {:ok, %{settings: %{commit_strategy: :vad}}} = result -> result
+      _ -> {:error, :invalid_configuration}
     end
   end
 
@@ -81,21 +57,7 @@ defmodule Vxpipe.Providers.ElevenLabs.ContinuousSTT do
 
     with %Scribe{commit_strategy: :vad} <- config,
          {:ok, descriptor} <-
-           configure(
-             Map.to_list(
-               Map.take(
-                 config,
-                 [
-                   :model,
-                   :encoding,
-                   :sample_rate,
-                   :language_code,
-                   :secondary_languages,
-                   :commit_strategy
-                 ]
-               )
-             )
-           ),
+           configure(Scribe.settings(config)),
          true <- descriptor == Keyword.fetch!(options, :descriptor),
          true <- is_integer(gap) and gap in 1..5_000,
          true <- is_integer(commit_timeout) and commit_timeout in 1..@commit_timeout_ms,

@@ -7,7 +7,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
   alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTTSSession
   alias Vxpipe.Providers.Deepgram
   alias Vxpipe.Providers.ElevenLabs.RealtimeSession
-  alias Vxpipe.Providers.ElevenLabs.STTSession
   alias Vxpipe.Providers.ElevenLabs.TTSSession, as: ElevenLabsTTSSession
   alias Vxpipe.Providers.FishAudio.STTSession, as: FishAudioSTTSession
   alias Vxpipe.Providers.FishAudio.TTSSession, as: FishAudioTTSSession
@@ -127,9 +126,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "fish_audio"}),
     do: Registry.resolve_capability("fish_audio", :stt)
-
-  def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "elevenlabs"}),
-    do: Registry.resolve_capability("elevenlabs", :stt)
 
   def adapter(%CapabilitySelection{kind: :speech_to_text, provider: "morse_code_api"}),
     do: Registry.resolve_capability("morse_code_api", :stt)
@@ -262,9 +258,6 @@ defmodule Vxpipe.CallEngine.CapabilityCatalog do
 
   defp validate_speech(%{provider: "fish_audio", kind: :speech_to_text}, options),
     do: validate_provider(FishAudioSTTSession, options)
-
-  defp validate_speech(%{provider: "elevenlabs", kind: :speech_to_text}, options),
-    do: validate_provider(STTSession, options)
 
   defp validate_speech(%{provider: "deepgram", kind: :text_to_speech}, options),
     do: validate_provider(Deepgram.TTSSession, options)

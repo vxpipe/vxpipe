@@ -14,7 +14,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
   alias Vxpipe.Providers.Mistral.STTSession, as: MistralSTTSession
   alias Vxpipe.Providers.FishAudio.STT, as: FishAudioSTT
   alias Vxpipe.Providers.FishAudio.STTSession, as: FishAudioSTTSession
-  alias Vxpipe.Providers.ElevenLabs.{Scribe, STTSession}
   alias Vxpipe.Providers.MorseCodeApi.STT, as: MorseCodeApiSTT
   alias Vxpipe.Providers.MorseCodeApi.STTSession, as: MorseCodeApiSTTSession
 
@@ -173,27 +172,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
     end
   end
 
-  def provider({STTSession, %Scribe{} = config}, settings) do
-    with nil <- Keyword.get(settings, :transport),
-         nil <- Keyword.get(settings, :transport_options),
-         wire_module when is_atom(wire_module) and not is_nil(wire_module) <-
-           Keyword.get(settings, :wire_module, Vxpipe.Providers.ElevenLabs.ScribeSocket),
-         wire_options when is_list(wire_options) <- Keyword.get(settings, :wire_options, []),
-         activity_options when is_list(activity_options) <-
-           Keyword.get(settings, :activity_options, []),
-         true <- Keyword.keyword?(wire_options) and Keyword.keyword?(activity_options) do
-      {:ok, {STTSession, scribe_options(config)},
-       [
-         config: config,
-         wire_module: wire_module,
-         wire_options: wire_options,
-         activity_options: activity_options
-       ]}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
-
   def provider({MorseCodeApiSTTSession, %MorseCodeApiSTT{} = config}, settings) do
     with nil <- Keyword.get(settings, :transport),
          nil <- Keyword.get(settings, :transport_options),
@@ -269,9 +247,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
     )
   end
 
-  def usage_identity(STTSession, %Scribe{} = config),
-    do: usage_identity(STTSession, scribe_options(config))
-
   def usage_identity(MorseCodeApiSTTSession, %MorseCodeApiSTT{} = config),
     do:
       usage_identity(MorseCodeApiSTTSession,
@@ -315,15 +290,4 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
 
   defp identity_label(value) when is_atom(value), do: Atom.to_string(value)
   defp identity_label(value) when is_binary(value), do: value
-
-  defp scribe_options(config) do
-    [
-      model: config.model,
-      encoding: config.encoding,
-      sample_rate: config.sample_rate,
-      language_code: config.language_code,
-      secondary_languages: config.secondary_languages,
-      commit_strategy: config.commit_strategy
-    ]
-  end
 end

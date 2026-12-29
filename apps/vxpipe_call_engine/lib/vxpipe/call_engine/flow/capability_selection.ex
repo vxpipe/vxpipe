@@ -140,22 +140,18 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
 
     codes = languages(selection)
 
+    alias Vxpipe.CallEngine.Speech.ModelLanguages
+
     compatible =
-      case {kind, selection.provider, codes} do
-        {:stt, "elevenlabs", [code | _]} ->
-          Map.get(selection.options, "language_code", code) == code
+      case {codes, ModelLanguages.language_option(kind, selection.provider, selection.model)} do
+        {[code | _], key} when is_binary(key) ->
+          Map.get(selection.options, key, code) == code
 
         _ ->
           true
       end
 
-    compatible and
-      Vxpipe.CallEngine.Speech.ModelLanguages.valid?(
-        kind,
-        selection.provider,
-        selection.model,
-        codes
-      )
+    compatible and ModelLanguages.valid?(kind, selection.provider, selection.model, codes)
   end
 
   defp vad(input, :speech_to_text, path) do

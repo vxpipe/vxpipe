@@ -18,6 +18,7 @@ defmodule Vxpipe.Providers.Soniox.STT do
       capability: :stt,
       session: Soniox.STTSession,
       auth: :regional,
+      input: Recognition,
       transport: {:wire, Soniox.STTSocket},
       controls: [:finite_input],
       max_hints: :all,
@@ -47,7 +48,7 @@ defmodule Vxpipe.Providers.Soniox.STT do
   def new(_), do: {:error, :invalid_configuration}
 
   def public_options(options) do
-    with {:ok, offer} <- offering(options), do: Recognition.public_options(offer, options)
+    with {:ok, offer} <- offering(options), do: Recognition.validate(offer, options)
   end
 
   def settings(config),

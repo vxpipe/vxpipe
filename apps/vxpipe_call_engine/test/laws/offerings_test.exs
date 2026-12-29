@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Vxpipe.CallEngine.Speech.{NativeBinding, Offerings, Recognition}
+  alias Vxpipe.CallEngine.Speech.{Models.Scribe, NativeBinding, Offerings, Recognition}
 
   @moduletag :laws
 
@@ -41,5 +41,20 @@ defmodule Vxpipe.CallEngine.Speech.OfferingLawsTest do
     law(six(), expects: Recognition.allowed_hints?(6, 6))
     law(seven(), expects: not Recognition.allowed_hints?(7, 6))
     law(unbounded(), expects: not Recognition.allowed_hints?(:all, 6))
+  end
+
+  laws "Scribe accepts secondary languages only with a primary" do
+    law(automatic(), expects: Scribe.valid_group?(false, false))
+    law(primary(), expects: Scribe.valid_group?(true, false))
+    law(ordered(), expects: Scribe.valid_group?(true, true))
+    law(secondary_only(), expects: not Scribe.valid_group?(false, true))
+  end
+
+  # Tags stand for the distinct trusted input modules, independent of optional commands.
+  laws "a protocol requires the same recognition settings as its model" do
+    law(hints(), expects: Recognition.same_input?(:hints, :hints))
+    law(primary_shape(), expects: Recognition.same_input?(:primary, :primary))
+    law(wrong_list(), expects: not Recognition.same_input?(:primary, :hints))
+    law(wrong_code(), expects: not Recognition.same_input?(:hints, :primary))
   end
 end

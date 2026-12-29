@@ -31,6 +31,7 @@ defmodule Vxpipe.Providers.Cartesia.STT do
       capability: :stt,
       session: Cartesia.STTSession,
       auth: :api_key,
+      input: Recognition,
       transport: {:wire, Cartesia.STTSocket},
       controls: [:finite_input, :eager_end, :resume],
       max_hints: 6,
@@ -62,7 +63,7 @@ defmodule Vxpipe.Providers.Cartesia.STT do
   def new(_options), do: {:error, :invalid_configuration}
 
   def public_options(options) do
-    with {:ok, offer} <- offering(options), do: Recognition.public_options(offer, options)
+    with {:ok, offer} <- offering(options), do: Recognition.validate(offer, options)
   end
 
   def settings(config) do
