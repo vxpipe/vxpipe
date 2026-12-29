@@ -1,0 +1,152 @@
+defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
+  use ExUnit.Case, async: true
+
+  alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Offerings, Session}
+  alias Vxpipe.CallEngine.TestTTSHTTPServer, as: Server
+
+  @model "gemini-3.1-flash-tts-preview"
+  @hosted "google/" <> @model
+  @google "google"
+  @zenmux "zenmux"
+  @pcm <<1, 0, 2, 0>>
+
+  for {host, model, other} <- [{@google, @model, @zenmux}, {@zenmux, @hosted, @google}] do
+    describe "#{host} event stream" do
+      @describetag host: host, model: model, other: other
+
+      test "authenticates only for the chosen host and credits audio for that request", ctx do
+        session = start(ctx, ctx.host)
+        assert {:ok, %{ref: request} = handle} = Session.speak(session, "Hello")
+        assert %Event{request_ref: ^request} = event(session, :input_submitted)
+        assert_request(ctx)
+
+        assert_receive {:vxpipe_speech_audio,
+                        %Audio{request_ref: ^request, payload: @pcm} = audio},
+                       2_000
+
+        assert audio.usage.generated_bytes == 4
+        assert audio.usage.usage_identity.model == ctx.model
+        assert Atom.to_string(audio.usage.usage_identity.provider) == ctx.host
+        assert :ok = Session.validate_audio(session, audio)
+        assert :ok = Session.ack_audio(session, audio)
+        assert %Event{request_ref: ^request} = event(session, :completed)
+        refute_received {:vxpipe_tts_timing, ^session, _, _}
+        assert :ok = Session.settle_output(session, handle, 1)
+        assert :ok = Session.close(session)
+      end
+
+      test "the sibling response cannot generate audio or signal completion", ctx do
+        session = start(ctx, ctx.other)
+        assert {:ok, %{ref: request}} = Session.speak(session, "Hello")
+        assert %Event{request_ref: ^request} = event(session, :input_submitted)
+        assert_request(ctx)
+        assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 2_000
+        refute_received {:vxpipe_speech_audio, %Audio{request_ref: ^request}}
+        refute_received {:vxpipe_speech, %Event{request_ref: ^request, kind: :completed}}
+      end
+    end
+  end
+
+  defp start(ctx, response) do
+    assert {:ok, offer} = Offerings.resolve(:tts, ctx.host, ctx.model)
+
+    options =
+      [model: ctx.model, voice: "Kore"] ++
+        if(ctx.host == @google, do: [language: "en-US"], else: [])
+
+    assert {:ok, config} = offer.protocol.new([api_key: "offline-" <> ctx.host] ++ options)
+    {one, two} = :erlang.split_binary(stream(response), 13)
+
+    server =
+      start_supervised!(
+        {Server,
+         owner: self(),
+         chunks: [one, two],
+         type: "text/event-stream",
+         check_headers: headers(ctx.host)}
+      )
+
+    endpoint =
+      Server.endpoint(server) |> URI.merge(URI.parse(config.endpoint).path) |> URI.to_string()
+
+    tree = start_supervised!({CapabilityTree, owner: self()})
+
+    assert {:ok, session, :starting} =
+             Session.start(CapabilityTree.scope(tree),
+               provider: offer.session,
+               options: options,
+               private: [config: %{config | endpoint: endpoint}],
+               usage: true
+             )
+
+    assert %Event{readiness: :initialized} = event(session, :ready)
+    session
+  end
+
+  defp headers(@google),
+    do: %{
+      "authorization" => [],
+      "x-goog-api-key" => ["offline-google"],
+      "api-revision" => ["2026-05-20"],
+      "accept" => ["text/event-stream"]
+    }
+
+  defp headers(@zenmux),
+    do: %{
+      "authorization" => ["Bearer offline-zenmux"],
+      "x-goog-api-key" => [],
+      "api-revision" => [],
+      "accept" => ["text/event-stream"]
+    }
+
+  defp assert_request(%{host: @google}) do
+    assert_receive {:tts_http_request, _, "/v1beta/interactions", :matched, body}, 2_000
+
+    assert body == %{
+             "model" => @model,
+             "input" => "Hello",
+             "stream" => true,
+             "response_format" => %{"type" => "audio"},
+             "generation_config" => %{
+               "speech_config" => [%{"voice" => "Kore", "language" => "en-US"}]
+             }
+           }
+  end
+
+  defp assert_request(%{host: @zenmux}) do
+    assert_receive {:tts_http_request, _, "/api/v1/audio/speech", :matched, body}, 2_000
+
+    assert body == %{
+             "model" => @hosted,
+             "input" => "Hello",
+             "stream" => true,
+             "voice" => "Kore",
+             "response_format" => "pcm"
+           }
+  end
+
+  defp stream(@google) do
+    frame(%{
+      event_type: "step.delta",
+      delta: %{type: "audio", data: Base.encode64(@pcm), mime_type: "audio/l16"}
+    }) <>
+      frame(%{event_type: "interaction.completed", interaction: %{status: "completed"}})
+  end
+
+  defp stream(@zenmux) do
+    frame(%{
+      type: "speech.audio.delta",
+      audio: Base.encode64(@pcm),
+      mime_type: "audio/L16;rate=24000"
+    }) <>
+      frame(%{type: "speech.audio.done"}) <> "data: [DONE]\n\n"
+  end
+
+  defp frame(item), do: "data: " <> JSON.encode!(item) <> "\n\n"
+
+  defp event(session, kind) do
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: ^kind} = event}, 2_000
+    assert :ok = Session.ack(session, event)
+    event
+  end
+end

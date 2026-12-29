@@ -25,7 +25,7 @@ defmodule Vxpipe.CallEngine.TestTTSHTTPServer do
     send(
       owner,
       {:tts_http_request, self(), conn.request_path,
-       Plug.Conn.get_req_header(conn, "authorization"), JSON.decode!(body)}
+       request_auth(conn, Keyword.fetch!(options, :check_headers)), JSON.decode!(body)}
     )
 
     conn =
@@ -36,10 +36,20 @@ defmodule Vxpipe.CallEngine.TestTTSHTTPServer do
     else
       conn = Plug.Conn.send_chunked(conn, Keyword.get(options, :status, 200))
 
-      Enum.reduce(Keyword.get(options, :chunks, [<<1, 0, 2, 0>>]), conn, fn chunk, current ->
-        {:ok, next} = Plug.Conn.chunk(current, chunk)
-        next
+      chunks = Keyword.get(options, :chunks, [<<1, 0, 2, 0>>])
+
+      Enum.reduce_while(chunks, conn, fn chunk, current ->
+        case Plug.Conn.chunk(current, chunk) do
+          {:ok, next} -> {:cont, next}
+          {:error, :closed} -> {:halt, current}
+        end
       end)
     end
+  end
+
+  defp request_auth(conn, expected) do
+    if Enum.all?(expected, fn {name, values} -> Plug.Conn.get_req_header(conn, name) == values end),
+       do: :matched,
+       else: :mismatched
   end
 end

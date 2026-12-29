@@ -73,7 +73,14 @@ defmodule Vxpipe.Providers.Zenmux.TTSTest do
           {302, "text/event-stream", true, {:error, :provider_unavailable}}
         ] do
       server =
-        start_supervised!({Server, owner: self(), chunks: chunks, type: mime, status: status})
+        start_supervised!(
+          {Server,
+           owner: self(),
+           chunks: chunks,
+           type: mime,
+           status: status,
+           check_headers: %{"authorization" => ["Bearer offline-test"]}}
+        )
 
       result =
         TTSRequest.run(%{config | endpoint: Server.endpoint(server)}, "Hola", fn pcm ->
@@ -83,7 +90,7 @@ defmodule Vxpipe.Providers.Zenmux.TTSTest do
 
       assert result == expected
 
-      assert_received {:tts_http_request, _, "/tts/bytes", ["Bearer offline-test"],
+      assert_received {:tts_http_request, _, "/tts/bytes", :matched,
                        %{"input" => "Hola", "voice" => "Puck", "model" => @model}}
 
       if status == 200 and String.starts_with?(mime, "text/event-stream") do
