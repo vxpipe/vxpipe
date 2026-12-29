@@ -13,21 +13,23 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.Output do
     %{state | latest_context: context, bursts: bursts}
   end
 
-  def push_pcm(%{fixed_opening: opening} = state, pcm) when not is_nil(opening) do
-    case FixedOpening.push_pcm(opening, pcm) do
+  def push_pcm(state, pcm), do: push_pcm(state, pcm, :provider)
+
+  defp push_pcm(%{fixed_opening: opening} = state, pcm, source) when not is_nil(opening) do
+    case FixedOpening.push_pcm(opening, pcm, source) do
       {:ok, opening} ->
         {:ok, %{state | fixed_opening: opening}}
 
       {:verified, verified, rest} ->
-        with {:ok, state} <- release_opening(state, verified), do: push_pcm(state, rest)
+        with {:ok, state} <- release_opening(state, verified), do: push_pcm(state, rest, source)
 
       {:error, reason} ->
         {:error, reason, state}
     end
   end
 
-  def push_pcm(state, pcm) do
-    case OutputSegmenter.push_pcm(state.segmenter, pcm) do
+  defp push_pcm(state, pcm, source) do
+    case OutputSegmenter.push_pcm(state.segmenter, pcm, source) do
       {:error, :buffer_overflow, segmenter} ->
         {:error, :buffer_overflow, %{state | segmenter: segmenter}}
 
@@ -69,7 +71,7 @@ defmodule Vxpipe.CallEngine.Speech.Duplex.Output do
   def idle(state) do
     if burst?(state) do
       silence = :binary.copy(<<0, 0>>, div(state.output_gap_ms * 24_000, 1_000))
-      push_pcm(state, silence)
+      push_pcm(state, silence, :idle)
     else
       {:ok, state}
     end

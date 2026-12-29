@@ -7,6 +7,10 @@
 - When a caller interrupts an agent, Call Details can show the spoken part
   of the reply. Vxpipe uses the model's timing or interruption receipt and
   the confirmed playback position to keep the next reply in context.
+  GPT-Live accounts for silence before speech and keeps delayed captions
+  with the right reply when their timestamps identify it. Character timing
+  from ElevenLabs and Soniox respects punctuation between Arabic and Hindi
+  words. This also applies to Hebrew on Soniox.
 - Run a speech-to-speech agent with Fish Audio Realtime1-Mini, or pair
   Live 3 with your own language model for replies and tools. Both support
   voices from your Fish Audio workspace.
@@ -26,6 +30,8 @@
 
 ### Fixed
 
+- GPT-Live can finish a reply while the call saves conversation history
+  or waits for a mute acknowledgment during a transfer.
 - Phone recordings keep the last confirmed speech frame when a call ends
   immediately after playback. A late playback timer no longer inserts a
   silent frame into continuous speech.

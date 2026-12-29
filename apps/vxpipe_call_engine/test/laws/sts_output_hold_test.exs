@@ -2,8 +2,18 @@ defmodule Vxpipe.CallEngine.SpeechToSpeech.OutputHoldLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.Output
+  alias Vxpipe.CallEngine.Speech.STSControl
   alias Vxpipe.Providers.Google.STSOutput
   @moduletag :laws
+
+  # The consumer and operation were authorized by the channel. The task
+  # must still observe a live allocation and time remaining on the command.
+  laws "a deferred provider control cannot start after expiry or revocation" do
+    law(before_deadline(), expects: STSControl.admit(true, 99, 100) == :ok)
+    law(at_deadline(), expects: STSControl.admit(true, 100, 100) == {:error, :command_timeout})
+    law(expired(), expects: STSControl.admit(true, 101, 100) == {:error, :command_timeout})
+    law(revoked(), expects: STSControl.admit(false, 99, 100) == {:error, :closed})
+  end
 
   # Given an active response and validated provider descriptor, the decision
   # concerns only the provider command. Controller tests cover sink and credits.

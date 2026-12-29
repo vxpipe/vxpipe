@@ -169,6 +169,27 @@ Check the next request and transcript permissions after interruption.
 Run a [model-specific live case](testing.md#speech-cutoff-tests) after the
 offline session tests pass.
 
+For continuous output, replay a silent lead, a quiet onset and two replies
+with captions arriving both before and after the matching audio. Verify the
+published text and the history sent on reconnect. GPT-Live supplies
+[approximate fragment times](https://developers.openai.com/api/docs/guides/live-conversations#transcript-deltas).
+The adapter measures retained silence in each reply. A local idle timer can
+close playback without advancing the provider's audio clock. A late caption
+cannot revise a reply that has already settled.
+
+For sessions that mute input or restore history on reconnect, test a final
+audio credit during a history update and incoming audio before the mute
+acknowledgment. The consumer must wait for the provider's reply while the
+channel keeps accepting provider events. A provider exit must settle the
+pending command even if the session still has usage reports to deliver.
+
+At interruption, keep complete captions. Count a started word in a partial
+caption only when the text gives a usable boundary. A space later in a
+Chinese or Thai phrase does not establish where its first word ends. Keep
+the preceding complete captions in that case. When testing character timing,
+include punctuation without surrounding spaces and combining marks. A
+provider's explicit word or spoken-text receipt takes priority.
+
 ## Provider-specific deviations and reusable handling
 
 Reuse the session profile that matches the provider's turn evidence,

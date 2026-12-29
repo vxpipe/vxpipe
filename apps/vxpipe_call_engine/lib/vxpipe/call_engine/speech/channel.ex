@@ -17,6 +17,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     ResponseStarts,
     ReseedHistoryBarrier,
     ScopeControl,
+    STSControl,
     STSInput,
     STSOutput,
     TTSFlow
@@ -83,6 +84,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
        prepared?: false,
        events: EventQueue.new(),
        input: nil,
+       control_from: nil,
        response_contexts: ResponseContexts.new(),
        response_starts: ResponseStarts.new(),
        output: OutputState.new(),
@@ -160,56 +162,6 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
   def handle_call(:input_evidence_idle?, {consumer, _tag}, state) do
     {:reply, consumer == state.consumer and STSInput.input_evidence_idle?(state), state}
   end
-
-  def handle_call(
-        {:set_input_hold, held?},
-        {consumer, _tag},
-        %{consumer: consumer, descriptor: %{kind: :sts, hold: :mute}, producer: provider} = state
-      )
-      when is_boolean(held?) and is_pid(provider) do
-    result =
-      if Allocation.valid?(state.allocation) do
-        try do
-          apply(state.module, :set_input_hold, [provider, held?])
-        catch
-          _, _ -> {:error, :session_failed}
-        end
-      else
-        {:error, :closed}
-      end
-
-    {:reply, result, state}
-  end
-
-  def handle_call({:set_input_hold, _held?}, _from, state),
-    do: {:reply, {:error, :unsupported_operation}, state}
-
-  def handle_call(
-        {:append_history, {role, text} = entry},
-        {consumer, _tag},
-        %{
-          consumer: consumer,
-          descriptor: %{kind: :sts, continuity: :history_reseed},
-          producer: provider
-        } = state
-      )
-      when role in [:caller, :agent] and is_binary(text) and is_pid(provider) do
-    result =
-      if Allocation.valid?(state.allocation) do
-        try do
-          apply(state.module, :append_history, [provider, entry])
-        catch
-          _, _ -> {:error, :session_failed}
-        end
-      else
-        {:error, :closed}
-      end
-
-    {:reply, result, state}
-  end
-
-  def handle_call({:append_history, _entry}, _from, state),
-    do: {:reply, {:error, :unsupported_operation}, state}
 
   def handle_call({:tts_timing, reference, evidence}, {producer, _}, state) do
     TTSFlow.timing(state, producer, reference, evidence)
@@ -574,6 +526,9 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
 
   def handle_cast(:retire, state), do: {:stop, :normal, state}
 
+  def handle_cast({:sts_control_result, from, result}, state),
+    do: {:noreply, STSControl.complete(state, from, result)}
+
   def handle_cast({:input_result, reference, worker, result}, state) do
     case state.input do
       %{command: %{ref: ^reference} = command, claimed?: true} = input ->
@@ -623,6 +578,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
         {:credit_expired, reference},
         %{output: %OutputState{request: %{awaiting: %{audio: %{ref: reference}}}}} = state
       ) do
+    state = STSControl.failed(state)
     ChannelFailure.retire(state.allocation)
     ScopeControl.failed(state.allocation, :audio_output_failed)
     {:stop, :normal, state}
@@ -650,7 +606,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
 
   def handle_info({:DOWN, monitor, :process, _pid, reason}, state)
       when monitor == state.producer_monitor,
-      do: ChannelFailure.producer_down(state, reason)
+      do: ChannelFailure.producer_down(STSControl.failed(state), reason)
 
   def handle_info(
         {:producer_drain_expired, generation},
@@ -696,6 +652,10 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
       {:reply, {:error, :not_adoptable}, state}
     end
   end
+
+  defp execute({operation, _} = command, from, deadline, state)
+       when operation in [:append_history, :set_input_hold],
+       do: STSControl.dispatch(state, command, from, deadline)
 
   defp execute(message, from, _deadline, state), do: handle_call(message, from, state)
 

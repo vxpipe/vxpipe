@@ -19,6 +19,9 @@ defmodule Vxpipe.CallEngine.Integration.TTSCutoffTest do
   @moduletag timeout: 60_000
   @moduletag :capture_log
   @phrase "Quick brown fox jumps over the lazy dog."
+  # No spaces at the first two boundaries. A script-only matcher would
+  # credit all three words at the first timed character.
+  @character_phrase "أجل؟نعم؟ربما؟ كيف يمكنني مساعدتك اليوم؟"
   @adapters %{
     "cartesia" => Cartesia.TTS,
     "elevenlabs" => ElevenLabs.TTS,
@@ -54,10 +57,7 @@ defmodule Vxpipe.CallEngine.Integration.TTSCutoffTest do
       assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :ready} = ready}, 15_000
       :ok = Session.ack(session, ready)
 
-      text =
-        if basis == :receipt,
-          do: String.duplicate(@phrase <> " ", 6) |> String.trim(),
-          else: @phrase
+      text = phrase(basis)
 
       assert {:ok, %{ref: ref}} = Session.speak(session, text)
       {ms, timing} = collect(session, ref, basis, 0, nil, config.sample_rate)
@@ -66,6 +66,10 @@ defmodule Vxpipe.CallEngine.Integration.TTSCutoffTest do
       Session.close(session)
     end
   end
+
+  defp phrase(:receipt), do: String.duplicate(@phrase <> " ", 6) |> String.trim()
+  defp phrase(:character), do: @character_phrase
+  defp phrase(_), do: @phrase
 
   defp config("deepgram", _) do
     options = [
@@ -81,9 +85,22 @@ defmodule Vxpipe.CallEngine.Integration.TTSCutoffTest do
   defp config(provider, model) do
     options =
       case provider do
-        "rime" -> [model: model, speaker: "astra", sample_rate: 24_000]
-        "soniox" -> [model: model, voice: "Adrian", sample_rate: 24_000]
-        _ -> [model: model, voice: LiveModels.speech(provider, :tts_voice), sample_rate: 24_000]
+        "rime" ->
+          [model: model, speaker: "astra", sample_rate: 24_000]
+
+        "soniox" ->
+          [model: model, voice: "Adrian", language: "ar", sample_rate: 24_000]
+
+        "elevenlabs" when model == "eleven_flash_v2_5" ->
+          [
+            model: model,
+            voice: LiveModels.speech(provider, :tts_voice),
+            language: "ar",
+            sample_rate: 24_000
+          ]
+
+        _ ->
+          [model: model, voice: LiveModels.speech(provider, :tts_voice), sample_rate: 24_000]
       end
 
     extra = if provider == "soniox", do: [region: System.get_env("SONIOX_REGION", "us")], else: []
@@ -144,11 +161,16 @@ defmodule Vxpipe.CallEngine.Integration.TTSCutoffTest do
     assert duration > 200
     assert {:cut, "", ^basis} = PlaybackText.cut(timing, text, 0)
     # Search only within credited PCM. Require distinct, ordered spoken boundaries.
-    first = boundary(timing, text, duration, basis, "Quick")
-    second = boundary(timing, text, duration, basis, "Quick brown")
-    third = boundary(timing, text, duration, basis, "Quick brown fox")
+    [one, two, three] =
+      if basis == :character,
+        do: ["أجل", "أجل؟نعم", "أجل؟نعم؟ربما"],
+        else: ["Quick", "Quick brown", "Quick brown fox"]
+
+    first = boundary(timing, text, duration, basis, one)
+    second = boundary(timing, text, duration, basis, two)
+    third = boundary(timing, text, duration, basis, three)
     assert first < second and second < third and third < duration
-    assert {:cut, "Quick", ^basis} = PlaybackText.cut(timing, text, second - 1)
+    assert prefix(timing, text, second - 1, basis) == one
     {:ok, ticket} = Session.fence_output(session, ref)
     assert {:ok, %{request_played_ms: ^second}} = Session.cancel(session, ticket, second)
     IO.puts("cutoff evidence #{basis} at #{second} ms, third at #{third} ms of #{duration} ms")
@@ -156,7 +178,13 @@ defmodule Vxpipe.CallEngine.Integration.TTSCutoffTest do
 
   defp boundary(timing, text, duration, basis, prefix) do
     Enum.find(1..duration, fn ms ->
-      PlaybackText.cut(timing, text, ms) == {:cut, prefix, basis}
+      prefix(timing, text, ms, basis) == prefix
     end) || flunk("missing #{prefix} boundary")
+  end
+
+  defp prefix(timing, text, ms, basis) do
+    assert {:cut, spoken, ^basis} = PlaybackText.cut(timing, text, ms)
+    # Punctuation may have its own timestamp before the next word.
+    String.trim_trailing(spoken, "؟")
   end
 end

@@ -1,9 +1,10 @@
 defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.Speech.{Allocation, EventQueue, ProviderName, ScopeControl}
+  alias Vxpipe.CallEngine.Speech.{Allocation, EventQueue, ProviderName, ScopeControl, STSControl}
 
   def input_failed(state) do
+    state = STSControl.failed(state)
     retire(state.allocation)
     reply_input(state.input, {:error, :session_failed})
     reply_pending_cancel(state.cancellation, {:error, :session_failed})
@@ -35,7 +36,7 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
     if state.producer_monitor, do: Process.demonitor(state.producer_monitor, [:flush])
     if state.producer, do: Process.exit(state.producer, :kill)
 
-    state = settle_draining_input(state)
+    state = state |> STSControl.failed() |> settle_draining_input()
 
     timer =
       state.producer_drain_timer ||
@@ -100,6 +101,7 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
   end
 
   def fail(state, reason) do
+    state = STSControl.failed(state)
     retire(state.allocation)
     ScopeControl.failed(state.allocation, reason)
     {:stop, :normal, {:error, reason}, state}

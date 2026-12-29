@@ -198,7 +198,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
     do: Opening.audio_only?(state) or OutputTranscript.ready?(output)
 
   defp publish_agent_transcript(output, played_ms, state) do
-    text = OutputTranscript.text(output, played_ms)
+    text = OutputTranscript.completed_text(output, played_ms, state.descriptor)
 
     cond do
       is_nil(text) ->
