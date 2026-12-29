@@ -193,11 +193,14 @@ defmodule Vxpipe.Gateway.Media.RoomAudioEgressTest do
       send(egress, {:vxpipe_room_audio_output_ready, pipeline_id})
       send(egress, {:vxpipe_room_audio_available, self(), subscription_id})
 
-      assert_receive {:room_output_failure, %{count: 1}, %{stage: ^stage, reason: :unavailable}}
-      assert_receive {:vxpipe_connection_unavailable, {:room_audio_output, :unavailable}}
-
+      # The egress sends both messages before it exits. Its synchronous
+      # telemetry handlers can still be running after the observer fires.
       assert_receive {:DOWN, ^monitor, :process, ^egress,
-                      {:shutdown, :room_audio_output_unavailable}}
+                      {:shutdown, :room_audio_output_unavailable}},
+                     1_000
+
+      assert_received {:vxpipe_connection_unavailable, {:room_audio_output, :unavailable}}
+      assert_received {:room_output_failure, %{count: 1}, %{stage: ^stage, reason: :unavailable}}
     end
   end
 
