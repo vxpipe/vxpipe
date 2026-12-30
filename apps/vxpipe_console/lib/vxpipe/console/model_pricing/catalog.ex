@@ -10,6 +10,7 @@ defmodule Vxpipe.Console.ModelPricing.Catalog do
   @chat_apis ~w(chat-completions responses messages generate-content interactions)
   @decision_apis %{"google" => "gemini-decisions", "jev" => "systemone", "openai" => "decisions"}
   @text_rates %{"input" => "input_per_million_tokens", "output" => "output_per_million_tokens"}
+  @language %{"llm" => :llm, "decisions" => :decisions}
 
   @speech %{"speech_to_text" => :stt, "text_to_speech" => :tts, "speech_to_speech" => :sts}
   @speech_units ~w(per_minute per_request per_thousand_characters
@@ -43,7 +44,7 @@ defmodule Vxpipe.Console.ModelPricing.Catalog do
           valid_id?(id) and is_map(capabilities),
           {name, rates} <- capabilities,
           @speech[name] in kinds,
-          valid_rates?(rates),
+          valid_rates?(rates, @speech_units),
           into: %{} do
         {{provider, id, name}, rates}
       end
@@ -53,12 +54,36 @@ defmodule Vxpipe.Console.ModelPricing.Catalog do
 
   def parse(_, _), do: :error
 
+  # A stored validator is only usable with the complete matching snapshot.
+  def restore(source, rows) when is_list(rows) do
+    {kinds, units} =
+      case source do
+        :models_dev -> {@language, Map.values(@text_rates)}
+        :directory -> {@speech, @speech_units}
+      end
+
+    installed = Registry.catalog()
+
+    prices =
+      for [provider, id, kind, rates] <- rows,
+          valid_id?(id),
+          kinds[kind] in Map.get(installed, provider, []),
+          valid_rates?(rates, units),
+          into: %{} do
+        {{provider, id, kind}, rates}
+      end
+
+    if map_size(prices) == length(rows) and (prices != %{} or source == :directory),
+      do: {:ok, prices},
+      else: :error
+  end
+
   defp valid_id?(id), do: is_binary(id) and byte_size(id) in 1..512
 
-  defp valid_rates?(rates) do
+  defp valid_rates?(rates, units) do
     is_map(rates) and map_size(rates) > 0 and
       Enum.all?(rates, fn {unit, price} ->
-        unit in @speech_units and is_number(price) and price >= 0
+        unit in units and is_number(price) and price >= 0
       end)
   end
 

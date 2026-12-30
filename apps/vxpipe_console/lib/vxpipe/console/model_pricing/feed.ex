@@ -53,7 +53,7 @@ defmodule Vxpipe.Console.ModelPricing.Feed do
          [] <- Req.Response.get_header(response, "content-encoding"),
          {:ok, data} <- chunks |> Enum.reverse() |> IO.iodata_to_binary() |> JSON.decode(),
          {:ok, prices} <- Catalog.parse(source, data) do
-      {:ok, prices, validator(response)}
+      {:ok, prices, response_tag(response)}
     else
       _ -> :unavailable
     end
@@ -61,12 +61,16 @@ defmodule Vxpipe.Console.ModelPricing.Feed do
 
   defp decode(_, _, _), do: :unavailable
 
-  defp validator(response) do
-    with [etag] when byte_size(etag) in 2..1024 <- Req.Response.get_header(response, "etag"),
-         true <- Regex.match?(~r/\A(?:W\/)?"[!#-~]*"\z/, etag) do
-      etag
-    else
+  defp response_tag(response) do
+    case Req.Response.get_header(response, "etag") do
+      [etag] -> validator(etag)
       _ -> nil
     end
   end
+
+  def validator(etag) when is_binary(etag) and byte_size(etag) in 2..1024 do
+    if Regex.match?(~r/\A(?:W\/)?"[!#-~]*"\z/, etag), do: etag
+  end
+
+  def validator(_), do: nil
 end

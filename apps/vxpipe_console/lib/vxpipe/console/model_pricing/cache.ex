@@ -5,7 +5,8 @@ defmodule Vxpipe.Console.ModelPricing.Cache do
   """
   use GenServer
 
-  alias Vxpipe.Console.ModelPricing.Feed
+  alias Vxpipe.AgentRuntime.ModelCatalog
+  alias Vxpipe.Console.ModelPricing.{Feed, Snapshot}
 
   @lifetime :timer.hours(24)
   @retry :timer.hours(1)
@@ -36,6 +37,7 @@ defmodule Vxpipe.Console.ModelPricing.Cache do
       table: :ets.new(name, [:named_table, :protected, read_concurrency: true]),
       source: Keyword.fetch!(options, :source),
       fetch: Keyword.get(options, :fetch, &Feed.fetch/2),
+      repository: Keyword.get_lazy(options, :repository, &ModelCatalog.repository/0),
       now: Keyword.get(options, :now, &DateTime.utc_now/0),
       checked_at: nil,
       timer: nil,
@@ -52,7 +54,7 @@ defmodule Vxpipe.Console.ModelPricing.Cache do
 
     case remaining(state) do
       delay when delay > 0 -> schedule(state, delay)
-      _ -> refresh(state)
+      _ -> restore_or_refresh(state)
     end
   end
 
@@ -62,19 +64,35 @@ defmodule Vxpipe.Console.ModelPricing.Cache do
     @lifetime - max(DateTime.diff(state.now.(), state.checked_at, :millisecond), 0)
   end
 
+  defp restore_or_refresh(state) do
+    with {:ok, prices, tag, checked_at} <- Snapshot.load(state.repository, state.source),
+         delay when delay > 0 <- remaining(%{state | checked_at: checked_at}) do
+      :ets.insert(state.table, {:prices, prices})
+      schedule(%{state | etag: tag, checked_at: checked_at}, delay)
+    else
+      _ -> refresh(state)
+    end
+  end
+
   defp refresh(state) do
     case fetch(state) do
       {:ok, prices, tag} ->
         :ets.insert(state.table, {:prices, prices})
-        schedule(%{state | etag: tag, checked_at: state.now.()}, @lifetime)
+        accept(state, prices, tag)
 
       :not_modified when is_binary(state.etag) ->
-        schedule(%{state | checked_at: state.now.()}, @lifetime)
+        accept(state, cached(state.table), state.etag)
 
       _ ->
         :ets.delete(state.table, :prices)
         schedule(%{state | etag: nil, checked_at: nil}, @retry)
     end
+  end
+
+  defp accept(state, prices, tag) do
+    now = state.now.()
+    _ = Snapshot.save(state.repository, state.source, prices, tag, now)
+    schedule(%{state | etag: tag, checked_at: now}, @lifetime)
   end
 
   defp schedule(state, delay) do

@@ -48,6 +48,16 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(day(), expects: due?(true, 86_400_000))
   end
 
+  # A restart has no in-memory validator. Valid includes a complete,
+  # source-compatible stored payload, even when the directory is empty.
+  def restore?(valid, age), do: not due?(valid, age)
+
+  laws "a restart never restores an expired or incompatible price snapshot" do
+    law(reuse(), expects: restore?(true, 86_399_999))
+    law(expired(), expects: not restore?(true, 86_400_000))
+    law(incompatible(), expects: not restore?(false, 0))
+  end
+
   # For one speech-to-speech agent, hold any shared caller rate fixed.
   def speech_minute(voice, needs_llm, llm), do: voice and (not needs_llm or llm)
 
