@@ -129,8 +129,20 @@ leave the registry unchanged.
 
 Use the full version in `VERSION`, both SDK manifests, React's exact Core
 dependency, the Console assets package and the corresponding lockfiles.
-Date the changelog and merge the release commit into `main`. On that commit,
-with a current `origin/main`, validate the versions and create the local tag.
+Set `installation_version` in all three `integrations-directory*.example.json`
+files under `docs/assets/integrations/` to the same version. Date the changelog.
+
+If you reuse a build directory after changing `VERSION`, Mix can keep the
+previous version in the generated OTP application files. Refresh the metadata
+for each environment you use before testing or building a release.
+
+```shell
+mix compile --force-app
+MIX_ENV=test mix compile --force-app
+```
+
+Merge the release commit into `main`. On that commit, with a current
+`origin/main`, validate the versions and create the local tag.
 
 ```shell
 bin/release
@@ -144,20 +156,20 @@ workflow summary and verify anonymous pulls before announcing the image.
 #### Prerelease
 
 Use a [SemVer prerelease](https://semver.org/spec/v2.0.0.html#spec-item-9)
-such as `0.8.4-alpha.1`, `0.8.4-beta.2` or `0.8.4-rc.1` (release candidate).
+such as `0.9.0-alpha.1`, `0.9.0-beta.2` or `0.9.0-rc.1` (release candidate).
 Increment the final number for another build. Leave the Railway example
-pinned to its stable image. For a committed `VERSION` of `0.8.4-rc.1`,
+pinned to its stable image. For a committed `VERSION` of `0.9.0-rc.1`,
 publish the tag created above as a GitHub prerelease.
 
 ```shell
-git push origin refs/tags/v0.8.4-rc.1
-gh release create v0.8.4-rc.1 --verify-tag --prerelease --generate-notes
+git push origin refs/tags/v0.9.0-rc.1
+gh release create v0.9.0-rc.1 --verify-tag --prerelease --generate-notes
 ```
 
-This publishes only `ghcr.io/vxpipe/vxpipe:0.8.4-rc.1`. The floating
+This publishes only `ghcr.io/vxpipe/vxpipe:0.9.0-rc.1`. The floating
 `latest` tag, Railway template, website, handbook and `latest-version.txt`
 stay unchanged. To ship the final version, prepare a new release commit and
-tag such as `v0.8.4`.
+tag such as `v0.9.0`.
 
 #### Stable release
 

@@ -20,7 +20,7 @@ tag follows the latest stable GitHub Release after its image passes verification
 Pin a version or digest for repeatable deployments.
 
 To try a prerelease, use the exact image tag from the release, for example
-`ghcr.io/vxpipe/vxpipe:0.8.4-rc.1`. The `latest` tag stays on the stable release.
+`ghcr.io/vxpipe/vxpipe:0.9.0-rc.1`. The `latest` tag stays on the stable release.
 
 ## Configure the application
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0-rc.1 - 2026-12-30
 
 ### Added
 
@@ -15,7 +15,7 @@
   [Signed webhooks](docs/en/usage/integrations.md#verify-a-delivery)
   identify the draft and include the deadline for a response.
 - Try a prerelease with its exact container image tag, such as
-  `ghcr.io/vxpipe/vxpipe:0.8.4-rc.1`. Publishing a GitHub prerelease leaves
+  `ghcr.io/vxpipe/vxpipe:0.9.0-rc.1`. Publishing a GitHub prerelease leaves
   `latest`, Railway and the documentation website unchanged.
 - Check the latest stable VxPipe release at `https://vxpipe.com/latest-version.txt`.
   The documentation workflow publishes the version as one line of plain text.
