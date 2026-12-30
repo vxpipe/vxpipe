@@ -23,4 +23,36 @@ defmodule Vxpipe.Calls.PhonePlanTest do
         }
     )
   end
+
+  # Plan decoding validates active participants and credential identities separately.
+  laws "only a complete transcript pin can cross the legacy wire boundary" do
+    law(historical(), expects: TelephonyPlanEncoding.transcript_encoding?(%{}))
+
+    law(partial(),
+      expects: not TelephonyPlanEncoding.transcript_encoding?(%{transcript_policy: :selected})
+    )
+
+    law(unversioned(),
+      expects: not TelephonyPlanEncoding.transcript_encoding?(%{transcript_sources: %{}})
+    )
+
+    law(nulls(),
+      expects:
+        not TelephonyPlanEncoding.transcript_encoding?(%{
+          transcript_policy: nil,
+          transcript_sources: nil
+        })
+    )
+
+    law(omitted(),
+      expects:
+        TelephonyPlanEncoding.omit_unset(%{transcript_sources: nil}, :transcript_sources) == %{}
+    )
+
+    law(present(),
+      expects:
+        TelephonyPlanEncoding.omit_unset(%{transcript_policy: :selected}, :transcript_policy) ==
+          %{transcript_policy: :selected}
+    )
+  end
 end

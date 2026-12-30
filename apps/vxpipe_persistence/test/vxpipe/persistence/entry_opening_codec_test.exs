@@ -24,6 +24,9 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
     bytes = ResolvedPlanCodec.encode(plan)
     pinned = :erlang.binary_to_term(bytes, [:safe])
 
+    refute Map.has_key?(pinned, :transcript_sources)
+    refute Map.has_key?(pinned, :transcript_policy)
+
     assert Map.fetch!(pinned.participants["receiver"].capabilities, :model_inference).kind ==
              :model_inference
 
@@ -43,6 +46,10 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
     assert decoded == plan
     assert decoded.participants["caller"].capabilities.speech_to_text.provider == "morse_code"
     assert ResolvedPlanCodec.encode(decoded) == bytes
+
+    assert :crypto.hash(:sha256, Vxpipe.Calls.TelephonyPlanEncoding.encode(decoded)) ==
+             :crypto.hash(:sha256, bytes)
+
     assert_started(decoded)
   end
 
@@ -54,6 +61,137 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
     assert decoded.participants["receiver"].capabilities.speech_to_speech.provider == "morse_code"
     assert decoded == plan
     assert ResolvedPlanCodec.encode(decoded) == bytes
+
+    assert :crypto.hash(:sha256, Vxpipe.Calls.TelephonyPlanEncoding.encode(decoded)) ==
+             :crypto.hash(:sha256, bytes)
+
+    assert_started(decoded)
+  end
+
+  test "selected sources survive claim encoding and reject missing, mismatched and malformed pins" do
+    for receiver <- [:two_way, :llm] do
+      {_, plan} =
+        compile_entry_flow(%{type: "none"}, receiver: receiver, transcript_policy: :selected)
+
+      assert %{transcript_policy: :selected, transcript_sources: sources} = plan
+      assert sources.caller == if(receiver == :two_way, do: :sts, else: :human_stt)
+      bytes = ResolvedPlanCodec.encode(plan)
+      assert {:ok, ^plan} = ResolvedPlanCodec.decode(bytes)
+      assert ResolvedPlanCodec.encode(plan) == bytes
+      assert_started(plan)
+
+      wire = :erlang.binary_to_term(bytes, [:safe])
+
+      for forged <- [
+            Map.delete(wire, :transcript_policy),
+            Map.delete(wire, :transcript_sources),
+            %{wire | transcript_policy: :invalid},
+            %{wire | transcript_sources: nil},
+            %{wire | transcript_sources: %{sources | caller: :none}},
+            %{wire | transcript_sources: Map.delete(sources, :outputs)},
+            %{wire | transcript_sources: Map.put(sources, :unexpected, true)},
+            %{wire | transcript_sources: %{sources | outputs: %{"caller" => :sts}}},
+            put_in(wire.participants["caller"].kind, :agent),
+            put_in(wire.participants["receiver"].flow_key, "other")
+          ] do
+        assert {:error, :invalid_stored_call_plan} =
+                 ResolvedPlanCodec.decode(:erlang.term_to_binary(forged, [:deterministic]))
+      end
+    end
+  end
+
+  test "a selected plan rejects duplicated runtime identities" do
+    {_, plan} = compile_entry_flow(%{type: "none"}, transcript_policy: :selected)
+
+    for id <- [plan.participants["caller"].participant_id, "", nil] do
+      forged = put_in(plan.participants["receiver"].participant_id, id)
+
+      assert {:error, :invalid_stored_call_plan} =
+               ResolvedPlanCodec.decode(ResolvedPlanCodec.encode(forged))
+    end
+  end
+
+  test "a broken participant cannot raise during transcript decoding" do
+    {_, plan} = compile_entry_flow(%{type: "none"}, transcript_policy: :selected)
+    wire = :erlang.binary_to_term(ResolvedPlanCodec.encode(plan), [:safe])
+    broken = put_in(wire.participants["caller"], nil)
+
+    assert {:error, :invalid_stored_call_plan} =
+             ResolvedPlanCodec.decode(:erlang.term_to_binary(broken, [:deterministic]))
+  end
+
+  test "an invalid structured options value cannot raise during transcript decoding" do
+    {_, plan} = compile_entry_flow(%{type: "none"}, transcript_policy: :selected)
+
+    broken =
+      put_in(
+        plan.participants["caller"].capabilities.speech_to_text.options,
+        %Vxpipe.CallEngine.ResolvedCallPlan.Capabilities{}
+      )
+
+    assert {:error, :invalid_stored_call_plan} =
+             ResolvedPlanCodec.decode(ResolvedPlanCodec.encode(broken))
+  end
+
+  test "a hosted caller binding is required when a selected plan reopens" do
+    {_, plan} = compile_entry_flow(%{type: "none"}, transcript_policy: :selected)
+
+    assert {:ok, speech} =
+             CapabilitySelection.new(
+               %{
+                 provider: "deepgram",
+                 model: "flux",
+                 languages: ["en"],
+                 options: %{encoding: "linear16", sample_rate: 16_000}
+               },
+               :speech_to_text,
+               []
+             )
+
+    hosted = put_in(plan.participants["caller"].capabilities.speech_to_text, speech)
+    identity = %{"scope" => "platform", "id" => "shared", "tenant_key" => nil}
+    pinned = %{hosted | credential_bindings: %{{"deepgram", "default"} => identity}}
+    assert {:ok, ^pinned} = ResolvedPlanCodec.decode(ResolvedPlanCodec.encode(pinned))
+
+    for invalid <- [
+          hosted,
+          %{pinned | credential_bindings: %{}},
+          put_in(pinned.participants["caller"].capabilities.speech_to_text.model, "unknown"),
+          put_in(
+            pinned.participants["caller"].capabilities.speech_to_text.kind,
+            :speech_to_speech
+          )
+        ] do
+      assert {:error, :invalid_stored_call_plan} =
+               ResolvedPlanCodec.decode(ResolvedPlanCodec.encode(invalid))
+    end
+  end
+
+  test "stored pins cannot use explicit nulls to masquerade as an older encoding" do
+    {_, plan} = compile_entry_flow(%{type: "none"})
+    legacy = :erlang.binary_to_term(ResolvedPlanCodec.encode(plan), [:safe])
+
+    for extra <- [
+          %{transcript_policy: nil},
+          %{transcript_sources: nil},
+          %{transcript_policy: nil, transcript_sources: nil}
+        ] do
+      assert {:error, :invalid_stored_call_plan} =
+               ResolvedPlanCodec.decode(
+                 :erlang.term_to_binary(Map.merge(legacy, extra), [:deterministic])
+               )
+    end
+  end
+
+  test "selected caller recognition survives a synthesized Entry opening" do
+    {_flow, plan} =
+      compile_entry_flow(%{type: "text", text: "Hello."}, transcript_policy: :selected)
+
+    assert {:ok, decoded} = plan |> ResolvedPlanCodec.encode() |> ResolvedPlanCodec.decode()
+    assert decoded.transcript_sources == plan.transcript_sources
+    assert decoded.transcript_sources.caller == :human_stt
+    assert {:ok, runtime} = PlanStartup.opening_runtime(decoded, [])
+    assert runtime.participant_id == decoded.participants["__entry__"].participant_id
     assert_started(decoded)
   end
 
@@ -262,7 +400,14 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
   # Construct the stored layout independently of the current encoder.
   defp legacy_bytes(plan) do
     plan
-    |> Map.drop([:origin, :phone_handler, :diagnostic, :data_requests])
+    |> Map.drop([
+      :origin,
+      :phone_handler,
+      :diagnostic,
+      :data_requests,
+      :transcript_sources,
+      :transcript_policy
+    ])
     |> Map.update!(:participants, fn participants ->
       Map.new(participants, fn {id, participant} ->
         {binding, fields} = Map.pop!(participant.capabilities, :llm)
@@ -348,7 +493,11 @@ defmodule Vxpipe.Persistence.EntryOpeningCodecTest do
                actor_id: "actor-codec"
              )
 
-    assert {:ok, plan} = FlowCompiler.compile(flow, invocation, %{host_tools: %{}})
+    policy = Keyword.get(options, :transcript_policy, :legacy)
+
+    assert {:ok, plan} =
+             FlowCompiler.compile(flow, invocation, %{host_tools: %{}}, transcript_policy: policy)
+
     {flow, plan}
   end
 

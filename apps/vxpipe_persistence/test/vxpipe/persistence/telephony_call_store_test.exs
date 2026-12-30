@@ -74,6 +74,8 @@ defmodule Vxpipe.Persistence.TelephonyCallStoreTest do
     row = Repo.one!(Call)
     old = :erlang.binary_to_term(row.resolved_plan, [:safe])
     ref = Map.fetch!(old.participants, claim.participant_ref).telephony_service
+    refute Map.has_key?(old, :transcript_policy)
+    refute Map.has_key?(old, :transcript_sources)
     refute Map.has_key?(ref, :connection_type)
     refute Map.has_key?(ref, :configuration_revision)
 
@@ -104,6 +106,10 @@ defmodule Vxpipe.Persistence.TelephonyCallStoreTest do
              )
 
     assert replay.call.id == claim.call.id
+    assert replay.call.plan.transcript_policy == nil
+    assert replay.call.plan.transcript_sources == nil
+    assert replay.call.plan_digest == row.plan_digest
+    assert ResolvedPlanCodec.encode(replay.call.plan) == row.resolved_plan
 
     {module, bindings} = Keyword.fetch!(context.options, :telephony_service_repository)
     assert {:ok, snapshot} = module.resolve(bindings, context.tenant.key, "primary-phone")
@@ -577,7 +583,11 @@ defmodule Vxpipe.Persistence.TelephonyCallStoreTest do
         context.options
       )
 
-    legacy = legacy_references(claim.call.plan)
+    legacy =
+      claim.call.plan
+      |> Map.drop([:transcript_policy, :transcript_sources])
+      |> legacy_references()
+
     stored = Repo.one(Call)
     encoded = :erlang.term_to_binary(legacy, [:deterministic])
 

@@ -1,5 +1,8 @@
 import Config
 
+# Offline STS sessions are reachable by exact saved ID only in a test build.
+config :vxpipe_call_engine, :google_test_sessions, Vxpipe.CallEngine.Speech.AlternateTwoWay
+
 # Offline recognition adapters have fixed test-only labels. This grants no
 # discovery, credential or Flow admission rights.
 config :vxpipe_call_engine, :stt_telemetry_labels, %{

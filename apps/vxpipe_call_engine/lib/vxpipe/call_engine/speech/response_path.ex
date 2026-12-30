@@ -15,8 +15,8 @@ defmodule Vxpipe.CallEngine.Speech.ResponsePath do
   def resolve(:speech_to_speech, _incomplete), do: :native_speech
 
   defp lookup(provider, id) do
-    case Offerings.public_model(:sts, provider, id) do
-      {:ok, model} -> from_descriptor(model)
+    case Offerings.for_selection(:sts, provider, id) do
+      {:ok, offer} -> from_descriptor(Offerings.public_model(offer))
       _ -> :native_speech
     end
   end

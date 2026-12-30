@@ -61,11 +61,27 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
     %{choice | upstream: "alternate/" <> id}
   end
 
-  def entries(session)
-      when session in [__MODULE__.InputOnly, __MODULE__.OutputOnly, __MODULE__.AudioOnly] do
-    Offering.direct(:sts, :guest, session, [
-      entry("gemini-live-1", Models.GeminiLive, :live_1, [])
-    ])
+  @transcript_sessions [
+    {__MODULE__.InputOnly, "test-input-only", Models.GeminiLive, :live_1},
+    {__MODULE__.OutputOnly, "test-output-only", Models.GeminiLive, :live_1},
+    {__MODULE__.AudioOnly, "test-audio-only", Models.GeminiLive, :live_1},
+    {__MODULE__.Assisted, "test-assisted", Models.FishLive, :live_3}
+  ]
+
+  def selection_only do
+    {:ok,
+     Enum.flat_map(@transcript_sessions, fn {session, _id, _model, _variant} ->
+       {:ok, offers} = entries(session)
+       offers
+     end)}
+  end
+
+  for {session, id, model, variant} <- @transcript_sessions do
+    def entries(unquote(session)) do
+      Offering.direct(:sts, :google, unquote(session), [
+        Offering.entry(unquote(id), unquote(model), unquote(variant), true)
+      ])
+    end
   end
 
   def entries(session) do

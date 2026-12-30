@@ -6,6 +6,10 @@ defmodule Vxpipe.Providers.Google.Speech do
   @direct_default "gemini-3.8-live"
   @duplex_default "gemini-live-duplex-1"
 
+  if module = Application.compile_env(:vxpipe_call_engine, :google_test_sessions) do
+    defdelegate selection_only(), to: module
+  end
+
   def offerings do
     host = %{provider: :google, capability: :sts, protocols: [STS, Duplex], limits: []}
 

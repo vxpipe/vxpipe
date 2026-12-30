@@ -11,7 +11,8 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan do
     MediaPolicy,
     Participant,
     ToolBinding,
-    ToolVisibility
+    ToolVisibility,
+    TranscriptSources
   }
 
   @enforce_keys [
@@ -39,6 +40,8 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan do
                 diagnostic: false,
                 tenant_timezone: "UTC",
                 credential_bindings: nil,
+                transcript_policy: nil,
+                transcript_sources: nil,
                 agent_protocol: nil,
                 decisions: nil,
                 direction: :incoming,
@@ -53,6 +56,7 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan do
   # These fixed data and enum owners describe the plan; never load names from stored bytes.
   @data_modules [
     __MODULE__,
+    TranscriptSources,
     Participant,
     Capabilities,
     MediaPolicy,
@@ -145,6 +149,8 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan do
           tenant_id: String.t(),
           data_requests: map(),
           tenant_timezone: String.t(),
+          transcript_policy: nil | :selected,
+          transcript_sources: TranscriptSources.t() | nil,
           credential_bindings: nil | %{{String.t(), String.t()} => map()},
           agent_protocol: map() | nil,
           decisions: nil | Vxpipe.CallEngine.Flow.CapabilitySelection.t(),

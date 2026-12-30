@@ -118,6 +118,52 @@ defmodule Vxpipe.Persistence.TelephonyFlowCredentialsTest do
     end
   end
 
+  test "a selected call with an unbound hosted recognizer cannot be inserted", data do
+    alias Vxpipe.CallEngine.Flow.CapabilitySelection
+    alias Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources
+    alias Vxpipe.Persistence.{PreparedCallRecord, ResolvedPlanCodec}
+    register(data.tenant.key, data.options)
+    {_published, route} = publish(data, source())
+    assert {:ok, call, _token} = Calls.prepare_call(data.principal, route.key, %{}, data.options)
+    row = Repo.one!(Vxpipe.Persistence.Schema.Call)
+    tenant = %{id: row.tenant_id}
+    revision = %{id: row.flow_revision_id}
+
+    sources = %TranscriptSources{
+      entry_caller: call.plan.entry_caller,
+      caller: :human_stt,
+      outputs: %{}
+    }
+
+    selected = %{call.plan | transcript_policy: :selected, transcript_sources: sources}
+
+    assert {:ok, stt} =
+             CapabilitySelection.new(
+               %{
+                 provider: "deepgram",
+                 model: "flux",
+                 languages: ["en"],
+                 options: %{encoding: "linear16", sample_rate: 16_000}
+               },
+               :speech_to_text,
+               []
+             )
+
+    hosted = put_in(selected.participants["caller"].capabilities.speech_to_text, stt)
+    identity = %{"scope" => "platform", "id" => "shared", "tenant_key" => nil}
+    pinned = %{hosted | credential_bindings: %{{"deepgram", "default"} => identity}}
+
+    for {plan, valid?} <- [{hosted, false}, {pinned, true}] do
+      digest = :crypto.hash(:sha256, ResolvedPlanCodec.encode(plan))
+
+      changeset =
+        PreparedCallRecord.changeset(%{call | plan: plan, plan_digest: digest}, tenant, revision)
+
+      assert changeset.valid? == valid?
+      assert Keyword.has_key?(changeset.errors, :resolved_plan) == not valid?
+    end
+  end
+
   test "prepared service identity survives storage and participates in the immutable digest",
        data do
     {credential, service} = register(data.tenant.key, data.options)
@@ -295,7 +341,17 @@ defmodule Vxpipe.Persistence.TelephonyFlowCredentialsTest do
              )
 
     path = Path.join(data.tmp_dir, "plan.etf")
-    File.write!(path, :erlang.term_to_binary(call.plan, [:deterministic]))
+
+    selected = %{
+      call.plan
+      | transcript_policy: :selected,
+        transcript_sources: %Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources{
+          entry_caller: call.plan.entry_caller,
+          caller: :human_stt,
+          outputs: %{}
+        }
+    }
+
     unknown_name = "untrusted_atom_" <> Vxpipe.Calls.PublicId.uuid()
     File.write!(path <> ".unknown", <<131, 119, byte_size(unknown_name), unknown_name::binary>>)
 
@@ -319,8 +375,12 @@ defmodule Vxpipe.Persistence.TelephonyFlowCredentialsTest do
     paths = Enum.flat_map(:code.get_path(), &["-pa", List.to_string(&1)])
     arguments = ["--erl", "+S 2:2"] ++ paths ++ ["-e", script, "--", path, unknown_name]
 
-    assert {"decoded; unknown atom rejected\n", 0} =
-             System.cmd("elixir", arguments, stderr_to_stdout: true)
+    for plan <- [call.plan, selected] do
+      File.write!(path, Vxpipe.Persistence.ResolvedPlanCodec.encode(plan))
+
+      assert {"decoded; unknown atom rejected\n", 0} =
+               System.cmd("elixir", arguments, stderr_to_stdout: true)
+    end
   end
 
   defp assert_rejected_plan(revision, plan, options) do

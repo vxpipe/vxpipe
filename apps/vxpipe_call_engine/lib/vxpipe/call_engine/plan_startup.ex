@@ -61,7 +61,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
   @spec validate(ResolvedCallPlan.t(), keyword()) ::
           :ok | {:error, Error.t()}
   def validate(%ResolvedCallPlan{} = plan, options) when is_list(options) do
-    with :ok <- current_plan(plan),
+    with :ok <- current_plan(plan, options),
          {:ok, entries} <- entries(plan) do
       supported_configuration(entries, options)
     end
@@ -71,21 +71,11 @@ defmodule Vxpipe.CallEngine.PlanStartup do
     with :ok <- supported_model(entries.receiver),
          {:ok, _integrations} <-
            AgentActivationOptions.mcp_integrations(entries.receiver, options) do
-      with :ok <-
-             (for participant <- [entries.caller, entries.receiver],
-                  kind <- [
-                    :speech_to_text,
-                    :text_to_speech,
-                    :speech_to_speech
-                  ],
-                  reduce: :ok do
-                :ok -> supported_speech(participant, kind, options)
-                error -> error
-              end) do
-        # Decisions is call-wide; validate from the plan via entries' participants' guardrails?
-        # The plan is not directly available here, so decisions support is validated
-        # in validate_planned_selections/1 and at credential planning time.
-        :ok
+      for participant <- [entries.caller, entries.receiver],
+          kind <- [:speech_to_text, :text_to_speech, :speech_to_speech],
+          reduce: :ok do
+        :ok -> supported_speech(participant, kind, options)
+        error -> error
       end
     end
   end
@@ -152,7 +142,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
 
   @spec new(ResolvedCallPlan.t(), keyword()) :: {:ok, t()} | {:error, Error.t()}
   def new(%ResolvedCallPlan{} = plan, options) when is_list(options) do
-    with :ok <- current_plan(plan),
+    with :ok <- current_plan(plan, options),
          {:ok, entries} <- entries(plan),
          %{caller: caller, receiver: receiver} = entries,
          {:ok, activation_options} <- agent_activation_options(plan, receiver, options),
@@ -647,13 +637,27 @@ defmodule Vxpipe.CallEngine.PlanStartup do
   defp put_credential_cache_identity(identity, credential),
     do: Map.put(identity, "credential", credential)
 
-  defp current_plan(plan) do
+  defp current_plan(plan, options) do
     if Vxpipe.CallEngine.Flow.supported_schema_version?(plan.schema_version) do
       with :ok <- validate_planned_selections(plan),
+           :ok <- validate_transcripts(plan, options),
            :ok <- validate_requests(plan),
            do: validate_response_paths(plan)
     else
       unsupported(["schema_version"], "must use the current inline capability schema")
+    end
+  end
+
+  defp validate_transcripts(plan, options) do
+    if ResolvedCallPlan.TranscriptSources.valid?(plan) do
+      for {key, %{kind: :agent} = agent} <- plan.participants,
+          key != plan.entry_receiver and Map.get(plan, :transcript_policy) == :selected,
+          reduce: :ok do
+        :ok -> supported_speech(agent, :speech_to_speech, options)
+        error -> error
+      end
+    else
+      unsupported(["transcript_sources"], "must match the selected speech capabilities")
     end
   end
 

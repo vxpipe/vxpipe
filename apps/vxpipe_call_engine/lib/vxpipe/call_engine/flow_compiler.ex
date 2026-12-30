@@ -6,7 +6,7 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
   alias Vxpipe.CallEngine.Flow
   alias Vxpipe.CallEngine.FlowCompiler.Prompts
 
-  alias Vxpipe.CallEngine.Flow.{CapabilitySelection, ToolSelection}
+  alias Vxpipe.CallEngine.Flow.{CapabilityRequirements, CapabilitySelection, ToolSelection}
 
   alias Vxpipe.CallEngine.{
     CallInvocation,
@@ -25,6 +25,7 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
     CallVariables,
     ToolBinding,
     ToolVisibility,
+    TranscriptSources,
     VariableSection
   }
 
@@ -43,13 +44,15 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
       )
       when is_map(registries) and is_list(options) do
     with :ok <- matching_flow(flow, invocation),
-         :ok <- validate_model_uses(flow, options),
+         requirements = CapabilityRequirements.transcripts(flow),
+         :ok <- validate_model_uses(flow, requirements, options),
          {:ok, host_tools} <- registry(registries, :host_tools),
          {:ok, call_variables} <-
            resolve_call_variables(flow.call_variables, invocation.initial_variables),
          {:ok, base_participants} <-
            resolve_participants(
              flow,
+             requirements,
              host_tools,
              Map.get(registries, :mcp_integrations),
              invocation.tenant_id
@@ -70,7 +73,7 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
            ),
          {:ok, max_duration_ms} <- DurationLimit.resolve(flow.max_duration_ms, options),
          {:ok, conversation_languages} <- resolve_conversation_languages(flow),
-         {:ok, decisions} <- resolve_decisions(flow) do
+         {:ok, decisions} <- resolve_decisions(flow, requirements) do
       plan = %ResolvedCallPlan{
         flow_id: flow.resource_id,
         flow_revision: flow.revision,
@@ -97,7 +100,19 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
         decisions: decisions
       }
 
-      {:ok, ConversationLanguages.pin(plan, conversation_languages)}
+      plan = ConversationLanguages.pin(plan, conversation_languages)
+
+      case Keyword.get(options, :transcript_policy, :legacy) do
+        :legacy ->
+          {:ok, plan}
+
+        :selected ->
+          sources = TranscriptSources.new(plan.entry_caller, requirements)
+          {:ok, %{plan | transcript_policy: :selected, transcript_sources: sources}}
+
+        _ ->
+          invalid(["transcript_policy"], "is unsupported")
+      end
     end
   end
 
@@ -129,8 +144,8 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
     end
   end
 
-  defp resolve_decisions(flow) do
-    case Enum.find(Flow.CapabilityRequirements.consumers(flow), &(&1.kind == :decisions)) do
+  defp resolve_decisions(flow, requirements) do
+    case Enum.find(CapabilityRequirements.consumers(flow, requirements), &(&1.kind == :decisions)) do
       %{selection: %CapabilitySelection{} = selection, path: path} ->
         with :ok <- CapabilitySelection.validate(selection, path), do: {:ok, selection}
 
@@ -178,6 +193,7 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
 
   defp resolve_participants(
          flow,
+         requirements,
          host_tools,
          mcp_integrations,
          tenant_id
@@ -197,6 +213,7 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
     Enum.reduce_while(participants, {:ok, %{}}, fn {key, participant}, {:ok, acc} ->
       case resolve_participant(
              participant,
+             CapabilityRequirements.runtimes(participant, flow, requirements),
              flow,
              host_tools,
              mcp_integrations,
@@ -212,6 +229,7 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
 
   defp resolve_participant(
          %Flow.Participant{} = participant,
+         runtimes,
          flow,
          host_tools,
          mcp_integrations,
@@ -219,8 +237,6 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
          identity,
          participant_ids
        ) do
-    runtimes = Flow.CapabilityRequirements.runtimes(participant, flow)
-
     with {:ok, capabilities} <- resolve_capabilities(runtimes, participant),
          {:ok, tools} <- resolve_tools(participant, host_tools, mcp_integrations, tenant_id),
          {:ok, while_present} <-
@@ -485,11 +501,12 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
   defp put_capability(capabilities, :speech_to_speech, selection),
     do: %{capabilities | speech_to_speech: selection}
 
-  defp validate_model_uses(flow, options) do
-    if Keyword.get(options, :draft_validation, false) do
+  defp validate_model_uses(flow, requirements, options) do
+    if Keyword.get(options, :draft_validation, false) and
+         Keyword.get(options, :transcript_policy, :legacy) == :legacy do
       :ok
     else
-      case Flow.model_issues(flow) do
+      case Flow.model_issues(flow, requirements) do
         [] -> :ok
         [error | _] -> {:error, error}
       end

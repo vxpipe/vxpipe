@@ -8,6 +8,11 @@
   recognizer with `requires_input_stt` and `requires_output_stt` in the
   [model catalog](docs/en/usage/platform-api.md#tenants-flows-and-provider-catalogs).
 
+### Changed
+
+- Flow validation groups missing models by editable field and lists the agents
+  that require caller recognition, including transfer and fallback destinations.
+
 ## 0.9.0-rc.1 - 2026-12-30
 
 ### Added

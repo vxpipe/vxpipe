@@ -1,0 +1,148 @@
+defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
+  @moduledoc "Stable transcript ownership, keyed by Flow participants rather than activation IDs."
+
+  alias Vxpipe.CallEngine.{CapabilityCatalog, FlowValidation}
+  alias Vxpipe.CallEngine.Flow.{CapabilitySelection, TranscriptRequirements, TransferTurnControl}
+  alias Vxpipe.CallEngine.ResolvedCallPlan.{Capabilities, Participant}
+
+  @enforce_keys [:entry_caller, :caller, :outputs]
+  defstruct @enforce_keys
+
+  @type t :: %__MODULE__{
+          entry_caller: String.t(),
+          caller: :human_stt | :sts | :none,
+          outputs: %{String.t() => :sts | :agent_stt}
+        }
+
+  def new(entry, requirements) do
+    %__MODULE__{
+      entry_caller: entry,
+      caller: requirements.caller,
+      outputs: requirements.outputs
+    }
+  end
+
+  @doc "Legacy plans omit both pins. A selected plan must describe the exact active participants."
+  def valid?(plan, context \\ :startup)
+  def valid?(%{transcript_policy: nil, transcript_sources: nil}, _context), do: true
+
+  def valid?(
+        %{
+          transcript_policy: :selected,
+          transcript_sources: %__MODULE__{} = sources,
+          entry_caller: entry,
+          entry_receiver: receiver,
+          participants: participants
+        } = plan,
+        context
+      )
+      when is_map(participants) and entry != receiver do
+    with %Participant{kind: :human, flow_key: ^entry} = caller <- Map.get(participants, entry),
+         %Participant{kind: kind} when kind in [:agent, :human] <- Map.get(participants, receiver),
+         true <- Enum.all?(participants, &valid_participant?/1),
+         true <- valid_identities?(participants),
+         true <- TransferTurnControl.valid_plan?(plan),
+         true <- valid_bindings?(plan, context) do
+      agents =
+        for {key, %Participant{kind: :agent} = agent} <- participants,
+            do: {key, agent.model_type, agent.capabilities.speech_to_speech}
+
+      requirements = TranscriptRequirements.resolve(agents, caller.capabilities.speech_to_text)
+
+      requirements.caller in [:human_stt, :sts, :none] and requirements.unresolved == [] and
+        Enum.all?(requirements.outputs, fn {_, source} -> source == :sts end) and
+        sources == new(entry, requirements)
+    else
+      _ -> false
+    end
+  end
+
+  def valid?(plan, _context),
+    do: not Map.has_key?(plan, :transcript_policy) and not Map.has_key?(plan, :transcript_sources)
+
+  defp valid_identities?(participants) do
+    ids = Enum.map(participants, fn {_key, participant} -> participant.participant_id end)
+
+    Enum.uniq(ids) == ids and
+      Enum.all?(ids, fn id ->
+        match?(
+          {:ok, _},
+          FlowValidation.identifier(id, :unsupported_call_plan, "Invalid participant", [])
+        )
+      end)
+  end
+
+  # Embedded callers inject credentials at startup. Stored hosted calls must pin
+  # their credential identities. The actual lookup still runs in CredentialSource.
+  defp valid_bindings?(%{credential_bindings: nil}, :startup), do: true
+
+  defp valid_bindings?(%{credential_bindings: bindings, tenant_id: tenant} = plan, _context)
+       when is_map(bindings) or is_nil(bindings) do
+    Enum.all?(plan.participants, fn {_key, participant} ->
+      capabilities = participant.capabilities
+
+      Enum.all?([capabilities.speech_to_text, capabilities.speech_to_speech], fn
+        nil ->
+          true
+
+        selection ->
+          not CapabilityCatalog.credential_required?(selection) or
+            valid_binding?(
+              Map.get(bindings || %{}, {selection.provider, selection.credential_name}),
+              tenant
+            )
+      end)
+    end)
+  end
+
+  defp valid_bindings?(_plan, _context), do: false
+
+  defp valid_binding?(%{"scope" => scope, "tenant_key" => key, "id" => id} = binding, tenant)
+       when is_binary(id) and byte_size(id) > 0 and map_size(binding) == 3,
+       do: {scope, key} in [{"platform", nil}, {"tenant", tenant}]
+
+  defp valid_binding?(_, _), do: false
+
+  defp valid_participant?(
+         {key,
+          %Participant{
+            flow_key: key,
+            kind: :agent,
+            model_type: mode,
+            capabilities: %Capabilities{speech_to_text: nil, speech_to_speech: sts}
+          }}
+       )
+       when mode in [:llm, :speech_to_speech] do
+    case mode do
+      :speech_to_speech -> valid_selection?(sts, :speech_to_speech)
+      :llm -> is_nil(sts)
+    end
+  end
+
+  defp valid_participant?(
+         {key,
+          %Participant{
+            flow_key: key,
+            kind: :human,
+            capabilities: %Capabilities{speech_to_speech: nil, speech_to_text: stt}
+          }}
+       ),
+       do: is_nil(stt) or valid_selection?(stt, :speech_to_text)
+
+  defp valid_participant?(
+         {"__entry__",
+          %Participant{
+            flow_key: "__entry__",
+            kind: :entry,
+            capabilities: %Capabilities{speech_to_text: nil, speech_to_speech: nil}
+          }}
+       ),
+       do: true
+
+  defp valid_participant?(_), do: false
+
+  defp valid_selection?(%CapabilitySelection{kind: kind} = selection, kind),
+    do: CapabilitySelection.validate(selection, []) == :ok
+
+  defp valid_selection?(_, _), do: false
+end

@@ -450,6 +450,129 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
     assert error.code in [:invalid_flow, :unsupported_call_plan]
   end
 
+  test "an incomplete or inconsistent transcript pin is rejected before media" do
+    speech = %{provider: "morse_code", model: "morse-duplex"}
+
+    assert {:ok, plan} =
+             compile_result(%{speech_to_speech: speech}, %{}, %{mode: "wait_for_input"},
+               transcript_policy: :selected
+             )
+
+    sources = plan.transcript_sources
+    assert sources.caller == :sts
+    assert :ok = PlanStartup.validate(plan, options())
+    assert {:ok, _} = PlanStartup.new(plan, options())
+
+    for forged <- [
+          Map.put(plan, :transcript_policy, :unknown),
+          %{plan | entry_receiver: plan.entry_caller},
+          put_in(plan.participants["assistant"].transfers, nil),
+          put_in(plan.participants["assistant"].keypad_actions, :invalid),
+          %{plan | phone_handler: :invalid},
+          Map.delete(plan, :transcript_policy),
+          Map.put(plan, :transcript_sources, nil),
+          Map.delete(plan, :transcript_sources),
+          Map.put(plan, :transcript_sources, Map.from_struct(sources)),
+          Map.put(plan, :transcript_sources, %{sources | entry_caller: "assistant"}),
+          Map.put(plan, :transcript_sources, %{sources | caller: :human_stt}),
+          Map.put(plan, :transcript_sources, %{sources | outputs: %{}}),
+          Map.put(plan, :transcript_sources, %{sources | outputs: %{"assistant" => :agent_stt}}),
+          put_in(plan.participants["assistant"].flow_key, "other"),
+          put_in(
+            plan.participants["assistant"].participant_id,
+            plan.participants["caller"].participant_id
+          ),
+          put_in(plan.participants["caller"].participant_id, "")
+        ] do
+      assert {:error, %{code: :unsupported_call_plan}} = PlanStartup.validate(forged, options())
+      assert {:error, %{code: :unsupported_call_plan}} = PlanStartup.new(forged, options())
+    end
+  end
+
+  test "a selected caller alias is resolved with its language and must keep the bound credential" do
+    speech = %{provider: "morse_code", model: "morse"}
+
+    stt = %{
+      provider: "deepgram",
+      model: "flux",
+      languages: ["en"],
+      credential_name: "caller",
+      options: %{encoding: "linear16", sample_rate: 16_000}
+    }
+
+    assert {:ok, plan} =
+             compile_result(%{speech_to_speech: speech}, %{}, %{mode: "wait_for_input"},
+               transcript_policy: :selected,
+               defaults: %{speech_to_text: stt}
+             )
+
+    assert plan.transcript_sources.caller == :human_stt
+    assert plan.participants["caller"].capabilities.speech_to_text.model == "flux"
+
+    identity = %{
+      "scope" => "tenant",
+      "id" => "deepgram-credential",
+      "tenant_key" => plan.tenant_id
+    }
+
+    selected = %{plan | credential_bindings: %{{"deepgram", "caller"} => identity}}
+    credentials = %{{plan.tenant_id, "deepgram", "caller"} => %{"api_key" => "test-only"}}
+
+    settings =
+      options()
+      |> Keyword.put(:credential_source, {TestTenantCredentialSource, {self(), credentials}})
+      |> Keyword.put(
+        :speech_to_text,
+        Vxpipe.CallEngine.PlanStartup.InlineActivationFixture.options()[:speech_to_text]
+      )
+
+    assert :ok = PlanStartup.validate(selected, settings)
+    assert {:ok, startup} = PlanStartup.new(selected, settings)
+    caller_id = selected.participants["caller"].participant_id
+
+    runtime =
+      Vxpipe.CallEngine.SpeechRecognizerTestConfig.native(
+        Map.fetch!(startup.speech_to_text_runtimes, caller_id)
+      )
+
+    assert {Vxpipe.Providers.Deepgram.STTSession, public} = runtime.provider
+    assert public[:model] == "flux-general-en"
+
+    assert {:error, _} =
+             PlanStartup.validate(
+               selected,
+               Keyword.put(settings, :speech_to_text, providers: :invalid)
+             )
+
+    assert {:error, _} = PlanStartup.new(selected, Keyword.delete(settings, :credential_source))
+
+    assert {:error, _} =
+             PlanStartup.new(
+               %{
+                 selected
+                 | credential_bindings: %{{"deepgram", "caller"} => %{identity | "id" => "other"}}
+               },
+               settings
+             )
+
+    for invalid <- [
+          %{selected | credential_bindings: %{}},
+          %{
+            selected
+            | credential_bindings: %{
+                {"deepgram", "caller"} => %{identity | "tenant_key" => "other"}
+              }
+          },
+          put_in(selected.participants["caller"].capabilities.speech_to_text, nil),
+          put_in(
+            selected.participants["caller"].capabilities.speech_to_text.credential_name,
+            "other"
+          )
+        ] do
+      assert {:error, _} = PlanStartup.validate(invalid, settings)
+    end
+  end
+
   defp compile_plan(agent_caps, tools \\ %{}) do
     case compile_result(agent_caps, tools) do
       {:ok, plan} -> plan
@@ -457,12 +580,19 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
     end
   end
 
-  defp compile_result(agent_caps, tools \\ %{}, first \\ %{mode: "wait_for_input"}) do
+  defp compile_result(
+         agent_caps,
+         tools \\ %{},
+         first \\ %{mode: "wait_for_input"},
+         compile_options \\ []
+       ) do
+    {defaults, compile_options} = Keyword.pop(compile_options, :defaults, %{})
+
     source = %{
       schema_version: Flow.schema_version(),
       name: "STS activation",
       incoming_call: %{caller: "caller", handled_by: "assistant"},
-      defaults: %{model_type: "speech_to_speech", capabilities: %{}},
+      defaults: %{model_type: "speech_to_speech", capabilities: defaults},
       participants: %{
         "caller" => %{
           type: "human",
@@ -487,12 +617,17 @@ defmodule Vxpipe.CallEngine.PlanStartup.STSActivationTest do
              actor_id: "operator-sts"
            ),
          {:ok, plan} <-
-           FlowCompiler.compile(flow, invocation, %{
-             host_tools: %{
-               "test_agent_tool" => Vxpipe.CallEngine.TestAgentTool,
-               "echo_context" => Vxpipe.CallEngine.STSContextTool
-             }
-           }) do
+           FlowCompiler.compile(
+             flow,
+             invocation,
+             %{
+               host_tools: %{
+                 "test_agent_tool" => Vxpipe.CallEngine.TestAgentTool,
+                 "echo_context" => Vxpipe.CallEngine.STSContextTool
+               }
+             },
+             compile_options
+           ) do
       {:ok, plan}
     end
   end

@@ -2,15 +2,31 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
   @moduledoc "Resolves model consumers to selections and their editable source paths."
 
   alias Vxpipe.CallEngine.{CapabilityCatalog, Flow}
-  alias Vxpipe.CallEngine.Flow.{Capabilities, Guardrails}
+  alias Vxpipe.CallEngine.Flow.{Capabilities, Guardrails, TranscriptRequirements}
   alias Vxpipe.CallEngine.Speech.ResponsePath
 
-  def consumers(%Flow{} = flow) do
+  def transcripts(%Flow{} = flow) do
+    agents =
+      for {key, %{kind: :agent} = agent} <- flow.participants do
+        {speech, _path} =
+          response_binding(agent.capabilities, flow.default_capabilities, :speech_to_speech, key)
+
+        {key, model_type(agent, flow), speech}
+      end
+
+    TranscriptRequirements.resolve(agents, flow.default_capabilities.speech_to_text)
+  end
+
+  def consumers(%Flow{} = flow, requirements \\ nil) do
+    requirements = requirements || transcripts(flow)
+
     flow.participants
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.flat_map(fn {_key, participant} ->
-      owned = runtimes(participant, flow)
-      owned ++ shared_uses(participant, owned, flow) ++ guardrail_use(participant, flow)
+      owned = runtimes(participant, flow, requirements)
+
+      owned ++
+        shared_uses(participant, owned, flow, requirements) ++ guardrail_use(participant, flow)
     end)
   end
 
@@ -145,13 +161,12 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     )
   end
 
-  def runtimes(%{kind: :agent} = agent, flow), do: responses(agent, flow)
+  def runtimes(participant, flow, requirements \\ nil)
 
-  def runtimes(%{kind: :human, flow_key: key} = human, %{entry_caller: key} = flow) do
-    required? =
-      Enum.any?(flow.participants, fn {_key, participant} ->
-        needs_caller_stt?(participant, flow)
-      end)
+  def runtimes(%{kind: :agent} = agent, flow, _requirements), do: responses(agent, flow)
+
+  def runtimes(%{kind: :human, flow_key: key} = human, %{entry_caller: key} = flow, requirements) do
+    required? = (requirements || transcripts(flow)).required_by != []
 
     [
       resolve(
@@ -164,7 +179,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     ]
   end
 
-  def runtimes(%{kind: :human} = human, flow) do
+  def runtimes(%{kind: :human} = human, flow, _requirements) do
     transcription = resolve(human, flow, :speech_to_text, :staff_transcription, :optional)
 
     if Flow.Participant.transfer_destination?(human) and
@@ -175,34 +190,21 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     end
   end
 
-  def runtimes(%{kind: :entry, opening: %{type: :text}} = entry, flow) do
+  def runtimes(%{kind: :entry, opening: %{type: :text}} = entry, flow, _requirements) do
     [resolve(entry, flow, :text_to_speech, :opening, :required)]
   end
 
-  def runtimes(%{kind: :entry}, _flow), do: []
+  def runtimes(%{kind: :entry}, _flow, _requirements), do: []
 
-  defp needs_caller_stt?(%{kind: :agent} = agent, flow) do
-    case responses(agent, flow) do
-      [%{kind: :speech_to_speech, selection: selection} | _] ->
-        not is_nil(selection) and
-          Map.get(selection.options, "turn_control") in ["external", "hybrid"]
-
-      _text_path ->
-        true
-    end
-  end
-
-  defp needs_caller_stt?(_participant, _flow), do: false
-
-  defp shared_uses(%{kind: :agent} = agent, owned, flow) do
-    for use <- owned, purpose <- shared_purposes(agent, use.kind, flow) do
+  defp shared_uses(%{kind: :agent} = agent, owned, flow, requirements) do
+    for use <- owned, purpose <- shared_purposes(agent, use.kind, flow, requirements) do
       %{use | purpose: purpose, status: :shared}
     end
   end
 
-  defp shared_uses(_participant, _owned, _flow), do: []
+  defp shared_uses(_participant, _owned, _flow, _requirements), do: []
 
-  defp shared_purposes(agent, kind, flow) do
+  defp shared_purposes(agent, kind, flow, requirements) do
     first_message? =
       agent.first_message == :generated or
         (agent.first_message == :fixed and kind != :llm)
@@ -212,9 +214,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
           {:caller_idle, kind in [:llm, :text_to_speech]},
           {:action_announcement, kind == :text_to_speech},
           {:transfer_recovery, kind == :text_to_speech and transfers_to_staff?(agent, flow)},
-          {:native_caller_evidence,
-           kind == :speech_to_speech and is_nil(flow.default_capabilities.speech_to_text) and
-             not needs_caller_stt?(agent, flow)}
+          {:native_caller_evidence, kind == :speech_to_speech and requirements.caller == :sts}
         ],
         do: purpose
   end
@@ -270,44 +270,116 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     }
   end
 
-  def missing_models(flow) do
-    for %{status: :required, selection: nil, purpose: purpose} = use <- consumers(flow),
-        purpose in [:agent_reply, :guardrails, :caller_recognition, :staff_briefing, :opening] do
-      {path, reason} =
-        case purpose do
-          :staff_briefing ->
-            {use.path,
-             "#{use.owner} needs a briefing voice. Choose Text-to-Speech on this participant or in Call settings → Models."}
+  def missing_models(flow, requirements \\ nil) do
+    requirements = requirements || transcripts(flow)
 
-          :caller_recognition ->
-            {use.path,
-             "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text."}
+    issues =
+      for %{status: :required, selection: nil, purpose: purpose} = use <-
+            consumers(flow, requirements),
+          purpose in [:agent_reply, :guardrails, :caller_recognition, :staff_briefing, :opening] do
+        {path, reason} =
+          case purpose do
+            :staff_briefing ->
+              {use.path,
+               "#{use.owner} needs a briefing voice. Choose Text-to-Speech on this participant or in Call settings → Models."}
 
-          :guardrails ->
-            {use.path, "#{use.owner} requires #{use.kind} for guardrails."}
+            :caller_recognition ->
+              {use.path,
+               "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text."}
 
-          :agent_reply ->
-            {use.path, "#{use.owner} requires #{use.kind} for agent replies."}
+            :guardrails ->
+              {use.path, "#{use.owner} requires #{use.kind} for guardrails."}
 
-          :opening ->
-            {["participants", "__entry__", "opening"],
-             "Choose an Entry voice or set Call settings → Models → Text-to-Speech for the spoken opening."}
-        end
+            :agent_reply ->
+              {use.path, "#{use.owner} requires #{use.kind} for agent replies."}
 
-      Vxpipe.CallEngine.Error.new(:missing_model_selection, "A required model is missing.",
+            :opening ->
+              {["participants", "__entry__", "opening"],
+               "Choose an Entry voice or set Call settings → Models → Text-to-Speech for the spoken opening."}
+          end
+
+        Vxpipe.CallEngine.Error.new(:missing_model_selection, "A required model is missing.",
+          details: missing_details(use, path, reason, requirements)
+        )
+      end
+
+    group_issues(issues) ++ blocked_outputs(requirements.outputs)
+  end
+
+  defp group_issues(issues) do
+    by_path = Enum.group_by(issues, & &1.details["path"])
+
+    for first <- Enum.uniq_by(issues, & &1.details["path"]) do
+      case Map.fetch!(by_path, first.details["path"]) do
+        [_] ->
+          first
+
+        group ->
+          consumers = Enum.uniq(Enum.map(group, & &1.details["consumer"]))
+          reasons = Enum.map(group, &Map.take(&1.details, ["consumer", "purpose", "reason"]))
+
+          details =
+            Map.merge(first.details, %{
+              "consumers" => consumers,
+              "requirements" => reasons,
+              "reason" => Enum.map_join(reasons, " ", & &1["reason"])
+            })
+
+          %{first | details: details}
+      end
+    end
+  end
+
+  defp blocked_outputs(outputs) do
+    for {key, :agent_stt} <- Enum.sort(outputs) do
+      Vxpipe.CallEngine.Error.new(
+        :unsupported_call_plan,
+        "This model requires agent speech recognition, which is not yet available.",
         details: %{
-          "path" => path,
-          "consumer" => use.owner,
-          "purpose" => Atom.to_string(purpose),
-          "reason" => reason
+          "path" => ["participants", key, "capabilities", "speech_to_text"],
+          "consumer" => key,
+          "purpose" => "agent_transcription",
+          "reason" => "#{key} requires agent speech recognition, which is not yet available."
         }
       )
     end
   end
 
-  def credential_groups(flow) do
+  defp missing_details(use, path, reason, requirements) do
+    details = %{
+      "path" => path,
+      "consumer" => use.owner,
+      "purpose" => Atom.to_string(use.purpose),
+      "reason" => reason
+    }
+
+    if use.purpose == :caller_recognition do
+      requiring =
+        for {agent, cause} <- requirements.required_by,
+            do: %{"agent" => agent, "reason" => Atom.to_string(cause)}
+
+      labels =
+        Enum.map_join(requirements.required_by, ", ", fn {agent, cause} ->
+          "#{agent} (#{caller_reason(cause)})"
+        end)
+
+      Map.merge(details, %{
+        "required_by" => requiring,
+        "reason" => reason <> " Required by " <> labels <> "."
+      })
+    else
+      details
+    end
+  end
+
+  defp caller_reason(:llm_tts), do: "LLM and text-to-speech"
+  defp caller_reason(:external), do: "external turn control"
+  defp caller_reason(:hybrid), do: "hybrid turn control"
+  defp caller_reason(:input_stt), do: "no native caller transcript"
+
+  def credential_groups(flow, requirements \\ nil) do
     flow
-    |> consumers()
+    |> consumers(requirements)
     |> Enum.filter(&(&1.selection && CapabilityCatalog.credential_required?(&1.selection)))
     |> Enum.group_by(&{&1.selection.provider, &1.selection.credential_name})
     |> Enum.sort_by(&elem(&1, 0))

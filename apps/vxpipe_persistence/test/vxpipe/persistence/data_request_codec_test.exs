@@ -10,7 +10,7 @@ defmodule Vxpipe.Persistence.DataRequestCodecTest do
 
     stored =
       legacy
-      |> Map.drop([:origin, :diagnostic, :phone_handler])
+      |> Map.drop([:origin, :diagnostic, :phone_handler, :transcript_policy, :transcript_sources])
       |> :erlang.term_to_binary([:deterministic])
 
     assert {:ok, ^plan} = ResolvedPlanCodec.decode(stored)
