@@ -129,7 +129,7 @@
     "settings": {"model": "eleven_realtime_v1_mini", "turn_control": "provider", "voice": "brian", "input_sample_rate": 24000, "output_sample_rate": 24000},
     "usage": {"provider": "elevenlabs", "model": "eleven_realtime_v1_mini", "provenance": "locally_measured"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "provider_semantic",
-    "turn_control": ["provider"], "requires_llm": false
+    "turn_control": ["provider"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "elevenlabs", "capability": "sts", "model": "eleven_realtime_v1_max", "default": false,
@@ -140,7 +140,7 @@
     "settings": {"model": "eleven_realtime_v1_max", "turn_control": "provider", "voice": "brian", "input_sample_rate": 24000, "output_sample_rate": 24000},
     "usage": {"provider": "elevenlabs", "model": "eleven_realtime_v1_max", "provenance": "locally_measured"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "provider_semantic",
-    "turn_control": ["provider"], "requires_llm": false
+    "turn_control": ["provider"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "elevenlabs", "capability": "stt", "model": "scribe_v2_realtime", "default": true,
@@ -195,7 +195,7 @@
     "settings": {"model": "realtime-1-mini", "turn_control": "provider", "voice": "2321552f1b0d4120b89e59a108bfa9d7", "input_sample_rate": 16000, "output_sample_rate": 24000},
     "usage": {"provider": "fish_audio", "model": "realtime-1-mini", "provenance": "locally_measured"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "provider_semantic",
-    "turn_control": ["provider"], "requires_llm": false
+    "turn_control": ["provider"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "fish_audio", "capability": "sts", "model": "live-3", "default": false,
@@ -206,7 +206,7 @@
     "settings": {"language": "en", "model": "live-3", "turn_control": "provider", "voice": "1c8ce946e6c847e6a3b32a88cce2a1e4"},
     "usage": {"provider": "fish_audio", "model": "live-3", "provenance": "locally_measured"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "provider_semantic",
-    "turn_control": ["provider"], "requires_llm": true
+    "turn_control": ["provider"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": true
   },
   {
     "provider": "fish_audio", "capability": "stt", "model": "transcribe-stream-1", "default": true,
@@ -239,7 +239,7 @@
     "settings": {"model": "gemini-live-1", "turn_control": "provider", "voice": "Kore", "input_sample_rate": 16000, "output_sample_rate": 24000},
     "usage": {"provider": "google", "model": "gemini-live-1", "provenance": "provider_reported"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "provider_semantic",
-    "turn_control": ["provider", "external"], "requires_llm": false
+    "turn_control": ["provider", "external"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "google", "capability": "sts", "model": "gemini-4-live", "default": false,
@@ -250,7 +250,7 @@
     "settings": {"model": "gemini-4-live", "turn_control": "provider", "voice": "Kore", "input_sample_rate": 16000, "output_sample_rate": 24000},
     "usage": {"provider": "google", "model": "gemini-4-live", "provenance": "provider_reported"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "provider_semantic",
-    "turn_control": ["provider", "external"], "requires_llm": false
+    "turn_control": ["provider", "external"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "google", "capability": "sts", "model": "gemini-3.8-live", "default": false,
@@ -261,7 +261,7 @@
     "settings": {"model": "gemini-3.8-live", "turn_control": "provider", "voice": "Kore", "input_sample_rate": 16000, "output_sample_rate": 24000},
     "usage": {"provider": "google", "model": "gemini-3.8-live", "provenance": "provider_reported"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "provider_semantic",
-    "turn_control": ["provider", "external"], "requires_llm": false
+    "turn_control": ["provider", "external"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "google", "capability": "sts", "model": "gemini-live-duplex-1", "default": false,
@@ -272,7 +272,7 @@
     "settings": {"language": "en-US", "model": "gemini-live-duplex-1", "turn_control": "provider", "voice": "Fola"},
     "usage": {"provider": "google", "model": "gemini-live-duplex-1", "provenance": "locally_measured"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "provider_semantic",
-    "turn_control": ["provider"], "requires_llm": false
+    "turn_control": ["provider"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "google", "capability": "stt", "model": "gemini-3.5-transcribe-live", "default": true,
@@ -360,7 +360,7 @@
     "settings": {"sample_rate": 16000, "turn_control": "provider", "amplitude": 4096, "detection_threshold": 300, "end_gap_units": 14, "frequency_hz": 700, "frequency_tolerance_hz": 100, "maximum_audio_bytes": 8388608, "maximum_text_bytes": 256, "maximum_utterance_ms": 60000, "unit_duration_ms": 60, "window_duration_ms": 10},
     "usage": {"provider": "morse_code", "model": "morse_code", "provenance": "locally_measured"},
     "sample_rate": 16000, "readiness": "initialized", "endpointing": "provider_gap",
-    "turn_control": ["provider", "external", "hybrid"], "requires_llm": false
+    "turn_control": ["provider", "external", "hybrid"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "morse_code", "capability": "stt", "model": "morse", "default": true,
@@ -415,7 +415,7 @@
     "settings": {"model": "gpt-live-1.2", "voice": "marin", "backend_model": "gpt-6-luna", "input_sample_rate": 24000, "output_sample_rate": 24000},
     "usage": {"provider": "openai", "model": "gpt-live-1.2", "provenance": "provider_reported"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "inferred_gap",
-    "turn_control": ["provider"], "requires_llm": false
+    "turn_control": ["provider"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "openai", "capability": "sts", "model": "gpt-live-1.1", "default": false,
@@ -426,7 +426,7 @@
     "settings": {"model": "gpt-live-1.1", "voice": "marin", "backend_model": "gpt-6-luna", "input_sample_rate": 24000, "output_sample_rate": 24000},
     "usage": {"provider": "openai", "model": "gpt-live-1.1", "provenance": "provider_reported"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "inferred_gap",
-    "turn_control": ["provider"], "requires_llm": false
+    "turn_control": ["provider"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "openai", "capability": "sts", "model": "gpt-live-1", "default": false,
@@ -437,7 +437,7 @@
     "settings": {"model": "gpt-live-1", "voice": "marin", "backend_model": "gpt-5", "input_sample_rate": 24000, "output_sample_rate": 24000},
     "usage": {"provider": "openai", "model": "gpt-live-1", "provenance": "provider_reported"},
     "sample_rate": 24000, "readiness": "provider_acknowledged", "endpointing": "inferred_gap",
-    "turn_control": ["provider"], "requires_llm": false
+    "turn_control": ["provider"], "requires_input_stt": false, "requires_output_stt": false, "requires_llm": false
   },
   {
     "provider": "rime", "capability": "tts", "model": "coda", "default": true,

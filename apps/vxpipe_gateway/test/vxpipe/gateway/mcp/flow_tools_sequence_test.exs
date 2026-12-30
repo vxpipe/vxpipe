@@ -99,6 +99,28 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
              )
   end
 
+  test "model discovery includes the transcript requirements of every public speech agent", ctx do
+    call = tools(ctx)
+
+    for {provider, ids} <- [
+          {"morse_code", ~w(morse)},
+          {"elevenlabs", ~w(eleven_realtime_v1_mini eleven_realtime_v1_max)},
+          {"fish_audio", ~w(live-3 realtime-1-mini)},
+          {"google", ~w(gemini-3.8-live gemini-4-live gemini-live-1 gemini-live-duplex-1)},
+          {"openai", ~w(gpt-live-1 gpt-live-1.1 gpt-live-1.2)}
+        ] do
+      catalog =
+        call.("list_provider_models", %{provider: provider, capability: "speech_to_speech"})
+
+      assert Enum.sort(Enum.map(catalog["items"], & &1["id"])) == Enum.sort(ids)
+
+      for item <- catalog["items"] do
+        assert %{"requires_input_stt" => false, "requires_output_stt" => false} = item
+        assert item["requires_llm"] == (item["id"] == "live-3")
+      end
+    end
+  end
+
   test "each new Google and OpenAI speech model is discoverable and publishes without an LLM",
        ctx do
     call = tools(ctx)

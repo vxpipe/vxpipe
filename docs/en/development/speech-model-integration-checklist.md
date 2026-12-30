@@ -23,6 +23,12 @@ adapter.
   [Provider contract](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/sts_provider.ex),
   [lookup](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/capability_catalog.ex),
   [activation](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech_to_speech_runtime.ex)
+- **Declare both transcript streams.** Set `input_transcript?` and
+  `output_transcript?` on the selected session profile. The catalog derives
+  `requires_input_stt` and `requires_output_stt` from these booleans. Verify
+  the configured descriptor and the provider’s acknowledgement against
+  the requested streams. Reject options that disable a promised stream.
+  Only use `:transcript_end` when the session supplies native output text.
 - **Choose the reply owner.** Resolve the inherited speech selection first.
   For a model that needs the participant’s language model, set
   `requires_llm: true` on its public model and `llm_reply?: true` on its

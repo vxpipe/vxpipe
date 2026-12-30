@@ -82,6 +82,11 @@ defmodule Vxpipe.Providers.FishAudio.Live do
     })
   end
 
+  # Some acknowledgements omit turn settings. An explicit rejection overrides
+  # the transcription requested in session.start.
+  def negotiate(%{"turns" => %{"transcription" => value}}) when value != true,
+    do: {:error, :configuration_not_acknowledged}
+
   def negotiate(%{
         "type" => "session.started",
         "audio" => @audio,

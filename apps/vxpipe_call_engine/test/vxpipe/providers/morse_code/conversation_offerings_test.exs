@@ -30,7 +30,18 @@ defmodule Vxpipe.Providers.MorseCode.ConversationOfferingsTest do
 
   @tag :morse_parity
   test "the local conversation keeps the public model, turn controls and exact signal parameters" do
-    assert [%{id: "morse", default: true, name: "Morse", voices: nil}] == STSSession.models()
+    assert [
+             %{
+               id: "morse",
+               default: true,
+               name: "Morse",
+               voices: nil,
+               requires_llm: false,
+               requires_input_stt: false,
+               requires_output_stt: false
+             }
+           ] == STSSession.models()
+
     assert {:ok, default} = STSSession.configure([])
     assert default.turn_control == "provider"
     assert default.turn_control_supported == @controls

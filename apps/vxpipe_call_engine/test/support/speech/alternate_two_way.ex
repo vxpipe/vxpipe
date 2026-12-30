@@ -61,6 +61,13 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
     %{choice | upstream: "alternate/" <> id}
   end
 
+  def entries(session)
+      when session in [__MODULE__.InputOnly, __MODULE__.OutputOnly, __MODULE__.AudioOnly] do
+    Offering.direct(:sts, :guest, session, [
+      entry("gemini-live-1", Models.GeminiLive, :live_1, [])
+    ])
+  end
+
   def entries(session) do
     with {:ok, all} <- offerings(), do: {:ok, Enum.filter(all, &(&1.session == session))}
   end

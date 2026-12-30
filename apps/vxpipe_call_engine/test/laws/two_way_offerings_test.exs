@@ -138,6 +138,22 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayOfferingLawsTest do
     )
   end
 
+  # Both installed profiles and runtime descriptors check this same settlement rule.
+  laws "transcript-end settlement cannot wait for an absent native output" do
+    law(both_streams(), expects: Descriptor.valid_transcripts?(true, true, :transcript_end))
+    law(output_only(), expects: Descriptor.valid_transcripts?(false, true, :transcript_end))
+    law(input_only(), expects: not Descriptor.valid_transcripts?(true, false, :transcript_end))
+    law(audio_only(), expects: not Descriptor.valid_transcripts?(false, false, :transcript_end))
+
+    law(finite_generation(),
+      expects: Descriptor.valid_transcripts?(false, false, :generation_boundary)
+    )
+
+    law(unknown_stream(),
+      expects: not Descriptor.valid_transcripts?(nil, true, :generation_boundary)
+    )
+  end
+
   laws "only agent-authored replies require a separate LLM" do
     law(agent(), expects: TwoWay.reply_by?(:agent, :agent))
     law(native(), expects: TwoWay.reply_by?(:native, :provider))

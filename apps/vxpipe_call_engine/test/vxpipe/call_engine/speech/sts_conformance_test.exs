@@ -69,7 +69,14 @@ defmodule Vxpipe.CallEngine.Speech.STSConformanceTest do
   end
 
   test "STS transcripts cannot bypass coverage with the generic STT event" do
-    session = start_session(options: [input_transcript: false, output_transcript: false])
+    session =
+      start_session(
+        options: [
+          input_transcript: false,
+          output_transcript: false,
+          output_settlement: :generation_boundary
+        ]
+      )
 
     for kind <- [:transcript, :input_transcript, :output_transcript] do
       assert {:error, :invalid_event} = emit(session, kind, turn_ref: make_ref(), text: "E")

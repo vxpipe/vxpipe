@@ -92,6 +92,7 @@ use optional `search` where supported and pass `next_cursor` back as `cursor` un
 | `list_flow_destinations` | Use an approved HTTPS URL for `data_request.settings.url`. URLs containing query strings are omitted. Confirm the receiver contract and permission to share data separately. |
 | `list_flow_connections` | Choose a telephone `service`. For SIP copy the paired `connection_type` and `sip_credential_id`. If `truncated` is true the underlying directory is incomplete. Web uses the literal `web`. Asterisk services start with `asterisk_`. Omit the incoming number and supply an extension for a staff transfer. |
 | `list_flow_numbers` | Supply the Telnyx or Twilio connection's service and optionally the edited `flow_id`. Requires `flows.write`. Check `available` for incoming assignments. Obtain the actual staff destination separately. |
+| `list_provider_models` | For `speech_to_speech`, check [model requirements](platform-api.md#tenants-flows-and-provider-catalogs) for a separate language model, caller recognizer or agent recognizer. |
 | `list_flow_voices` | Supply provider, model, speech capability and the saved credential name. Use `voices.parameter` from `list_provider_models` as the option key, for example `options.voice` or `options.speaker`. For a single voice pass `voice_id` without search or cursor. |
 
 Saving a draft does not publish it. `create_call` runs the published flow

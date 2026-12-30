@@ -52,7 +52,7 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
     refute response.resp_body =~ "api_key"
   end
 
-  test "speech discovery reports per-model language model requirements without credentials" do
+  test "speech discovery reports per-model LLM and transcript requirements without credentials" do
     configure_repository({:ok, %{tenant: %{key: @tenant_key, name: "Example"}, bindings: []}})
     path = "/admin/api/tenants/#{@tenant_key}/providers"
     auth = authenticate()
@@ -61,15 +61,28 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
     assert Enum.any?(providers, &(&1["id"] == "fish_audio" and not &1["credential_available"]))
 
     for {provider, models} <- [
+          {"morse_code", ["morse"]},
           {"fish_audio", ["realtime-1-mini"]},
-          {"google", ["gemini-4-live", "gemini-live-1"]},
-          {"openai", ["gpt-live-1.1", "gpt-live-1.2"]},
+          {"google",
+           ["gemini-4-live", "gemini-live-1", "gemini-3.8-live", "gemini-live-duplex-1"]},
+          {"openai", ["gpt-live-1", "gpt-live-1.1", "gpt-live-1.2"]},
           {"elevenlabs", ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"]}
         ] do
       response =
         auth |> recycle() |> https_get(path <> "/#{provider}/models?capability=speech_to_speech")
 
       listed = json_response(response, 200)["models"]
+
+      public_path =
+        "/api/tenants/#{@tenant_key}/providers/#{provider}/models?capability=speech_to_speech"
+
+      public = auth |> recycle() |> https_get(public_path) |> json_response(200)
+      assert public["models"] == listed
+
+      for item <- listed do
+        assert %{"requires_input_stt" => false, "requires_output_stt" => false} = item
+        refute item["id"] == "morse-duplex"
+      end
 
       for id <- models,
           do: assert(Enum.any?(listed, &(&1["id"] == id and &1["requires_llm"] == false)))

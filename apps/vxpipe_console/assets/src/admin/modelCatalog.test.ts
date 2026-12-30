@@ -9,8 +9,8 @@ test("parses the backend model and separate voice contract", () => {
   expect(parseModelCatalog(catalog)).toEqual(catalog);
 });
 
-test("the optional speech model LLM requirement must be a boolean", () => {
-  const speech = (requires_llm: unknown) => ({ speech_to_speech: { example: [{ ...model, requires_llm }] } });
+test.each(["requires_llm", "requires_input_stt", "requires_output_stt"])("the optional speech model %s must be a boolean", (field) => {
+  const speech = (value: unknown) => ({ speech_to_speech: { example: [{ ...model, [field]: value }] } });
   for (const required of [true, false]) expect(parseModelCatalog(speech(required))).toEqual(speech(required));
   expect(() => parseModelCatalog(speech("false"))).toThrow();
 });

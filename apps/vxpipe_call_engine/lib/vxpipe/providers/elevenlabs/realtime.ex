@@ -70,6 +70,7 @@ defmodule Vxpipe.Providers.ElevenLabs.Realtime do
 
   def acknowledged?(config, session) do
     get_in(session, ["model"]) == config.model and
+      audio_output?(session) and
       get_in(session, ["audio", "input", "format", "type"]) == "audio/pcm" and
       get_in(session, ["audio", "input", "format", "rate"]) == 24_000 and
       is_map(get_in(session, ["audio", "input", "transcription"])) and
@@ -80,6 +81,11 @@ defmodule Vxpipe.Providers.ElevenLabs.Realtime do
   rescue
     _malformed -> false
   end
+
+  # An omitted echo retains the requested modalities. Text-only replies
+  # cannot supply the native audio transcript used to settle playback.
+  defp audio_output?(%{"output_modalities" => modes}), do: is_list(modes) and "audio" in modes
+  defp audio_output?(_session), do: true
 
   def session(%__MODULE__{} = config) do
     %{

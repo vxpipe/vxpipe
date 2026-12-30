@@ -164,6 +164,13 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
 
   def valid_output_timing?(_, evidence), do: is_nil(evidence)
 
+  @doc false
+  def valid_transcripts?(input, output, :generation_boundary),
+    do: is_boolean(input) and is_boolean(output)
+
+  def valid_transcripts?(input, true, :transcript_end), do: is_boolean(input)
+  def valid_transcripts?(_, _, _), do: false
+
   defp valid_reply_capabilities?(descriptor) do
     is_boolean(descriptor.llm_reply?) and is_boolean(descriptor.response_start?) and
       (not descriptor.llm_reply? or descriptor.response_start?) and
@@ -269,8 +276,11 @@ defmodule Vxpipe.CallEngine.Speech.Descriptor do
         length(descriptor.turn_control_supported) ==
           length(Enum.uniq(descriptor.turn_control_supported)) and
         descriptor.turn_control in descriptor.turn_control_supported and
-        is_boolean(descriptor.input_transcript?) and is_boolean(descriptor.output_transcript?) and
-        descriptor.output_settlement in [:transcript_end, :generation_boundary] and
+        valid_transcripts?(
+          descriptor.input_transcript?,
+          descriptor.output_transcript?,
+          descriptor.output_settlement
+        ) and
         is_boolean(descriptor.history_reconciliation?) and valid_duplex_facts?(descriptor) and
         valid_sts_controller?(descriptor)
 
