@@ -10,6 +10,7 @@ defmodule Vxpipe.Calls.CallClaims do
     PreparedCallFactory,
     PreparedCall,
     Principal,
+    PublishedFlow,
     Repositories,
     TelephonyPlanBindings
   }
@@ -64,6 +65,7 @@ defmodule Vxpipe.Calls.CallClaims do
          {:ok, %{tenant_key: ^tenant, flow_id: ^id} = revision} <-
            Repositories.call(flow_repository, :fetch_published_revision, [tenant, id]),
          :ok <- expected_revision(revision, options),
+         :ok <- PublishedFlow.expected_version(revision, options),
          {:ok, transport} <- transport(revision, mode),
          {:ok, call} <-
            PreparedCallFactory.build_published(

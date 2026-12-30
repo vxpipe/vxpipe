@@ -18,6 +18,68 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
     [tenant: tenant, options: options]
   end
 
+  test "a configured sample cannot switch to a newer publication of the chosen revision", %{
+    tenant: tenant,
+    options: options
+  } do
+    {TestMemoryRepository, repo} = options[:flow_repository]
+    assert {:ok, draft} = Flows.save(tenant.key, live_three(), options)
+
+    assert {:ok, original} =
+             TestMemoryRepository.publish_revision(
+               repo,
+               tenant.key,
+               draft.flow_id,
+               1,
+               draft.inserted_at,
+               :legacy
+             )
+
+    actor = %Vxpipe.Identity.Principal{
+      user_public_id: "user",
+      session_public_id: "session",
+      account_kind: :member,
+      grants: MapSet.new(["calls.write"]),
+      assigned_tenants: %{tenant.key => :read_write},
+      all_tenant_actions: MapSet.new()
+    }
+
+    config = %{flow: original.source, initial_variables: %{}, tenant_key: tenant.key}
+
+    racing =
+      Keyword.merge(options,
+        flow_repository: {__MODULE__, {repo, original}},
+        call_repository: TestMemoryRepository.call_repository(repo)
+      )
+
+    assert {:error, :flow_publication_changed} =
+             Vxpipe.Calls.prepare_configured_sample(actor, config, racing)
+
+    assert Agent.get(repo, &(map_size(&1.calls) == 0 and map_size(&1.tokens) == 0))
+    assert {:ok, _token} = Vxpipe.Calls.prepare_configured_sample(actor, config, racing)
+  end
+
+  def find_by_original_name({_repo, original}, tenant, name) do
+    assert tenant == original.tenant_key and name == original.source["name"]
+    {:ok, [original.flow_id]}
+  end
+
+  def fetch_published_revision({repo, original}, tenant, id) do
+    selected = TestMemoryRepository.fetch_published_revision(repo, tenant, id)
+
+    assert {:ok, %{publication: %{version: 2}}} =
+             TestMemoryRepository.publish_revision(
+               repo,
+               tenant,
+               id,
+               1,
+               original.inserted_at,
+               :selected
+             )
+
+    selected
+  end
+
   test "a same-revision policy change rejects stale web reads and pins the new call without retargeting the old one",
        %{tenant: tenant, options: options} do
     alias Vxpipe.Calls.{PreparedCallFactory, Principal}

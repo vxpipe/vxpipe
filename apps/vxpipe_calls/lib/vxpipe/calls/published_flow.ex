@@ -38,6 +38,21 @@ defmodule Vxpipe.Calls.PublishedFlow do
 
   def policy(_), do: {:error, :invalid_publication}
 
+  def expected_version(revision, options) do
+    case Keyword.fetch(options, :expected_flow_publication_version) do
+      :error ->
+        :ok
+
+      {:ok, expected} ->
+        with %{revision: number, version: version} <- revision.publication,
+             true <- current?(revision.revision, expected, number, version) do
+          :ok
+        else
+          _ -> {:error, :flow_publication_changed}
+        end
+    end
+  end
+
   @doc "A revision can go live more than once, even with the same timestamp."
   def current?(revision, version, live_revision, live_version) do
     is_integer(version) and version > 0 and version == live_version and revision == live_revision
