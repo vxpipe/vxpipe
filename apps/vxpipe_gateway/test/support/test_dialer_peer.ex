@@ -4,9 +4,31 @@ defmodule Vxpipe.Gateway.TestDialerPeer do
 
   def connected(run) do
     [{owner, _}] = Registry.lookup(Dialer.Registry, run.run_id)
-    %{admission: %{session: session}, peer: peer} = :sys.get_state(owner)
+    %{admission: admission, peer: peer, connection: connection} = :sys.get_state(owner)
+    session = admission.session
     %{transport: root} = :sys.get_state(session.admission_owner)
-    %{owner: owner, session: session.admission_owner, root: root, peer: peer}
+
+    %{
+      owner: owner,
+      session: session.admission_owner,
+      root: root,
+      peer: peer,
+      proof: admission.proof,
+      connection: connection,
+      buffer: admission.buffer
+    }
+  end
+
+  def signal(media, event) do
+    %{peer_connection: peer} = :sys.get_state(media.peer)
+    send(media.peer, {:ex_webrtc, peer, {:connection_state_change, event}})
+  end
+
+  def replay(previous, current, event) do
+    send(
+      current.owner,
+      {:dialer_media, previous.proof, previous.peer, previous.connection, event}
+    )
   end
 
   # Freeze even OTP system messages until the test explicitly restores scheduling.
