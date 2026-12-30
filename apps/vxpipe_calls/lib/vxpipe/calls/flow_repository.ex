@@ -45,7 +45,12 @@ defmodule Vxpipe.Calls.FlowRepository do
   @callback fetch_revision(context(), String.t(), String.t(), pos_integer()) ::
               {:ok, FlowRevision.t()} | {:error, :not_found}
   @callback fetch_published_revision(context(), String.t(), String.t()) ::
-              {:ok, FlowRevision.t()} | {:error, :not_found | :flow_not_published}
+              {:ok, FlowRevision.t()}
+              | {:error,
+                 :not_found
+                 | :flow_not_published
+                 | :flow_publication_changed
+                 | :invalid_publication}
   @doc """
   Voice summary rows for one flow. Entries are maps with atom keys
   `:field_key`, `:provider`, `:credential_name`, `:voice_id`, `:summary` and

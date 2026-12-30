@@ -23,6 +23,7 @@ defmodule Vxpipe.Calls.ConfiguredSamples do
          {:ok, source} <- source(config),
          :ok <- web_entry(source),
          {:ok, selected} <- ensure_flow(actor, tenant, source, options),
+         {:ok, claim_options} <- publication_options(selected.publication, options),
          {:ok, call} <-
            CallClaims.claim(
              actor,
@@ -31,7 +32,7 @@ defmodule Vxpipe.Calls.ConfiguredSamples do
              config.initial_variables,
              nil,
              nil,
-             Keyword.put(options, :expected_flow_revision, selected.revision)
+             claim_options
            ) do
       Admissions.issue_call_token(actor, tenant, call.id, nil, options)
     end
@@ -61,6 +62,18 @@ defmodule Vxpipe.Calls.ConfiguredSamples do
   end
 
   def transfer(_actor, _config, _tenant, _call_id, _options), do: {:error, :forbidden}
+
+  # Publishing identical source can leave an older revision live.
+  defp publication_options(%{revision: revision, version: version}, options)
+       when is_integer(revision) and revision > 0 and is_integer(version) and version > 0 do
+    {:ok,
+     Keyword.merge(options,
+       expected_flow_revision: revision,
+       expected_flow_publication_version: version
+     )}
+  end
+
+  defp publication_options(_, _), do: {:error, :invalid_publication}
 
   defp source(%{flow: source, initial_variables: variables})
        when is_map(source) and is_map(variables) do

@@ -9,13 +9,14 @@ defmodule Vxpipe.Calls.ParticipantRoute do
     :participant_ref,
     :published_at
   ]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [flow_publication_version: nil]
 
   @type t :: %__MODULE__{
           key: String.t(),
           tenant_key: String.t(),
           flow_id: String.t(),
           flow_revision: pos_integer(),
+          flow_publication_version: pos_integer() | nil,
           participant_ref: String.t(),
           published_at: nil | DateTime.t()
         }

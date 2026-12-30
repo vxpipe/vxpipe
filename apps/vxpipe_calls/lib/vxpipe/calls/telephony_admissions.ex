@@ -7,6 +7,7 @@ defmodule Vxpipe.Calls.TelephonyAdmissions do
     FlowCredentials,
     Flows,
     PreparedCallFactory,
+    PublishedFlow,
     Repositories,
     TelephonyAdmissionClaim
   }
@@ -25,15 +26,9 @@ defmodule Vxpipe.Calls.TelephonyAdmissions do
     with :ok <- incoming_event(event),
          key = route_key(event.provider, event.provider_connection_id, event.to),
          {:ok, event} <- normalize_destination(service, event),
-         {:ok, route} <- Flows.resolve_telephony_route(scope, service, key, options),
-         {:ok, revision} <-
-           Flows.fetch(
-             route.tenant_key,
-             route.flow_id,
-             route.flow_revision,
-             options
-           ),
-         {:ok, call} <- PreparedCallFactory.build(revision, %{}, :telephony, options),
+         {:ok, route, revision} <- publication(scope, service, key, options),
+         :ok <- PublishedFlow.expected_version(revision, options),
+         {:ok, call} <- PreparedCallFactory.build_published(revision, %{}, :telephony, options),
          :ok <- entry_caller(route.participant_ref, call.entry_caller),
          :ok <-
            Vxpipe.Calls.ProbePolicy.validate(
@@ -87,6 +82,34 @@ defmodule Vxpipe.Calls.TelephonyAdmissions do
 
   def claim_incoming(_scope, _service, %Event{}, _options),
     do: {:error, :invalid_incoming_telephony_event}
+
+  @doc false
+  def retry_publication?(retried?, diagnostic?, pinned?),
+    do: not retried? and not diagnostic? and not pinned?
+
+  # A redelivered carrier event still needs to reach the existing leg check.
+  # Only repeat the two reads, before compiling or writing anything.
+  defp publication(scope, service, key, options, retried? \\ false) do
+    retry? =
+      retry_publication?(
+        retried?,
+        Keyword.has_key?(options, :diagnostic_profile),
+        Keyword.has_key?(options, :expected_flow_publication_version)
+      )
+
+    with {:ok, route} <- Flows.resolve_telephony_route(scope, service, key, options) do
+      case PublishedFlow.for_route(route, options) do
+        {:ok, revision} ->
+          {:ok, route, revision}
+
+        {:error, :flow_publication_changed} when retry? ->
+          publication(scope, service, key, options, true)
+
+        error ->
+          error
+      end
+    end
+  end
 
   @spec mark_started(TelephonyAdmissionClaim.t(), String.t(), DateTime.t(), keyword()) ::
           {:ok, TelephonyAdmissionClaim.t()} | {:error, term()}

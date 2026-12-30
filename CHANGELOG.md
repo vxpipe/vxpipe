@@ -22,6 +22,11 @@
 
 ### Fixed
 
+- Publishing a saved Flow rechecks its required models. A draft saved before a
+  recognizer became mandatory stays unpublished until you select one.
+- Starting a call during a Flow update can no longer combine a route from
+  one publication with settings from another. Retrying with the same
+  idempotency key keeps any call that was already created.
 - A failed save or publish keeps unrelated errors visible. For example, changing
   a phone's ring time leaves a caller ID inventory error in place until the
   number changes or a server check clears it.

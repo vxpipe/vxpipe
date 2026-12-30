@@ -35,6 +35,7 @@ defmodule Vxpipe.Persistence.Schema.Call do
     field(:entry_receiver, :string)
     field(:initial_variables, :map)
     field(:resolved_plan, :binary)
+    field(:flow_publication_version, :integer)
     field(:plan_digest, :binary)
 
     field(:outgoing_outcome, Ecto.Enum,
@@ -127,7 +128,8 @@ defmodule Vxpipe.Persistence.Schema.Call do
       :incarnation_id,
       :terminal_reason,
       :tenant_id,
-      :flow_revision_id
+      :flow_revision_id,
+      :flow_publication_version
     ])
     |> validate_required([
       :public_id,
@@ -158,6 +160,7 @@ defmodule Vxpipe.Persistence.Schema.Call do
     |> unique_constraint(:idempotency_key, name: :calls_tenant_idempotency_key_index)
     |> foreign_key_constraint(:tenant_id)
     |> foreign_key_constraint(:flow_revision_id)
+    |> foreign_key_constraint(:flow_publication_version, name: :calls_flow_publication_fkey)
     |> unique_constraint(:public_id)
   end
 

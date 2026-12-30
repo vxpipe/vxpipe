@@ -24,6 +24,12 @@ defmodule Vxpipe.CallEngine.Flow.TranscriptRequirements do
     }
   end
 
+  @doc "Only complete choices supported by the installed transcript pipeline can be pinned."
+  def supported?(requirements) do
+    requirements.caller in [:human_stt, :sts, :none] and requirements.unresolved == [] and
+      Enum.all?(requirements.outputs, fn {_, source} -> source == :sts end)
+  end
+
   defp agent({key, :llm, _}, requirements), do: require_input(requirements, key, :llm_tts)
 
   defp agent({key, :speech_to_speech, selection}, requirements) do
