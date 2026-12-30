@@ -75,12 +75,51 @@ defmodule Vxpipe.Calls.Dialer.SweeperTest do
     assert_received :recovered
   end
 
+  test "a backlog of full batches warns once and catches up without the fallback delay" do
+    batches = start_supervised!({Agent, fn -> [2, 2, 1] end})
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        worker =
+          start_supervised!(
+            {Sweeper,
+             [
+               name: nil,
+               repository: {__MODULE__, {:backlog, batches, self()}},
+               batch_size: 2,
+               now: fn -> @now end
+             ]}
+          )
+
+        assert_receive {:attempt, 1}, 1_000
+        _ = :sys.get_state(worker)
+        Agent.update(batches, fn _ -> [2, 1] end)
+        :ok = Sweeper.sweep(worker)
+        assert_receive {:attempt, 1}, 1_000
+        _ = :sys.get_state(worker)
+      end)
+
+    assert length(:binary.matches(log, "Flow dialer deletion is overdue")) == 2
+  end
+
+  def purge({:backlog, state, observer}, @now, limit), do: purge({state, observer}, @now, limit)
+
   def purge({state, observer}, @now, limit) do
     result = Agent.get_and_update(state, fn [first | rest] -> {first, rest} end)
     send(observer, {:attempt, result})
     if result == :unavailable, do: raise("database disconnected")
     assert result <= limit
     {:ok, result}
+  end
+
+  def next_expiration({:backlog, state, _}) do
+    deadline =
+      Agent.get(state, fn
+        [] -> nil
+        _ -> DateTime.add(@now, -10)
+      end)
+
+    {:ok, deadline}
   end
 
   def next_expiration(_), do: {:ok, nil}

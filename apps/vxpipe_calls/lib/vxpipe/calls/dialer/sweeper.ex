@@ -22,6 +22,7 @@ defmodule Vxpipe.Calls.Dialer.Sweeper do
       now: Keyword.get(options, :now, &DateTime.utc_now/0),
       batch_size: Keyword.get(options, :batch_size, 64),
       failures: 0,
+      overdue: false,
       timer: nil
     }
 
@@ -58,8 +59,11 @@ defmodule Vxpipe.Calls.Dialer.Sweeper do
          {:ok, abandoned} <-
            Repositories.call(state.repository, :abandoned, [now, state.batch_size]) do
       Enum.each(abandoned, &recover(&1, state.recover))
-      delay = next_delay(next, state.now.(), count == state.batch_size)
-      arm(%{state | failures: 0}, delay)
+      current = state.now.()
+      overdue = next != nil and DateTime.diff(current, next, :second) >= 1
+      if alert?(overdue, state.overdue), do: Logger.warning("Flow dialer deletion is overdue")
+      delay = next_delay(next, current, count == state.batch_size)
+      arm(%{state | failures: 0, overdue: overdue}, delay)
     else
       _ -> retry(state)
     end
@@ -75,14 +79,13 @@ defmodule Vxpipe.Calls.Dialer.Sweeper do
     _, _ -> Logger.warning("Flow dialer owner recovery could not be scheduled")
   end
 
+  @doc false
+  def alert?(overdue, warned), do: overdue and not warned
+
   defp next_delay(_, _, true), do: 0
   defp next_delay(nil, _, _), do: @interval
 
   defp next_delay(deadline, now, _) do
-    if DateTime.diff(now, deadline, :second) >= 1 do
-      Logger.warning("Flow dialer deletion is overdue")
-    end
-
     # Another worker may have a due row locked.
     until(deadline, now) |> max(25) |> min(@interval)
   end
