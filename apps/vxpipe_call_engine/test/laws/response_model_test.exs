@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
+  alias Vxpipe.CallEngine.Flow.TranscriptRequirements
   alias Vxpipe.CallEngine.Speech.{LLMReply, ResponsePath}
   @moduletag :laws
 
@@ -16,6 +17,24 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(alone(), expects: ResponsePath.caller_source(:agent, false) == :sts)
     law(human(), expects: ResponsePath.caller_source(:provider, true) == :human_stt)
     law(native_only(), expects: ResponsePath.caller_source(:provider, false) == :sts)
+  end
+
+  # The compiler supplies validated bindings and aggregates all agents before choosing.
+  laws "selected caller recognition takes priority without falling back on a gap" do
+    law(chosen(), expects: TranscriptRequirements.source(true, false, false, true) == :human_stt)
+    law(required(), expects: TranscriptRequirements.source(true, true, false, true) == :human_stt)
+    law(absent(), expects: TranscriptRequirements.source(false, true, false, true) == :missing)
+    law(mixed(), expects: TranscriptRequirements.source(false, true, true, true) == :missing)
+
+    law(unknown(),
+      expects: TranscriptRequirements.source(false, false, true, true) == :unresolved
+    )
+
+    law(active_session(),
+      expects: TranscriptRequirements.source(false, false, false, true) == :sts
+    )
+
+    law(people(), expects: TranscriptRequirements.source(false, false, false, false) == :none)
   end
 
   laws "only a reply with no speech can retire without playout evidence" do

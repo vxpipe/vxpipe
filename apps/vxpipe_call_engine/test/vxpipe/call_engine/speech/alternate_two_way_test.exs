@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
   use ExUnit.Case, async: true
 
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{Opening, OutputTranscript}
-  alias Vxpipe.CallEngine.Flow.{CapabilitySelection, DataRequest}
+  alias Vxpipe.CallEngine.Flow.{CapabilitySelection, DataRequest, TranscriptRequirements}
   alias Vxpipe.CallEngine.PlanStartup.SpeechToSpeechActivation
 
   alias Vxpipe.CallEngine.Speech.{
@@ -12,6 +12,7 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     NativeBinding,
     Offering,
     Offerings,
+    ResponsePath,
     Session
   }
 
@@ -55,10 +56,20 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
       assert descriptor.input_transcript? == not input
       assert descriptor.output_transcript? == not output
       assert {:error, _} = Offerings.for_selection(:sts, "guest", offer.id)
+      assert {:error, _} = Offerings.resolve(:sts, "google", offer.id)
+      assert {:ok, ^offer} = Offerings.for_selection(:sts, "google", offer.id)
 
       assert {:ok, %{requires_input_stt: false, requires_output_stt: false}} =
-               Offerings.public_model(:sts, "google", offer.id)
+               Offerings.public_model(:sts, "google", "gemini-live-1")
     end
+  end
+
+  test "selection-only agent reasoning does not itself require an input recognizer" do
+    selection = %{provider: "google", model: "test-assisted", options: %{}}
+    assert ResponsePath.resolve(:speech_to_speech, selection) == :speech_with_llm
+
+    assert %{caller: :sts, required_by: [], outputs: %{"host" => :sts}} =
+             TranscriptRequirements.resolve([{"host", :speech_to_speech, selection}], nil)
   end
 
   test "transcript-end settlement requires native output in both profile and descriptor" do

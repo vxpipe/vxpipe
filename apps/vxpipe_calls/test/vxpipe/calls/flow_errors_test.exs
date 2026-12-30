@@ -138,4 +138,45 @@ defmodule Vxpipe.Calls.FlowErrorsTest do
     assert error.validation_errors == [projected]
     refute inspect(error) =~ "private"
   end
+
+  test "one issue per field tells the operator who needs the model and why" do
+    alias Vxpipe.CallEngine.Flow
+
+    source = %{
+      schema_version: Flow.schema_version(),
+      defaults: %{model_type: "llm", capabilities: %{}},
+      incoming_call: %{caller: "caller", handled_by: "first"},
+      participants: %{
+        "caller" => %{
+          type: "human",
+          connection: %{service: "web", mode: "receive", admission: "start_call"}
+        },
+        "first" => %{type: "agent", prompt: "Help.", transfers: ["second", "staff"]},
+        "second" => %{type: "agent", prompt: "Help."},
+        "staff" => %{
+          type: "human",
+          connection: %{service: "web", mode: "receive", admission: "transfer"}
+        }
+      }
+    }
+
+    assert {:ok, flow} = Flow.new(source, resource_id: "flow", revision: 1)
+    errors = Flow.model_issues(flow)
+
+    for input <- [errors, Enum.map(errors, &Error.to_public/1)] do
+      projected = FlowErrors.validation_errors(input)
+      assert length(projected) == 3
+
+      for issue <- projected do
+        assert issue.reason =~ "first"
+        assert issue.reason =~ "second"
+      end
+
+      voice = Enum.find(projected, &(List.last(&1.path) == "text_to_speech"))
+      assert voice.reason =~ "staff"
+      assert voice.reason =~ "briefing"
+      caller = Enum.find(projected, &(List.last(&1.path) == "speech_to_text"))
+      assert caller.reason =~ "LLM"
+    end
+  end
 end

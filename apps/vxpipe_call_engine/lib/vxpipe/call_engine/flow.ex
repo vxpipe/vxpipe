@@ -93,8 +93,8 @@ defmodule Vxpipe.CallEngine.Flow do
           max_duration_ms: nil | pos_integer()
         }
 
-  def model_issues(%__MODULE__{} = flow) do
-    CapabilityRequirements.missing_models(flow) ++
+  def model_issues(%__MODULE__{} = flow, requirements \\ nil) do
+    CapabilityRequirements.missing_models(flow, requirements) ++
       TransferTurnControl.issues(flow) ++ Vxpipe.CallEngine.Flow.DataRequest.model_issues(flow)
   end
 
