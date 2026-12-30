@@ -15,7 +15,8 @@ import { Inspector } from "./inspector";
 import type { EditorLookups } from "./inspectorTypes";
 import type { IssueRequest } from "./issue-context";
 import { issueCounts, mergeBackendIssues } from "./issues";
-import { IssuesDrawer } from "./issues-drawer";
+import { FlowReview } from "./FlowReview";
+import { reviewReport, type ReviewReport } from "./reviewReport";
 import { LeaveEditorDialog } from "./leave-editor-dialog";
 import { addParticipantWithDefaults, setTransfer } from "./participants";
 import { effectiveParticipantName } from "./participant-names";
@@ -38,11 +39,12 @@ export type EditorWorkspace = {
     error?: string;
     save: () => void;
   };
-  renderEditor: (headerActions?: ReactNode) => ReactNode;
+  renderEditor: (actions?: ReactNode, reviewActions?: ReactNode) => ReactNode;
 };
 
 export type FlowEditorProps = {
   snapshot: EditorSnapshot;
+  review?: (source: SourceDocument["source"], issues: SourceIssue[]) => ReviewReport;
   onEndTest?: () => void;
   renderWorkspace?: (workspace: EditorWorkspace) => ReactNode;
   latestRevision?: LatestRevisionLink;
@@ -60,7 +62,7 @@ export type FlowEditorProps = {
 };
 type Departure = { kind: "leave"; href: string } | { kind: "reload" };
 
-export function FlowEditor({ snapshot, renderWorkspace, onEndTest, catalog, lookups, execute, backHref, servicesHref, onNavigate, onReload, voiceSummaryTransport, onSessionExpired, onGuardChange, onSaved, latestRevision }: FlowEditorProps) {
+export function FlowEditor({ snapshot, review, renderWorkspace, onEndTest, catalog, lookups, execute, backHref, servicesHref, onNavigate, onReload, voiceSummaryTransport, onSessionExpired, onGuardChange, onSaved, latestRevision }: FlowEditorProps) {
   const editor = useEditor(snapshot, execute, onSessionExpired, catalog);
   const { state, reportFeedback } = editor;
   const [selectedNodeId, setSelectedNode] = useState<string | null>(null);
@@ -68,7 +70,6 @@ export function FlowEditor({ snapshot, renderWorkspace, onEndTest, catalog, look
   const [focusRequest, setFocusRequest] = useState<IssueRequest>();
   const [inspectorRequest, setInspectorRequest] = useState<number>();
   const requestId = useRef(0);
-  const [issuesOpen, setIssuesOpen] = useState(false);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [jsonDrafts, setJsonDrafts] = useState<JsonDrafts>({});
   const hasJsonDrafts = Object.keys(jsonDrafts).length > 0;
@@ -121,13 +122,12 @@ export function FlowEditor({ snapshot, renderWorkspace, onEndTest, catalog, look
       selectNode(allocated.key); setInspectorRequest(++requestId.current);
     }
   }
-  function show(issue: SourceIssue) {
+  function show(issue: Pick<SourceIssue, "path">) {
     const location = locateIssue(state.document.source, issue.path);
-    if (!location) { setIssuesOpen(true); return; }
-    if (location.nodeId === "$source") { setIssuesOpen(false); setSourceOpen(true); return; }
-    if (location.nodeId === "$header") { setIssuesOpen(false); setNameDraft(state.document.source.name ?? ""); return; }
+    if (!issue.path.length || !location || location.nodeId === "$source") { setSourceOpen(true); return; }
+    if (location.nodeId === "$header") { setNameDraft(state.document.source.name ?? ""); return; }
     setSelectedNode(location.nodeId === "$settings" ? null : location.nodeId);
-    setTab(location.tab); setIssuesOpen(false);
+    setTab(location.tab);
     const id = ++requestId.current;
     setFocusRequest({ id, path: issue.path }); setInspectorRequest(id);
   }
@@ -156,43 +156,55 @@ export function FlowEditor({ snapshot, renderWorkspace, onEndTest, catalog, look
       setInspectorRequest(++requestId.current);
     }
   }
-  function toastAction(action: NonNullable<ActionFeedback["action"]>) {
+  function toastAction(action: NonNullable<ActionFeedback["action"]>, openErrors: () => void, showField: (path: string[]) => void) {
     if (action !== "show" && (state.pending || reloading)) return;
     if (action === "retry") { if (hasJsonDrafts) reviewJsonDraft(); else editor.retry(); }
     else if (action === "services") depart({ kind: "leave", href: servicesHref });
     else if (action === "reload") depart({ kind: "reload" });
     else {
       const issue = state.feedback.toast?.issue;
-      if (issue) show({ code: issue.code, path: issue.path ?? [], reason: issue.reason ?? state.feedback.toast!.message });
-      else setIssuesOpen(true);
+      if (!issue?.path?.length || issue.code === "flow_not_publishable" || !locateIssue(document.source, issue.path)) openErrors();
+      else showField(issue.path);
     }
   }
   const inspector = <OpenedParticipantKeys value={state.openedKeys}><CredentialNamesContext value={lookups.credentialNames}><Inspector key={inspectorRequest} document={document} onChange={editor.edit} catalog={catalog} lookups={lookups} issues={issues} focusRequest={focusRequest}
     selectedNodeId={selectedNodeId} tab={tab} onTabChange={(tab) => { setTab(tab); setFocusRequest(undefined); }}
     onRenamed={selectNode} onRemoved={() => selectNode(null)} /></CredentialNamesContext></OpenedParticipantKeys>;
-  const renderEditor = (headerActions?: ReactNode) => <JsonDraftContext value={{ drafts: jsonDrafts, setDrafts: setJsonDrafts, assigningQuestionIds: state.pending?.action === "save" && hasUnsavedQuestions(state.pending.source) }}><ActionFailureContext value={reportFailure}>
+  const renderCanvas = (headerActions: ReactNode) => <JsonDraftContext value={{ drafts: jsonDrafts, setDrafts: setJsonDrafts, assigningQuestionIds: state.pending?.action === "save" && hasUnsavedQuestions(state.pending.source) }}><ActionFailureContext value={reportFailure}>
     <FlowEditorLayout headerActions={headerActions} latestRevision={latestRevision} document={document} selectedNodeId={selectedNodeId} issues={counts.nodes} onSelectNode={selectNode}
       onSelectEdge={selectEdge} onAddNode={add}
       onConnect={(from, to) => { change((document) => setTransfer(document, from, to, true), "Couldn't connect these agents. Choose an agent and a transfer destination."); }}
       inspector={inspector} inspectorTitle={selectedNodeId && selectedNodeId !== "$entry" && Object.hasOwn(document.source.participants, selectedNodeId) ? `Agent settings for ${effectiveParticipantName(document.source, selectedNodeId)}` : "Call settings"} inspectorRequest={inspectorRequest}
       backHref={backHref} onBack={() => depart({ kind: "leave", href: backHref })} revision={state.saved?.revision} publishedRevision={state.saved?.publishedRevision ?? undefined} publication={state.saved?.publication}
-      dirty={dirty} issueCount={issues.length} allIssues={issues} saving={state.pending?.action === "save"} publishing={state.pending?.action === "publish"} loading={reloading}
+      dirty={dirty} allIssues={issues} saving={state.pending?.action === "save"} publishing={state.pending?.action === "publish"} loading={reloading}
       saveDisabled={state.feedback.saveDisabled || hasJsonDrafts || invalidModel} jsonDraftCount={Object.keys(jsonDrafts).length} onShowJsonDraft={reviewJsonDraft}
       authoringDisabled={authoringDisabled}
-      onEditFlowName={() => setNameDraft(state.document.source.name ?? "")} onSaveDraft={editor.save} onPublish={editor.publish} onShowIssues={() => setIssuesOpen(true)} onShowSource={() => setSourceOpen(true)} />
+      onEditFlowName={() => setNameDraft(state.document.source.name ?? "")} onSaveDraft={editor.save} onPublish={editor.publish} onShowSource={() => setSourceOpen(true)} />
     <FlowNameDialog open={nameDraft !== null} value={nameDraft ?? ""} issues={nameDraft === (state.document.source.name ?? "") ? issues : []} onValueChange={setNameDraft} onCancel={() => setNameDraft(null)} onSubmit={(event) => {
       event.preventDefault(); if (change((document) => editSource(document, (source) => { source.name = nameDraft ?? ""; }), "Couldn't change the flow name.")) setNameDraft(null);
     }} />
-    <IssuesDrawer open={issuesOpen} onOpenChange={setIssuesOpen} source={state.document.source} issues={issues} onShow={show} />
     <SourceView open={sourceOpen} onOpenChange={setSourceOpen} source={state.document.source} catalog={catalog} readOnly={document.readOnly || !!state.pending || authoringDisabled} onChange={editor.edit} onFeedback={reportFeedback} />
-    <EditorToast feedback={state.feedback.toast} onDismiss={editor.dismissToast} onAction={toastAction} busy={!!state.pending || reloading} />
+  </ActionFailureContext></JsonDraftContext>;
+  const report = review?.(document.source, issues) ?? reviewReport(document.source, catalog, issues, state.validationWarnings);
+  const reviewReadOnly = document.readOnly || !!latestRevision || accessLost || lookups.canEdit === false;
+  const canRecheck = !reviewReadOnly && !authoringDisabled && !state.pending && !hasJsonDrafts &&
+    !state.feedback.saveDisabled && !invalidModel;
+  const renderEditor = (actions?: ReactNode, reviewActions?: ReactNode) => <>
+    <FlowReview {...report} actions={actions} reviewActions={reviewActions}
+      flowName={document.source.name || "New flow"}
+      revision={reviewReadOnly ? "Read only" : dirty ? "Unsaved changes" : state.saved ? "Saved draft" : "Draft"}
+      renderEditor={renderCanvas} onShow={path => show({ path })}
+      onServices={accessLost ? undefined : () => depart({ kind: "leave", href: servicesHref })}
+      onRecheck={canRecheck ? editor.save : undefined}
+      renderFeedback={(openErrors, showField) => <EditorToast feedback={state.feedback.toast} onDismiss={editor.dismissToast}
+        onAction={action => toastAction(action, openErrors, showField)} busy={!!state.pending || reloading} />} />
     <LeaveEditorDialog testing={!!onEndTest} dirty={dirty} intent={departure?.kind ?? null} onCancel={() => setDeparture(null)} onConfirm={() => {
       const next = departure;
       setDeparture(null);
       if (next) onEndTest?.();
       if (next?.kind === "leave") onNavigate(next.href); else if (next) void reload();
     }} />
-  </ActionFailureContext></JsonDraftContext>;
+  </>;
   const content = renderWorkspace ? renderWorkspace({
     source: document.source,
     renderEditor,
@@ -200,7 +212,7 @@ export function FlowEditor({ snapshot, renderWorkspace, onEndTest, catalog, look
       editVersion: state.editVersion,
       saved: state.saved,
       readOnly: state.document.readOnly || !!latestRevision || accessLost,
-      resolveBeforeStart: resolve?.message,
+      resolveBeforeStart: resolve?.message ?? (issues.length ? "Resolve the errors in Review before starting a call." : undefined),
       revisit: () => { if (resolve && !state.feedback.toast) reportFeedback(resolve); },
       dirty,
       busy: !!state.pending || reloading,

@@ -4,10 +4,10 @@ import { FlowEditorHeaderView } from "./editor-header";
 
 afterEach(cleanup);
 
-test("publish availability is independent of the displayed issue count", () => {
+test("extra header controls preserve the projected Publish action", () => {
   const onPublish = vi.fn();
-  render(<FlowEditorHeaderView backHref="/flows" issueCount={1} publicationStatus="Draft"
-    onPublish={onPublish} onShowIssues={vi.fn()} onSaveDraft={vi.fn()} onEditFlowName={vi.fn()}
+  render(<FlowEditorHeaderView backHref="/flows" headerActions={<button>Review</button>} publicationStatus="Draft"
+    onPublish={onPublish} onSaveDraft={vi.fn()} onEditFlowName={vi.fn()}
     disabled={false} draftDisabled={false} publishDisabled={false} />);
   fireEvent.click(screen.getByRole("button", { name: "Publish" }));
   expect(onPublish).toHaveBeenCalledOnce();

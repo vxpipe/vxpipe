@@ -1,0 +1,61 @@
+[data-flow-editor-header] { container: flow-heading / inline-size; }
+.flow-header-main {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) max-content;
+  align-items: start;
+}
+.flow-header-identity { min-height: 40px; }
+.flow-header-status { margin-inline-start: auto; }
+.flow-header-actions {
+  grid-column: var(--flow-action-column, auto);
+  border-top: var(--flow-action-border, 0) solid var(--border);
+}
+
+/* Measure the canvas beside the inspector. Keep Back on the title row. */
+@container flow-heading (max-width: 930px) {
+  .flow-header-main:has(.flow-header-status button, .dialer-return[data-active="true"]) {
+    --flow-action-column: 1 / -1;
+    --flow-action-border: 1px;
+  }
+}
+@container flow-heading (max-width: 700px) {
+  .flow-header-main:has(.dialer-return) {
+    --flow-action-column: 1 / -1;
+    --flow-action-border: 1px;
+  }
+}
+@container flow-heading (max-width: 540px) {
+  .flow-header-main {
+    --flow-action-column: 1 / -1;
+    --flow-action-border: 1px;
+  }
+  .flow-header-identity:has(.flow-header-status button) {
+    flex-direction: column;
+    align-items: start;
+    gap: 2px;
+    padding-block: 4px;
+  }
+  .flow-header-identity:has(.flow-header-status button) > * { max-width: 100%; margin-inline-start: 0; }
+}
+@container flow-heading (max-width: 440px) or (540px < width <= 700px) {
+  .flow-header-main .review-nav { padding-inline: 4px; gap: 0; }
+  .flow-header-main .review-nav .review-launch { padding-inline: 5px; }
+  .flow-header-main .review-nav .review-shortcut { padding-inline: 4px; }
+  .flow-header-main .review-nav .dialer-return { margin-inline-start: 0; }
+  .flow-header-main .review-nav .dialer-return button { padding-inline: 5px; }
+  .flow-header-main .review-launch svg { display: none; }
+  .flow-header-actions [aria-label="Publish actions"] > button:first-child { padding-inline: 8px; }
+}
+@container flow-heading (328px <= width <= 440px) or (540px < width <= 700px) {
+  .flow-header-actions [aria-label="Publish actions"] > button:first-child > svg:not(.animate-spin) { display: none; }
+}
+@container flow-heading (max-width: 360px) {
+  .flow-header-main .dialer-return[data-active="true"] .dialer-label { display: none; }
+  .flow-header-main .dialer-return button:first-child svg:not(.animate-spin) { display: none; }
+  [data-flow-editor-toolbar] button { padding-inline: 4px; }
+  [data-flow-editor-toolbar] button:nth-child(-n+2) svg { display: none; }
+}
+@container flow-heading (width < 328px) {
+  .flow-header-actions [aria-label="Publish actions"] > button:first-child { width: 36px; }
+  .flow-header-actions [aria-label="Publish actions"] > button:first-child span { display: none; }
+}

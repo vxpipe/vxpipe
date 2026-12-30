@@ -2,20 +2,25 @@ import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { EditorToast } from "./editor-toast";
-import { IssuesDrawer } from "./issues-drawer";
+import { FlowReview } from "./FlowReview";
+import { reviewReport } from "./reviewReport";
 import { SourceView } from "./source-view";
 import { editorFixture } from "./editorFixtures";
 import type { SourceIssue } from "./types";
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 const issue: SourceIssue = { code: "invalid_flow", path: ["participants", "intake", "prompt"], reason: "Prompt is required" };
-test("the issues drawer lists operator locations and delegates Show without changing source", () => {
+function Review({ issues, show, open = true }: { issues: SourceIssue[]; show: (path: string[]) => void; open?: boolean }) {
+  const report = reviewReport(editorFixture.source, {}, issues);
+  return <FlowReview {...report} flowName="Appointment" revision="Draft" initialOpen={open} onShow={show}
+    renderEditor={actions => actions} />;
+}
+test("Review lists operator locations and delegates Show without changing source", () => {
   const show = vi.fn();
-  render(<IssuesDrawer open onOpenChange={vi.fn()} source={editorFixture.source} issues={[issue, { ...issue, path: ["future"], reason: "Unknown setting" }]} onShow={show} />);
-  expect(screen.getByRole("dialog", { name: "Flow issues" })).toBeInTheDocument();
-  expect(screen.getByText("Agent intake › Prompt")).toBeInTheDocument();
-  fireEvent.click(screen.getAllByRole("button", { name: "Show" })[0]!);
-  expect(show).toHaveBeenCalledWith(issue);
-  expect(screen.getByText("Unknown setting")).toBeInTheDocument();
+  render(<Review issues={[issue, { ...issue, path: ["future"], reason: "Unknown setting" }]} show={show} />);
+  expect(screen.getByRole("region", { name: "Flow review" })).toBeVisible();
+  expect(screen.getByText("Unknown setting")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Show Agent intake › Prompt" }));
+  expect(show).toHaveBeenCalledWith(issue.path);
 });
 test("one replaceable toast exposes recovery actions; only success auto-dismisses", () => {
   vi.useFakeTimers();
@@ -63,16 +68,13 @@ test("clipboard failure appears beside the copy action with source retained", as
   expect(screen.getByRole("textbox", { name: "Flow JSON" })).toHaveValue(JSON.stringify(editorFixture.source, null, 2));
 });
 
-test("an unmappable Show keeps the drawer open and Close restores its opener", async () => {
-  function Harness() {
-    const [open, setOpen] = useState(false);
-    return <><button onClick={() => setOpen(true)}>Open issues</button><IssuesDrawer open={open} onOpenChange={setOpen} source={editorFixture.source} issues={[{ ...issue, path: ["future"] }]} onShow={() => setOpen(true)} /></>;
-  }
-  render(<Harness />);
-  const opener = screen.getByRole("button", { name: "Open issues" }); opener.focus(); fireEvent.click(opener);
-  fireEvent.click(screen.getByRole("button", { name: "Show" }));
-  expect(screen.getByRole("dialog")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+test("Review offers an unmapped field a source fallback and restores the opener", async () => {
+  render(<Review issues={[{ ...issue, path: ["future"] }]} show={vi.fn()} open={false} />);
+  const opener = screen.getByRole("button", { name: "1 issue" });
+  opener.focus();
+  fireEvent.click(opener);
+  expect(screen.getByRole("button", { name: "Show source" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Editor" }));
   await waitFor(() => expect(opener).toHaveFocus());
 });
 
@@ -92,8 +94,8 @@ test("guardrail actions distinguish the agent and event and open the selected is
   const issues = ["before_turn", "after_turn"].map(event => ({
     ...issue, path: ["participants", "intake", "guardrails", event], reason: "Switch to an LLM agent.",
   }));
-  render(<IssuesDrawer open onOpenChange={vi.fn()} source={editorFixture.source} issues={issues} onShow={show} />);
+  render(<Review issues={issues} show={show} />);
   expect(screen.getByRole("button", { name: "Show Agent intake › Before turn" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Show Agent intake › After turn" }));
-  expect(show).toHaveBeenCalledWith(issues[1]);
+  expect(show).toHaveBeenCalledWith(issues[1]!.path);
 });

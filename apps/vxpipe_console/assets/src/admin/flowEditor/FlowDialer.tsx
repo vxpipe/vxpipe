@@ -39,7 +39,7 @@ export type DialerProps = {
   onPress: (key: KeypadKey) => void;
   onMicrophone: () => void;
   onSpeaker: () => void;
-  renderEditor: (actions: ReactNode) => ReactNode;
+  renderEditor: (actions: ReactNode, fromReview: ReactNode) => ReactNode;
 };
 
 const keys: [KeypadKey, string][] = [
@@ -181,6 +181,7 @@ export function FlowDialer(props: DialerProps) {
     if (draft.error || draft.dirty) setSaveError(draft.error ?? "Couldn’t save the latest changes. Try again.");
     else onStart();
   }, [requested, draft, blocked, onStart]);
+  const [returnLabel, setReturnLabel] = useState("Editor");
   const [editing, setEditing] = useState(props.initialMode === "editor");
   const editorButton = useRef<HTMLButtonElement>(null);
   const dialerButton = useRef<HTMLButtonElement>(null);
@@ -197,9 +198,9 @@ export function FlowDialer(props: DialerProps) {
     setEditing(next);
     requestAnimationFrame(() => (next ? dialerButton : editorButton).current?.focus());
   }
-  const actions = <div className="dialer-return" data-active={active}>
-    <Button ref={dialerButton} aria-label="Dialer" variant="ghost" className="transition-colors" onClick={() => switchMode(false)}>
-      <Phone />Dialer{active && <span>Live</span>}{busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />}
+  const actions = (label: string) => <div className="dialer-return" data-active={active}>
+    <Button ref={dialerButton} title="Dialer" aria-label="Dialer" variant="ghost" className="transition-colors" onClick={() => { setReturnLabel(label); switchMode(false); }}>
+      <Phone /><span className="dialer-label">Dialer</span>{active && <span className="dialer-live">Live</span>}{busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />}
     </Button>
     {active && <Button variant="ghost" aria-label={props.microphoneMuted ? "Unmute microphone" : "Mute microphone"} onClick={props.onMicrophone}>
       {props.microphoneMuted ? <MicOff /> : <Mic />}
@@ -209,10 +210,10 @@ export function FlowDialer(props: DialerProps) {
     </Button>}
   </div>;
   return <div className="flow-dialer">
-    <div className="dialer-pane" inert={!editing} aria-hidden={!editing}>{props.renderEditor(actions)}</div>
+    <div className="dialer-pane" inert={!editing} aria-hidden={!editing}>{props.renderEditor(actions("Editor"), actions("Review"))}</div>
     <section className="dialer-pane dialer-workspace" aria-label="Flow dialer" inert={editing} aria-hidden={editing}>
       <header className="dialer-heading">
-        <Button variant="ghost" ref={editorButton} className="transition-colors" onClick={() => switchMode(true)}><ArrowLeft />Editor</Button>
+        <Button variant="ghost" ref={editorButton} className="transition-colors" onClick={() => switchMode(true)}><ArrowLeft />{returnLabel}</Button>
         <h1 title={props.flowName}>{props.flowName}</h1>
         <Badge variant="secondary" className="dialer-draft">{draft.dirty && !active ? "Draft" : "Saved draft"}</Badge>
         {caller && <span className="dialer-connection">

@@ -183,6 +183,27 @@ test("pagehide withdraws a start that is still saving, even if the cached page r
   expect(screen.getByRole("button", {name: "Start call"})).toBeEnabled();
 });
 
+test("a saved guardrail without Decisions blocks the call before opening the microphone", async () => {
+  const f = mounted();
+  const standard = f.fetch.getMockImplementation()!;
+  const source = structuredClone(stored.flow_definition);
+  const agent = source.participants.p2!;
+  if (agent.type !== "agent") throw new Error("Missing agent fixture");
+  agent.name = "Reception";
+  agent.guardrails = { before_turn: [{ question: "Can the agent respond?", required_answer: "yes" }] };
+  f.fetch.mockImplementation((input, init) => String(input).endsWith("/flows/" + id)
+    ? reply({flow: {...stored, flow_id: id, flow_definition: source}}) : standard(input, init));
+  fireEvent.click(await screen.findByRole("button", {name: "Dialer"}));
+  expect(screen.getByRole("button", {name: "Start call"})).toBeDisabled();
+  expect(screen.getByText(/Resolve the errors in Review/)).toBeVisible();
+  expect(openBrowserMedia).not.toHaveBeenCalled();
+  click("Editor");
+  click("1 issue");
+  expect(screen.getByText("Decision model is required for Reception")).toBeVisible();
+  expect(screen.getByText("Choose a model to evaluate guardrail questions.")).toBeVisible();
+  expect(screen.queryByText("p2 requires decisions for guardrails.")).toBeNull();
+});
+
 test.each([503, 401])("guardrail ID readback (%s) distinguishes missing IDs from session expiry", async status => {
   const f = mounted();
   const standard = f.fetch.getMockImplementation()!;
@@ -190,6 +211,8 @@ test.each([503, 401])("guardrail ID readback (%s) distinguishes missing IDs from
   const agent = source.participants.p2!;
   if (agent.type !== "agent") throw new Error("Missing agent fixture");
   agent.guardrails = { before_turn: [{ question: "Can the agent respond?", required_answer: "yes" }] };
+  // The readback case needs a valid saved draft to reach an active call.
+  source.defaults!.capabilities!.decisions = { provider: "jev", model: "jev-1.14.0" };
   let wrote = false;
   f.fetch.mockImplementation((input, init) => {
     if (init?.method === "PUT") {

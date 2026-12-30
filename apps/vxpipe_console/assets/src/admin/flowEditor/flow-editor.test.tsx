@@ -103,7 +103,7 @@ test("blocked save shows the first issue, selects its inspector and focuses the 
   click("Show first issue");
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveFocus());
   click("1 issue");
-  expect(screen.getByRole("dialog", { name: "Flow issues" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Flow review" })).toBeVisible();
 });
 
 test("backend field errors survive unrelated edits and disappear when their field changes", async () => {
@@ -298,13 +298,13 @@ test("Show opens the phone inspector and focuses the requested field", async () 
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveFocus());
 });
 
-test("an unmapped backend error opens the issues drawer through Show", async () => {
+test("an unmapped backend error opens Review through Show and then the source", async () => {
   const props = properties(); props.execute.mockResolvedValue({ status: 422, error: { code: "invalid_flow", path: ["new_field"], reason: "unsupported field" } });
   render(<FlowEditor {...props} />); saveDraft(); await screen.findByText("Couldn't save: unsupported field"); click("Show");
-  const drawer = screen.getByRole("dialog", { name: "Flow issues" });
-  expect(within(drawer).getByText("unsupported field")).toBeVisible();
-  fireEvent.click(within(drawer).getByRole("button", { name: "Show" }));
-  expect(drawer).toBeVisible();
+  const review = screen.getByRole("region", { name: "Flow review" });
+  expect(within(review).getByText("unsupported field")).toBeVisible();
+  fireEvent.click(within(review).getByRole("button", { name: "Show source" }));
+  expect(screen.getByRole("dialog", { name: "Flow source" })).toBeVisible();
 });
 
 test("the tool picker prevents adding an already enabled host tool", () => {
@@ -669,4 +669,97 @@ test("SIP destination extension survives switching participant tabs", async () =
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Data" }), { button: 0 });
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Connection" }), { button: 0 });
   expect(screen.getByLabelText("Destination extension")).toHaveValue("0101");
+});
+
+test.each(["save", "publish"])("Review keeps all safe reasons from a rejected %s on one path", async action => {
+  const props = properties();
+  const path = ["participants", "intake", "prompt"];
+  const first = { code: "invalid_flow", reason: "Start with a greeting", path };
+  const second = { ...first, reason: "Mention the opening hours" };
+  props.execute.mockResolvedValue({ status: 422, error: { code: "flow_not_publishable",
+    reason: "Two instructions are incomplete", validationErrors: [first, second, first] } });
+  render(<FlowEditor {...props} />);
+  if (action === "save") saveDraft(); else click("Publish");
+  fireEvent.click(await screen.findByRole("button", { name: "2 issues" }));
+  const review = within(screen.getByRole("region", { name: "Flow review" }));
+  expect(review.getByRole("tab", { name: "Errors 2" })).toHaveAttribute("aria-selected", "true");
+  expect(review.getByText(first.reason)).toBeVisible();
+  expect(review.getByText(second.reason)).toBeVisible();
+  expect(review.queryByText("Two instructions are incomplete")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(review.getAllByRole("button", { name: /Show .*Prompt/ })[1]!);
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Prompt" })).toHaveFocus());
+});
+
+test("action recovery is usable even when Review opens before a save finishes", async () => {
+  let resolve!: (value: EditorResult) => void;
+  const pending = new Promise<EditorResult>(done => { resolve = done; });
+  const props = properties();
+  props.execute.mockReturnValue(pending);
+  render(<FlowEditor {...props} />);
+  saveDraft();
+  click("Review");
+  await act(async () => resolve({ status: 503 }));
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Flow review" })).toBeVisible();
+});
+
+test("every draft has Review and the real model inventory never shows Storybook rates", () => {
+  render(<FlowEditor {...properties()} />);
+  click("Review");
+  expect(screen.getByRole("tab", { name: "All 0" })).toHaveAttribute("aria-selected", "true");
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Cost Preview" }), { button: 0 });
+  expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("Price unavailable");
+  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.queryByText(/Sample USD|\$.*\/min/)).toBeNull();
+});
+
+test("saved recording advice opens Warnings without disabling Save or Publish", () => {
+  const initial = structuredClone(snapshot);
+  initial.document.source.media_policy = { record_audio: true };
+  initial.validationWarnings = [{ code: "recording_unavailable", reason: "Recording is disabled on this installation." }];
+  render(<FlowEditor {...properties()} snapshot={initial} />);
+  expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
+  fireEvent.keyDown(screen.getByRole("button", { name: "More actions" }), { key: "ArrowDown" });
+  expect(screen.getByRole("menuitem", { name: "Save as draft" })).not.toHaveAttribute("aria-disabled", "true");
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  click("1 warning");
+  expect(screen.getByText("Warnings are for information only. They won’t prevent you from saving or publishing this flow.")).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Warnings 1" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByText("Recording is disabled on this installation.")).toBeVisible();
+  click("Show recording settings");
+  expect(screen.getByRole("tab", { name: /Media/ })).toHaveAttribute("aria-selected", "true");
+});
+
+test.each(["phone_entry_loop", "caller_id_not_in_inventory", "future_validation"])("a saved %s can be rechecked and holds Dialer until resolved", code => {
+  const initial = { ...snapshot, validationErrors: [{ code, path: ["participants", "specialist", "connection", "number"], reason: "Recheck the connection" }] };
+  render(<FlowEditor {...properties()} snapshot={initial} renderWorkspace={({ draft, renderEditor }) =>
+    <>{renderEditor()}<output>{draft.resolveBeforeStart}</output></>} />);
+  expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
+  expect(screen.getByText(/Review.*before starting a call/)).toBeVisible();
+  click("1 issue");
+  expect(screen.getByRole("tab", { name: "Errors 1" })).toBeVisible();
+  if (code === "future_validation") expect(screen.getByRole("button", { name: "Show source" })).toBeVisible();
+  else expect(screen.getByRole("button", { name: "Save to recheck" })).toBeEnabled();
+});
+
+test("a service failure has guarded recovery from Review", async () => {
+  const props = properties();
+  const initial = { ...snapshot, validationErrors: [{ code: "provider_credential_unavailable", path: ["defaults", "capabilities", "llm"] }] };
+  render(<FlowEditor {...props} snapshot={initial} />);
+  rename("Changed");
+  click("1 issue");
+  click("Open services");
+  expect(screen.getByRole("alertdialog")).toBeVisible();
+  expect(props.onNavigate).not.toHaveBeenCalled();
+});
+
+test("Review respects explicit read-only permission on a current draft with a retryable finding", () => {
+  const props = properties();
+  const initial = { ...snapshot, validationErrors: [{ code: "phone_entry_loop", path: ["participants", "specialist", "connection", "number"] }] };
+  render(<FlowEditor {...props} lookups={{ ...props.lookups, canEdit: false }} snapshot={initial} />);
+  click("Review");
+  const review = within(screen.getByRole("region", { name: "Flow review" }));
+  expect(review.queryByRole("button", { name: "Save to recheck" })).toBeNull();
+  expect(review.getAllByText("Read only").length).toBeGreaterThan(0);
 });

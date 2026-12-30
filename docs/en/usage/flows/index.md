@@ -72,6 +72,30 @@ text-call starting point; supply the selected provider credential before saving.
 The [Platform API](../platform-api.md#tenants-flows-and-provider-catalogs) and
 [Platform MCP](../platform-mcp.md) save and publish the same source.
 
+## Review a flow
+
+Open **Review** beside **Dialer**. The error and warning counts open their
+respective tabs directly. You can return to **Editor** with your changes intact,
+even during a test call.
+
+- **All** lists errors first, followed by warnings.
+- **Errors** includes findings from the editor and the last save or publish.
+  **Show** takes you to the relevant setting. **Show source** opens the flow
+  JSON when there is no corresponding field. You can save a draft with missing
+  models. If a number was missing from inventory, save or publish again after
+  adding it to the service.
+- **Warnings** can point out that recording is unavailable on this installation.
+  If you use speech-to-speech, one warning names the agents that still depend
+  on the selected caller speech-to-text model and explains why. For example,
+  Reception can transcribe the caller while Billing needs speech recognition
+  for its language model. Your selection stays in place even when no agent
+  needs it. Warnings are for information only. They won’t prevent you from
+  saving or publishing this flow.
+- **Cost Preview** lists models by capability and shows who uses each one.
+  A shared model appears once per capability. When rates are unavailable,
+  you can still review the list. No price estimate is shown for an unpriced
+  conversation.
+
 ## Test an incoming draft
 
 Open an incoming flow and select **Dialer**. You need permission to edit the

@@ -4,7 +4,7 @@ import type { FlowPublication } from "../flowPublication";
 import { stringifySourceJson } from "./source-json";
 import { applyActionResult, emptyActionFeedback, feedbackAfterEdit, type EditorActionFeedback } from "./action-feedback";
 import type { ActionFeedback, ActionResult, AuthoringError } from "./errorPresentation";
-import { backendIssues } from "./issues";
+import { backendIssues, mergeBackendIssues } from "./issues";
 import type { FlowSource, SourceDocument, SourceIssue } from "./types";
 import { validateSource } from "./validation";
 import { editedKeys, participantRenames, snapshotKeys, type ParticipantKeys, type ParticipantRenames } from "./participant-renames";
@@ -14,7 +14,7 @@ import { isDraftIssueCode, isPublishBlockingIssue } from "./draft-issues";
 import { voiceSelectionIssues } from "./voice-validation";
 
 export type SavedRevision = { flowId: string; revision: number; publishedRevision: number | null; publication?: FlowPublication };
-export type EditorSnapshot = { document: SourceDocument; saved?: SavedRevision; voiceSummaries?: VoiceSummaries; validationErrors?: AuthoringError[] };
+export type EditorSnapshot = { document: SourceDocument; saved?: SavedRevision; voiceSummaries?: VoiceSummaries; validationErrors?: AuthoringError[]; validationWarnings?: ActionResult["validationWarnings"] };
 export type EditorRequest = {
   id: number;
   action: "save" | "publish";
@@ -33,6 +33,7 @@ export type EditorState = Omit<EditorSnapshot, "voiceSummaries" | "validationErr
   submittedKeys?: ParticipantKeys;
   uncertainCreation?: { source: FlowSource; keys: ParticipantKeys };
   recovering?: { action: EditorRequest["action"]; version: number };
+  savedWarnings?: ActionResult["validationWarnings"];
   clientIssues: SourceIssue[];
   feedback: EditorActionFeedback;
   pending?: EditorRequest;
@@ -50,6 +51,10 @@ export type EditorEvent =
   | { type: "feedback"; feedback: ActionFeedback }
   | { type: "dismiss-toast" };
 
+function recordingWarnings(warnings: ActionResult["validationWarnings"], source: FlowSource) {
+  return warnings?.filter(warning => warning.code === "recording_unavailable" && source.media_policy?.record_audio);
+}
+
 export function createEditorState(snapshot: EditorSnapshot): EditorState {
   const { voiceSummaries, validationErrors, ...copy } = structuredClone(snapshot);
   copy.document = retainParticipantFloor(copy.document);
@@ -59,7 +64,8 @@ export function createEditorState(snapshot: EditorSnapshot): EditorState {
   const clientIssues = validateSource(copy.document.source);
   const persisted = validationErrors?.length ? backendIssues(copy.document.source, { status: 200, validationErrors }) : [];
   const feedback = persisted.length ? { ...emptyActionFeedback(), backendIssues: persisted } : emptyActionFeedback();
-  return { ...copy, savedSource,
+  return { ...copy, savedSource, savedWarnings: copy.validationWarnings,
+    validationWarnings: recordingWarnings(copy.validationWarnings, copy.document.source),
     savedKeys: keys, openedKeys: keys, openedVoiceSummaries,
     clientIssues, feedback, editVersion: 0, nextRequestId: 1 };
 }
@@ -84,8 +90,9 @@ export function editorReducer(state: EditorState, event: EditorEvent, catalog: M
           source: state.uncertainCreation.source,
           keys: editedKeys(state.uncertainCreation.keys, event.document.source, event.rename),
         },
+        validationWarnings: recordingWarnings(state.savedWarnings, event.document.source),
         clientIssues: validateSource(event.document.source),
-        feedback: feedbackAfterEdit(state.feedback, state.document.source, event.document.source, validateSource(event.document.source)) };
+        feedback: feedbackAfterEdit(state.feedback, state.document.source, event.document.source, [...validateSource(event.document.source), ...voiceSelectionIssues(event.document.source, catalog)]) };
     case "dismiss-toast":
       return { ...state, feedback: { ...state.feedback, toast: null } };
     case "feedback":
@@ -104,7 +111,7 @@ function startAction(state: EditorState, action: EditorRequest["action"], catalo
   const issues = [...state.clientIssues, ...voiceSelectionIssues(state.document.source, catalog)];
   const blocking = action === "save"
     ? issues.filter((issue) => isDraftIssueCode(issue.code) === false)
-    : issues.filter(isPublishBlockingIssue);
+    : mergeBackendIssues(issues, state.feedback.backendIssues ?? []).filter(isPublishBlockingIssue);
   if (blocking.length) return { ...state,
     feedback: applyActionResult(state.feedback, state.document.source, action, { clientIssues: blocking }) };
   // Reconcile exactly what might have committed before appending any new edits.
@@ -132,7 +139,7 @@ function completeAction(state: EditorState, id: number, received: EditorResult, 
   const validPublication = request.action !== "publish" || received.revision === request.revision;
   // Malformed success must not clear an unsaved draft or claim a revision was saved.
   const result = success && !(validRevision && validIdentity && validPublication) ? {} : received;
-  const feedback = applyActionResult(state.feedback, state.document.source, request.action, result, request.source, state.clientIssues);
+  const feedback = applyActionResult(state.feedback, state.document.source, request.action, result, request.source, [...state.clientIssues, ...voiceSelectionIssues(state.document.source, catalog)]);
   // Dismissing an error should not make a superseded revision eligible for a test.
   const unresolvedConflict = result.error?.code === "revision_conflict" ? feedback.toast ?? undefined
     : feedback.toast?.tone === "success" ? undefined : state.unresolvedConflict;
@@ -148,6 +155,8 @@ function completeAction(state: EditorState, id: number, received: EditorResult, 
     }
     return next;
   }
+  if (request.action === "save" || result.validationWarnings !== undefined) next.savedWarnings = result.validationWarnings;
+  next.validationWarnings = recordingWarnings(next.savedWarnings, state.document.source);
   if (request.action === "save") {
     const saved = { flowId: flowId!, revision: received.revision!,
       publishedRevision: received.publication ? received.publication.revision : state.saved?.publishedRevision ?? null,
