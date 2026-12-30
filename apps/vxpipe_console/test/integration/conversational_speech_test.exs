@@ -177,7 +177,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
                  Calls.publish_flow(c.tenant, c.spec, 1, c.options)
       end
 
-      pcm = sample(if(unquote(lane) == :morse, do: "morse_code", else: "fish_audio"), "sound")
+      pcm = caller_sample(unquote(lane))
       {task, decoder} = microphone(peer, pcm)
       text = answer_live_three(unquote(lane))
 
@@ -312,6 +312,39 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       %{next | expected: :pong} |> update(start) |> update(reply.("Clock ready")) |> update(stop)
 
     refute follow.spoken
+  end
+
+  @tag :integration
+  test "the legacy sound check and the independent HI stay distinct after Opus" do
+    alias Vxpipe.CallEngine.Media.PCMResampler
+    alias Vxpipe.CallEngine.Provider.MorseCode.Decoder
+
+    for lane <- [:legacy, :morse] do
+      encoder = OpusEncoder.create(48_000, 1, 2_048, 64_000, 3_001)
+      decoder = OpusDecoder.create(48_000, 1)
+
+      pcm =
+        for frame <- microphone_frames(caller_sample(lane)), into: <<>> do
+          {:ok, payload} = OpusEncoder.encode_packet(encoder, frame, 960)
+          OpusDecoder.decode_packet(decoder, payload)
+        end
+
+      for rate <- [16_000, 48_000] do
+        settings = Map.put(settings("morse_code"), :sample_rate, rate)
+        {:ok, config} = Config.new(Map.to_list(settings))
+        {:ok, receiver} = Decoder.new(config)
+        {bytes, 0} = PCMResampler.resample(pcm, 0, 48_000, rate)
+
+        assert loud_samples(bytes) >= 480
+        assert {:ok, _, events} = Decoder.push(receiver, bytes)
+
+        if lane == :legacy do
+          assert events == []
+        else
+          assert for({:final, text} <- events, do: text) == ["HI"]
+        end
+      end
+    end
   end
 
   @tag :integration
@@ -797,6 +830,18 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
 
   defp settings(_), do: %{}
 
+  defp caller_sample(:morse), do: sample("morse_code", "hi")
+
+  # Both paths hear the same microphone. Keep speech below the Morse detector's
+  # threshold so the historical publication can use Fish's own transcription.
+  defp caller_sample(:legacy) do
+    for <<v::little-signed-16 <- caller_sample(:native)>>,
+      into: <<>>,
+      do: <<div(v, 8)::little-signed-16>>
+  end
+
+  defp caller_sample(:native), do: sample("fish_audio", "sound")
+
   defp sample("morse_code", _) do
     {:ok, config} = Config.new(sample_rate: 48_000, unit_duration_ms: 40)
     {:ok, pcm} = Encoder.encode(config, "HI")
@@ -814,9 +859,13 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     pcm
   end
 
-  defp speak({peer, track, encoder}, pcm, sequence) do
+  defp microphone_frames(pcm) do
     # Keep sending silence long enough for server-side turn detection, including before barge-in.
-    frames = for <<chunk::binary-size(1920) <- pcm <> :binary.copy(<<0>>, 144_000)>>, do: chunk
+    for <<chunk::binary-size(1920) <- pcm <> :binary.copy(<<0>>, 144_000)>>, do: chunk
+  end
+
+  defp speak({peer, track, encoder}, pcm, sequence) do
+    frames = microphone_frames(pcm)
 
     start = System.monotonic_time(:millisecond)
 
@@ -841,6 +890,12 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     end
 
     sequence + length(frames)
+  end
+
+  defp loud_samples(pcm) do
+    for <<s::little-signed-16 <- pcm>>, abs(s) > 327, reduce: 0 do
+      count -> count + 1
+    end
   end
 
   defp await_turn(peer, channel, decoder, expected) do
@@ -890,10 +945,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
         {:ex_webrtc, ^peer, {:rtp, _, _, packet}} ->
           pcm = OpusDecoder.decode_packet(decoder, packet.payload)
 
-          loud =
-            for <<s::little-signed-16 <- pcm>>, abs(s) > 327, reduce: evidence.loud do
-              count -> count + 1
-            end
+          loud = evidence.loud + loud_samples(pcm)
 
           at =
             if evidence.started and loud >= 480,
