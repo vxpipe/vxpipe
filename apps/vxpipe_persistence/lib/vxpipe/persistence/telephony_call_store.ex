@@ -3,12 +3,10 @@ defmodule Vxpipe.Persistence.TelephonyCallStore do
 
   import Ecto.Query
 
-  alias Vxpipe.Persistence.FlowId
+  alias Vxpipe.Persistence.PublicationAdmission
   alias Ecto.Multi
   alias Vxpipe.Calls.TelephonyAdmissionClaim
   alias Vxpipe.Persistence.PreparedCallRecord
-  alias Vxpipe.Persistence.Schema.{Flow, Tenant}
-  alias Vxpipe.Persistence.Schema.FlowRevision, as: StoredRevision
   alias Vxpipe.Persistence.Schema.TelephonyLeg, as: StoredTelephonyLeg
 
   @spec claim(module(), TelephonyAdmissionClaim.t(), (-> {:ok, :authorized} | {:error, term()})) ::
@@ -185,10 +183,13 @@ defmodule Vxpipe.Persistence.TelephonyCallStore do
     multi =
       Multi.new()
       |> Multi.run(:selection, fn repo, _changes ->
-        fetch_selection(repo, call.tenant_key, call.flow_id, call.flow_revision)
+        PublicationAdmission.select_revision(repo, call)
       end)
       |> Multi.run(:credentials, fn _repo, _changes -> authorize.() end)
       |> Multi.run(:display, fn repo, _changes -> account_display(repo, claim) end)
+      |> Multi.run(:publication, fn repo, %{selection: selection} ->
+        PublicationAdmission.confirm(repo, selection, call)
+      end)
       |> Multi.insert(:call, fn %{selection: {tenant, _flow, revision}, display: display} ->
         call
         |> PreparedCallRecord.changeset(tenant, revision)
@@ -206,6 +207,9 @@ defmodule Vxpipe.Persistence.TelephonyCallStore do
         with {:ok, loaded_call} <- PreparedCallRecord.load(stored_call, selection) do
           {:ok, %{claim | call: loaded_call}}
         end
+
+      {:error, :publication, :flow_publication_changed, _changes} ->
+        existing_after_conflict(repo, claim, :flow_publication_changed)
 
       {:error, :call, changeset, _changes} ->
         if unique_error?(changeset),
@@ -235,25 +239,6 @@ defmodule Vxpipe.Persistence.TelephonyCallStore do
   end
 
   defp account_display(_repo, _claim), do: {:ok, %{}}
-
-  defp fetch_selection(repo, tenant_key, flow_id, revision_number) do
-    query =
-      from(revision in StoredRevision,
-        join: flow in Flow,
-        on: flow.id == revision.flow_id,
-        join: tenant in Tenant,
-        on: tenant.id == flow.tenant_id,
-        where:
-          tenant.key == ^tenant_key and flow.id == ^FlowId.database_id(flow_id) and
-            revision.revision == ^revision_number,
-        select: {tenant, flow, revision}
-      )
-
-    case repo.one(query) do
-      nil -> {:error, :flow_revision_not_found}
-      selection -> {:ok, selection}
-    end
-  end
 
   defp leg_changeset(claim, tenant, call) do
     StoredTelephonyLeg.changeset(%StoredTelephonyLeg{}, %{
@@ -306,9 +291,9 @@ defmodule Vxpipe.Persistence.TelephonyCallStore do
     end
   end
 
-  defp existing_after_conflict(repo, claim) do
+  defp existing_after_conflict(repo, claim, fallback \\ :telephony_leg_conflict) do
     case existing_claim(repo, claim) do
-      :none -> {:error, :telephony_leg_conflict}
+      :none -> {:error, fallback}
       result -> result
     end
   end

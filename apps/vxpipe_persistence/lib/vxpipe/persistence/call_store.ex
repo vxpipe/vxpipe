@@ -5,12 +5,11 @@ defmodule Vxpipe.Persistence.CallStore do
 
   import Ecto.Query
 
-  alias Vxpipe.Persistence.FlowId
+  alias Vxpipe.Persistence.PublicationAdmission
   alias Ecto.Multi
   alias Vxpipe.Calls.{AdmissionClaim, JoinToken, TelephonyAdmissionClaim}
   alias Vxpipe.Persistence.{PreparedCallRecord, TelephonyCallStore}
-  alias Vxpipe.Persistence.Schema.{Admission, Call, Flow, Tenant}
-  alias Vxpipe.Persistence.Schema.FlowRevision, as: StoredRevision
+  alias Vxpipe.Persistence.Schema.{Admission, Call}
   alias Vxpipe.Persistence.Schema.JoinToken, as: StoredToken
 
   @impl true
@@ -62,7 +61,10 @@ defmodule Vxpipe.Persistence.CallStore do
     multi =
       Multi.new()
       |> Multi.run(:selection, fn repo, _changes ->
-        fetch_selection(repo, call.tenant_key, call.flow_id, call.flow_revision)
+        PublicationAdmission.select_revision(repo, call)
+      end)
+      |> Multi.run(:publication, fn repo, %{selection: selection} ->
+        PublicationAdmission.confirm(repo, selection, call)
       end)
       |> Multi.insert(:call, fn %{selection: {tenant, _flow, revision}} ->
         PreparedCallRecord.changeset(call, tenant, revision)
@@ -264,25 +266,6 @@ defmodule Vxpipe.Persistence.CallStore do
       _call ->
         {:error, :call_unavailable}
     end)
-  end
-
-  defp fetch_selection(repo, tenant_key, flow_id, revision_number) do
-    query =
-      from(revision in StoredRevision,
-        join: flow in Flow,
-        on: flow.id == revision.flow_id,
-        join: tenant in Tenant,
-        on: tenant.id == flow.tenant_id,
-        where:
-          tenant.key == ^tenant_key and flow.id == ^FlowId.database_id(flow_id) and
-            revision.revision == ^revision_number,
-        select: {tenant, flow, revision}
-      )
-
-    case repo.one(query) do
-      nil -> {:error, :flow_revision_not_found}
-      selection -> {:ok, selection}
-    end
   end
 
   defp fetch_stored_call(repo, tenant_key, public_id, options \\ []) do

@@ -17,6 +17,9 @@
 
 - Publishing a saved Flow rechecks its required models. A draft saved before a
   recognizer became mandatory stays unpublished until you select one.
+- Starting a call during a Flow update can no longer combine a route from
+  one publication with settings from another. Retrying with the same
+  idempotency key keeps any call that was already created.
 - Morse speech agents using external or hybrid turn detection can transfer
   callers between turns and resume the conversation if the destination
   is unavailable.

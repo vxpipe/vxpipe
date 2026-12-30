@@ -11,7 +11,17 @@ Internal source revisions remain immutable. Their IDs continue to identify API r
 
 We rejected overwriting revision rows: calls, prepared capabilities and integration authorizations already rely on immutable revision identity. We also rejected deriving publication history from every saved revision or its creation timestamp: saving is not publishing, and those dates do not prove publication.
 
-The publication transaction serializes counter allocation with live-pointer and route updates. A request with source equal to the current live source does not allocate a version, move routes or change its publication timestamp. Successful responses retain the requested internal revision and carry authoritative publication metadata separately. Saved changes compare source content against the live source, not revision numbers.
+Publishing rechecks the saved revision against current model requirements. The check refreshes model findings, preserves unrelated errors and leaves the saved source intact. A failed check leaves the published version and routes in place.
+
+The publication transaction serializes version allocation with live-pointer and route updates. It compares the canonical Flow definition and the effective transcript sources. If both match, the live version, routes and publication timestamp stay the same. A successful response can therefore describe a requested draft revision newer than the live revision. Use the publication summary to identify the live version.
+
+## Starting a call
+
+The server selects a route, source revision and publication version together and checks them again when it stores a new call. If publication wins that race, the server can reject the stale attempt before admitting the call. For a retry, send the same request and idempotency key. A matching request that already succeeded returns the original call.
+
+Joining or resuming a prepared call uses its stored plan. Calls created before version tracking retain their existing plans even when their original publication version is unknown.
+
+## History
 
 Migration preserves the known current publication's existing number and date. Previously published revisions whose publication dates were overwritten cannot be reconstructed reliably; the initial history may therefore have fewer than three rows. Historical call references remain unchanged. Newly created flows publish as version 1; subsequent publications advance by one.
 
