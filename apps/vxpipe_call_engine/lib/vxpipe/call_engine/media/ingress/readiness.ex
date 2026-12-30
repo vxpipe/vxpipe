@@ -45,7 +45,7 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
   defp remaining(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
 
   def resources(ingress, provider \\ :current) do
-    with {:ok, resource, _status, dependencies} <- observe(ingress, provider),
+    with {:ok, resource, _status, dependencies} <- observe(ingress, provider, :resources),
          do: {:ok, [resource | dependencies]}
   end
 
@@ -137,37 +137,80 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
     end
   end
 
-  defp observe(ingress, selection \\ :current) do
+  defp observe(ingress, selection \\ :current, purpose \\ :probe) do
     with {:ok, binding} <- call(ingress, :readiness_binding),
          {:ok, provider} <- input_binding(binding, selection),
          :ok <- validate_interval(binding, provider, selection),
          {:ok, current} <- call(ingress, :readiness_binding),
-         true <- stable?(binding, current, provider, selection) do
+         :ok <- check_binding(binding, current, provider, selection, purpose) do
       case validate_provider(current, provider) do
         :ok -> report(prepare_binding(current, provider), provider)
         {:error, _reason} -> {:ok, current.resource, :failed, []}
       end
     else
+      :recapture -> {:error, :room_changed}
       _unavailable_or_changed -> {:error, :unavailable}
     end
   end
 
-  defp stable?(same, same, _provider, _selection), do: true
+  defp check_binding(same, same, _provider, _selection, _purpose), do: :ok
 
   # Connection can finish while readiness is reading the provider. Only
   # accept installation of that very generation on the unchanged input.
-  defp stable?(
+  defp check_binding(
          %{activity_agent_id: nil, controlled_intervals: intervals} = prior,
          %{native_generation: generation} = current,
          %{status: :ready, allocation_generation: expected, source_intervals: intervals},
-         :current
+         :current,
+         _purpose
        )
        when is_reference(generation) and is_map(intervals) do
-    installing?(prior.native_generation, generation, expected) and
-      current == %{prior | native_generation: generation}
+    if installing?(prior.native_generation, generation, expected) and
+         current == %{prior | native_generation: generation},
+       do: :ok,
+       else: :changed
   end
 
-  defp stable?(_, _, _, _), do: false
+  # The live recognizer can finish connecting while a separate candidate
+  # is preparing. Reject this sample. Only the handoff owner can recapture
+  # the graph under the original hold, lease and deadline.
+  defp check_binding(
+         %{controlled_intervals: intervals} = prior,
+         current,
+         %{resource: selected} = provider,
+         %Resource{binding: {_, :prepared_policy, _}} = selected,
+         :resources
+       )
+       when is_map(intervals) do
+    if validate_provider(prior, provider) == :ok and provider.status != :failed and
+         initial_installation?(prior, current),
+       do: :recapture,
+       else: :changed
+  end
+
+  defp check_binding(_, _, _, _, _), do: :changed
+
+  defp initial_installation?(prior, current) do
+    current == %{
+      prior
+      | native_generation: current.native_generation,
+        audio_origin: current.audio_origin,
+        available?: current.available?
+    } and
+      (not prior.available? or current.available?) and
+      first_binding?(
+        prior.native_generation,
+        current.native_generation,
+        prior.audio_origin,
+        current.audio_origin
+      )
+  end
+
+  @doc false
+  def first_binding?(generation, next, origin, observed) do
+    (is_nil(generation) or generation == next) and (is_nil(origin) or origin == observed) and
+      (generation != next or origin != observed)
+  end
 
   @doc false
   def installing?(prior, current, expected), do: is_nil(prior) and current == expected
