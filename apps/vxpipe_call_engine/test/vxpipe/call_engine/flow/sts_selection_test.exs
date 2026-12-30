@@ -95,7 +95,89 @@ defmodule Vxpipe.CallEngine.Flow.STSSelectionTest do
     assert caps.speech_to_speech == nil
   end
 
-  defp compile_with_agent_caps(agent_caps, caller_caps \\ %{}) do
+  test "an author cannot set the policy or model transcript flags" do
+    speech = %{provider: "morse_code", model: "morse"}
+
+    for key <- [
+          :requires_input_stt,
+          :requires_output_stt,
+          :requires_llm,
+          :transcript_policy,
+          :transcript_sources
+        ] do
+      assert {:error, %{code: :invalid_flow}} =
+               compile_with_agent_caps(%{speech_to_speech: Map.put(speech, key, true)})
+    end
+
+    for key <- [:transcript_sources, :transcript_policy] do
+      assert {:error, %{code: :invalid_flow, details: %{"path" => [path]}}} =
+               Flow.new(%{key => "legacy", schema_version: Flow.schema_version()},
+                 resource_id: "sts",
+                 revision: 1
+               )
+
+      assert path == Atom.to_string(key)
+    end
+
+    assert {:error, %{code: :flow_resolution_failed}} =
+             compile_with_agent_caps(%{speech_to_speech: speech}, %{},
+               transcript_policy: :unknown
+             )
+  end
+
+  test "selected plans use the active session only without a caller selection, including Live 3" do
+    speech = %{
+      provider: "fish_audio",
+      model: "live-3",
+      options: %{voice: "1c8ce946e6c847e6a3b32a88cce2a1e4"}
+    }
+
+    caps = %{speech_to_speech: speech, llm: %{provider: "fixture", model: "echo"}}
+
+    for {defaults, expected} <- [
+          {%{}, :sts},
+          {%{speech_to_text: %{provider: "morse", model: "morse"}}, :human_stt}
+        ] do
+      assert {:ok, plan} = compile_with_agent_caps(caps, defaults, transcript_policy: :selected)
+      assert plan.transcript_sources.caller == expected
+      assert plan.transcript_sources.outputs == %{"assistant" => :sts}
+      assert plan.participants["assistant"].capabilities.llm.model == "echo"
+      assert {:ok, legacy} = compile_with_agent_caps(caps, defaults)
+      assert legacy.transcript_policy == nil
+      assert legacy.transcript_sources == nil
+    end
+  end
+
+  test "selection-only speech models resolve their own reply requirement" do
+    speech = %{
+      provider: "google",
+      model: "test-assisted",
+      options: %{voice: "1c8ce946e6c847e6a3b32a88cce2a1e4"}
+    }
+
+    assert {:error, _} = Vxpipe.CallEngine.Speech.Offerings.resolve(:sts, "google", speech.model)
+
+    assert {:error,
+            %{
+              code: :missing_model_selection,
+              details: %{"path" => ["defaults", "capabilities", "llm"]}
+            }} =
+             compile_with_agent_caps(%{speech_to_speech: speech}, %{},
+               transcript_policy: :selected
+             )
+
+    assert {:ok, plan} =
+             compile_with_agent_caps(
+               %{speech_to_speech: speech},
+               %{llm: %{provider: "fixture", model: "echo"}},
+               transcript_policy: :selected
+             )
+
+    assert plan.participants["assistant"].capabilities.llm.model == "echo"
+    assert plan.transcript_sources.caller == :sts
+  end
+
+  defp compile_with_agent_caps(agent_caps, caller_caps \\ %{}, options \\ []) do
     model_type =
       if Map.has_key?(agent_caps, :speech_to_speech), do: "speech_to_speech", else: "llm"
 
@@ -127,7 +209,7 @@ defmodule Vxpipe.CallEngine.Flow.STSSelectionTest do
              tenant_id: "tenant-sts",
              actor_id: "operator-sts"
            ) do
-      FlowCompiler.compile(flow, invocation, %{host_tools: %{}})
+      FlowCompiler.compile(flow, invocation, %{host_tools: %{}}, options)
     end
   end
 end

@@ -159,4 +159,51 @@ defmodule Vxpipe.CallEngine.Flow.PhoneHandlerTest do
              &(&1.purpose == :staff_briefing)
            )
   end
+
+  test "an ordinary phone backup requires recognition during the initial human interval" do
+    input =
+      source()
+      |> put_in([:participants, "second"], %{type: "agent", prompt: "Help the caller."})
+      |> put_in([:defaults, :capabilities], %{
+        llm: %{provider: "fixture", model: "test"},
+        text_to_speech: %{provider: "morse_code", model: "morse"}
+      })
+
+    assert {:ok, flow} = parse(input)
+
+    assert %{required_by: [{"second", :llm_tts}], caller: :missing} =
+             Flow.CapabilityRequirements.transcripts(flow)
+
+    assert [%{details: %{"path" => ["defaults", "capabilities", "speech_to_text"]}}] =
+             Flow.model_issues(flow)
+
+    assert {:ok, flow} =
+             parse(
+               put_in(input, [:defaults, :capabilities, :speech_to_text], %{
+                 provider: "morse",
+                 model: "morse"
+               })
+             )
+
+    assert {:ok, invocation} =
+             CallInvocation.new(
+               %{flow: %{id: "library", revision: 1}, transport: %{type: "telephony"}},
+               tenant_id: "tenant",
+               actor_id: "actor",
+               call_id: "call",
+               room_id: "room"
+             )
+
+    assert {:ok, plan} =
+             FlowCompiler.compile(flow, invocation, %{host_tools: %{}},
+               transcript_policy: :selected
+             )
+
+    assert plan.transcript_sources.caller == :human_stt
+    assert plan.transcript_sources.outputs == %{}
+    assert Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources.valid?(plan, :stored)
+
+    assert plan.participants["caller"].capabilities.speech_to_text ==
+             plan.participants["desk"].capabilities.speech_to_text
+  end
 end

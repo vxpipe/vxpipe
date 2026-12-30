@@ -39,6 +39,21 @@ defmodule Vxpipe.Persistence.PreparedCallRecord do
       incarnation_id: call.incarnation_id,
       terminal_reason: call.terminal_reason
     })
+    |> validate_replay(call.plan)
+  end
+
+  defp validate_replay(changeset, %{transcript_policy: nil, transcript_sources: nil}),
+    do: changeset
+
+  # Claims load the inserted plan after commit. Reject an unreadable pin while
+  # the call and its initial legs can still roll back together.
+  defp validate_replay(changeset, plan) do
+    Ecto.Changeset.validate_change(changeset, :resolved_plan, fn field, bytes ->
+      case ResolvedPlanCodec.decode(bytes) do
+        {:ok, ^plan} -> []
+        _ -> [{field, "cannot restore the selected transcript sources"}]
+      end
+    end)
   end
 
   @spec load(Call.t(), {struct(), struct(), struct()}) ::

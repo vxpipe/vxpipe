@@ -16,14 +16,19 @@ defmodule Vxpipe.Persistence.ResolvedPlanCodec do
            :erlang.binary_to_term(encoded, [:safe]),
          true <- Flow.supported_schema_version?(version),
          %{participants: participants} when is_map(participants) or is_nil(participants) <- plan,
+         true <- TelephonyPlanEncoding.transcript_encoding?(plan),
          %{origin: nil} = plan <- TelephonyPlanEncoding.upgrade(plan),
-         true <- current_fields?(plan) do
+         true <- current_fields?(plan),
+         true <- ResolvedCallPlan.TranscriptSources.valid?(plan, :stored) do
       {:ok, plan}
     else
       _invalid -> {:error, :invalid_stored_call_plan}
     end
   rescue
-    ArgumentError -> {:error, :invalid_stored_call_plan}
+    # Trusted module names alone do not ensure that an old or malformed
+    # participant or its nested options support the expected operations.
+    _error in [ArgumentError, BadMapError, KeyError, FunctionClauseError, Protocol.UndefinedError] ->
+      {:error, :invalid_stored_call_plan}
   end
 
   defp current_fields?(%module{} = value) do

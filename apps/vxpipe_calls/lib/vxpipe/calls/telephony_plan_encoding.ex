@@ -13,6 +13,8 @@ defmodule Vxpipe.Calls.TelephonyPlanEncoding do
     |> omit_ordinary_call()
     |> omit_unset(:origin)
     |> omit_unset(:phone_handler)
+    |> omit_unset(:transcript_policy)
+    |> omit_unset(:transcript_sources)
     |> :erlang.term_to_binary([:deterministic])
   end
 
@@ -25,6 +27,19 @@ defmodule Vxpipe.Calls.TelephonyPlanEncoding do
       |> Map.put_new(:diagnostic, false)
       |> Map.put_new(:origin, nil)
       |> Map.put_new(:phone_handler, nil)
+      |> Map.put_new(:transcript_policy, nil)
+      |> Map.put_new(:transcript_sources, nil)
+
+  # Historical writers omitted both fields. Explicit nulls and partial pins
+  # must never downgrade a stored call to legacy behavior.
+  def transcript_encoding?(%{
+        transcript_policy: :selected,
+        transcript_sources: %Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources{}
+      }),
+      do: true
+
+  def transcript_encoding?(plan),
+    do: not Map.has_key?(plan, :transcript_policy) and not Map.has_key?(plan, :transcript_sources)
 
   defp omit_ordinary_call(%{diagnostic: false} = plan), do: Map.delete(plan, :diagnostic)
   defp omit_ordinary_call(plan), do: plan

@@ -2,15 +2,28 @@ defmodule Vxpipe.CallEngine.Flow.TransferTurnControl do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Error
-  alias Vxpipe.CallEngine.Flow.CapabilityRequirements
+  alias Vxpipe.CallEngine.Flow.{CapabilityRequirements, KeypadAction, PhoneHandler}
+
+  def valid_plan?(%{participants: participants, phone_handler: handler} = plan)
+      when is_nil(handler) or is_struct(handler, PhoneHandler) do
+    Enum.all?(participants, fn
+      {_key, %{transfers: transfers, keypad_actions: actions}}
+      when is_list(transfers) and is_list(actions) ->
+        Enum.all?(transfers, &is_binary/1) and Enum.all?(actions, &is_struct(&1, KeypadAction))
+
+      _ ->
+        false
+    end) and issues(plan) == []
+  end
+
+  def valid_plan?(_), do: false
 
   def issues(flow) do
     # Caller activity is bound to the initial receiver for the life of the call.
     restricted =
       for {key, %{kind: :agent} = agent} <- flow.participants,
           key != flow.entry_receiver,
-          %{kind: :speech_to_speech, selection: %{options: %{"turn_control" => mode}}} <-
-            CapabilityRequirements.responses(agent, flow),
+          %{options: %{"turn_control" => mode}} <- [speech(agent, flow)],
           mode in ["external", "hybrid"],
           into: %{},
           do: {key, mode}
@@ -20,7 +33,7 @@ defmodule Vxpipe.CallEngine.Flow.TransferTurnControl do
           {target, path} <- transfer_edges(owner),
           do: {target, ["participants", key | path]}
 
-    backup = Vxpipe.CallEngine.Flow.PhoneHandler.backup(flow.phone_handler)
+    backup = PhoneHandler.backup(flow.phone_handler)
 
     for {target, path} <- [{backup, ["incoming_call", "phone_handler", "fallback"]} | edges],
         mode = Map.get(restricted, target) do
@@ -32,6 +45,16 @@ defmodule Vxpipe.CallEngine.Flow.TransferTurnControl do
         "The transfer destination cannot receive caller activity.",
         details: %{"path" => path, "target" => target, "reason" => reason}
       )
+    end
+  end
+
+  defp speech(%Vxpipe.CallEngine.ResolvedCallPlan.Participant{} = agent, _plan),
+    do: agent.capabilities.speech_to_speech
+
+  defp speech(agent, flow) do
+    case CapabilityRequirements.responses(agent, flow) do
+      [%{kind: :speech_to_speech, selection: selection} | _] -> selection
+      _ -> nil
     end
   end
 

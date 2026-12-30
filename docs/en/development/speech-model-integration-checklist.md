@@ -29,6 +29,12 @@ adapter.
   the configured descriptor and the provider’s acknowledgement against
   the requested streams. Reject options that disable a promised stream.
   Only use `:transcript_end` when the session supplies native output text.
+- **Verify transcript ownership before startup.** Use the exact saved STS
+  offering, including selection-only sessions. Resolve saved recognizer aliases
+  with their language hints. Exercise inherited model choices, transfer targets
+  and phone fallback in the [compiler tests](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/flow/model_consumers_test.exs).
+  Check that historical calls keep their original bytes and that a missing or
+  inconsistent source pin fails [stored plan checks](../../../apps/vxpipe_persistence/test/vxpipe/persistence/entry_opening_codec_test.exs).
 - **Choose the reply owner.** Resolve the inherited speech selection first.
   For a model that needs the participant’s language model, set
   `requires_llm: true` on its public model and `llm_reply?: true` on its

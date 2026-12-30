@@ -486,4 +486,281 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
     assert is_nil(staff_plan.participants["caller"].capabilities.speech_to_text)
     assert staff_plan.participants["staff"].capabilities.speech_to_text.provider == "morse_code"
   end
+
+  test "selected plans pin the entry caller once and retain the reasons across transfers" do
+    source =
+      flow_source()
+      |> put_in([:defaults, :model_type], "speech_to_speech")
+      |> put_in([:participants, "agent", :transfers], ["second", "third"])
+      |> put_in([:participants, "second"], %{type: "agent", model_type: "llm", prompt: "Help."})
+      |> put_in([:participants, "third"], %{type: "agent", model_type: "llm", prompt: "Help."})
+
+    for {direction, input} <- [
+          {:incoming, source},
+          {:outgoing, outgoing(source)}
+        ] do
+      assert {:ok, flow} = Flow.new(input, resource_id: "flow", revision: 1)
+      assert {:ok, legacy} = compile_for_policy(flow, [])
+      assert is_nil(Map.get(legacy, :transcript_sources))
+      assert {:ok, plan} = compile_for_policy(flow, transcript_policy: :selected)
+      assert %{transcript_policy: :selected, transcript_sources: sources} = plan
+      assert plan.direction == direction
+      assert sources.caller == :human_stt
+      assert sources.entry_caller == "caller"
+      assert sources.outputs == %{"agent" => :sts}
+      assert plan.participants["caller"].capabilities.speech_to_text.model == "morse"
+
+      requirements = CapabilityRequirements.transcripts(flow)
+      assert requirements.required_by == [{"second", :llm_tts}, {"third", :llm_tts}]
+      assert requirements.caller == :human_stt
+
+      missing = update_in(input, [:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
+      assert {:ok, draft} = Flow.new(missing, resource_id: "flow", revision: 1)
+      requirements = CapabilityRequirements.transcripts(draft)
+      assert requirements.caller == :missing
+
+      refute Enum.any?(
+               CapabilityRequirements.consumers(draft, requirements),
+               &(&1.purpose == :native_caller_evidence)
+             )
+
+      assert [%{details: details}] = Flow.model_issues(draft, requirements)
+      assert details["path"] == ["defaults", "capabilities", "speech_to_text"]
+
+      assert details["required_by"] == [
+               %{"agent" => "second", "reason" => "llm_tts"},
+               %{"agent" => "third", "reason" => "llm_tts"}
+             ]
+
+      assert {:error, %{code: :missing_model_selection}} =
+               compile_for_policy(draft, transcript_policy: :selected)
+    end
+  end
+
+  test "a missing model stays unresolved without hiding known requirements or admitting native evidence" do
+    source =
+      flow_source()
+      |> put_in([:defaults, :model_type], "speech_to_speech")
+      |> update_in(
+        [:defaults, :capabilities],
+        &Map.drop(&1, [:speech_to_speech, :speech_to_text])
+      )
+      |> put_in([:participants, "unknown"], %{type: "agent", prompt: "Help."})
+
+    assert {:ok, flow} = Flow.new(source, resource_id: "flow", revision: 1)
+
+    assert %{caller: :unresolved, unresolved: ["agent", "unknown"]} =
+             CapabilityRequirements.transcripts(flow)
+
+    refute Enum.any?(
+             CapabilityRequirements.consumers(flow),
+             &(&1.purpose == :native_caller_evidence)
+           )
+
+    assert [
+             %{
+               details: %{
+                 "path" => ["defaults", "capabilities", "speech_to_speech"],
+                 "consumers" => ["agent", "unknown"]
+               }
+             }
+           ] = Flow.model_issues(flow)
+
+    mixed =
+      put_in(source, [:participants, "ordinary"], %{
+        type: "agent",
+        model_type: "llm",
+        prompt: "Help."
+      })
+
+    assert {:ok, flow} = Flow.new(mixed, resource_id: "flow", revision: 1)
+
+    assert %{caller: :missing, required_by: [{"ordinary", :llm_tts}]} =
+             CapabilityRequirements.transcripts(flow)
+
+    assert length(Flow.model_issues(flow)) == 2
+  end
+
+  test "the exact private session can require caller recognition independently of control" do
+    speech = %{
+      provider: "google",
+      model: "test-output-only",
+      options: %{turn_control: "external"}
+    }
+
+    base =
+      flow_source()
+      |> put_in([:defaults, :model_type], "speech_to_speech")
+      |> put_in([:defaults, :capabilities, :speech_to_speech], speech)
+      |> update_in([:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
+
+    assert {:error, _} = Vxpipe.CallEngine.Speech.Offerings.resolve(:sts, "google", speech.model)
+    assert {:ok, flow} = Flow.new(base, resource_id: "flow", revision: 1)
+
+    assert %{required_by: [{"agent", :external}, {"agent", :input_stt}]} =
+             CapabilityRequirements.transcripts(flow)
+
+    assert [%{details: %{"purpose" => "caller_recognition"}}] = Flow.model_issues(flow)
+
+    autonomous = put_in(base, [:defaults, :capabilities, :speech_to_speech, :options], %{})
+    assert {:ok, missing} = Flow.new(autonomous, resource_id: "flow", revision: 1)
+
+    assert {:error, %{code: :missing_model_selection}} =
+             compile_for_policy(missing, transcript_policy: :selected)
+
+    selected =
+      put_in(autonomous, [:defaults, :capabilities, :speech_to_text], %{
+        provider: "morse_code",
+        model: "morse"
+      })
+
+    assert {:ok, ready} = Flow.new(selected, resource_id: "flow", revision: 1)
+    assert {:ok, plan} = compile_for_policy(ready, transcript_policy: :selected)
+    assert plan.transcript_sources.caller == :human_stt
+    assert plan.transcript_sources.outputs == %{"agent" => :sts}
+  end
+
+  test "an output gap blocks activation even when both STT selections exist" do
+    for id <- ["test-input-only", "test-audio-only"] do
+      input =
+        flow_source()
+        |> put_in([:defaults, :model_type], "speech_to_speech")
+        |> put_in([:defaults, :capabilities, :speech_to_speech], %{provider: "google", model: id})
+        |> put_in([:participants, "agent", :capabilities], %{
+          speech_to_text: %{provider: "morse_code", model: "morse"}
+        })
+
+      assert {:ok, flow} = Flow.new(input, resource_id: "flow", revision: 1)
+
+      assert %{outputs: %{"agent" => :agent_stt}} =
+               requirements = CapabilityRequirements.transcripts(flow)
+
+      assert requirements.required_by ==
+               if(id == "test-audio-only", do: [{"agent", :input_stt}], else: [])
+
+      assert [%{details: %{"reason" => reason}}] = Flow.model_issues(flow)
+      assert reason =~ "agent speech recognition"
+
+      assert {:error,
+              %{
+                code: :unsupported_call_plan,
+                details: %{"path" => ["participants", "agent", "capabilities", "speech_to_text"]}
+              }} =
+               compile_for_policy(flow, transcript_policy: :selected)
+
+      assert {:error, _} = compile_for_policy(flow, [])
+    end
+  end
+
+  test "the staff override remains independent and inactive agent recognition stays out of credentials" do
+    source =
+      flow_source()
+      |> put_in([:defaults, :model_type], "speech_to_speech")
+      |> put_in([:defaults, :capabilities, :speech_to_speech], %{
+        provider: "morse",
+        model: "morse-duplex"
+      })
+      |> put_in([:participants, "agent", :capabilities], %{
+        speech_to_text: %{
+          provider: "deepgram",
+          model: "flux-general-en",
+          credential_name: "unused",
+          options: %{encoding: "opus", sample_rate: 48_000}
+        }
+      })
+      |> put_in([:participants, "staff"], %{
+        type: "human",
+        connection: %{service: "web", mode: "receive", admission: "transfer"},
+        capabilities: %{speech_to_text: %{provider: "morse_code", model: "morse", vad: true}}
+      })
+
+    for configured <- [true, false] do
+      input =
+        if configured,
+          do: source,
+          else: update_in(source, [:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
+
+      assert {:ok, flow} = Flow.new(input, resource_id: "flow", revision: 1)
+      assert {:ok, plan} = compile_for_policy(flow, transcript_policy: :selected)
+      assert plan.transcript_sources.caller == if(configured, do: :human_stt, else: :sts)
+      assert plan.participants["staff"].capabilities.speech_to_text.vad
+      assert is_nil(plan.participants["agent"].capabilities.speech_to_text)
+      assert flow.participants["agent"].capabilities.speech_to_text.credential_name == "unused"
+      assert CapabilityRequirements.credential_groups(flow) == []
+
+      assert Enum.any?(
+               CapabilityRequirements.consumers(flow),
+               &(&1.purpose == :native_caller_evidence)
+             ) == not configured
+    end
+  end
+
+  test "selected plans preflight noninitial speech and reject forged transfer controls" do
+    source =
+      flow_source()
+      |> put_in([:defaults, :model_type], "speech_to_speech")
+      |> put_in([:participants, "agent", :transfers], ["next"])
+      |> put_in([:participants, "next"], %{
+        type: "agent",
+        prompt: "Help.",
+        capabilities: %{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}}
+      })
+
+    assert {:ok, flow} = Flow.new(source, resource_id: "flow", revision: 1)
+    assert {:ok, plan} = compile_for_policy(flow, transcript_policy: :selected)
+    assert :ok = Vxpipe.CallEngine.PlanStartup.validate(plan, [])
+
+    for mode <- ["external", "hybrid"] do
+      target = plan.participants["agent"].capabilities.speech_to_speech
+      control = %{target | options: %{"turn_control" => mode}}
+      initial = put_in(plan.participants["agent"].capabilities.speech_to_speech, control)
+      assert :ok = Vxpipe.CallEngine.PlanStartup.validate(initial, [])
+      redirected = put_in(plan.participants["next"].capabilities.speech_to_speech, control)
+      assert {:error, _} = Vxpipe.CallEngine.PlanStartup.validate(redirected, [])
+      assert {:error, _} = Vxpipe.CallEngine.PlanStartup.new(redirected, [])
+      unreachable = put_in(redirected.participants["agent"].transfers, [])
+      assert :ok = Vxpipe.CallEngine.PlanStartup.validate(unreachable, [])
+    end
+
+    bad_runtime = [
+      speech_to_speech: [
+        providers: %{Vxpipe.Providers.MorseCode.DuplexSTSSession => [unknown: true]}
+      ]
+    ]
+
+    assert {:error, _} = Vxpipe.CallEngine.PlanStartup.validate(plan, bad_runtime)
+    assert {:error, _} = Vxpipe.CallEngine.PlanStartup.new(plan, bad_runtime)
+  end
+
+  test "draft-only validation never turns a missing caller into a runnable selected plan" do
+    source =
+      update_in(flow_source(), [:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
+
+    assert {:ok, flow} = Flow.new(source, resource_id: "flow", revision: 1)
+    assert {:ok, _draft} = compile_for_policy(flow, draft_validation: true)
+
+    assert {:error, %{code: :missing_model_selection}} =
+             compile_for_policy(flow, draft_validation: true, transcript_policy: :selected)
+  end
+
+  defp outgoing(source) do
+    source
+    |> Map.delete(:incoming_call)
+    |> Map.put(:outgoing_call, %{callee: "caller", handled_by: "agent"})
+    |> put_in([:participants, "caller", :connection], %{
+      service: "phone",
+      mode: "dial",
+      number: "+15550001000"
+    })
+  end
+
+  defp compile_for_policy(flow, options) do
+    assert {:ok, invocation} =
+             CallInvocation.new(%{flow: %{id: "flow", revision: 1}, transport: %{type: "web"}},
+               tenant_id: "tenant",
+               actor_id: "actor"
+             )
+
+    FlowCompiler.compile(flow, invocation, %{host_tools: %{}}, options)
+  end
 end
