@@ -5,14 +5,19 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
   alias Vxpipe.CallEngine.Media.Ingress
   alias Vxpipe.CallEngine.RoomAuthority.State
 
-  @spec enable_source_cutover(State.t(), String.t(), pid()) :: :ok | {:error, :unavailable}
-  def enable_source_cutover(%State{speech_to_speech_runtime: nil}, _id, _ingress), do: :ok
+  @spec enable_source_cutover(State.t(), String.t(), pid(), pid()) :: :ok | {:error, term()}
+  def enable_source_cutover(%State{speech_to_speech_runtime: nil}, _id, _capability, _ingress),
+    do: :ok
 
-  def enable_source_cutover(%State{} = state, connection_id, ingress)
+  def enable_source_cutover(%State{} = state, connection_id, capability, ingress)
       when is_binary(connection_id) and is_pid(ingress) do
     case selected_source(state, connection_id) do
-      {:ok, %{source_control?: true}, _agent} -> Ingress.enable_source_cutover(ingress)
-      _not_selected -> :ok
+      {:ok, %{source_control?: true}, _agent} ->
+        with :ok <- SpeechToText.enable_source_cutover(capability),
+             do: Ingress.enable_source_cutover(ingress)
+
+      _not_selected ->
+        :ok
     end
   end
 
@@ -92,7 +97,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
            Ingress.bind_native_generation(
              ingress,
              binding.allocation_generation,
-             binding.resource.policy_interval
+             binding.source_intervals
            ) do
       bind_origin(ingress, binding.audio_origin, agent)
     else

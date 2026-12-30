@@ -541,8 +541,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ConnectionLifecycle do
     end
   end
 
-  defp bind(command, capability, ingress, state) do
-    case STTAudioAdmission.enable_source_cutover(state, command.connection_id, ingress) do
+  defp bind(%{connection_id: id} = command, capability, ingress, state) do
+    case STTAudioAdmission.enable_source_cutover(state, id, capability, ingress) do
       :ok -> bind_enabled(command, capability, ingress, state)
       {:error, _reason} -> {:reply, {:error, speech_to_text_policy_unavailable()}, state}
     end

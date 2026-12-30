@@ -51,4 +51,22 @@ defmodule Vxpipe.CallEngine.STTRecoveryTelemetryLawsTest do
     law(not_requested(), expects: not STSSourceCutover.release_allowed?(0, false, true))
     law(failed_close(), expects: not STSSourceCutover.release_allowed?(0, true, false))
   end
+
+  # The room checks identity, generation and all three intervals to compute
+  # recognition readiness. These laws model the decision after that check.
+  laws "only a released source can arm or start the recognizer deadline" do
+    law(handoff_waiting(), expects: STSSourceCutover.after_hold(false, false, true) == :hold)
+    law(still_held(), expects: STSSourceCutover.after_hold(false, true, true) == :hold)
+    law(stale_binding(), expects: STSSourceCutover.after_hold(true, false, true) == :wait_for_stt)
+
+    law(both_starting(),
+      expects: STSSourceCutover.after_hold(true, false, false) == :wait_for_stt
+    )
+
+    law(wait_for_agent(),
+      expects: STSSourceCutover.after_hold(true, true, false) == :wait_for_sts
+    )
+
+    law(current(), expects: STSSourceCutover.after_hold(true, true, true) == :arm)
+  end
 end

@@ -129,6 +129,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToTextTest do
     assert replacement != transport
   end
 
+  @tag :gap_adoption
   test "prepared activity origin stays private until adoption and demand loss discards it" do
     alias Vxpipe.CallEngine.ResolvedCallPlan
     alias Vxpipe.CallEngine.ResolvedCallPlan.{MediaPolicy, Participant}
@@ -242,6 +243,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToTextTest do
     assert {:ok, %{status: :ready, activity_origin: nil}} =
              SpeechToText.input_binding(capability, next_resource)
 
+    # The room can enable controlled input while this replacement is private.
+    assert :ok = SpeechToText.enable_source_cutover(capability)
+
     assert {:ok, _adopted} =
              Authority.commit_candidate(
                authority,
@@ -249,6 +253,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToTextTest do
                Keyword.fetch!(next_options, :deadline_ms),
                [capability]
              )
+
+    assert_received {:vxpipe_stt_policy_bound, ^capability, %{incarnation_id: ^incarnation_id},
+                     nil}
 
     assert {:ok, %{activity_origin: %{allocation_generation: generation}}} =
              SpeechToText.input_binding(capability)

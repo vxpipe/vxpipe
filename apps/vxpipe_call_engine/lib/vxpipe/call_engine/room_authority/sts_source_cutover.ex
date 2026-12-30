@@ -18,7 +18,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
           do: producer_generation,
           else: if(is_map(origin), do: Map.get(origin, :allocation_generation))
 
-      hold(state, :policy, old_generation)
+      # Absence observed at the ingress is itself authoritative. A live
+      # lookup here may return a replacement which has already connected.
+      hold(state, :policy, old_generation || :no_producer)
     else
       state
     end
@@ -26,33 +28,39 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
 
   def hold(%State{} = state, reason), do: hold(state, reason, nil)
 
+  def hold(%State{source_cutover: %{phase: :failed}} = state, _, _), do: state
+
   def hold(%State{source_cutover: %{phase: :armed}} = state, _reason, _generation),
     do: fail(state, :source_changed_during_release)
 
-  def hold(%State{source_cutover: %{}} = state, reason, old_generation) do
-    cutover = state.source_cutover
+  def hold(%State{source_cutover: %{} = cutover} = state, :transfer, _) do
+    # A pending transfer owns its deadline until it releases the hold.
+    cutover = if cutover.phase == :held, do: cancel_wait(cutover), else: cutover
+    holds = MapSet.put(cutover.holds, :transfer)
+    cutover = %{cutover | holds: holds, release_requested?: false}
+    state = %{state | source_cutover: cutover}
 
-    cutover =
-      if is_reference(old_generation),
-        do: %{cutover | old_stt_generation: old_generation},
-        else: cutover
-
-    if reason == :transfer do
-      # An overlapping transfer hold blocks arm without discarding the reason
-      # of the cutover already in flight.
-      holds = MapSet.put(cutover.holds, :transfer)
-      cutover = %{cutover | holds: holds, release_requested?: false}
-      state = %{state | source_cutover: cutover}
-
-      if cutover.phase == :held,
-        do: NativeInput.retire(cutover.connection_id, state),
-        else: state
-    else
-      # The ingress invalidation is authoritative for the retired generation;
-      # keep the refreshed cutover instead of dropping the update.
-      %{state | source_cutover: cutover}
-    end
+    if cutover.phase == :held,
+      do: NativeInput.retire(cutover.connection_id, state),
+      else: state
   end
+
+  def hold(%State{source_cutover: %{} = cutover} = state, :policy, previous)
+      when is_reference(previous) or previous == :no_producer do
+    # A second invalidation revokes earlier readiness, including an arm
+    # already in flight. Its reply must never release the old epoch.
+    cutover = %{
+      cutover
+      | old_stt_generation: previous,
+        stt_ready?: false,
+        fresh_stt?: false,
+        restart_policy?: cutover.phase == :arming
+    }
+
+    refresh(%{state | source_cutover: cutover}, cutover.connection_id)
+  end
+
+  def hold(%State{source_cutover: %{}} = state, _, _), do: state
 
   def hold(%State{} = state, reason, old_generation) when reason in [:transfer, :policy] do
     with {:ok, connection_id, connection} <- source_connection(state),
@@ -73,7 +81,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
         Process.send_after(self(), {:vxpipe_sts_source_cutover_timeout, token}, @room_budget_ms)
 
       old_generation =
-        if is_reference(old_generation), do: old_generation, else: stt_generation(connection)
+        old_generation || stt_generation(connection)
 
       cutover = %{
         connection_id: connection_id,
@@ -82,6 +90,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
         token: token,
         request_id: request_id,
         timer: timer,
+        timer_token: token,
+        restart_policy?: false,
         deadline_ms: deadline_ms,
         phase: :holding,
         reason: reason,
@@ -130,6 +140,24 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
       else: maybe_arm(state)
   end
 
+  def policy_bound(state, capability, identity, retired) do
+    case ConnectionLifecycle.authorized_speech_to_text(capability, identity, state) do
+      {:ok, id, %{speech_to_text: %{turn: %{allocation_generation: ^retired}}}}
+      when is_reference(retired) ->
+        # A concurrent hold may have already cleared the ingress. Only
+        # the policy enforcer knows which producer it actually replaced.
+        state
+        |> Vxpipe.CallEngine.RoomAuthority.InputTurns.discard_audio_turn(id)
+        |> refresh(id)
+
+      {:ok, id, _connection} ->
+        refresh(state, id)
+
+      _stale ->
+        state
+    end
+  end
+
   def refresh(%State{source_cutover: %{phase: :held, connection_id: id}} = state, id),
     do: resume_held(state)
 
@@ -163,10 +191,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
           %{state | source_cutover: %{cutover | fresh_stt?: true}}
 
         :held ->
-          case NativeInput.bind_audio_origin(connection_id, state) do
-            :ok -> maybe_arm(%{state | source_cutover: %{cutover | stt_ready?: true}})
-            _error -> fail(state, :fresh_stt_origin_unavailable)
-          end
+          state |> bind_observed_source() |> maybe_arm()
 
         _other ->
           state
@@ -207,7 +232,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
 
   def timeout(_token, %State{source_cutover: %{phase: :armed}} = state), do: state
 
-  def timeout(token, %State{source_cutover: %{token: token}} = state) do
+  def timeout(token, %State{source_cutover: %{timer_token: token}} = state)
+      when is_reference(token) do
     fail(state, :deadline_elapsed)
   end
 
@@ -235,7 +261,17 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
     Process.cancel_timer(cutover.timer)
 
     if valid_receipt?(receipt, cutover) do
-      state = %{state | source_cutover: %{cutover | phase: :held, receipt: receipt}}
+      state = %{
+        state
+        | source_cutover: %{
+            cutover
+            | phase: :held,
+              receipt: receipt,
+              timer: nil,
+              timer_token: nil
+          }
+      }
+
       state = if cutover.ingress_close_ok?, do: retire_source_recognizer(state), else: state
       resume_held(state)
     else
@@ -248,7 +284,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
     Process.cancel_timer(cutover.timer)
 
     cond do
-      MapSet.size(cutover.holds) > 0 ->
+      cutover.restart_policy? or MapSet.size(cutover.holds) > 0 ->
         restart_hold(state, cutover)
 
       match?(
@@ -290,17 +326,45 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
   defp released?(hold),
     do: release_allowed?(MapSet.size(hold.holds), hold.release_requested?, hold.ingress_close_ok?)
 
+  @doc false
+  def after_hold(false, _, _), do: :hold
+  def after_hold(true, false, _), do: :wait_for_stt
+  def after_hold(true, true, false), do: :wait_for_sts
+  def after_hold(true, true, true), do: :arm
+
   defp maybe_arm(%State{source_cutover: %{phase: :held} = cutover} = state) do
-    if released?(cutover) and cutover.stt_ready? and cutover.sts_ready? do
-      arm(state, cutover)
-    else
-      state
+    case after_hold(released?(cutover), cutover.stt_ready?, cutover.sts_ready?) do
+      :hold -> state
+      :arm -> arm(state, cancel_wait(cutover))
+      :wait_for_stt -> %{state | source_cutover: await_recognizer(cutover)}
+      :wait_for_sts -> %{state | source_cutover: cancel_wait(cutover)}
     end
   end
 
   defp maybe_arm(state), do: state
 
+  # A terminally missing producer must not leave the microphone
+  # closed forever. A recheck cannot extend this deadline.
+  defp await_recognizer(%{timer: nil} = cutover) do
+    token = make_ref()
+
+    timer =
+      Process.send_after(self(), {:vxpipe_sts_source_cutover_timeout, token}, @room_budget_ms)
+
+    %{cutover | timer: timer, timer_token: token}
+  end
+
+  defp await_recognizer(cutover), do: cutover
+
+  defp cancel_wait(%{timer: nil} = cutover), do: cutover
+
+  defp cancel_wait(cutover) do
+    Process.cancel_timer(cutover.timer)
+    %{cutover | timer: nil, timer_token: nil}
+  end
+
   defp arm(state, cutover) do
+    timer_token = make_ref()
     active_epoch = make_ref()
     deadline_ms = System.monotonic_time(:millisecond) + @connection_budget_ms
 
@@ -320,7 +384,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
     timer =
       Process.send_after(
         self(),
-        {:vxpipe_sts_source_cutover_timeout, cutover.token},
+        {:vxpipe_sts_source_cutover_timeout, timer_token},
         @room_budget_ms
       )
 
@@ -330,6 +394,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
           cutover
           | request_id: request_id,
             timer: timer,
+            timer_token: timer_token,
             deadline_ms: deadline_ms,
             phase: :arming,
             active_epoch: active_epoch
@@ -366,12 +431,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
                 | token: token,
                   request_id: request_id,
                   timer: timer,
+                  timer_token: token,
+                  reason: if(cutover.restart_policy?, do: :policy, else: cutover.reason),
+                  restart_policy?: false,
                   deadline_ms: deadline_ms,
                   phase: :holding,
                   receipt: nil,
                   active_epoch: nil,
                   stt_ready?: is_nil(Map.get(connection, :speech_to_text)),
-                  release_requested?: false,
                   ingress_close_ok?: true
               }
           }
@@ -531,6 +598,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
              true <- observed?(binding, old_generation, state.speech_to_text_runtime[participant]) do
           case STTAudioAdmission.bind_observed(state, connection_id, capability, binding) do
             :ok -> %{state | source_cutover: %{cutover | stt_ready?: true}}
+            {:error, :stale_policy} -> %{state | source_cutover: %{cutover | stt_ready?: false}}
             _error -> fail(state, :fresh_stt_origin_unavailable)
           end
         else
@@ -543,6 +611,18 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
   catch
     :exit, _reason -> state
   end
+
+  defp observed?(
+         %{
+           demanded?: false,
+           allocation_generation: nil,
+           status: :preparing,
+           resource: %{policy_interval: interval}
+         },
+         _previous,
+         _runtime
+       )
+       when is_integer(interval), do: true
 
   defp observed?(%{status: :ready, allocation_generation: generation}, old_generation, _runtime)
        when is_reference(generation), do: generation != old_generation
@@ -577,11 +657,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
 
   defp valid_receipt?(_receipt, _cutover), do: false
 
+  defp fail(%State{source_cutover: %{phase: :failed}} = state, _reason), do: state
+
   defp fail(
          %State{source_cutover: %{timer: timer, request_id: request_id} = cutover} = state,
          reason
        ) do
-    Process.cancel_timer(timer)
+    if is_reference(timer), do: Process.cancel_timer(timer)
 
     if is_pid(Map.get(cutover, :policy_from)) do
       GenServer.reply(cutover.policy_from, {:error, reason})

@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- Callers can keep speaking to a speech agent when recording permissions
+  change or the last transcript recipient leaves.
 - Transfers to staff and agents now wait for the caller's microphone to
   reconnect before reporting success.
 - Calls can resume after a transfer to a speech agent that handles turn

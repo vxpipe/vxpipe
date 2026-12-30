@@ -52,40 +52,57 @@ defmodule Vxpipe.CallEngine.RoomAuthority.CallerSpeechRecovery do
     with {:ok, id, connection} <-
            ConnectionLifecycle.authorized_speech_to_text(capability, identity, state),
          %{reporting_only?: true} <- state.speech_to_text_runtime[connection.participant_id],
-         {:ok, %{reporting: :gap, retired_generation: ^generation}} <-
-           SpeechToText.input_binding(capability) do
-      now = System.monotonic_time(:millisecond)
+         {:ok, binding} <- SpeechToText.input_binding(capability) do
       turn = connection.speech_to_text.turn
 
-      episode = %{
-        connection_id: id,
-        token: Id.generate(:command),
-        session: %{generation: generation},
-        offset: now,
-        started_ms: now,
-        turn: :provider_failed,
-        replacement: nil,
-        room_turn_id: turn && turn.id
-      }
+      case binding do
+        %{reporting: :gap, retired_generation: ^generation} ->
+          confirmed_gap(state, id, turn, generation)
 
-      state = record(state, id, episode, :transcript_unavailable)
+        # A recording change can rotate the reporter without changing the
+        # transcript interval. Its delayed notice cannot reopen the input.
+        %{allocation_generation: current}
+        when is_reference(generation) and current != generation and
+               turn.allocation_generation == generation ->
+          Vxpipe.CallEngine.RoomAuthority.InputTurns.discard_audio_turn(state, id)
 
-      state =
-        cond do
-          turn && turn.allocation_generation == generation ->
-            Vxpipe.CallEngine.RoomAuthority.InputTurns.discard_audio_turn(state, id)
-
-          is_nil(turn) and match?(%{connection_id: ^id}, state.speech_to_speech_capability) ->
-            NativeInput.unavailable(state)
-
-          true ->
-            state
-        end
-
-      STSSourceCutover.refresh(state, id)
+        _stale ->
+          state
+      end
     else
       _ -> state
     end
+  end
+
+  defp confirmed_gap(state, id, turn, generation) do
+    now = System.monotonic_time(:millisecond)
+
+    episode = %{
+      connection_id: id,
+      token: Id.generate(:command),
+      session: %{generation: generation},
+      offset: now,
+      started_ms: now,
+      turn: :provider_failed,
+      replacement: nil,
+      room_turn_id: turn && turn.id
+    }
+
+    state = record(state, id, episode, :transcript_unavailable)
+
+    state =
+      cond do
+        turn && turn.allocation_generation == generation ->
+          Vxpipe.CallEngine.RoomAuthority.InputTurns.discard_audio_turn(state, id)
+
+        is_nil(turn) and match?(%{connection_id: ^id}, state.speech_to_speech_capability) ->
+          NativeInput.unavailable(state)
+
+        true ->
+          state
+      end
+
+    STSSourceCutover.refresh(state, id)
   end
 
   def bound(state, id, peer) do

@@ -287,6 +287,15 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
     refute current.reporting == :gap
     assert is_nil(current.retired_resource)
     assert is_nil(current.retired_generation)
+    peer = state.connections[ctx.command.connection_id].pid
+    assert_receive {:test_sts_source_hold, ^peer, hold}, 1_000
+    source_receipt(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert is_nil(:sys.get_state(ctx.authority).source_cutover)
+    epoch = reopen_after_hold(ctx, peer)
+    push_sts(Map.put(ctx, :source_epoch, epoch))
+    assert byte_size(collect_output(ctx.sink, [])) > 0
   end
 
   defp reopen_after_hold(ctx, fixture) do
@@ -565,6 +574,448 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
            |> Map.fetch!(context.command.connection_id)
            |> Map.fetch!(:speech_to_text)
            |> Map.fetch!(:turn) == nil
+  end
+
+  for loss <- [:gap, :live] do
+    @tag :gap_replaced
+    test "a new interval cancels only the previous reporter's open turn after #{loss}" do
+      verify_replaced_turn(unquote(loss))
+    end
+  end
+
+  defp verify_replaced_turn(loss) do
+    ctx =
+      room(true, %{}, :morse, "provider", :no_transcripts, false, transcript_policy: :selected)
+
+    id = ctx.command.connection_id
+    state = :sys.get_state(ctx.authority)
+    stt = state.connections[id].speech_to_text.capability
+    profile = :sys.get_state(stt)
+    privacy = Map.fetch!(state.participant_transfer_runtime.plan.participants, "privacy")
+    push_selected_stt(%{ctx | pcm: binary_part(ctx.pcm, 0, 6_400)})
+    assert_receive {:vxpipe_event, %ParticipantTurnStarted{}}, 2_000
+
+    assert :sys.get_state(ctx.authority).connections[id].speech_to_text.turn.allocation_generation ==
+             profile.session.generation
+
+    :ok = :sys.suspend(ctx.authority)
+
+    try do
+      if loss == :gap do
+        send(stt, {:vxpipe_speech_closed, profile.session, :provider_failed})
+        assert {:ok, %{reporting: :gap}} = SpeechToText.input_binding(stt)
+      end
+
+      assert {:ok, _} =
+               MediaPolicyAuthority.admit(state.media_policy_authority, privacy.participant_id)
+
+      refute :sys.get_state(stt).session.generation == profile.session.generation
+    after
+      :sys.resume(ctx.authority)
+    end
+
+    assert is_nil(:sys.get_state(ctx.authority).connections[id].speech_to_text.turn)
+    refute_received {:vxpipe_event, %ParticipantTurnCompleted{}}
+
+    binding = await_new_stt_origin(stt, profile.session.generation, :binding)
+    generation = binding.allocation_generation
+    interval = binding.resource.policy_interval
+    assert is_reference(generation) and generation != profile.session.generation
+    assert interval > profile.policy_revision
+
+    await_cutover_state(
+      ctx.authority,
+      fn room ->
+        input = room.connections[id].speech_to_text
+        installed = :sys.get_state(input.ingress)
+
+        input.capability == stt and installed.native_generation == generation and
+          Snapshot.interval(installed.policy, :speech_to_text, ctx.caller) == interval
+      end,
+      "replacement reporter attached"
+    )
+
+    push_selected_stt(%{ctx | pcm: binary_part(ctx.pcm, 0, 6_400)})
+    assert_receive {:vxpipe_event, %ParticipantTurnStarted{}}, 2_000
+    fresh = :sys.get_state(ctx.authority).connections[id].speech_to_text.turn
+    assert fresh.allocation_generation == generation
+
+    send(
+      ctx.authority,
+      {:vxpipe_stt_policy_bound, stt, profile.identity, profile.session.generation}
+    )
+
+    assert :sys.get_state(ctx.authority).connections[id].speech_to_text.turn == fresh
+    send(ctx.authority, {:vxpipe_stt_gap, stt, profile.identity, profile.session.generation})
+    assert :sys.get_state(ctx.authority).connections[id].speech_to_text.turn == fresh
+    refute_received {:vxpipe_event, %ParticipantTurnCompleted{}}
+  end
+
+  @tag :gap_replaced
+  test "removing the last transcript recipient cancels the open reporter turn" do
+    ctx =
+      room(true, %{}, :morse, "provider", :no_transcripts, false,
+        transcript_policy: :selected,
+        media_policy: %{save_transcripts: true, transcript_routes: %{}}
+      )
+
+    id = ctx.command.connection_id
+    state = :sys.get_state(ctx.authority)
+    stt = state.connections[id].speech_to_text.capability
+    privacy = Map.fetch!(state.participant_transfer_runtime.plan.participants, "privacy")
+    push_selected_stt(%{ctx | pcm: binary_part(ctx.pcm, 0, 6_400)})
+    assert_receive {:vxpipe_event, %ParticipantTurnStarted{}}, 2_000
+    assert :sys.get_state(ctx.authority).connections[id].speech_to_text.turn
+
+    assert {:ok, _} =
+             MediaPolicyAuthority.admit(state.media_policy_authority, privacy.participant_id)
+
+    assert {:ok, %{demanded?: false, allocation_generation: nil}} =
+             SpeechToText.input_binding(stt)
+
+    assert is_nil(:sys.get_state(ctx.authority).connections[id].speech_to_text.turn)
+    refute_received {:vxpipe_event, %ParticipantTurnCompleted{}}
+  end
+
+  @tag :gap_audio_policy
+  test "an uncontrolled transcript reporter can bind while the audio-only policy is being installed" do
+    ctx = room(true, %{}, :morse, "provider", true, false, transcript_policy: :selected)
+    state = :sys.get_state(ctx.authority)
+    id = ctx.command.connection_id
+    input = state.connections[id].speech_to_text
+    assert {:ok, prior} = SpeechToText.input_binding(input.capability)
+    push_selected_stt(%{ctx | pcm: binary_part(ctx.pcm, 0, 6_400)})
+    assert_receive {:vxpipe_event, %ParticipantTurnStarted{}}, 2_000
+    turn = :sys.get_state(ctx.authority).connections[id].speech_to_text.turn
+    assert turn.allocation_generation == prior.allocation_generation
+    privacy = Map.fetch!(state.participant_transfer_runtime.plan.participants, "privacy")
+
+    assert {:ok, _} =
+             MediaPolicyAuthority.admit(state.media_policy_authority, privacy.participant_id)
+
+    assert {:ok, now} = SpeechToText.input_binding(input.capability)
+    assert now.allocation_generation == prior.allocation_generation
+    assert :sys.get_state(ctx.authority).connections[id].speech_to_text.turn == turn
+    assert now.resource.policy_interval == prior.resource.policy_interval
+    refute now.source_intervals.input == prior.source_intervals.input
+
+    assert :ok =
+             CallEngine.RoomAuthority.STTAudioAdmission.bind_observed(
+               state,
+               id,
+               input.capability,
+               prior
+             )
+  end
+
+  for loss <- [:gap, :live, :early_hold] do
+    @tag :gap_audio_policy
+    test "an audio-only cutover abandons an open reporter turn after #{loss}" do
+      ctx = room(true, %{}, :morse, "provider", true, true, transcript_policy: :selected)
+      id = ctx.command.connection_id
+      state = :sys.get_state(ctx.authority)
+      peer = state.connections[id].pid
+      stt = state.connections[id].speech_to_text.capability
+      old = :sys.get_state(stt)
+      privacy = Map.fetch!(state.participant_transfer_runtime.plan.participants, "privacy")
+      push_selected_stt(%{ctx | pcm: binary_part(ctx.pcm, 0, 6_400)})
+      assert_receive {:vxpipe_event, %ParticipantTurnStarted{}}, 2_000
+
+      assert :sys.get_state(ctx.authority).connections[id].speech_to_text.turn.allocation_generation ==
+               old.session.generation
+
+      lookup = make_ref()
+      from = {self(), lookup}
+
+      :sys.replace_state(
+        ctx.authority,
+        &put_in(&1.connections[id].speech_to_text.turn.lookup, {:pending, from})
+      )
+
+      if unquote(loss) == :early_hold do
+        :sys.replace_state(
+          ctx.authority,
+          &CallEngine.RoomAuthority.STSSourceCutover.hold(&1, :policy, old.session.generation)
+        )
+
+        assert is_nil(
+                 :sys.get_state(state.connections[id].speech_to_text.ingress).native_generation
+               )
+      end
+
+      :ok = :sys.suspend(ctx.authority)
+
+      try do
+        if unquote(loss) == :gap do
+          send(stt, {:vxpipe_speech_closed, old.session, :provider_failed})
+          assert {:ok, %{reporting: :gap}} = SpeechToText.input_binding(stt)
+        end
+
+        assert {:ok, _} =
+                 MediaPolicyAuthority.admit(state.media_policy_authority, privacy.participant_id)
+
+        current = :sys.get_state(stt)
+        assert current.policy_revision == old.policy_revision
+        refute current.session.generation == old.session.generation
+      after
+        :sys.resume(ctx.authority)
+      end
+
+      assert_receive {:test_sts_source_hold, ^peer, hold}, 1_000
+      source_receipt(peer, hold)
+      assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+      :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+      assert is_nil(:sys.get_state(ctx.authority).connections[id].speech_to_text.turn)
+      assert_received {^lookup, {:error, :forbidden}}
+      refute_received {^lookup, _}
+      refute_received {:vxpipe_event, %ParticipantTurnCompleted{}}
+    end
+  end
+
+  @tag :gap_ordering
+  test "a provider installed before its controlled ingress stays held until both agree" do
+    ctx = room(true, %{}, :morse, "provider", :no_transcripts, true)
+    initial = :sys.get_state(ctx.authority)
+    input = initial.connections[ctx.command.connection_id].speech_to_text
+    old = :sys.get_state(input.ingress)
+    {_, peer, _, hold} = start_policy_change(ctx)
+    current = :sys.get_state(input.ingress).policy
+    assert old.policy.revision < current.revision
+    # Deliver the hold acknowledgement between the two policy enforcers.
+    :sys.replace_state(input.ingress, fn state ->
+      %{state | policy: old.policy, native_generation: old.native_generation}
+    end)
+
+    source_receipt(peer, hold)
+    held = :sys.get_state(ctx.authority).source_cutover
+    assert held.phase == :held
+    refute held.stt_ready?
+    assert is_integer(Process.read_timer(held.timer))
+    refute_received {:test_sts_source_arm, ^peer, _}
+    assert :ok = CallEngine.MediaPolicy.Enforcer.apply(input.ingress, current, 500)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert is_nil(:sys.get_state(ctx.authority).source_cutover)
+
+    assert :sys.get_state(input.ingress).native_generation ==
+             :sys.get_state(input.capability).session.generation
+  end
+
+  @tag :gap_policy
+  test "an intervening policy during arm requires a new hold before releasing audio" do
+    ctx = room(true, %{}, :morse, "provider", :no_transcripts, true, transcript_policy: :selected)
+    {state, peer, privacy, hold} = start_policy_change(ctx)
+    old = source_receipt(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, original}, 2_000
+    assert old == original.receipt
+
+    assert {:ok, _} =
+             MediaPolicyAuthority.leave(state.media_policy_authority, privacy.participant_id)
+
+    _ = :sys.get_state(ctx.authority)
+    assert :ok = TestTransferConnection.complete_source_arm(peer, {:ok, original.active_epoch})
+    assert_receive {:test_sts_source_hold, ^peer, next}, 2_000
+    refute next.token == hold.token
+    refute :sys.get_state(ctx.ingress).open?
+    fresh = source_receipt(peer, next)
+    assert_receive {:test_sts_source_arm, ^peer, replacement}, 2_000
+    assert replacement.receipt == fresh
+    assert :ok = TestTransferConnection.complete_source_arm(peer, {:ok, replacement.active_epoch})
+    assert is_nil(:sys.get_state(ctx.authority).source_cutover)
+    push_sts(ctx)
+    assert byte_size(collect_output(ctx.sink, [])) > 0
+  end
+
+  @tag :gap_policy
+  test "the hold timer cannot expire a later arm phase" do
+    ctx = room(true, %{}, :morse, "provider", :no_transcripts, true)
+    {_, peer, _, hold} = start_policy_change(ctx)
+    source_receipt(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+    send(ctx.authority, {:vxpipe_sts_source_cutover_timeout, hold.token})
+    assert :sys.get_state(ctx.authority).source_cutover.phase == :arming
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert is_nil(:sys.get_state(ctx.authority).source_cutover)
+  end
+
+  @tag :gap_policy
+  test "a demanded stale binding stays closed and has a bounded wait after hold" do
+    ctx = room(true, %{}, :morse, "provider", :no_transcripts, true)
+    {state, peer, _, hold} = start_policy_change(ctx)
+    stt = state.connections[ctx.command.connection_id].speech_to_text.capability
+    current = :sys.get_state(stt).session.generation
+    :sys.replace_state(ctx.authority, &put_in(&1.source_cutover.old_stt_generation, current))
+    source_receipt(peer, hold)
+    cutover = :sys.get_state(ctx.authority).source_cutover
+    assert cutover.phase == :held
+    refute_received {:test_sts_source_arm, _, _}
+    assert is_integer(Process.read_timer(cutover.timer))
+    send(ctx.authority, {:vxpipe_sts_source_cutover_timeout, cutover.timer_token})
+    assert await_failed_cutover(ctx.authority).source_cutover.failure == :deadline_elapsed
+  end
+
+  @tag :gap_policy
+  test "an optional reporter lost during a policy hold leaves the direct agent audible" do
+    ctx = room(true, %{}, :morse, "provider", :no_transcripts, true, transcript_policy: :selected)
+    {state, peer, _, hold} = start_policy_change(ctx)
+    stt = state.connections[ctx.command.connection_id].speech_to_text.capability
+    session = :sys.get_state(stt).session
+    send(stt, {:vxpipe_speech_closed, session, :provider_failed})
+    assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt)
+    source_receipt(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert is_nil(:sys.get_state(ctx.authority).source_cutover)
+    push_sts(ctx)
+    assert byte_size(collect_output(ctx.sink, [])) > 0
+  end
+
+  @tag :gap_policy
+  test "an overlapping transfer must use the latest permission interval even after the first hold" do
+    ctx = room(true, %{}, :morse, "provider", :no_transcripts, true)
+    {state, peer, privacy, hold} = start_policy_change(ctx)
+    :sys.replace_state(ctx.authority, &SpeechToSpeech.hold(&1, :transfer))
+    source_receipt(peer, hold)
+    held = await_cutover_held(ctx.authority)
+    assert MapSet.member?(held.source_cutover.holds, :transfer)
+
+    input = held.connections[ctx.command.connection_id].speech_to_text
+    first = :sys.get_state(input.ingress).native_generation
+    assert is_reference(first)
+
+    assert {:ok, _} =
+             MediaPolicyAuthority.leave(state.media_policy_authority, privacy.participant_id)
+
+    :sys.replace_state(ctx.authority, &SpeechToSpeech.release/1)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+    assert {:ok, %{allocation_generation: current}} = SpeechToText.input_binding(input.capability)
+    assert is_reference(current) and current != first
+    assert :sys.get_state(input.ingress).native_generation == current
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert is_nil(:sys.get_state(ctx.authority).source_cutover)
+  end
+
+  @tag :gap_policy
+  test "a second failure cannot lose the pending late receipt or replace the original reason" do
+    ctx = room(true, %{}, :morse, "provider", :no_transcripts, true)
+    {_, peer, _, hold} = start_policy_change(ctx)
+    send(ctx.authority, {:vxpipe_sts_source_cutover_timeout, hold.token})
+    failed = await_failed_cutover(ctx.authority)
+    assert is_reference(failed.source_cutover.late_request_id)
+
+    after_disconnect =
+      CallEngine.RoomAuthority.STSSourceCutover.connection_down(ctx.command.connection_id, failed)
+
+    assert after_disconnect.source_cutover == failed.source_cutover
+
+    assert CallEngine.RoomAuthority.STSSourceCutover.hold(failed, :transfer).source_cutover ==
+             failed.source_cutover
+
+    source_receipt(peer, hold)
+    assert :sys.get_state(ctx.authority).source_cutover.phase == :failed
+  end
+
+  defp start_policy_change(ctx) do
+    state = :sys.get_state(ctx.authority)
+    peer = state.connections[ctx.command.connection_id].pid
+    privacy = Map.fetch!(state.participant_transfer_runtime.plan.participants, "privacy")
+
+    assert {:ok, _} =
+             MediaPolicyAuthority.admit(state.media_policy_authority, privacy.participant_id)
+
+    assert_receive {:test_sts_source_hold, ^peer, hold}, 1_000
+    {state, peer, privacy, hold}
+  end
+
+  defp source_receipt(peer, hold) do
+    receipt = %{
+      attachment: hold.attachment,
+      token: hold.token,
+      receiver: self(),
+      old_epoch: make_ref(),
+      held_epoch: make_ref()
+    }
+
+    :ok = TestTransferConnection.complete_source_hold(peer, {:ok, receipt})
+    receipt
+  end
+
+  for {policy, change} <- [
+        {:selected, :no_transcripts},
+        {:selected, :recording},
+        {:selected, :after_gap},
+        {:legacy, :no_transcripts},
+        {:legacy, :recording}
+      ] do
+    @tag :gap_policy
+    test "provider-controlled #{policy} input resumes after #{change} policy change" do
+      policy_change(unquote(policy), unquote(change))
+    end
+  end
+
+  defp policy_change(policy, change) do
+    privacy_setting = if change == :no_transcripts, do: change, else: true
+
+    ctx =
+      room(true, %{}, :morse, "provider", privacy_setting, true,
+        transcript_policy: policy,
+        media_policy: %{transcript_routes: %{}, save_transcripts: true}
+      )
+
+    state = :sys.get_state(ctx.authority)
+    connection = Map.fetch!(state.connections, ctx.command.connection_id)
+    fixture = connection.pid
+    stt = connection.speech_to_text.capability
+    old = :sys.get_state(stt)
+    assert is_integer(old.policy_revision)
+
+    assert :sys.get_state(connection.speech_to_text.ingress).native_generation ==
+             old.session.generation
+
+    if change == :after_gap do
+      send(stt, {:vxpipe_speech_closed, old.session, :provider_failed})
+      assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt)
+    end
+
+    privacy = Map.fetch!(state.participant_transfer_runtime.plan.participants, "privacy")
+
+    assert {:ok, updated} =
+             MediaPolicyAuthority.admit(state.media_policy_authority, privacy.participant_id)
+
+    if change == :no_transcripts,
+      do: refute(updated.effective.save_transcripts),
+      else: refute(updated.effective.record_audio)
+
+    assert_receive {:test_sts_source_hold, ^fixture, scope}, 1_000
+
+    receipt = %{
+      attachment: scope.attachment,
+      token: scope.token,
+      receiver: self(),
+      old_epoch: make_ref(),
+      held_epoch: make_ref()
+    }
+
+    assert :ok = TestTransferConnection.complete_source_hold(fixture, {:ok, receipt})
+    assert_receive {:test_sts_source_arm, ^fixture, arm}, 1_000
+    assert arm.receipt == receipt
+    assert :ok = TestTransferConnection.complete_source_arm(fixture, {:ok, arm.active_epoch})
+    latest = :sys.get_state(ctx.authority)
+    assert is_nil(latest.source_cutover)
+    current = latest.connections[ctx.command.connection_id].speech_to_text
+
+    assert {:ok, %{allocation_generation: generation}} =
+             SpeechToText.input_binding(current.capability)
+
+    if change == :no_transcripts do
+      assert is_nil(generation)
+    else
+      assert is_reference(generation) and generation != old.session.generation
+    end
+
+    push_sts(Map.put(ctx, :source_epoch, arm.active_epoch))
+    assert byte_size(collect_output(ctx.sink, [])) > 0
+    refute_received {:vxpipe_connection_unavailable, _}
   end
 
   test "provider-controlled room retires and rebinds selected caller STT across a source cutover" do

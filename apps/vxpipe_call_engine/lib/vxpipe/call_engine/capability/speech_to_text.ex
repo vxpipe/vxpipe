@@ -24,7 +24,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
                    is_nil(state.private_allocation)
 
   defguardp reporting_gap?(state)
-            when state.reporting_only? and state.readiness_status == :ready and
+            when state.reporting_only? and
+                   (state.readiness_status == :ready or state.reporter_ready?) and
                    is_nil(state.private_allocation) and not is_nil(state.session)
 
   def start_link(options) do
@@ -61,6 +62,12 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
 
   def replace_stalled(capability, session, turn, offset) do
     GenServer.call(capability, {:replace_stalled, session, turn, offset}, @call_timeout)
+  catch
+    :exit, _reason -> {:error, :unavailable}
+  end
+
+  def enable_source_cutover(capability) do
+    GenServer.call(capability, :enable_source_cutover, @call_timeout)
   catch
     :exit, _reason -> {:error, :unavailable}
   end
@@ -248,6 +255,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
   def handle_call({:prepared_policy_readiness, token}, _from, state),
     do: {:reply, PolicyPreparation.readiness(state, token), state}
 
+  def handle_call(:enable_source_cutover, {owner, _}, %{owner: owner} = state),
+    do: {:reply, :ok, %{state | source_cutover?: true}}
+
+  def handle_call(:enable_source_cutover, _from, state), do: {:reply, {:error, :not_owner}, state}
+
   def handle_call(:input_binding, _from, state),
     do: {:reply, State.input_binding(state), state}
 
@@ -322,7 +334,15 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
            ),
          {:ok, updated} <- PolicyPreparation.install(state, snapshot) do
       AudioTap.policy_change(state.diagnostic_tap, State.diagnostic_intervals(updated))
-      {:reply, :ok, adopt_private_allocation(state, updated)}
+      updated = adopt_private_allocation(state, updated)
+
+      retired = retired_generation(state.session, updated.session)
+
+      if updated.source_cutover? or is_reference(retired) do
+        send(updated.owner, {:vxpipe_stt_policy_bound, self(), updated.identity, retired})
+      end
+
+      {:reply, :ok, updated}
     else
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -517,6 +537,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     _ = State.close(state)
     :ok
   end
+
+  defp retired_generation(nil, _current), do: nil
+  defp retired_generation(%{generation: id}, %{generation: id}), do: nil
+  defp retired_generation(%{generation: id}, _replacement), do: id
 
   defp handle_signal(%Signal{provider_sequence: sequence}, state)
        when sequence <= state.last_provider_sequence do

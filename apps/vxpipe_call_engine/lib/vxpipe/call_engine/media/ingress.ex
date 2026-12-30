@@ -286,8 +286,10 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
      }}
   end
 
-  def handle_call({:bind_native_generation, generation, interval}, _from, state) do
-    if interval == stt_interval(state) do
+  def handle_call({:bind_native_generation, generation, expected}, _from, state) do
+    interval = stt_interval(state)
+
+    if current_intervals?(state, expected, interval) do
       overflow = Overflow.bind(state.on_overflow, generation, interval)
       {:reply, :ok, %{state | native_generation: generation, on_overflow: overflow}}
     else
@@ -656,24 +658,30 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
       )
   end
 
-  defp delivery_intervals(%{policy: nil}), do: nil
+  # An uncontrolled reporter can retain its generation across audio-only
+  # revisions. Controlled and activity inputs require the complete origin.
+  defp current_intervals?(
+         %{source_cutover?: false, activity_agent_id: nil},
+         %{speech_to_text: expected},
+         interval
+       ),
+       do: expected == interval
 
-  defp delivery_intervals(state) do
-    source = state.identity.participant_id
+  defp current_intervals?(state, expected, _) when is_map(expected),
+    do: expected == delivery_intervals(state)
 
-    %{
-      speech_to_text: Snapshot.interval(state.policy, :speech_to_text, source),
-      input: Snapshot.interval(state.policy, :audio_input, source),
-      output: Snapshot.interval(state.policy, :audio_output, source)
-    }
-  end
+  defp current_intervals?(_, expected, interval), do: expected == interval
+
+  defp delivery_intervals(state),
+    do: SpeechToTextDemand.source_intervals(state.policy, state.identity.participant_id)
 
   defp install_policy(state, snapshot, demand?, source_origin_changed?) do
     state = finish_barrier(state)
 
     # The recognizer can receive the new policy and connect before ingress.
     # A controlled source already resynchronizes as part of its cutover.
-    if state.on_overflow != :stop and not state.source_cutover? and demand? do
+    if (state.on_overflow != :stop or is_binary(state.activity_agent_id)) and
+         not state.source_cutover? and demand? do
       notify_origin(
         state.origin_notifier,
         {:vxpipe_stt_ingress_policy, self(), state.identity.connection_id}
@@ -733,19 +741,10 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
     state.policy_demand? != demand? or
       Snapshot.interval(previous, :speech_to_text, source) !=
         Snapshot.interval(current, :speech_to_text, source) or
-      Snapshot.interval(previous, :audio_input, source) !=
-        Snapshot.interval(current, :audio_input, source) or
-      Snapshot.interval(previous, :audio_output, source) !=
-        Snapshot.interval(current, :audio_output, source) or
-      activity_authority_changed?(previous, current, source, agent)
+      SpeechToTextDemand.source_authority_changed?(previous, current, source, agent, true)
   end
 
   defp source_origin_changed?(_state, _snapshot, _demand?), do: false
-
-  defp activity_authority_changed?(previous, current, source, agent) when is_binary(agent),
-    do: SpeechToTextDemand.activity_authority_changed?(previous, current, source, agent)
-
-  defp activity_authority_changed?(_previous, _current, _source, _agent), do: false
 
   defp source_epoch_current?(_frame, %{source_cutover?: false}), do: true
   defp source_epoch_current?(_frame, %{source_epoch: nil}), do: true

@@ -437,6 +437,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
     {:noreply, ParticipantTransfer.MediaRelease.resume(STSSourceCutover.timeout(token, state))}
   end
 
+  def handle_info({:vxpipe_stt_policy_bound, capability, identity, retired}, state),
+    do: {:noreply, STSSourceCutover.policy_bound(state, capability, identity, retired)}
+
   def handle_info({:vxpipe_stt_ingress_policy, ingress, connection_id}, state) do
     _ = STTAudioAdmission.policy_installed(state, connection_id, ingress)
     {:noreply, state}

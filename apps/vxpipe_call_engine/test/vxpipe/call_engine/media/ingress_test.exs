@@ -178,6 +178,48 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     assert changed_resource.generation == resource.generation
   end
 
+  @tag :gap_policy
+  test "a late uncontrolled activity ingress asks the room to rebind after the provider changed first" do
+    ingress = start_ingress(self(), activity_agent_id: "part-agent")
+    first = snapshot(0, ["part-human", "part-agent"], :unrestricted, true)
+    next = snapshot(1, ["part-human", "part-agent"], %{}, true)
+    assert :ok = Enforcer.apply(ingress, first, 500)
+
+    receive do
+      {:vxpipe_stt_ingress_policy, ^ingress, _} -> :ok
+    after
+      0 -> :ok
+    end
+
+    assert {:error, :stale_policy} = Ingress.bind_native_generation(ingress, make_ref(), 1)
+    assert :ok = Enforcer.apply(ingress, next, 500)
+    assert_received {:vxpipe_stt_ingress_policy, ^ingress, _id}
+  end
+
+  @tag :gap_policy
+  test "binding the current speech interval cannot reuse retired audio permissions" do
+    ingress = start_ingress(self())
+    assert :ok = Enforcer.apply(ingress, snapshot(0, ["part-human"], :unrestricted, true), 500)
+    assert :ok = Ingress.enable_source_cutover(ingress)
+    generation = make_ref()
+
+    assert {:error, :stale_policy} =
+             Ingress.bind_native_generation(ingress, generation, %{
+               speech_to_text: 0,
+               input: 0,
+               output: 1
+             })
+
+    assert :ok =
+             Ingress.bind_native_generation(ingress, generation, %{
+               speech_to_text: 0,
+               input: 0,
+               output: 0
+             })
+
+    assert :sys.get_state(ingress).native_generation == generation
+  end
+
   test "closes selected activity ingress before a transcript-origin allocation rotates" do
     {capability, transport} = start_capability([], "part-agent")
     ingress = start_ingress(capability, activity_agent_id: "part-agent")

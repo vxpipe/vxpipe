@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
 
   alias Vxpipe.CallEngine.Diagnostics.{AudioTap, SourceDiscovery}
   alias Vxpipe.CallEngine.Media.AudioFrame
-  alias Vxpipe.CallEngine.Capability.SpeechToText.PrivateAllocation
+  alias Vxpipe.CallEngine.Capability.SpeechToText.{InputBinding, PrivateAllocation}
   alias Vxpipe.CallEngine.MediaPolicy.{Snapshot, SpeechToTextDemand}
   alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
   alias Vxpipe.CallEngine.Readiness.Resource
@@ -38,6 +38,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
                 reported_stall: nil,
                 caller_recovery_enabled?: false,
                 reporting_only?: false,
+                reporter_ready?: false,
+                source_cutover?: false,
                 retired_reporter: nil,
                 acoustic_epoch: nil,
                 last_activity: nil,
@@ -54,6 +56,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
           descriptor: Descriptor.t() | nil,
           activity_agent_id: String.t() | nil,
           reporting_only?: boolean(),
+          reporter_ready?: boolean(),
+          source_cutover?: boolean(),
           retired_reporter: map() | nil,
           identity: map(),
           last_provider_sequence: integer(),
@@ -251,74 +255,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
   end
 
   @doc false
-  def input_binding(state) do
-    {:ok, resource, status} = readiness(state)
-    allocation_generation = allocation_generation(state.session, status)
-
-    {:ok,
-     %{
-       identity: state.identity,
-       media_format: Map.take(state.media_format, [:codec, :sample_rate, :channels]),
-       resource: resource,
-       status: status,
-       allocation_generation: allocation_generation,
-       reporting: reporting(state, allocation_generation),
-       retired_generation: state.retired_reporter && state.retired_reporter.generation,
-       retired_resource: state.retired_reporter && state.retired_reporter.resource,
-       audio_origin: audio_origin(state, status),
-       activity_origin: activity_origin(state, status),
-       policy_intervals: [state.policy_revision]
-     }}
-  end
-
-  defp reporting(
-         %{reporting_only?: true, private_allocation: nil, activity_agent_id: nil} = state,
-         generation
-       ) do
-    cond do
-      is_reference(generation) -> :active
-      state.session == nil and state.retired_reporter != nil -> :gap
-      true -> :required
-    end
-  end
-
-  defp reporting(_, _), do: :required
-
-  defp allocation_generation(%Allocation{generation: generation} = allocation, :ready) do
-    if Allocation.valid?(allocation), do: generation
-  end
-
-  defp allocation_generation(_allocation, _status), do: nil
-
-  defp audio_origin(
-         %__MODULE__{session: session, policy: %Snapshot{} = policy} = state,
-         :ready
-       )
-       when not is_nil(session) do
-    source = state.identity.participant_id
-    agent = state.activity_agent_id
-
-    if is_binary(agent) and Allocation.valid?(session) and
-         SpeechToTextDemand.required?(policy, source, agent) do
-      %{
-        allocation_generation: session.generation,
-        audio_input_interval: Snapshot.interval(policy, :audio_input, source),
-        audio_output_interval: Snapshot.interval(policy, :audio_output, source),
-        agent_id: agent
-      }
-    end
-  end
-
-  defp audio_origin(_state, _status), do: nil
-
-  defp activity_origin(%__MODULE__{policy: %Snapshot{} = policy} = state, status) do
-    source = state.identity.participant_id
-
-    if SpeechToTextDemand.activity_required?(policy, source, state.activity_agent_id),
-      do: audio_origin(state, status)
-  end
-
-  defp activity_origin(_state, _status), do: nil
+  def input_binding(state), do: InputBinding.build(state, readiness(state))
 
   @doc false
   def prepare_session(%__MODULE__{} = state, snapshot, deadline) do
@@ -327,6 +264,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
         state
         | usage: nil,
           retired_reporter: nil,
+          reporter_ready?: false,
           diagnostic_tap: nil,
           diagnostic_probe: nil,
           diagnostic_source: nil,
@@ -486,7 +424,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
     if state.policy_revision ==
          Snapshot.interval(snapshot, :speech_to_text, state.identity.participant_id) and
          demanded?(state, state.policy) == demanded?(state, snapshot) and
-         not activity_authority_changed?(state, snapshot) do
+         not source_authority_changed?(state, state.policy, snapshot) do
       {:ok, %{state | policy: snapshot}}
     else
       replace_session(state, snapshot)
@@ -494,7 +432,14 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
   end
 
   defp replace_session(state, snapshot) do
-    state = close(%{state | retired_reporter: nil})
+    # Initial and private preparation still require a ready stream. Only a
+    # previously active reporter can fail during a controlled rollover.
+    previous_ready? =
+      state.source_cutover? and state.reporting_only? and is_nil(state.private_allocation) and
+        (state.readiness_status == :ready or state.reporter_ready? or
+           state.retired_reporter != nil)
+
+    state = close(%{state | retired_reporter: nil, reporter_ready?: previous_ready?})
 
     if demanded?(state, snapshot) do
       case start_session(state) do
@@ -524,12 +469,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
     )
   end
 
-  defp activity_authority_changed?(state, snapshot) do
-    SpeechToTextDemand.activity_authority_changed?(
-      state.policy,
+  def source_authority_changed?(state, previous, snapshot) do
+    SpeechToTextDemand.source_authority_changed?(
+      previous,
       snapshot,
       state.identity.participant_id,
-      state.activity_agent_id
+      state.activity_agent_id,
+      state.source_cutover?
     )
   end
 
