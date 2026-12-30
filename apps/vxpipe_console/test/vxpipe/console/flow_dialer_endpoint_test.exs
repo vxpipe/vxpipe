@@ -19,6 +19,7 @@ defmodule Vxpipe.Console.FlowDialerEndpointTest do
 
     for user <- [
           editor(c.tenant, ["flows.read"]),
+          editor(c.tenant, ["calls.read"]),
           editor(c.tenant, ~w(flows.read flows.write), "read")
         ] do
       assert action(%{c | token: user.token}, :prepare, %{}, 403)["error"]["code"] == "forbidden"
