@@ -6,8 +6,7 @@ defmodule Vxpipe.Persistence.AdminStore do
   import Ecto.Query
 
   alias Vxpipe.Persistence.FlowId
-  require Vxpipe.Persistence.FlowPublications
-  alias Vxpipe.Calls.{CallDirectorySummary, FlowFilter, FlowSummary}
+  alias Vxpipe.Calls.{CallDirectorySummary, FlowFilter}
   alias Vxpipe.Calls.ProviderCredential, as: DomainProviderCredential
   alias Vxpipe.Calls.TelephonyService, as: DomainTelephonyService
   alias Vxpipe.Calls.Tenant, as: DomainTenant
@@ -48,91 +47,13 @@ defmodule Vxpipe.Persistence.AdminStore do
     as: :list
 
   @impl true
-  def list_flows(repo, tenant_key, limit, offset) do
-    latest_numbers =
-      from(revision in FlowRevision,
-        group_by: revision.flow_id,
-        select: %{
-          flow_id: revision.flow_id,
-          revision: max(revision.revision)
-        }
-      )
+  def list_flows(repo, tenant_key, limit, offset),
+    do: list_flows(repo, tenant_key, limit, offset, Vxpipe.Calls.FlowPublication.current())
 
-    call_counts =
-      from(call in Call,
-        join: revision in FlowRevision,
-        on: revision.id == call.flow_revision_id,
-        group_by: revision.flow_id,
-        select: %{flow_id: revision.flow_id, value: count(call.id)}
-      )
-
-    flow_page =
-      from(flow in Flow,
-        join: tenant in Tenant,
-        on: tenant.id == flow.tenant_id,
-        join: latest_number in subquery(latest_numbers),
-        on: latest_number.flow_id == flow.id,
-        join: latest in FlowRevision,
-        on:
-          latest.flow_id == flow.id and
-            latest.revision == latest_number.revision,
-        left_join: published in FlowRevision,
-        on: published.id == flow.published_revision_id,
-        left_join: calls in subquery(call_counts),
-        on: calls.flow_id == flow.id,
-        where: tenant.key == ^tenant_key,
-        order_by: [desc: latest.inserted_at, desc: flow.id],
-        limit: ^limit,
-        offset: ^offset,
-        select: %{
-          tenant_id: flow.tenant_id,
-          id: type(flow.id, :string),
-          name: fragment("?->>'name'", latest.source),
-          latest_revision: latest.revision,
-          published_revision: published.revision,
-          published_version: flow.published_version,
-          unpublished_changes:
-            Vxpipe.Persistence.FlowPublications.comparison(latest.source, published.source),
-          call_count: coalesce(calls.value, 0),
-          updated_at: latest.inserted_at
-        }
-      )
-
-    totals =
-      from(flow in Flow,
-        group_by: flow.tenant_id,
-        select: %{tenant_id: flow.tenant_id, value: count(flow.id)}
-      )
-
-    query =
-      from(tenant in Tenant,
-        left_join: total in subquery(totals),
-        on: total.tenant_id == tenant.id,
-        left_join: flow in subquery(flow_page),
-        on: flow.tenant_id == tenant.id,
-        where: tenant.key == ^tenant_key,
-        order_by: [desc: flow.updated_at, desc: flow.id],
-        select: {
-          tenant.key,
-          tenant.name,
-          tenant.timezone,
-          tenant.inserted_at,
-          flow.id,
-          flow.name,
-          flow.latest_revision,
-          flow.published_revision,
-          flow.published_version,
-          flow.unpublished_changes,
-          flow.call_count,
-          flow.updated_at,
-          coalesce(total.value, 0)
-        }
-      )
-
+  @doc false
+  def list_flows(repo, tenant_key, limit, offset, writer) do
     repository_result(fn ->
-      query
-      |> repo.all()
-      |> flow_page()
+      Vxpipe.Persistence.FlowDirectoryStore.list(repo, tenant_key, limit, offset, writer)
     end)
   end
 
@@ -325,52 +246,6 @@ defmodule Vxpipe.Persistence.AdminStore do
           remaining_credentials != [] or remaining_services != []}}
       end
     end)
-  end
-
-  defp flow_page([]), do: {:error, :tenant_not_found}
-
-  defp flow_page([
-         {key, tenant_name, tenant_zone, tenant_inserted_at, nil, nil, nil, nil, nil, nil, nil,
-          nil, total}
-       ]) do
-    tenant = %DomainTenant{
-      key: key,
-      name: tenant_name,
-      timezone: tenant_zone,
-      inserted_at: tenant_inserted_at
-    }
-
-    {:ok, {tenant, [], total}}
-  end
-
-  defp flow_page(rows) do
-    [{key, tenant_name, tenant_zone, tenant_inserted_at, _, _, _, _, _, _, _, _, total} | _rest] =
-      rows
-
-    tenant = %DomainTenant{
-      key: key,
-      name: tenant_name,
-      timezone: tenant_zone,
-      inserted_at: tenant_inserted_at
-    }
-
-    flows =
-      Enum.map(rows, fn {_key, _tenant_name, _tenant_zone, _tenant_inserted_at, id, name,
-                         latest_revision, published_revision, published_version,
-                         unpublished_changes, call_count, updated_at, ^total} ->
-        %FlowSummary{
-          id: id,
-          name: name,
-          latest_revision: latest_revision,
-          published_revision: published_revision,
-          published_version: published_version,
-          unpublished_changes: Vxpipe.Persistence.FlowPublications.changed?(unpublished_changes),
-          call_count: call_count,
-          updated_at: updated_at
-        }
-      end)
-
-    {:ok, {tenant, flows, total}}
   end
 
   defp fetch_tenant(repo, tenant_key) do

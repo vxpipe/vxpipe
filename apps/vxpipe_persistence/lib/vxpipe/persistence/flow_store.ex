@@ -253,7 +253,19 @@ defmodule Vxpipe.Persistence.FlowStore do
   end
 
   @impl true
-  def publish_revision(repo, tenant_key, flow_id, revision_number, published_at) do
+  def publish_revision(repo, tenant_key, flow_id, revision_number, published_at),
+    do:
+      publish_revision(
+        repo,
+        tenant_key,
+        flow_id,
+        revision_number,
+        published_at,
+        Vxpipe.Calls.FlowPublication.current()
+      )
+
+  @doc false
+  def publish_revision(repo, tenant_key, flow_id, revision_number, published_at, writer) do
     multi =
       Multi.new()
       |> Multi.run(:telnyx_publish_lock, fn repo, _changes ->
@@ -279,41 +291,41 @@ defmodule Vxpipe.Persistence.FlowStore do
       |> Multi.run(:selection, fn repo, _changes ->
         fetch_stored_revision(repo, tenant_key, flow_id, revision_number)
       end)
-      |> Multi.run(:changed?, fn repo, %{selection: {flow, revision, _timezone}} ->
-        live =
-          if flow.published_revision_id,
-            do: repo.get!(StoredRevision, flow.published_revision_id)
-
-        {:ok,
-         is_nil(live) or
-           Vxpipe.Persistence.FlowPublications.changed?([revision.source, live.source])}
+      |> Multi.run(:decision, fn repo, %{selection: {flow, revision, _timezone}} ->
+        case FlowPublications.decide(repo, flow, revision.source, writer) do
+          {:error, _} = error -> error
+          decision -> {:ok, decision}
+        end
       end)
-      |> Multi.merge(fn %{changed?: changed?, selection: selection} ->
-        if changed?, do: publication_changes(selection, published_at), else: Multi.new()
-      end)
+      |> Multi.merge(fn
+        %{decision: :unchanged} ->
+          Multi.new()
 
-    case repo.transaction(multi) do
-      {:ok, %{selection: {selected_flow, revision, timezone}} = changes} ->
-        flow = Map.get(changes, :flow, selected_flow)
+        %{decision: {:publish, pins}, selection: selection} ->
+          publication_changes(selection, published_at, pins)
+      end)
+      |> Multi.run(:result, fn repo, %{selection: {selected, revision, timezone}} = changes ->
+        flow = Map.get(changes, :flow, selected)
 
         routes =
           repo.all(from(route in StoredRoute, where: route.flow_revision_id == ^revision.id))
 
         telephony_routes =
           repo.all(
-            from(route in StoredTelephonyRoute,
-              where: route.flow_revision_id == ^revision.id
-            )
+            from(route in StoredTelephonyRoute, where: route.flow_revision_id == ^revision.id)
           )
 
-        {:ok, to_revision(repo, flow, revision, routes, telephony_routes, tenant_key, timezone)}
+        {:ok,
+         to_revision(repo, flow, revision, routes, telephony_routes, tenant_key, timezone, writer)}
+      end)
 
-      {:error, _operation, reason, _changes} ->
-        {:error, reason}
+    case repo.transaction(multi) do
+      {:ok, %{result: revision}} -> {:ok, revision}
+      {:error, _operation, reason, _changes} -> {:error, reason}
     end
   end
 
-  defp publication_changes({flow, revision, _timezone}, published_at) do
+  defp publication_changes({flow, revision, _timezone}, published_at, pins) do
     Multi.new()
     |> Multi.run(:number_assignments, fn repo, _changes ->
       numbers =
@@ -381,6 +393,8 @@ defmodule Vxpipe.Persistence.FlowStore do
         flow_id: flow.id,
         flow_revision_id: revision.id,
         version: flow.published_version,
+        transcript_policy: pins.transcript_policy,
+        transcript_sources: pins.transcript_sources,
         published_at: published_at
       })
     end)
@@ -694,7 +708,16 @@ defmodule Vxpipe.Persistence.FlowStore do
     )
   end
 
-  defp to_revision(repo, flow, revision, routes, telephony_routes, tenant_key, timezone) do
+  defp to_revision(
+         repo,
+         flow,
+         revision,
+         routes,
+         telephony_routes,
+         tenant_key,
+         timezone,
+         writer \\ Vxpipe.Calls.FlowPublication.current()
+       ) do
     published? = flow.published_revision_id == revision.id
 
     %FlowRevision{
@@ -719,7 +742,7 @@ defmodule Vxpipe.Persistence.FlowStore do
         )
         |> Enum.sort_by(& &1.participant_ref),
       published_at: if(published?, do: flow.published_at),
-      publication: FlowPublications.read(repo, flow.id),
+      publication: FlowPublications.read(repo, flow.id, writer),
       inserted_at: revision.inserted_at
     }
   end
