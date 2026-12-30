@@ -290,7 +290,8 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
                "details" => %{
                  "path" => ["defaults", "capabilities", "speech_to_text"],
                  "consumer" => "caller",
-                 "purpose" => "caller_recognition"
+                 "purpose" => "caller_recognition",
+                 "required_by" => [%{"agent" => "agent", "reason" => "llm_tts"}]
                }
              }
            ] = saved.validation_errors
@@ -303,7 +304,8 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
                "details" => %{
                  "path" => ["defaults", "capabilities", "speech_to_text"],
                  "consumer" => "caller",
-                 "purpose" => "caller_recognition"
+                 "purpose" => "caller_recognition",
+                 "required_by" => [%{"agent" => "agent", "reason" => "llm_tts"}]
                }
              }
            ] = stored.validation_errors
@@ -311,7 +313,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
     assert [
              %{
                reason:
-                 "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text."
+                 "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text. Required by agent (LLM and text-to-speech)."
              }
            ] =
              Vxpipe.Calls.FlowErrors.validation_errors(stored.validation_errors)
