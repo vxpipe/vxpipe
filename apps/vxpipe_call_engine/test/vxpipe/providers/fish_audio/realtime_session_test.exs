@@ -39,6 +39,8 @@ defmodule Vxpipe.Providers.FishAudio.RealtimeSessionTest do
     ack = Realtime.session(config)
     assert Realtime.acknowledged?(config, ack)
     refute Realtime.acknowledged?(config, Map.put(ack, "model", "other"))
+    refute Realtime.acknowledged?(config, Map.put(ack, "output_modalities", ["text"]))
+    refute Realtime.acknowledged?(config, put_in(ack, ["audio", "input", "transcription"], nil))
   end
 
   test "a normalized locale is acknowledged only when it preserves Fish speech rules" do

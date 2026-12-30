@@ -379,6 +379,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
       put_in(start, ["limits", "idle_s"], -1),
       put_in(start, ["limits", "max_text_bytes"], 3),
       put_in(start, ["limits", "max_message_bytes"], 1023),
+      Map.put(start, "turns", %{"transcription" => false}),
       Map.delete(start, "limits")
     ]
   end
@@ -412,6 +413,7 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
         {["audio", "input", "format", "type"], "audio/pcmu"},
         {["audio", "input", "format", "rate"], 16_000},
         {["audio", "input", "transcription"], nil},
+        {["output_modalities"], ["text"]},
         {["audio", "output", "format", "type"], "audio/pcmu"},
         {["audio", "input", "turn_detection", "type"], "server_vad"},
         {["audio", "input", "turn_detection", "create_response"], false},
@@ -685,6 +687,8 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayBindingTest do
         %{"event_type" => "interaction.created", "interaction_id" => "test-session"}
       else
         assert setup["setup"]["model"] == "models/" <> ctx.id
+        assert setup["setup"]["inputAudioTranscription"] == %{}
+        assert setup["setup"]["outputAudioTranscription"] == %{}
         %{"setupComplete" => %{}}
       end
 

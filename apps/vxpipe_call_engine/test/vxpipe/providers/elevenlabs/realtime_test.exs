@@ -21,6 +21,22 @@ defmodule Vxpipe.Providers.ElevenLabs.RealtimeTest do
       assert {:ok, config} = Realtime.new(api_key: "synthetic-key", model: model)
       session = Realtime.session(config)
       assert session["model"] == model
+      assert Realtime.acknowledged?(config, session)
+      assert Realtime.acknowledged?(config, Map.delete(session, "output_modalities"))
+
+      assert Realtime.acknowledged?(
+               config,
+               Map.put(session, "output_modalities", ["text", "audio"])
+             )
+
+      refute Realtime.acknowledged?(config, Map.put(session, "output_modalities", ["text"]))
+      refute Realtime.acknowledged?(config, Map.put(session, "output_modalities", nil))
+
+      refute Realtime.acknowledged?(
+               config,
+               put_in(session, ["audio", "input", "transcription"], nil)
+             )
+
       assert session["audio"]["input"]["turn_detection"]["type"] == "semantic_vad"
       assert session["audio"]["input"]["turn_detection"]["create_response"] == true
       assert session["audio"]["input"]["turn_detection"]["interrupt_response"] == false

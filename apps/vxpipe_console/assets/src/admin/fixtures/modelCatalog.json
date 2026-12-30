@@ -102,6 +102,8 @@
         "default": true,
         "id": "eleven_realtime_v1_mini",
         "name": "Eleven Realtime v1 Mini",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": false,
         "voices": {
           "default": "brian",
@@ -113,6 +115,8 @@
         "default": false,
         "id": "eleven_realtime_v1_max",
         "name": "Eleven Realtime v1 Max",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": false,
         "voices": {
           "default": "brian",
@@ -126,6 +130,8 @@
         "default": true,
         "id": "realtime-1-mini",
         "name": "Realtime1-Mini",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": false,
         "voices": {
           "default": "2321552f1b0d4120b89e59a108bfa9d7",
@@ -137,6 +143,8 @@
         "default": false,
         "id": "live-3",
         "name": "Live 3",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": true,
         "voices": {
           "default": "1c8ce946e6c847e6a3b32a88cce2a1e4",
@@ -150,6 +158,8 @@
         "default": true,
         "id": "gemini-live-1",
         "name": "Gemini Live 1",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": false,
         "voices": {
           "default": "Kore",
@@ -161,6 +171,8 @@
         "default": false,
         "id": "gemini-4-live",
         "name": "Gemini 4 Live",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": false,
         "voices": {
           "default": "Kore",
@@ -172,6 +184,8 @@
         "default": false,
         "id": "gemini-3.8-live",
         "name": "Gemini 3.8 Live",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": false,
         "voices": {
           "default": "Kore",
@@ -183,6 +197,8 @@
         "default": false,
         "id": "gemini-live-duplex-1",
         "name": "Gemini Live Duplex 1",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": false,
         "voices": {
           "default": "Fola",
@@ -196,6 +212,9 @@
         "default": true,
         "id": "morse",
         "name": "Morse",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
+        "requires_llm": false,
         "voices": null
       }
     ],
@@ -204,6 +223,8 @@
         "default": true,
         "id": "gpt-live-1.2",
         "name": "GPT-Live 1.2",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": false,
         "voices": {
           "default": "marin",
@@ -215,6 +236,8 @@
         "default": false,
         "id": "gpt-live-1.1",
         "name": "GPT-Live 1.1",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": false,
         "voices": {
           "default": "marin",
@@ -226,6 +249,8 @@
         "default": false,
         "id": "gpt-live-1",
         "name": "GPT-Live 1",
+        "requires_input_stt": false,
+        "requires_output_stt": false,
         "requires_llm": false,
         "voices": {
           "default": "marin",

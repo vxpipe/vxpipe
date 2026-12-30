@@ -53,6 +53,19 @@ For example, an update based on revision 3 sends `{"flow_definition": …, "base
 
 Flow updates replace the authored source. Preserve the agent’s `prompt` and `prompt_mentions` together during unrelated edits. A selected participant stores a qualified token such as `@participant:p5`. A selected tool stores `@tool:<local alias>` and the underlying target identity. For example, an MCP target carries `{"type":"mcp","integration":"tasks","tool":"create_tasks"}`, where `tasks` is the configured connection ID. Its display name can change independently. Mentions grant no tools or permissions. See the [flow prompt source example](flows/index.md#participant-names-and-prompt-mentions).
 
+For `capability=speech_to_speech`, each model reports three independent
+requirements. The MCP tool `list_provider_models` returns the same fields.
+
+| Field | When true |
+| --- | --- |
+| `requires_llm` | Vxpipe supplies a language model to write the reply. |
+| `requires_input_stt` | The session needs a separate recognizer for caller speech. |
+| `requires_output_stt` | The session needs a separate recognizer for the agent’s speech. |
+
+For example, Fish Live 3 needs a language model and supplies both transcripts.
+Its two STT flags are false. Another agent or the Flow’s turn controls can
+still require caller STT. Read these flags from the catalog and omit them
+from the Flow definition.
 
 Tenant discovery accepts all three key types. Flow/catalog reads and writes need
 Full Tenant or Full Platform access, or the equivalent browser permission.

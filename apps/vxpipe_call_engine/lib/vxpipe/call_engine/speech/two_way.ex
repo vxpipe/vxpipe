@@ -184,21 +184,16 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
       Profile.supports?(session.profile(), :audio_only_opening)
   end
 
-  def public_model(%{rules: %{voice_source: :none}} = offer),
-    do: Model.new(offer.id, offer.rules.name, offer.default)
-
   def public_model(offer) do
-    model =
-      Model.new(
-        offer.id,
-        offer.rules.name,
-        offer.default,
-        Model.free_voice(offer.rules.voice_default)
-      )
+    profile = offer.session.profile()
+    voices = if offer.rules.voice_source != :none, do: Model.free_voice(offer.rules.voice_default)
 
-    if reply_by?(offer.rules.reasoning, :agent),
-      do: Map.put(model, :requires_llm, true),
-      else: model
+    Model.new(offer.id, offer.rules.name, offer.default, voices)
+    |> Map.merge(%{
+      requires_llm: reply_by?(offer.rules.reasoning, :agent),
+      requires_input_stt: not profile.input_transcript?,
+      requires_output_stt: not profile.output_transcript?
+    })
   end
 
   def languages(%{language_default: nil}), do: nil

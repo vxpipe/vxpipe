@@ -40,6 +40,7 @@ defmodule Vxpipe.Providers.FishAudio.LiveTest do
           [turn_control: "external"],
           [language: "zz"],
           [tools: []],
+          [transcription: false],
           [api_key: "unused"]
         ] do
       assert {:error, :invalid_configuration} = LiveSession.configure(invalid)
@@ -73,6 +74,7 @@ defmodule Vxpipe.Providers.FishAudio.LiveTest do
           put_in(start, ["audio", "output_sample_rate"], 16000),
           put_in(start, ["limits", "max_text_bytes"], 0),
           put_in(start, ["limits", "max_message_bytes"], 480),
+          Map.put(start, "turns", %{"transcription" => false}),
           Map.delete(start, "limits")
         ] do
       assert {:error, _} = Live.negotiate(invalid)

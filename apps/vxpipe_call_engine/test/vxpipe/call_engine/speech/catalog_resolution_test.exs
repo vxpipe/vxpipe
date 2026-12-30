@@ -2,7 +2,8 @@ defmodule Vxpipe.CallEngine.Speech.CatalogResolutionTest do
   use ExUnit.Case, async: true
 
   alias Vxpipe.CallEngine.{ModelCatalog, VoiceCatalog}
-  alias Vxpipe.CallEngine.Speech.{Offerings, ResponsePath}
+  alias Vxpipe.CallEngine.Flow.CapabilitySelection
+  alias Vxpipe.CallEngine.Speech.{Offerings, ResponsePath, TwoWay}
   alias Vxpipe.Providers.Registry
 
   @external_resource Path.expand("../../../fixtures/speech/installed.json", __DIR__)
@@ -33,6 +34,62 @@ defmodule Vxpipe.CallEngine.Speech.CatalogResolutionTest do
 
       assert resolved == adapter.models()
       assert Enum.map(resolved, & &1.id) == Enum.map(listed, & &1.id)
+    end
+  end
+
+  test "each installed speech agent publishes the transcript requirements of its selected session" do
+    for %{"capability" => "sts", "provider" => provider, "model" => id} = item <- @inventory do
+      assert {:ok, models} = ModelCatalog.models(provider, "speech_to_speech")
+      model = Enum.find(models, &(&1.id == id))
+      assert %{requires_input_stt: input, requires_output_stt: output} = model
+      assert input == item["requires_input_stt"]
+      assert output == item["requires_output_stt"]
+
+      assert {:ok, offer} = Offerings.for_selection(:sts, provider, id)
+      assert {:ok, descriptor} = offer.session.configure(model: id)
+      assert descriptor.input_transcript? == not input
+      assert descriptor.output_transcript? == not output
+      assert descriptor.llm_reply? == model.requires_llm
+      assert TwoWay.Profile.matches_descriptor?(offer.session, descriptor)
+    end
+  end
+
+  test "Flow settings cannot turn off a native transcript" do
+    for %{"capability" => "sts"} = item <- @inventory do
+      input = Map.take(item, ~w(provider model options))
+      assert {:ok, _} = CapabilitySelection.new(input, :speech_to_speech, ["speech_to_speech"])
+
+      for field <- ["options", "provider_options"],
+          key <- ["input_transcript", "output_transcript", "transcription"] do
+        override = Map.update(input, field, %{key => false}, &Map.put(&1, key, false))
+
+        assert {:error, _} =
+                 CapabilitySelection.new(override, :speech_to_speech, ["speech_to_speech"])
+      end
+    end
+  end
+
+  test "saved profiles retain their own requirements and a Flow cannot author those facts" do
+    assert {:ok, offer} = Offerings.for_selection(:sts, "morse_code", "morse-duplex")
+
+    assert %{requires_input_stt: false, requires_output_stt: false, requires_llm: false} =
+             Offerings.public_model(offer)
+
+    assert {:ok, descriptor} = offer.session.configure([])
+    assert TwoWay.Profile.matches_descriptor?(offer.session, descriptor)
+    assert {:error, _} = Offerings.for_selection(:sts, "morse_code", "unlisted")
+
+    selection = %{"provider" => "morse_code", "model" => "morse"}
+
+    assert {:ok, _} = CapabilitySelection.new(selection, :speech_to_speech, ["speech_to_speech"])
+
+    for key <- ~w(requires_input_stt requires_output_stt requires_llm) do
+      assert {:error, _} =
+               CapabilitySelection.new(
+                 Map.put(selection, key, true),
+                 :speech_to_speech,
+                 ["speech_to_speech"]
+               )
     end
   end
 

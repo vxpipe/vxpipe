@@ -40,6 +40,84 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
     {"live-3", :live_3, AlternateTwoWay.Reply}
   ]
 
+  test "a private host can omit either native transcript independently of the model's reply owner" do
+    for {session, input, output} <- [
+          {AlternateTwoWay.InputOnly, false, true},
+          {AlternateTwoWay.OutputOnly, true, false},
+          {AlternateTwoWay.AudioOnly, true, true}
+        ] do
+      assert {:ok, [offer]} = session.offerings()
+
+      assert %{requires_input_stt: ^input, requires_output_stt: ^output, requires_llm: false} =
+               Offerings.public_model(offer)
+
+      assert {:ok, descriptor} = session.configure(model: offer.id)
+      assert descriptor.input_transcript? == not input
+      assert descriptor.output_transcript? == not output
+      assert {:error, _} = Offerings.for_selection(:sts, "guest", offer.id)
+
+      assert {:ok, %{requires_input_stt: false, requires_output_stt: false}} =
+               Offerings.public_model(:sts, "google", offer.id)
+    end
+  end
+
+  test "transcript-end settlement requires native output in both profile and descriptor" do
+    alias Vxpipe.CallEngine.Speech.{Descriptor, TwoWay}
+    assert {:ok, [offer | _]} = AlternateTwoWay.Realtime.offerings()
+    wire = offer.protocol.speech_protocol()
+    assert {:ok, descriptor} = offer.session.configure(model: offer.id)
+    assert descriptor.output_settlement == :transcript_end
+
+    refute TwoWay.compatible?(offer.rules, %{
+             wire
+             | profile: %{wire.profile | output_transcript?: false}
+           })
+
+    assert {:error, :invalid_descriptor} =
+             Descriptor.validate(%{descriptor | output_transcript?: false})
+
+    assert {:ok, local} = Offerings.for_selection(:sts, "morse_code", "morse")
+    protocol = local.protocol.speech_protocol()
+
+    refute TwoWay.compatible?(local.rules, %{
+             protocol
+             | profile: %{protocol.profile | output_transcript?: false}
+           })
+  end
+
+  test "a configured descriptor must match its promised streams before connecting" do
+    tree = start_supervised!({CapabilityTree, owner: self()})
+
+    for side <- [:input_transcript?, :output_transcript?, nil] do
+      assert {:ok, allocation, :starting} =
+               Session.start(CapabilityTree.scope(tree),
+                 provider: __MODULE__,
+                 options: [drop: side],
+                 private: [observer: self()]
+               )
+
+      assert_receive {:vxpipe_speech_closed, ^allocation, :initialization_failed}, 1_000
+
+      if is_nil(side),
+        do: assert_received(:connection_attempt),
+        else: refute_received(:connection_attempt)
+    end
+  end
+
+  defdelegate profile(), to: AlternateTwoWay.Turns
+
+  def configure(drop: nil), do: AlternateTwoWay.Turns.configure(model: "gemini-live-1")
+
+  def configure(drop: side) do
+    {:ok, descriptor} = AlternateTwoWay.Turns.configure(model: "gemini-live-1")
+    {:ok, Map.replace!(descriptor, side, false)}
+  end
+
+  def start_link(options) do
+    send(options |> Keyword.fetch!(:private) |> Keyword.fetch!(:observer), :connection_attempt)
+    {:error, :stop}
+  end
+
   test "a new language limit on guest Mini cannot change Live 3 or the primary host" do
     for order <- [:forward, :reverse] do
       assert {:ok, entries} = AlternateTwoWay.offerings(order)

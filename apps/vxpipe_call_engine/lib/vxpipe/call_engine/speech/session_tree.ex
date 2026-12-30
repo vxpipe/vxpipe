@@ -9,7 +9,8 @@ defmodule Vxpipe.CallEngine.Speech.SessionTree do
     Descriptor,
     Input,
     NativeBinding,
-    ScopeControl
+    ScopeControl,
+    TwoWay
   }
 
   def child_spec(options) do
@@ -38,6 +39,7 @@ defmodule Vxpipe.CallEngine.Speech.SessionTree do
     with true <- Allocation.valid?(allocation),
          {:ok, descriptor} <- provider.configure(Keyword.get(public, :options, [])),
          :ok <- Descriptor.validate(descriptor),
+         true <- TwoWay.Profile.matches_descriptor?(provider, descriptor),
          :ok <- validate_provider_hold(descriptor, provider),
          :ok <- validate_provider_history(descriptor, provider),
          :ok <-

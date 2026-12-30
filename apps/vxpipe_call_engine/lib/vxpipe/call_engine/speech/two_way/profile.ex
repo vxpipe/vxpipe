@@ -40,8 +40,29 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay.Profile do
 
   def valid?(%__MODULE__{input_rate: input, output_rate: output} = profile) do
     is_integer(input) and input > 0 and is_integer(output) and output > 0 and
+      Descriptor.valid_transcripts?(
+        profile.input_transcript?,
+        profile.output_transcript?,
+        profile.settlement
+      ) and
       Descriptor.valid_controls?(profile)
   end
+
+  # Standalone providers without a declared offering rely on descriptor validation alone.
+  def matches_descriptor?(session, %{kind: :sts} = descriptor) do
+    if function_exported?(session, :profile, 0) do
+      profile = session.profile()
+
+      profile.input_transcript? == descriptor.input_transcript? and
+        profile.output_transcript? == descriptor.output_transcript? and
+        profile.settlement == descriptor.output_settlement and
+        TwoWay.reply_by?(profile.reasoning, :agent) == descriptor.llm_reply?
+    else
+      true
+    end
+  end
+
+  def matches_descriptor?(_session, _descriptor), do: true
 
   def supported?(%__MODULE__{} = profile, session) do
     Offering.session?(session, STSProvider) and
