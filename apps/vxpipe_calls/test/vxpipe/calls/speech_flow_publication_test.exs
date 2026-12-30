@@ -18,6 +18,105 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
     [tenant: tenant, options: options]
   end
 
+  test "a same-revision policy change rejects stale web reads and pins the new call without retargeting the old one",
+       %{tenant: tenant, options: options} do
+    alias Vxpipe.Calls.{PreparedCallFactory, Principal}
+    {TestMemoryRepository, repo} = options[:flow_repository]
+    opts = Keyword.put(options, :call_repository, TestMemoryRepository.call_repository(repo))
+
+    actor = %Principal{
+      tenant_key: tenant.key,
+      api_key_id: "publication-reader",
+      scopes: MapSet.new([:calls])
+    }
+
+    assert {:ok, draft} = Flows.save(tenant.key, live_three(), opts)
+
+    assert {:ok, legacy} =
+             TestMemoryRepository.publish_revision(
+               repo,
+               tenant.key,
+               draft.flow_id,
+               1,
+               draft.inserted_at,
+               :legacy
+             )
+
+    [route] = legacy.routes
+
+    assert {:ok, first, token} =
+             Vxpipe.Calls.prepare_call(
+               actor,
+               route.key,
+               %{},
+               Keyword.put(opts, :transcript_policy, :selected)
+             )
+
+    assert is_nil(first.plan.transcript_policy)
+    assert first.flow_publication_version == 1
+    assert route.flow_publication_version == 1
+    assert legacy.publication.version == 1
+
+    # Same Flow, saved revision, route key and timestamp. Only the version changes.
+    racing =
+      Keyword.put(opts, :call_id_generator, fn ->
+        assert {:ok, _} =
+                 TestMemoryRepository.publish_revision(
+                   repo,
+                   tenant.key,
+                   draft.flow_id,
+                   1,
+                   draft.inserted_at,
+                   :selected
+                 )
+
+        Vxpipe.Calls.PublicId.uuid()
+      end)
+
+    assert {:error, :flow_publication_changed} =
+             Vxpipe.Calls.prepare_call(actor, route.key, %{}, racing)
+
+    assert Agent.get(repo, &(map_size(&1.calls) == 1 and map_size(&1.tokens) == 1))
+
+    assert {:ok, current} =
+             TestMemoryRepository.fetch_published_revision(repo, tenant.key, draft.flow_id)
+
+    assert current.publication.version == 2
+    assert {:error, :flow_publication_changed} = Vxpipe.Calls.PublishedFlow.for_route(route, opts)
+
+    assert {:ok, second, _} =
+             Vxpipe.Calls.prepare_call(
+               actor,
+               route.key,
+               %{},
+               Keyword.put(opts, :transcript_policy, :legacy)
+             )
+
+    assert second.flow_publication_version == 2
+    assert second.plan.transcript_policy == :selected
+    assert second.plan.transcript_sources.caller == :human_stt
+
+    assert {:ok, ^first} = Vxpipe.Calls.fetch_call(tenant.key, first.id, opts)
+
+    assert {:ok, claim} =
+             Vxpipe.Calls.claim_join_token(
+               token.secret,
+               %{tenant_key: tenant.key, call_id: first.id, participant_key: route.key},
+               opts
+             )
+
+    assert claim.call.plan_digest == first.plan_digest
+    assert is_nil(claim.call.plan.transcript_policy)
+
+    mismatched = put_in(current.publication.transcript_sources["caller"], "sts")
+
+    assert {:error, :invalid_publication} =
+             PreparedCallFactory.build_published(mismatched, %{}, :web, opts)
+
+    assert {:error, :invalid_publication} =
+             PreparedCallFactory.build_published(%{current | publication: nil}, %{}, :web, opts)
+  end
+
   test "a policy change republishes Live 3 once, preserving immutable source and prior routes", %{
     tenant: tenant,
     options: options

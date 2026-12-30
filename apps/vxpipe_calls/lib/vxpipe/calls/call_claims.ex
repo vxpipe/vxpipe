@@ -66,7 +66,7 @@ defmodule Vxpipe.Calls.CallClaims do
          :ok <- expected_revision(revision, options),
          {:ok, transport} <- transport(revision, mode),
          {:ok, call} <-
-           PreparedCallFactory.build(
+           PreparedCallFactory.build_published(
              revision,
              request.variables,
              transport,
@@ -81,8 +81,18 @@ defmodule Vxpipe.Calls.CallClaims do
 
       Repositories.call(repository, :claim_call, [call, authorize])
     else
-      {:ok, _invalid} -> {:error, :flow_revision_not_found}
-      error -> error
+      {:error, :flow_publication_changed} = stale ->
+        # A concurrent request may have won after our initial key lookup.
+        case existing(repository, tenant, request.key, request.digest) do
+          :new -> stale
+          winner -> winner
+        end
+
+      {:ok, _invalid} ->
+        {:error, :flow_revision_not_found}
+
+      error ->
+        error
     end
   end
 

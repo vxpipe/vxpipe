@@ -587,7 +587,8 @@ defmodule Vxpipe.Persistence.OutgoingCallStoreTest do
   end
 
   test "atomic unique-key recovery compares digests after rollback", c do
-    assert {:ok, prepared} = PreparedCallFactory.build(c.published, %{}, :telephony, c.options)
+    assert {:ok, prepared} =
+             PreparedCallFactory.build_published(c.published, %{}, :telephony, c.options)
 
     first = %{
       prepared
@@ -617,7 +618,8 @@ defmodule Vxpipe.Persistence.OutgoingCallStoreTest do
   end
 
   test "a failed final authorization rolls back before insertion", c do
-    assert {:ok, prepared} = PreparedCallFactory.build(c.published, %{}, :telephony, c.options)
+    assert {:ok, prepared} =
+             PreparedCallFactory.build_published(c.published, %{}, :telephony, c.options)
 
     assert {:error, :credential_unavailable} =
              CallStore.claim_outgoing_call(Repo, %{prepared | state: :admitting}, fn ->

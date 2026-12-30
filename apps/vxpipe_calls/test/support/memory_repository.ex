@@ -287,6 +287,9 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
           existing ->
             {{:error, :idempotency_conflict}, state}
 
+          not TestMemoryFlowPublications.current?(state, call) ->
+            {{:error, :flow_publication_changed}, state}
+
           Map.has_key?(state.calls, {call.tenant_key, call.id}) ->
             {{:error, :call_id_conflict}, state}
 
@@ -361,6 +364,9 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
   def insert_prepared_call(agent, call, token) do
     Agent.get_and_update(agent, fn state ->
       cond do
+        not TestMemoryFlowPublications.current?(state, call) ->
+          {{:error, :flow_publication_changed}, state}
+
         Map.has_key?(state.calls, {call.tenant_key, call.id}) ->
           {{:error, :call_id_conflict}, state}
 
@@ -390,38 +396,45 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
   end
 
   defp claim_telephony(agent, claim, authorize) do
-    Agent.get_and_update(agent, fn state ->
-      event_key =
-        {claim.call.tenant_key, claim.service_id, claim.provider, claim.provider_event_id}
+    event_key = {claim.call.tenant_key, claim.service_id, claim.provider, claim.provider_event_id}
 
-      leg_key =
-        {claim.call.tenant_key, claim.service_id, claim.provider, claim.provider_call_leg_id}
+    leg_key =
+      {claim.call.tenant_key, claim.service_id, claim.provider, claim.provider_call_leg_id}
 
-      case {
-        Map.fetch(state.telephony_event_claims, event_key),
-        Map.fetch(state.telephony_leg_claims, leg_key)
-      } do
-        {{:ok, existing}, _leg} ->
-          if TelephonyAdmissionClaim.same_leg?(existing, claim) do
-            {{:duplicate, current_claim(state, existing)}, state}
-          else
-            {{:error, :telephony_leg_conflict}, state}
-          end
+    existing = &existing_claim(&1, event_key, leg_key, claim)
 
-        {:error, {:ok, existing}} ->
-          if TelephonyAdmissionClaim.same_leg?(existing, claim) do
-            {{:duplicate, current_claim(state, existing)}, state}
-          else
-            {{:error, :telephony_leg_conflict}, state}
-          end
+    with :none <- Agent.get(agent, existing),
+         {:ok, :authorized} <- authorize.() do
+      Agent.get_and_update(agent, fn state ->
+        case existing.(state) do
+          :none -> claim_if_current(state, event_key, leg_key, claim)
+          previous -> {previous, state}
+        end
+      end)
+    end
+  end
 
-        {:error, :error} ->
-          case authorize.() do
-            {:ok, :authorized} -> insert_incoming_claim(state, event_key, leg_key, claim)
-            {:error, _reason} = error -> {error, state}
-          end
-      end
-    end)
+  defp existing_claim(state, event_key, leg_key, claim) do
+    existing =
+      Map.get(state.telephony_event_claims, event_key) ||
+        Map.get(state.telephony_leg_claims, leg_key)
+
+    cond do
+      is_nil(existing) ->
+        :none
+
+      TelephonyAdmissionClaim.same_leg?(existing, claim) ->
+        {:duplicate, current_claim(state, existing)}
+
+      true ->
+        {:error, :telephony_leg_conflict}
+    end
+  end
+
+  defp claim_if_current(state, event_key, leg_key, claim) do
+    if TestMemoryFlowPublications.current?(state, claim.call),
+      do: insert_incoming_claim(state, event_key, leg_key, claim),
+      else: {{:error, :flow_publication_changed}, state}
   end
 
   def mark_incoming_telephony_started(agent, claim, incarnation_id, started_at) do

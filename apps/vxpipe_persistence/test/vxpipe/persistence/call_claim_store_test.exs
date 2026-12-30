@@ -110,7 +110,7 @@ defmodule Vxpipe.Persistence.CallClaimStoreTest do
 
   test "atomic web claims recover unique-key races after rollback and authorize inside insertion",
        c do
-    {:ok, prepared} = PreparedCallFactory.build(c.published, %{}, :web, c.options)
+    {:ok, prepared} = PreparedCallFactory.build_published(c.published, %{}, :web, c.options)
 
     first = %{
       prepared
