@@ -1969,19 +1969,24 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
       fresh = await_new_stt_origin(stt, before.allocation_generation)
       assert is_map(fresh)
 
-      rebound =
-        Enum.reduce_while(1..200, nil, fn _, _ ->
-          case :sys.get_state(context.authority).speech_to_speech_capability do
-            %{pid: capability, ingress: ingress, input_epoch: epoch}
-            when capability != context.capability and is_pid(ingress) and is_reference(epoch) ->
-              {:halt, %{context | capability: capability, ingress: ingress}}
+      # The selected recognizer can be ready before the replacement speech
+      # agent has initialized and received its input epoch.
+      ready = fn
+        %{
+          speech_to_speech_recovery: nil,
+          speech_to_speech_capability: %{pid: pid, ingress: ingress, input_epoch: epoch}
+        }
+        when is_pid(pid) and pid != context.capability and is_pid(ingress) and
+               ingress != context.ingress and is_reference(epoch) ->
+          true
 
-            _pending ->
-              {:cont, nil}
-          end
-        end)
+        _waiting ->
+          false
+      end
 
-      assert is_map(rebound)
+      recovered = await_cutover_state(context.authority, ready, "replacement ready")
+      replacement = recovered.speech_to_speech_capability
+      rebound = %{context | capability: replacement.pid, ingress: replacement.ingress}
       push_sts(rebound)
       push_selected_stt(context)
       assert_caller_text(context)
