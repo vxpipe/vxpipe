@@ -192,6 +192,12 @@ defmodule Vxpipe.CallEngine.TestCallStartup do
     end
   end
 
+  @doc "Deliver the armed Entry timer for this activation at a controlled point in a race."
+  def expire_entry_menu(tenant, room, activation) do
+    authority = room_authority(%{tenant_id: tenant, room_id: room})
+    send(authority, {:entry_key_wait_elapsed, activation})
+  end
+
   @doc "Hold one test room's authority while the rest of the supervision tree keeps running."
   def hold_room(tenant, room, operation) do
     authority = room_authority(%{tenant_id: tenant, room_id: room})

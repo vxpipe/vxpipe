@@ -208,6 +208,41 @@ defmodule Vxpipe.CallEngine.AgentTransferRoomTest do
     refute_received {:vxpipe_event, %ToolCallCompleted{}}
   end
 
+  test "a phone digit first delivered after handoff matches the menu at delivery" do
+    plan = compile_plan(keypad: true, second_menu: true)
+    caller = plan.participants["caller"]
+    billing = plan.participants["billing"]
+    {:ok, room} = CallEngine.TestCallStartup.start_call(plan, archive: archive_options())
+    attached = attach_caller(plan, room, caller)
+
+    # Hold the media-stream input before delivery. Only the provider event ID
+    # and digit accompany this participant across a change of active menu.
+    pending = %{digit: "1", event_id: "stream:1"}
+    assert {:ok, :started} = keypad_press(attached, "6", "stream:2")
+
+    assert_receive {:test_archive_fact,
+                    %Fact{
+                      kind: :participant_transfer_completed,
+                      payload: %{"trigger" => %{"event_id" => "stream:2"}}
+                    }},
+                   2_000
+
+    assert {:ok, :applied} = keypad_press(attached, pending.digit, pending.event_id)
+
+    assert_receive {:test_archive_fact,
+                    %CallVariables.UpdateSnapshot{
+                      source: :dtmf,
+                      event_id: "stream:1",
+                      participant_id: participant,
+                      sections: %{"order" => %{value: %{"callback" => callback}}}
+                    }},
+                   1_000
+
+    assert participant == billing.participant_id
+    assert callback["billing"]
+    refute callback["requested"]
+  end
+
   test "ambiguous caller attachments cannot authorize a dialer transfer" do
     alias Vxpipe.CallEngine.LiveInspection.Buffer
     plan = %{compile_plan(keypad: true) | origin: :flow_editor_dialer}

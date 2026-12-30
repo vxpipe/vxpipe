@@ -189,14 +189,22 @@ defmodule Vxpipe.Console.Integration.FlowDialerMediaTest do
     assert action(%{ctx | tab: PublicId.uuid()}, :press, command, 404)["error"]["code"] ==
              "not_found"
 
-    assert action(ctx, :press, command) == %{"status" => "applied"}
-    assert action(ctx, :press, command) == %{"status" => "applied"}
+    # Discard the first acknowledgement, then advance to a different outcome
+    # before reconciling by command ID.
+    _ = dispatch_dialer(ctx, :press, command)
+    unmatched = Map.merge(req, press(run, menu, 2, "#"))
+    ignored = %{"status" => "ignored", "reason" => "no_matching_action"}
+    assert action(ctx, :press, unmatched) == ignored
 
     assert action(ctx, :key_status, Map.put(req, :command_id, command.command_id)) == %{
              "status" => "applied"
            }
 
+    assert action(ctx, :press, command) == %{"status" => "applied"}
     assert action(ctx, :press, %{command | key: "9"}, 409)["error"]["code"] == "conflicting_key"
+    repeat = Map.merge(req, press(run, menu, 3, "1"))
+    assert action(ctx, :press, repeat) == %{"status" => "applied"}
+    assert action(ctx, :key_status, Map.put(req, :command_id, unmatched.command_id)) == ignored
 
     assert %{"media_confirmed" => true, "reason" => "hangup"} =
              action(ctx, :stop, Map.put(req, :reason, "hangup"))
@@ -205,18 +213,131 @@ defmodule Vxpipe.Console.Integration.FlowDialerMediaTest do
     assert %{"media_confirmed" => true, "state" => "ended"} = action(ctx, :status, req)
     result = action(ctx, :observe, Map.put(req, :cursor, nil))
     assert result["revision"] > 0
+    # Setting an already-true flag succeeds without another variable revision.
     assert result["latest_variable_revision"] == 1
     assert result["latest_fact_sequence"] > 0
     assert result["run_id"] == run_id
     assert result["snapshot"]["call"]["state"] == "ended"
     assert result["snapshot"]["variables"]["value"]["sections"]["order"]["value"]["callback"]
-    assert Enum.count(result["snapshot"]["timeline"], & &1["value"]["keypad"]) == 1
+    presses = for %{"value" => %{"keypad" => info}} <- result["snapshot"]["timeline"], do: info
+    assert [first, %{"key" => "#", "outcome" => ^ignored}, second] = presses
+    refute first["event_id"] == second["event_id"]
+
+    for entry <- [first, second] do
+      assert %{"key" => "1", "outcome" => %{"status" => "applied"}} = entry
+    end
+
     assert result["snapshot"]["completeness"]["state"] == "complete"
     encoded = JSON.encode!(result)
 
     for private <- [ctx.tab, ctx.token, "source_digest", "session_id", "credential", "join_token"] do
       refute encoded =~ private
     end
+  end
+
+  for key <- ["1", "6"] do
+    @key key
+    test "an Entry press delayed after the Gateway attachment check cannot use the next menu for #{key}",
+         setup do
+      source =
+        put_in(menu(), [:participants, "__entry__"], %{
+          type: "entry",
+          wait_for_key_ms: 30_000,
+          on_no_key: "handoff",
+          keypad_actions: %{caller: %{@key => %{type: "transfer", participant: "billing"}}}
+        })
+
+      ctx = saved(setup, Map.put(source, :name, "Race menu"))
+      gate = :atomics.new(1, [])
+
+      options =
+        Keyword.merge(ctx.options,
+          dialer_authority: {__MODULE__, {self(), gate}},
+          dialer_check_ms: 30_000
+        )
+
+      %{run: run} = ready(%{ctx | options: options})
+      {client, channel, offer} = make_offer()
+      {:ok, answer} = Dialer.offer(ctx.scope, run.id, offer, ctx.options)
+      join_caller(client, channel, answer)
+
+      menu =
+        wait_until(
+          fn -> Dialer.status(ctx.scope, run.id, ctx.options) end,
+          fn
+            {:ok, %{media: :connected, activation_id: id}}
+            when is_binary(id) and id != "waiting" ->
+              id
+
+            _ ->
+              nil
+          end,
+          System.monotonic_time(:millisecond) + 2_000
+        )
+
+      refute_received {:ex_webrtc, ^client, {:data, ^channel, _}}
+      digit = press(run, menu, 1, @key)
+      :atomics.put(gate, 1, 1)
+      delayed = Task.async(fn -> Dialer.press(ctx.scope, run.id, digit, ctx.options) end)
+      assert_receive {:revalidating, owner, ref}, 1_000
+
+      try do
+        Vxpipe.CallEngine.TestCallStartup.expire_entry_menu(ctx.tenant, run.room_id, menu)
+        assert_receive {:ex_webrtc, ^client, {:data, ^channel, payload}}, 4_000
+        assert %{"id" => "setup-ready", "type" => "bot-ready"} = JSON.decode!(payload)
+      after
+        send(owner, {:resume, ref})
+      end
+
+      assert {:ok, %{status: :ignored, reason: "stale_activation"}} = Task.await(delayed)
+      %{activation_id: next} = await(ctx, run.id, :connected)
+      refute next == menu
+      {:ok, %{inspection: before}} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+      assert before.call.latest_variable_revision == 0
+      command = press(run, next, 2, "1")
+      assert {:ok, %{status: :applied}} = Dialer.press(ctx.scope, run.id, command, ctx.options)
+
+      assert {:ok, %{status: :ignored, reason: "stale_activation"}} =
+               Dialer.key_status(ctx.scope, run.id, digit.command_id, ctx.options)
+
+      {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
+      await(ctx, run.id, :ended)
+      {:ok, %{inspection: final}} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+      facts = final.history.facts
+
+      transfers =
+        for %{kind: :participant_transfer_started, payload: details} <- facts, do: details
+
+      assert [%{"trigger" => %{"type" => "entry"}, "destination_flow_key" => "agent"}] = transfers
+      presses = for %{kind: :keypad_pressed, payload: details} <- facts, do: details
+
+      assert [
+               %{"key" => @key, "outcome" => "ignored", "reason" => "stale_activation"},
+               %{"key" => "1", "outcome" => "applied"}
+             ] = presses
+
+      assert final.call.latest_variable_revision == 1
+      section = final.history.variable_snapshots.latest.sections["order"]
+      assert section.value["callback"] == true
+      refute section.value["billing"]
+    end
+  end
+
+  # Only the supervised owner has this adapter. Pause its final authorization
+  # read after the attachment check while Entry advances independently.
+  def current({observer, gate}, scope) do
+    if :atomics.compare_exchange(gate, 1, 1, 0) == :ok do
+      ref = make_ref()
+      send(observer, {:revalidating, self(), ref})
+
+      receive do
+        {:resume, ^ref} -> :ok
+      after
+        5_000 -> raise "menu handoff timed out"
+      end
+    end
+
+    Vxpipe.Persistence.Dialer.Authority.current(Repo, scope)
   end
 
   test "a committed hangup while checking the menu prevents first delivery", ctx do

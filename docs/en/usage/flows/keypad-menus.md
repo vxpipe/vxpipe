@@ -1,13 +1,14 @@
 ---
 title: Keypad menus
-description: Let phone callers and staff press keys to transfer the call or set a variable.
+description: Configure caller and staff keypad actions and try them in the flow editor.
 sidebar:
   order: 6
 ---
 
-Keypad actions let a phone caller, or a staff member on a phone, press a key to
-transfer the call or set a boolean variable. They apply to Telnyx and Twilio
-phone calls only; browser callers have no keypad.
+Callers can press keys to transfer a call or set a boolean variable. Staff on a
+phone can use keys to transfer the caller. For an incoming flow, use **Dialer**
+in the flow editor to try the caller's keys in your browser before publishing.
+A transfer can ring a real staff phone, even in a draft.
 
 ## Entry keypad menu
 
@@ -17,8 +18,9 @@ Repeat for each destination. Callers must wait until the opening finishes to pre
 
 With at least one action, set **Wait for a key (seconds)** to 1–30 (default 7).
 Under **If no key is pressed**, choose **Hang up** (default) or **Hand off to**
-the participant selected in **Handled by**. Browser callers have no keypad and
-always get this outcome. Delete the last action to restore immediate handoff.
+the participant selected in **Handled by**. In a published flow, ordinary web
+callers have no keypad and get the no-key outcome. Delete the last action to
+restore immediate handoff.
 For example, map 1 to an agent and keep the default **Hang up** outcome to screen
 outgoing calls.
 
@@ -132,14 +134,18 @@ does not show it.
 
 ## Keypad presses during a call
 
-Vxpipe reads DTMF presses from the media stream; Telnyx's
-`call.dtmf.received` webhook copy is ignored, so each press counts once.
+Vxpipe reads phone DTMF from the media stream and ignores Telnyx's
+`call.dtmf.received` webhook copy. A phone digit uses the menu active when
+the room processes it. If a digit arrives after a transfer to Billing, it can
+trigger Billing's action for that key.
 
-After Entry hands off, a caller's press is matched against the agent or staff
-member handling the call. After a transfer, the new participant's keypad actions
-apply, not the previous one's. A press is ignored, and recorded in
+The editor's **Dialer** sends the current menu with each press. If the menu
+changes before the room handles the press, the dialer shows that the key was
+ignored. Check the new menu before pressing again.
+
+After Entry hands off, the current agent or staff member's actions apply.
 [Call details](../call-details.md#inspect-keypad-presses-transfers-and-variables)
-with the reason, when:
+shows why the room ignored a press in these cases.
 
 - the current participant has no action for that key and presser,
 - Entry is playing the opening for the caller,
