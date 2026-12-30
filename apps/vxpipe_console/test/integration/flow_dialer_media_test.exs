@@ -259,24 +259,4 @@ defmodule Vxpipe.Console.Integration.FlowDialerMediaTest do
     assert %{run: %{reason: :media_failed}} = await(ctx, run.id, :ended)
     assert {:error, :not_connected} = Dialer.offer(ctx.scope, run.id, invalid, ctx.options)
   end
-
-  defp settled(ctx, id, command) do
-    wait_until(
-      fn -> Dialer.key_status(ctx.scope, id, command.command_id, ctx.options) end,
-      fn
-        {:ok, %{status: status} = response} when status != :pending -> response
-        _ -> nil
-      end,
-      System.monotonic_time(:millisecond) + 8_000
-    )
-  end
-
-  defp press(run, activation, n, key),
-    do: %{
-      run_id: run.run_id,
-      command_id: "#{n}." <> PublicId.uuid(),
-      activation_id: activation,
-      sequence: n,
-      key: key
-    }
 end
