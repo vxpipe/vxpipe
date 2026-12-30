@@ -1,5 +1,6 @@
 import { modelCatalogFixture } from "../modelCatalogFixtures";
-import { modelPrices, type PriceCatalog } from "./modelPrices";
+import { modelPrices } from "./modelPrices";
+import type { PriceCatalog } from "./priceCatalog";
 import type { ReviewScenario } from "./reviewDocument";
 import pricing from "./reviewPricing.json";
 import type { FlowSource } from "./types";

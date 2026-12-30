@@ -185,7 +185,7 @@ export function FlowEditor({ snapshot, review, renderWorkspace, onEndTest, catal
     }} />
     <SourceView open={sourceOpen} onOpenChange={setSourceOpen} source={state.document.source} catalog={catalog} readOnly={document.readOnly || !!state.pending || authoringDisabled} onChange={editor.edit} onFeedback={reportFeedback} />
   </ActionFailureContext></JsonDraftContext>;
-  const report = review?.(document.source, issues) ?? reviewReport(document.source, catalog, issues, state.validationWarnings);
+  const report = review?.(document.source, issues) ?? reviewReport(document.source, catalog, issues, state.validationWarnings, lookups.prices);
   const reviewReadOnly = document.readOnly || !!latestRevision || accessLost || lookups.canEdit === false;
   const canRecheck = !reviewReadOnly && !authoringDisabled && !state.pending && !hasJsonDrafts &&
     !state.feedback.saveDisabled && !invalidModel;

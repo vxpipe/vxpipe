@@ -93,6 +93,26 @@ even during a test call.
   Missing prices do not affect saving, testing or publishing. A missing
   required model still appears in Errors.
 
+### How Cost Preview estimates a minute
+
+Console checks [models.dev](https://models.dev/experimental/v2.0/api.json?type=chat,decision)
+for language and Decisions rates and the [Vxpipe directory](https://directory.vxpipe.com/v1/pricing.json)
+for speech rates. It refreshes each source hourly. The editor loads the latest
+available prices when you open a flow. Editing the flow recalculates the preview
+locally. Prices stay out of saved drafts, and neither source receives your flow.
+
+The low and high estimates assume the least or most expensive agent handles
+the conversation for a minute. Each estimate uses that agent’s full set of
+models, including a separate language model if the speech model needs one.
+Shared caller recognition counts once. If a required rate or usage assumption
+is missing, you can still see the other prices.
+
+Where applicable, the estimate uses one minute per speech stream, 500 spoken
+characters for text-to-speech, 4,000 input and 250 output tokens for the
+language model, and two Decisions checks of 120 input and 12 output tokens
+each. These are examples. Actual usage varies. The estimate excludes the
+Entry greeting, staff speech and briefings, phone charges, tools and storage.
+
 ## Test an incoming draft
 
 Open an incoming flow and select **Dialer**. You need permission to edit the

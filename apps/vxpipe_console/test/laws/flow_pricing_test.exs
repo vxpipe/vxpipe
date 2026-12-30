@@ -37,4 +37,14 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(no_cache(), expects: not fresh(:not_modified, false))
     law(clear(v), expects: not fresh(:unavailable, v))
   end
+
+  # For one speech-to-speech agent, hold any shared caller rate fixed.
+  def speech_minute(voice, needs_llm, llm), do: voice and (not needs_llm or llm)
+
+  laws "a speech agent needs a price for every service it uses" do
+    law(both(), expects: speech_minute(true, true, true))
+    law(native(), expects: speech_minute(true, false, false))
+    law(no_voice(), expects: not speech_minute(false, true, true))
+    law(no_separate_llm(), expects: not speech_minute(true, true, false))
+  end
 end

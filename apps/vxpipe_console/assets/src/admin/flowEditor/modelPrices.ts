@@ -1,5 +1,6 @@
 import type { CatalogCapability, ModelCatalog } from "../modelCatalog";
-import { minuteAmount, modelRate, type Rates } from "./modelRate";
+import { minuteAmount, modelRate } from "./modelRate";
+import type { PriceCatalog } from "./priceCatalog";
 import { agentModelMode } from "./agent-models";
 import { needsBriefing } from "./briefing-required";
 import { effectiveParticipantName } from "./participant-names";
@@ -7,14 +8,6 @@ import { callerSelection, callerTranscription } from "./callerTranscription";
 import type { CostPreview, PriceRow } from "./ReviewCost";
 import type { CapabilitySelection, FlowSource } from "./types";
 
-// Prices are optional. The model inventory comes from the current flow.
-type Provider = { models: Record<string, Partial<Record<CatalogCapability, Rates>>> };
-export type PriceCatalog = {
-  schema_version: number;
-  currency: string;
-  providers: Record<string, Provider>;
-  as_of?: string;
-};
 const names: Record<string, string> = {
   google: "Google", openai: "OpenAI", deepgram: "Deepgram", elevenlabs: "ElevenLabs", fish_audio: "Fish Audio", jev: "Jev",
 };

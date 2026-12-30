@@ -204,3 +204,23 @@ test("a reopened draft includes recording warnings independently of validation e
   const api = createEditorApi("tenant", "csrf", vi.fn(() => reply({ flow: { ...stored, validation_warnings: [warning] } })));
   expect(await api.read("hello", new AbortController().signal)).toMatchObject({ validationWarnings: [warning] });
 });
+
+test("accepts independent pricing rows and ignores malformed data without blocking editor lookups", async () => {
+  const rate = { input_per_million_tokens: 0, output_per_million_tokens: 0.1 };
+  const valid = { "org/model": { llm: rate } };
+  const lookups = async (model_prices: unknown) => {
+    const fetch = vi.fn(() => reply({ can_edit: true, credential_names: {}, telephony_services: [], mcp_integrations: [],
+      tool_catalog: { mcp_available: false, tools: [] }, model_prices }));
+    return createEditorApi("tenant", "csrf", fetch).lookups(new AbortController().signal);
+  };
+  const snapshot = { schema_version: 1, currency: "USD", providers: {
+    broken: null, google: { models: { ...valid, invalid: { llm: { input_per_million_tokens: "3" } } } },
+  } };
+  const loaded = await lookups(snapshot);
+  expect(loaded.prices?.providers).toEqual({ google: { models: valid } });
+  for (const data of [null, [], { ...snapshot, currency: "EUR" }, { ...snapshot, schema_version: 2 }]) {
+    const result = await lookups(data);
+    expect(result.canEdit).toBe(true);
+    expect(result.prices).toBeUndefined();
+  }
+});
