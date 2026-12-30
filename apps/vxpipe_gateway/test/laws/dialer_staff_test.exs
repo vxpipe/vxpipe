@@ -31,6 +31,19 @@ defmodule Vxpipe.Gateway.DialerStaffLawsTest do
     law(invalid(), expects: not Staff.keep_for_hangup?(true, :invalid_media_binding))
   end
 
+  # Model LegSupervisor.lookup_outgoing/1 at the instant of name resolution.
+  # OutgoingLegTest holds the real registration open after the process exits.
+  def outgoing_target(registered, alive) do
+    if registered and alive, do: :found, else: :leg_not_found
+  end
+
+  laws "outgoing leg lookup excludes a retired owner before registry cleanup" do
+    law(ringing(), expects: outgoing_target(true, true) == :found)
+    law(awaiting_cleanup(), expects: outgoing_target(true, false) == :leg_not_found)
+    law(removed(), expects: outgoing_target(false, false) == :leg_not_found)
+    law(unrelated(), expects: outgoing_target(false, true) == :leg_not_found)
+  end
+
   # Both ordinary and private late answers run the normal late-answer path.
   laws "a single answer cannot also initiate a second cancellation on adoption" do
     law(identity(), expects: OutgoingLegLifecycle.cancel_on_adoption?(:outgoing))

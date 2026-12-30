@@ -114,9 +114,12 @@ defmodule Vxpipe.Gateway.Telephony.LegSupervisor do
 
   @spec lookup_outgoing(String.t()) :: {:ok, pid()} | {:error, :leg_not_found}
   def lookup_outgoing(leg_id) do
-    case Registry.lookup(Vxpipe.Gateway.Telephony.LegRegistry, {:outgoing, leg_id}) do
-      [{leg, _value}] -> {:ok, leg}
-      [] -> {:error, :leg_not_found}
+    # A terminated leg's registry entry can outlive its process until cleanup.
+    name = {:via, Registry, {Vxpipe.Gateway.Telephony.LegRegistry, {:outgoing, leg_id}}}
+
+    case GenServer.whereis(name) do
+      nil -> {:error, :leg_not_found}
+      leg -> {:ok, leg}
     end
   end
 
