@@ -271,6 +271,47 @@ test("the call deadline clears results while an older expiry cannot clear the ne
   expect(vi.getTimerCount()).toBe(0);
 });
 
+test("closing the peer on End call can beat the stop request without showing a connection error", async () => {
+  const f = setup();
+  f.start();
+  await turn(500);
+  f.api.stop.mockResolvedValueOnce({...f.stopped, reason: "disconnected"});
+  f.session.stop();
+  expect(f.acquire.mock.calls[0][0].aborted).toBe(true);
+  await turn();
+  expect(f.state().phase).toBe("ended");
+  expect(f.state().error).toBeUndefined();
+  expect(f.state().inspection?.controller.details.getSnapshot().call.terminalReason).toBe("disconnected");
+  f.session.leave();
+});
+
+test("an unsolicited disconnect on a new call still shows the connection error", async () => {
+  const f = setup();
+  f.start();
+  await turn(500);
+  f.session.stop();
+  await turn();
+  const next = transport("retry", "new-run");
+  f.bind.mockReturnValue(next.api);
+  f.start();
+  await turn(500);
+  next.api.status.mockResolvedValueOnce({...next.stopped, reason: "disconnected"});
+  await turn(1000);
+  expect(f.state()).toMatchObject({phase: "ended", error: "The audio connection ended."});
+  f.session.leave();
+});
+
+test("a duration cutoff racing with End call retains the limit notice", async () => {
+  const f = setup();
+  f.start();
+  await turn(500);
+  f.api.stop.mockResolvedValueOnce({...f.stopped, reason: "limit"});
+  f.session.stop();
+  await turn();
+  expect(f.state()).toMatchObject({phase: "ended", error: "The call reached its duration limit."});
+  f.session.leave();
+});
+
 test("device failure, explicit stop and a late signal cannot release the same call twice", async () => {
   const f = setup();
   f.start();

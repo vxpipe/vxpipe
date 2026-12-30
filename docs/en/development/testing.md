@@ -134,8 +134,8 @@ installed. The tests sign in as a flow editor on loopback, send a known audio
 signal through the browser peer and check for a spoken reply. They cover Entry
 with and without an opening, unanswered menus during blocked playback, keypad
 actions, a transfer and a private review. They also exercise permission
-changes and a staff-only briefing. Allow time for the muted call to run
-past three minutes and reach its flow limit.
+changes, a staff-only briefing, reloading the editor and redialing.
+Allow time for the muted call to run past three minutes and reach its flow limit.
 The tests use a synthetic microphone, local Morse speech, a scripted model
 and a simulated phone service.
 

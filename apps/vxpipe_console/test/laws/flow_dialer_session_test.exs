@@ -16,6 +16,19 @@ defmodule Vxpipe.Console.FlowDialerSessionLawsTest do
     law(assistant(), expects: controls(true, true, true, true))
   end
 
+  # Model the alert only. A local hangup closes the peer immediately, so the
+  # server may observe disconnection before the HTTP request. The inspection
+  # always retains the server's own terminal reason.
+  def notice(hangup, reason),
+    do: if(reason == :disconnected and hangup == true, do: nil, else: reason)
+
+  laws "only the expected disconnect on End call suppresses the warning" do
+    law(local_stop(), expects: notice(true, :disconnected) == nil)
+    law(peer_loss(), expects: notice(false, :disconnected) == :disconnected)
+    law(limit(hangup), expects: notice(hangup, :limit) == :limit)
+    law(unconfirmed(), expects: notice(true, :hangup_unconfirmed) == :hangup_unconfirmed)
+  end
+
   # can_edit is a hint from Console. Server authorization remains mandatory
   # for every action and is exercised separately against a database session.
   def may_start(grant, read_only, pending), do: grant == true and not read_only and not pending
