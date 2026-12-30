@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Capability.SpeechToText
+  alias Vxpipe.CallEngine.SpeechToTextActivitySource
   alias Vxpipe.CallEngine.MediaPolicy.{Authority, Snapshot, SpeechToTextDemand}
   alias Vxpipe.CallEngine.RoomAuthority.{ConnectionLifecycle, State, STTAudioAdmission}
 
@@ -47,10 +48,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput do
 
   defp demanded?(%State{} = state, participant_id) do
     agent_id =
-      case state.speech_to_speech_runtime do
-        %{participant_id: agent} when is_binary(agent) -> agent
-        _absent -> nil
-      end
+      SpeechToTextActivitySource.controller_agent_id(
+        state.participant_transfer_runtime.plan,
+        participant_id
+      )
 
     case state.media_policy_authority do
       authority when is_pid(authority) ->

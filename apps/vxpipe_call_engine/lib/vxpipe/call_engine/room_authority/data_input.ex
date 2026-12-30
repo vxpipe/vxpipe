@@ -42,7 +42,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.DataInput do
 
     target = wait || state.data_wait
     if target, do: apply_gate(state, target, if(wait, do: :begin, else: :end))
-    %{state | data_wait: wait}
+    next = %{state | data_wait: wait}
+
+    if is_nil(wait) and not is_nil(state.data_wait),
+      do: Vxpipe.CallEngine.RoomAuthority.SpeechReplies.resume_pending(next),
+      else: next
   end
 
   def release(state, wait), do: apply_gate(state, wait, :end)

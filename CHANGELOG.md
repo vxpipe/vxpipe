@@ -13,6 +13,13 @@
 - Flow validation groups missing models by editable field and lists the agents
   that require caller recognition, including transfer and fallback destinations.
 
+### Fixed
+
+- Calls can resume after a transfer to a speech agent that handles turn
+  detection itself, even when the optional caller recognizer is idle.
+- A question queued during a greeting can no longer reach a replacement
+  agent or a new caller connection.
+
 ## 0.9.0-rc.1 - 2026-12-30
 
 ### Added

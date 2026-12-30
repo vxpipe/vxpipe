@@ -1,9 +1,10 @@
 defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
-  @moduledoc "Routes authorized native turns through one participant conversation and its speech output."
+  @moduledoc "Routes authorized caller turns through one participant conversation and its speech output."
   alias Vxpipe.CallEngine.AgentRuntime.Coordinator
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech
 
   alias Vxpipe.CallEngine.RoomAuthority.{
+    CallerTranscript,
     FirstMessage,
     InputTurns,
     OutputHistory,
@@ -36,12 +37,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
           text_capability: %{participant_id: agent}
         } = state,
         key,
-        %{permitted_final?: true, command_id: id} = turn
+        %{permitted_final?: true, command_id: id, evidence: %{turn_ref: key}} = turn
       ) do
     current = current(state, owner)
+    authorized? = state.sts_last_input == id and authorized?(state, owner, turn.evidence)
+    queued? = List.keymember?(current.pending, key, 0)
 
     cond do
-      state.sts_last_input != id ->
+      not fresh?(authorized?, LLMReply.admitted?(current.reducer, key), queued?) ->
         state
 
       is_nil(current.id) and slot_free?(state) ->
@@ -56,6 +59,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
   end
 
   def committed(state, _, _), do: state
+
+  @doc false
+  def fresh?(true, false, false), do: true
+  def fresh?(_, _, _), do: false
 
   defp dispatch(state, current, key, turn) do
     with {connection_id, connection} <- Evidence.agent_connection(state),
@@ -164,7 +171,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
 
   # A typed turn or opening owns generation before it produces its first words.
   defp slot_free?(state),
-    do: map_size(state.agent_turns) == 0 and not FirstMessage.playing?(state)
+    do:
+      map_size(state.agent_turns) == 0 and not FirstMessage.playing?(state) and
+        not State.waiting_for_data?(state)
 
   def resume_pending(%{speech_reply: %{id: nil, pending: [_ | _] = pending} = reply} = state) do
     if slot_free?(state), do: release_pending(state, %{reply | pending: []}, pending), else: state
@@ -391,16 +400,24 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
   defp release_pending(state, next, []), do: %{state | speech_reply: next}
 
   defp release_pending(state, next, [{key, turn} | rest]) do
-    if Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns.authorized_final?(
-         state,
-         next.owner,
-         turn.evidence
-       ) do
-      dispatch(%{state | speech_reply: next}, %{next | pending: rest}, key, turn)
+    if authorized?(state, next.owner, turn.evidence) do
+      next = %{next | pending: rest}
+      dispatch(%{state | speech_reply: next}, next, key, turn)
     else
       release_pending(state, next, rest)
     end
   end
+
+  defp authorized?(state, owner, %{source: :human_stt} = evidence),
+    do: CallerTranscript.authorized_final?(state, owner, evidence)
+
+  defp authorized?(state, owner, %{source: :sts} = evidence),
+    do:
+      Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns.authorized_final?(
+        state,
+        owner,
+        evidence
+      )
 
   defp unavailable(state) do
     send(

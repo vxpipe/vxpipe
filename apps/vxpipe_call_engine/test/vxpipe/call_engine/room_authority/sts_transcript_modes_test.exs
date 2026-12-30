@@ -84,6 +84,107 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
     end
   end
 
+  for human_stt? <- [false, true] do
+    @tag :selected_caller
+    test "pinned provider speech delivers a single reply and caller message with STT #{human_stt?}" do
+      ctx =
+        room(unquote(human_stt?), Voice.tools(%{}), :morse, "provider", false, false,
+          transcript_policy: :selected,
+          media_policy: %{save_transcripts: false}
+        )
+
+      assert :sys.get_state(ctx.capability).caller_source ==
+               if(unquote(human_stt?), do: :human_stt, else: :sts)
+
+      assert :sys.get_state(ctx.authority).text_capability == nil
+
+      if unquote(human_stt?) do
+        push_human_stt(ctx)
+        assert_caller_text(ctx)
+      end
+
+      push_sts(ctx)
+      unless unquote(human_stt?), do: assert_caller_text(ctx)
+      settle_and_assert_reply(ctx, collect_output(ctx.sink, []))
+      assert {:dispatch, attempt} = DataWait.request(ctx.data.context)
+      assert attempt.caller_messages == ["HI"]
+      refute_received {:vxpipe_event, %ParticipantTranscription{final: true, text: "HI"}}
+      refute_received {:test_agent_runtime_stream, _, _}
+    end
+  end
+
+  @tag :selected_caller
+  test "a selected optional recognizer without listeners stays dormant across provider speech" do
+    ctx =
+      room(true, %{}, :morse, "provider", false, false,
+        transcript_policy: :selected,
+        media_policy: %{transcript_routes: %{}, save_transcripts: false}
+      )
+
+    stt =
+      :sys.get_state(ctx.authority).connections[ctx.command.connection_id].speech_to_text.capability
+
+    assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt)
+    push_sts(ctx)
+    assert byte_size(collect_output(ctx.sink, [])) > 0
+    assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt)
+    assert :sys.get_state(ctx.capability).caller_source == :human_stt
+    refute_received {:vxpipe_event, %ParticipantTranscription{final: true}}
+  end
+
+  @tag :selected_caller
+  test "an authorized selected final enters duplex reseed history with no extra consumers" do
+    ctx =
+      room(true, %{}, :duplex, "provider", false, false,
+        transcript_policy: :selected,
+        media_policy: %{save_transcripts: false}
+      )
+
+    push_human_stt(ctx)
+    assert_caller_text(ctx)
+    _ = :sys.get_state(ctx.authority)
+    _ = :sys.get_state(ctx.capability)
+    history = :sys.get_state(ctx.provider).history
+
+    assert [%{"role" => "user", "content" => [%{"text" => "HI"}]}] =
+             CallEngine.Speech.Duplex.PublishedHistory.input(history)
+  end
+
+  @tag :selected_caller
+  test "a provider-controlled transfer reopens without waiting for undemanded STT" do
+    ctx =
+      room(true, %{}, :morse, "provider", false, true,
+        transcript_policy: :selected,
+        media_policy: %{transcript_routes: %{}, save_transcripts: false}
+      )
+
+    state = :sys.get_state(ctx.authority)
+    connection = state.connections[ctx.command.connection_id]
+    fixture = connection.pid
+
+    assert {:ok, %{allocation_generation: nil}} =
+             SpeechToText.input_binding(connection.speech_to_text.capability)
+
+    :sys.replace_state(ctx.authority, &SpeechToSpeech.hold(&1, :transfer))
+    assert_receive {:test_sts_source_hold, ^fixture, scope}, 2_000
+    :sys.replace_state(ctx.authority, &SpeechToSpeech.release/1)
+
+    receipt = %{
+      attachment: scope.attachment,
+      token: scope.token,
+      receiver: self(),
+      old_epoch: make_ref(),
+      held_epoch: make_ref()
+    }
+
+    assert :ok = TestTransferConnection.complete_source_hold(fixture, {:ok, receipt})
+
+    assert_receive {:test_sts_source_arm, ^fixture, arm}, 2_000
+    assert arm.receipt == receipt
+    assert :ok = TestTransferConnection.complete_source_arm(fixture, {:ok, arm.active_epoch})
+    assert :sys.get_state(ctx.capability).caller_source == :human_stt
+  end
+
   test "provider-controlled room ignores a delayed caller signal from an old STT allocation" do
     context = room(true)
     state = :sys.get_state(context.authority)
@@ -1776,6 +1877,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
          source_control? \\ false,
          options \\ []
        ) do
+    {policy, options} = Keyword.pop(options, :transcript_policy, :legacy)
     {media_policy, options} = Keyword.pop(options, :media_policy, %{})
     {morse, options} = Keyword.pop(options, :morse, @morse)
 
@@ -1787,7 +1889,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
         recording_toggle?,
         provider,
         media_policy,
-        morse
+        morse,
+        policy
       )
 
     caller = Map.fetch!(plan.participants, plan.entry_caller)
@@ -2107,7 +2210,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
          recording_toggle?,
          provider,
          media_policy,
-         morse
+         morse,
+         policy
        ) do
     speech = %{provider: "morse_code", model: "morse", options: Map.new(morse)}
 
@@ -2193,12 +2297,17 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
              )
 
     assert {:ok, plan} =
-             FlowCompiler.compile(spec, invocation, %{
-               host_tools: %{
-                 "echo_context" => CallEngine.STSContextTool,
-                 "lifecycle" => CallEngine.STSLifecycleTool
-               }
-             })
+             FlowCompiler.compile(
+               spec,
+               invocation,
+               %{
+                 host_tools: %{
+                   "echo_context" => CallEngine.STSContextTool,
+                   "lifecycle" => CallEngine.STSLifecycleTool
+                 }
+               },
+               transcript_policy: policy
+             )
 
     if Map.has_key?(tools, "data_request"), do: Voice.pin(plan, spec), else: plan
   end

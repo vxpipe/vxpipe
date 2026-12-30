@@ -58,6 +58,7 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
       }
     }
 
+    source = Map.put(source, :media_policy, Keyword.get(options, :media_policy, %{}))
     assert {:ok, spec} = Flow.new(source, resource_id: "sts-transfer", revision: 1)
 
     assert {:ok, invocation} =
@@ -67,7 +68,14 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
                actor_id: "actor-sts-transfer"
              )
 
-    assert {:ok, plan} = FlowCompiler.compile(spec, invocation, %{host_tools: %{}})
+    assert {:ok, plan} =
+             FlowCompiler.compile(
+               spec,
+               invocation,
+               %{host_tools: %{}},
+               Keyword.take(options, [:transcript_policy])
+             )
+
     caller = Map.fetch!(plan.participants, "caller")
     agent = Map.fetch!(plan.participants, "assistant")
     destination = Map.fetch!(plan.participants, "billing")

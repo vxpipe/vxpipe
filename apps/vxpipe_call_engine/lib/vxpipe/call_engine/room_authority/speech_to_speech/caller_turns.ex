@@ -9,7 +9,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns do
 
   alias Vxpipe.CallEngine.Id
   alias Vxpipe.CallEngine.MediaPolicy.{Effective, Snapshot}
-  alias Vxpipe.CallEngine.RoomAuthority.{CallerIdle, CallerMessages, EventPublisher}
+
+  alias Vxpipe.CallEngine.RoomAuthority.{
+    CallerIdle,
+    CallerMessages,
+    CallerTranscript,
+    EventPublisher
+  }
+
   alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Evidence
   alias Vxpipe.CallEngine.Speech.Event
 
@@ -29,7 +36,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns do
       apply_event(
         %{state | sts_caller_sequence: sequence},
         event,
-        Map.delete(evidence, :event),
+        evidence
+        |> Map.delete(:event)
+        |> Map.merge(%{source: :sts, turn_ref: event.turn_ref, binding: caller_binding(state)}),
         text_allowed?
       )
     else
@@ -39,14 +48,25 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns do
 
   def handle(state, _capability, _evidence, _policy), do: {:ok, state}
 
+  defp caller_binding(state) do
+    case Evidence.agent_connection(state) do
+      {id, connection} ->
+        {id, Map.get(connection, :attachment), state.speech_to_speech_capability.activation_id}
+
+      _ ->
+        nil
+    end
+  end
+
   def authorized_final?(state, capability, evidence) do
-    authorized?(
-      state,
-      capability,
-      evidence,
-      Evidence.policy_snapshot(state),
-      :input_transcript
-    )
+    evidence.binding == caller_binding(state) and
+      authorized?(
+        state,
+        capability,
+        evidence,
+        Evidence.policy_snapshot(state),
+        :input_transcript
+      )
   end
 
   defp authorized?(state, capability, evidence, %Snapshot{} = policy, kind) do
@@ -62,9 +82,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns do
          true <- MapSet.member?(policy.present_participant_ids, agent),
          false <- MapSet.member?(state.held_participant_ids, connection.participant_id),
          :sts <-
-           Vxpipe.CallEngine.Speech.ResponsePath.caller_source(
-             reply_source(state.speech_to_speech_runtime),
-             not is_nil(Map.get(state.speech_to_text_runtime, connection.participant_id))
+           CallerTranscript.source(
+             state,
+             state.speech_to_speech_runtime,
+             connection.participant_id
            ) do
       audio == Snapshot.interval(policy, :audio_input, connection.participant_id) and
         text == Snapshot.interval(policy, :speech_to_text, connection.participant_id) and
@@ -76,9 +97,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns do
   end
 
   defp authorized?(_state, _capability, _evidence, _policy, _kind), do: false
-
-  defp reply_source(%{reply_source: :agent}), do: :agent
-  defp reply_source(_), do: :provider
 
   defp text_allowed?(policy, :input_transcript, source, agent),
     do: Effective.transcript_route_permitted?(policy.effective, source, agent)

@@ -284,6 +284,79 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     assert generation > 0
   end
 
+  for allowed? <- [true, false] do
+    @tag :selected_caller
+    @tag :caller_boundary
+    test "an ordinary transfer target receives only newly authorized caller text with access #{allowed?}" do
+      policy =
+        if unquote(allowed?),
+          do: %{save_transcripts: false},
+          else: %{save_transcripts: true, transcript_routes: %{}}
+
+      context =
+        morse_room(
+          %{
+            llm: %{provider: "fixture", model: "test:scripted"},
+            text_to_speech: %{provider: "morse_code", model: "morse"}
+          },
+          transcript_policy: :selected,
+          media_policy: policy
+        )
+
+      late = start_recognition(context, "Before")
+      assert {:ok, %{"destination" => "billing"}} = Task.await(transfer(context, :sts), 5_000)
+
+      send(
+        context.authority,
+        {:vxpipe_platform_effect, context.capability, transfer_context(context),
+         :participant_transfer_committed}
+      )
+
+      send(context.authority, late)
+      state = :sys.get_state(context.authority)
+      assert state.text_capability.participant_id == context.destination.participant_id
+      assert state.agent_turns == %{}
+      refute_received {:test_agent_runtime_stream, _, _}
+      finish = start_recognition(context, "After")
+      send(context.authority, finish)
+      state = :sys.get_state(context.authority)
+
+      if unquote(allowed?) do
+        assert_receive {:test_agent_runtime_stream, _, request}, 2000
+        assert List.last(request.messages).content =~ "After"
+      else
+        assert state.agent_turns == %{}
+        refute_received {:test_agent_runtime_stream, _, _}
+      end
+
+      refute_received {:vxpipe_event,
+                       %CallEngine.Event.ParticipantTranscription{final: true, text: "Before"}}
+    end
+  end
+
+  defp start_recognition(context, text) do
+    alias CallEngine.Provider.SpeechToText.Signal
+    state = :sys.get_state(context.authority)
+    stt = state.connections[context.command.connection_id].speech_to_text.capability
+    %{identity: identity, policy_revision: revision, session: session} = :sys.get_state(stt)
+
+    signal = %Signal{
+      kind: :turn_started,
+      provider_sequence: 1,
+      allocation_generation: session.generation,
+      turn_ref: make_ref(),
+      policy_revision: revision,
+      provider_turn_index: 0,
+      text: ""
+    }
+
+    send(context.authority, {:vxpipe_stt_signal, stt, identity, signal})
+    assert_receive {:vxpipe_event, %CallEngine.Event.ParticipantTurnStarted{}}, 2_000
+
+    {:vxpipe_stt_signal, stt, identity,
+     %{signal | provider_sequence: 2, kind: :turn_ended, text: text}}
+  end
+
   test "compiled Morse transfer commits and tears down the source session" do
     context = room("test:scripted")
     provider = context.provider
@@ -619,8 +692,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     })
   end
 
-  defp transfer(context) do
+  defp transfer(context, origin \\ nil) do
     request = %Request{
+      request_origin: origin,
       tenant_id: context.plan.tenant_id,
       room_id: context.plan.room_id,
       incarnation_id: context.opened.incarnation_id,

@@ -4,9 +4,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
   alias Vxpipe.CallEngine
 
   alias Vxpipe.CallEngine.{
-    Flow,
-    FlowCompiler,
-    CallInvocation,
     TestAudioOutputSink,
     TestCallStartup
   }
@@ -15,19 +12,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
   alias Vxpipe.CallEngine.Event.{TextOutput, ParticipantTranscription, AgentTurnCompleted}
   alias Vxpipe.AgentRuntime.ModelResponse
 
+  import Vxpipe.CallEngine.TestFishLiveRoom, only: [answer: 2, answer: 3]
+
   setup do
-    original = Application.fetch_env!(:vxpipe_call_engine, CallEngine.Application)
-
-    runtime =
-      Keyword.update!(
-        original,
-        :agent_runtime,
-        &Keyword.put(&1, :fixture, {CallEngine.TestAgentRuntimeModelProvider, [owner: self()]})
-      )
-
-    Application.put_env(:vxpipe_call_engine, CallEngine.Application, runtime)
-    on_exit(fn -> Application.put_env(:vxpipe_call_engine, CallEngine.Application, original) end)
-    :ok
+    CallEngine.TestFishLiveRoom.install_model()
   end
 
   test "one authorized final invokes the participant LLM and only heard speech becomes history" do
@@ -155,9 +143,22 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     end
   end
 
-  defp interrupt_reply(stage) do
-    {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, :archive)
-    caller(wire, "one", "Can you help?")
+  @tag :caller_boundary
+  @tag :selected_caller
+  test "overlapping caller recognition and provider onset interrupt Live 3 only once" do
+    interrupt_reply(:finished, :selected)
+  end
+
+  defp interrupt_reply(stage, policy \\ :legacy) do
+    {wire, sink, source} =
+      if policy == :selected do
+        selected_room(:archive, "wait_for_input", %{save_transcripts: true})
+      else
+        {wire, sink} = start_room(%{mode: "wait_for_input"}, %{}, :archive)
+        {wire, sink, nil}
+      end
+
+    overlapping_caller(source, wire, "one", "Can you help?")
     assert_receive {:test_agent_runtime_stream, model, _}, 2000
 
     if stage == :finished do
@@ -190,8 +191,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     :ok = TestAudioOutputSink.playback_progress(sink, 20, 40)
     Wire.deliver(wire, %{"type" => "reply.interrupted", "reply_id" => id, "final" => false})
     assert_receive {:test_audio_output_interrupt, ^sink, _, 20}, 2000
-    caller(wire, "two", "Stop there")
-    caller(wire, "three", "Wait for me")
+    overlapping_caller(source, wire, "two", "Stop there")
+    overlapping_caller(source, wire, "three", "Wait for me")
     Wire.deliver(wire, %{"type" => "turn.speech_started", "turn_id" => "noise"})
     Wire.deliver(wire, %{"type" => "turn.dropped", "turn_id" => "noise"})
     refute_received {:test_agent_runtime_stream, _, _}
@@ -228,7 +229,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     hear(wire, sink, "Sure.")
     assert_receive {:test_agent_runtime_stream, _, third}, 2000
     assert List.last(third.messages).content =~ "Wait for me"
-    caller(wire, "four", "After resumption")
+    overlapping_caller(source, wire, "four", "After resumption")
     await_archived_caller("After resumption")
 
     assert_receive {:test_archive_fact,
@@ -262,10 +263,31 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
                     }},
                    2_000
 
+    refute_received {:test_audio_output_interrupt, ^sink, _, _}
+    refute_received {:live_sent, ^wire, %{"type" => "reply.cancel"}}
     refute interrupted == resumed
 
     refute_received {:test_archive_fact,
                      %{kind: :usage_observed, payload: %{"capability" => "speech_to_speech"}}}
+  end
+
+  defp overlapping_caller(nil, wire, id, text), do: caller(wire, id, text)
+
+  defp overlapping_caller(authority, wire, id, text) do
+    {start, finish} = recognition(authority, text)
+    send(authority, start)
+    Wire.deliver(wire, %{"type" => "turn.speech_started", "turn_id" => id})
+    send(authority, start)
+    send(authority, finish)
+
+    Wire.deliver(wire, %{
+      "type" => "turn.committed",
+      "turn_id" => id,
+      "kind" => "turn",
+      "text" => "Other"
+    })
+
+    assert_receive {:vxpipe_event, %ParticipantTranscription{final: true, text: ^text}}, 2000
   end
 
   test "a model failure before speech releases the next turn" do
@@ -333,6 +355,429 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     answer(model, "Yes.")
     hear(wire, sink, "Yes.")
     refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  @tag :selected_caller
+  test "selected recognition supplies one Live 3 reply even when Fish commits another transcript" do
+    {wire, sink} =
+      start_room(
+        %{mode: "wait_for_input"},
+        %{
+          speech_to_text: %{provider: "morse_code", model: "morse"}
+        },
+        :plain,
+        transcript_policy: :selected,
+        media_policy: %{save_transcripts: false}
+      )
+
+    assert_receive {:authority, authority}
+    Wire.deliver(wire, %{"type" => "turn.speech_started", "turn_id" => "one"})
+
+    Wire.deliver(wire, %{
+      "type" => "turn.committed",
+      "turn_id" => "one",
+      "kind" => "turn",
+      "text" => "Native"
+    })
+
+    recognize(authority, "Selected")
+
+    assert_receive {:test_agent_runtime_stream, model, request}, 2000
+    assert List.last(request.messages).content =~ "Selected"
+    assert_receive {:vxpipe_event, %ParticipantTranscription{final: true, text: "Selected"}}, 2000
+    answer(model, "Of course.")
+    hear(wire, sink, "Of course.")
+    refute_received {:vxpipe_event, %ParticipantTranscription{final: true, text: "Native"}}
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  @tag :selected_caller
+  test "a second selected caller turn queues behind speech and never cancels the provider" do
+    {wire, sink, authority} = selected_room(:data)
+    recognize(authority, "Repeat")
+    assert_receive {:test_agent_runtime_stream, first, _}, 2000
+    answer(first, "Yes.")
+    assert_receive {:live_sent, ^wire, %{"type" => "reply.text", "reply_id" => id} = packet}, 2000
+    refute Map.has_key?(packet, "for")
+    send(self(), {:live_sent, wire, packet})
+
+    recognize(authority, "Repeat")
+    assert [{_, %{last_text: "Repeat"}}] = :sys.get_state(authority).speech_reply.pending
+    refute_received {:live_sent, _, %{"type" => "reply.cancel"}}
+    refute_received {:test_agent_runtime_stream, _, _}
+    hear(wire, sink, "Yes.")
+
+    assert_receive {:test_agent_runtime_stream, second, request}, 2000
+    assert List.last(request.messages).content =~ "Repeat"
+    answer(second, "Again.")
+
+    assert_receive {:live_sent, ^wire, %{"type" => "reply.text", "reply_id" => next} = speech},
+                   2000
+
+    refute Map.has_key?(speech, "for")
+    refute next == id
+    send(self(), {:live_sent, wire, speech})
+    hear(wire, sink, "Again.")
+    [log] = Map.values(:sys.get_state(authority).data_messages)
+    assert ["Repeat", "Repeat"] = CallEngine.RoomAuthority.CallerMessages.messages(log)
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  @tag :selected_caller
+  test "a pending selected question waits for a greeting then uses its original authority" do
+    {wire, sink, authority} = selected_room(:plain, "generated")
+    assert_receive {:test_agent_runtime_stream, model, _}, 2000
+    recognize(authority, "First question")
+    assert [{_, _}] = :sys.get_state(authority).speech_reply.pending
+    answer(model, "Welcome.")
+    hear(wire, sink, "Welcome.")
+    assert_receive {:test_agent_runtime_stream, next, request}, 2000
+    assert List.last(request.messages).content =~ "First question"
+    answer(next, "Sure.")
+    hear(wire, sink, "Sure.")
+  end
+
+  @tag :selected_caller
+  test "a denied caller transcript cannot be used for inference or data requests" do
+    {_, _, authority} =
+      selected_room(:data, "wait_for_input", %{transcript_routes: %{}, save_transcripts: true})
+
+    recognize(authority, "Hidden")
+    state = :sys.get_state(authority)
+    assert state.sts_last_input == :unavailable
+    assert state.agent_turns == %{}
+    assert state.data_messages == %{}
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  @tag :selected_caller
+  test "an old human final cannot publish or trigger a replacement activation" do
+    {_, _, authority} = selected_room(:data)
+    {start, finish} = recognition(authority, "Old")
+    send(authority, start)
+    state = :sys.get_state(authority)
+    assert state.connections["speech-caller"].speech_to_text.turn != nil
+
+    :sys.replace_state(authority, fn state ->
+      put_in(state.speech_to_speech_capability.activation_id, "replacement")
+    end)
+
+    send(authority, finish)
+    state = :sys.get_state(authority)
+    assert state.agent_turns == %{}
+    assert state.data_messages == %{}
+    refute_received {:vxpipe_event, %ParticipantTranscription{final: true, text: "Old"}}
+  end
+
+  @tag :selected_caller
+  test "a late Fish final and a duplicate selected final cannot admit a second request" do
+    {wire, sink, authority} = selected_room(:data)
+    {start, finish} = recognition(authority, "One question")
+    send(authority, start)
+    send(authority, finish)
+    assert_receive {:test_agent_runtime_stream, model, request}, 2000
+    assert List.last(request.messages).content =~ "One question"
+    send(authority, finish)
+    Wire.deliver(wire, %{"type" => "turn.speech_started", "turn_id" => "late"})
+
+    Wire.deliver(wire, %{
+      "type" => "turn.committed",
+      "turn_id" => "late",
+      "kind" => "turn",
+      "text" => "Different"
+    })
+
+    answer(model, "OK.")
+    hear(wire, sink, "OK.")
+    [log] = Map.values(:sys.get_state(authority).data_messages)
+    assert ["One question"] = CallEngine.RoomAuthority.CallerMessages.messages(log)
+    assert_receive {:vxpipe_event, %ParticipantTranscription{final: true, text: "One question"}}
+    refute_received {:vxpipe_event, %ParticipantTranscription{final: true, text: "One question"}}
+    refute_received {:vxpipe_event, %ParticipantTranscription{final: true, text: "Different"}}
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  @tag :selected_caller
+  test "a selected blank endpoint cannot commit a partial or enter caller history" do
+    {_, _, authority} = selected_room(:data)
+    {start, {:vxpipe_stt_signal, stt, identity, finish}} = recognition(authority, "   ")
+    send(authority, start)
+
+    send(
+      authority,
+      {:vxpipe_stt_signal, stt, identity, %{finish | kind: :transcript_updated, text: "Partial"}}
+    )
+
+    send(authority, {:vxpipe_stt_signal, stt, identity, finish})
+    state = :sys.get_state(authority)
+    assert state.sts_last_input == :unavailable
+    assert state.agent_turns == %{}
+    assert state.data_messages == %{}
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  @tag :selected_caller
+  @tag :caller_boundary
+  test "an overlapping onset retires an early lookup before a late final can answer it" do
+    {_, _, authority} = selected_room(:data)
+    {start, finish} = recognition(authority, "Abandoned")
+    send(authority, start)
+    waiter = {self(), make_ref()}
+
+    :sys.replace_state(authority, fn state ->
+      id = state.connections["speech-caller"].speech_to_text.turn.command_id
+      ctx = %{native_turn: id, connection_id: "speech-caller"}
+      {:noreply, state} = CallEngine.RoomAuthority.NativeInput.admit(state, ctx, waiter)
+      state
+    end)
+
+    recognize(authority, "Current")
+    send(authority, finish)
+    [log] = Map.values(:sys.get_state(authority).data_messages)
+    assert ["Current"] = CallEngine.RoomAuthority.CallerMessages.messages(log)
+    {_, ref} = waiter
+    assert_received {^ref, {:error, :forbidden}}
+    assert_receive {:test_agent_runtime_stream, _, request}, 2000
+    assert List.last(request.messages).content =~ "Current"
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  @tag :selected_caller
+  @tag :caller_boundary
+  test "only the endpoint of two cumulative segments or a local cutoff can admit a reply" do
+    alias CallEngine.Speech.STTSegments
+    {wire, sink, authority} = selected_room(:data)
+
+    {:ok, segments, [_, {:transcript, first}]} =
+      STTSegments.accept(%STTSegments{}, {:segment, 0, "Open", true})
+
+    {:ok, ^segments, []} = STTSegments.accept(segments, {:segment, 0, "Open", true})
+
+    {:ok, segments, [{:transcript, second}]} =
+      STTSegments.accept(segments, {:segment, 1, "today?", true})
+
+    {:ok, _, [{:turn_ended, fields}]} = STTSegments.accept(segments, {:pause, 1})
+
+    {start, {:vxpipe_stt_signal, stt, identity, finish}} =
+      recognition(authority, Keyword.fetch!(fields, :text))
+
+    send(authority, start)
+
+    for {update, sequence} <- [{first, 2}, {second, 3}] do
+      partial = %{
+        finish
+        | provider_sequence: sequence,
+          kind: :transcript_updated,
+          text: Keyword.fetch!(update, :text)
+      }
+
+      send(authority, {:vxpipe_stt_signal, stt, identity, partial})
+    end
+
+    assert :sys.get_state(authority).agent_turns == %{}
+    send(authority, {:vxpipe_stt_signal, stt, identity, %{finish | provider_sequence: 4}})
+    assert_receive {:test_agent_runtime_stream, model, request}, 2000
+    assert List.last(request.messages).content =~ "Open today?"
+    answer(model, "Yes.")
+    hear(wire, sink, "Yes.")
+
+    {start, {:vxpipe_stt_signal, stt, identity, finish}} = recognition(authority, "Until when?")
+    send(authority, start)
+    send(authority, {:vxpipe_stt_signal, stt, identity, %{finish | kind: :transcript_updated}})
+    assert :sys.get_state(authority).agent_turns == %{}
+
+    send(
+      authority,
+      {:vxpipe_stt_signal, stt, identity, %{finish | provider_sequence: 3, trigger: "local_gap"}}
+    )
+
+    assert_receive {:test_agent_runtime_stream, _, followup}, 2000
+    assert List.last(followup.messages).content =~ "Until when?"
+    [log] = Map.values(:sys.get_state(authority).data_messages)
+    assert ["Open today?", "Until when?"] = CallEngine.RoomAuthority.CallerMessages.messages(log)
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  @tag :selected_caller
+  @tag :caller_boundary
+  test "revoking the caller's presence invalidates a previously admitted queued question" do
+    {_, _, authority} = selected_room(:plain, "generated")
+    assert_receive {:test_agent_runtime_stream, _, _}, 2000
+    recognize(authority, "Previous")
+    state = :sys.get_state(authority)
+    [{_, turn}] = state.speech_reply.pending
+    evidence = turn.evidence
+    owner = state.speech_reply.owner
+    assert CallEngine.RoomAuthority.CallerTranscript.authorized_final?(state, owner, evidence)
+
+    assert {:ok, _} =
+             CallEngine.MediaPolicy.Authority.leave(
+               state.media_policy_authority,
+               evidence.participant_id
+             )
+
+    refute CallEngine.RoomAuthority.CallerTranscript.authorized_final?(state, owner, evidence)
+  end
+
+  @tag :selected_caller
+  @tag :caller_boundary
+  test "a data wait at greeting settlement preserves every queued question until release" do
+    {wire, sink, authority} = selected_room(:data, "generated")
+    assert_receive {:test_agent_runtime_stream, model, _}, 2000
+    recognize(authority, "First")
+    recognize(authority, "Second")
+
+    :sys.replace_state(authority, fn state ->
+      {key, id, activation} = CallEngine.RoomAuthority.VariableUpdates.requester(state)
+
+      wait = %{
+        participant_key: key,
+        participant_id: id,
+        activation_id: activation,
+        connection: {"speech-caller", state.connections["speech-caller"].attachment},
+        id: "data-wait",
+        timer: nil
+      }
+
+      %{state | data_wait: wait}
+    end)
+
+    answer(model, "Welcome.")
+    hear(wire, sink, "Welcome.")
+    assert [_, _] = :sys.get_state(authority).speech_reply.pending
+    refute_received {:test_agent_runtime_stream, _, _}
+    :sys.replace_state(authority, &CallEngine.RoomAuthority.DataInput.foreground(&1, nil))
+    assert_receive {:test_agent_runtime_stream, next, request}, 2000
+    assert List.last(request.messages).content =~ "First"
+    answer(next, "One.")
+    hear(wire, sink, "One.")
+    assert_receive {:test_agent_runtime_stream, _, following}, 2000
+    assert List.last(following.messages).content =~ "Second"
+  end
+
+  @tag :selected_caller
+  test "replaying a queued commit cannot strand a later distinct turn" do
+    {wire, sink, authority} = selected_room(:plain, "generated")
+    assert_receive {:test_agent_runtime_stream, model, _}, 2000
+    recognize(authority, "First")
+    [{ref, turn}] = :sys.get_state(authority).speech_reply.pending
+
+    :sys.replace_state(
+      authority,
+      &CallEngine.RoomAuthority.SpeechReplies.committed(&1, ref, turn)
+    )
+
+    recognize(authority, "Second")
+
+    assert [{^ref, _}, {_, %{last_text: "Second"}}] =
+             :sys.get_state(authority).speech_reply.pending
+
+    answer(model, "Welcome.")
+    hear(wire, sink, "Welcome.")
+    assert_receive {:test_agent_runtime_stream, next, request}, 2000
+    assert List.last(request.messages).content =~ "First"
+    answer(next, "One.")
+    hear(wire, sink, "One.")
+    assert_receive {:test_agent_runtime_stream, _, second}, 2000
+    assert List.last(second.messages).content =~ "Second"
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  for stale <- [:attachment, :activation] do
+    @tag :selected_caller
+    @tag :native_queue
+    test "a queued native caller cannot authorize another #{stale}" do
+      {wire, sink} = start_room(%{mode: "generated"}, %{}, :plain, transcript_policy: :selected)
+      assert_receive {:authority, authority}
+      assert_receive {:test_agent_runtime_stream, model, _}, 2000
+      caller(wire, "one", "Old")
+      assert [{_, _}] = :sys.get_state(authority).speech_reply.pending
+      :sys.replace_state(authority, &invalidate(&1, unquote(stale)))
+      answer(model, "Welcome.")
+      hear(wire, sink, "Welcome.")
+      state = :sys.get_state(authority)
+      assert state.speech_reply.pending == []
+      assert state.agent_turns == %{}
+      refute_received {:test_agent_runtime_stream, _, _}
+    end
+  end
+
+  for stale <- [:attachment, :activation, :epoch, :held, :retired] do
+    @tag :dequeue_source
+    @tag :selected_caller
+    test "a queued selected turn is discarded after changing #{stale}" do
+      {wire, sink, authority} = selected_room(:plain, "generated")
+      assert_receive {:test_agent_runtime_stream, model, _}, 2000
+      recognize(authority, "Old")
+      assert [{_, _}] = :sys.get_state(authority).speech_reply.pending
+      :sys.replace_state(authority, &invalidate(&1, unquote(stale)))
+      answer(model, "Welcome.")
+      hear(wire, sink, "Welcome.")
+      state = :sys.get_state(authority)
+      assert state.speech_reply.pending == []
+      assert state.agent_turns == %{}
+      refute_received {:test_agent_runtime_stream, _, _}
+    end
+  end
+
+  defp invalidate(state, :retired),
+    do:
+      CallEngine.RoomAuthority.ConnectionLifecycle.release_speech_to_text("speech-caller", state)
+
+  defp invalidate(state, :attachment),
+    do: put_in(state.connections["speech-caller"].attachment, make_ref())
+
+  defp invalidate(state, :activation),
+    do: put_in(state.speech_to_speech_capability.activation_id, "replacement")
+
+  defp invalidate(state, :epoch),
+    do: put_in(state.speech_to_speech_capability.input_epoch, make_ref())
+
+  defp invalidate(state, :held) do
+    alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech
+    state |> SpeechToSpeech.hold(:transfer) |> SpeechToSpeech.release()
+  end
+
+  defp selected_room(fixture, mode \\ "wait_for_input", policy \\ %{save_transcripts: false}) do
+    {wire, sink} =
+      start_room(
+        %{mode: mode},
+        %{speech_to_text: %{provider: "morse_code", model: "morse"}},
+        fixture,
+        transcript_policy: :selected,
+        media_policy: policy
+      )
+
+    assert_receive {:authority, authority}
+    {wire, sink, authority}
+  end
+
+  defp recognize(authority, text) do
+    {start, finish} = recognition(authority, text)
+    send(authority, start)
+    send(authority, finish)
+    _ = :sys.get_state(authority)
+  end
+
+  defp recognition(authority, text) do
+    alias Vxpipe.CallEngine.Capability.SpeechToText
+    alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
+    stt = :sys.get_state(authority).connections["speech-caller"].speech_to_text.capability
+    assert {:ok, %{allocation_generation: generation}} = SpeechToText.input_binding(stt)
+    %{identity: identity, policy_revision: revision} = :sys.get_state(stt)
+
+    start = %Signal{
+      kind: :turn_started,
+      provider_sequence: 1,
+      allocation_generation: generation,
+      turn_ref: make_ref(),
+      provider_turn_index: 0,
+      policy_revision: revision,
+      text: ""
+    }
+
+    finish = %{start | kind: :turn_ended, provider_sequence: 2, text: text}
+    {{:vxpipe_stt_signal, stt, identity, start}, {:vxpipe_stt_signal, stt, identity, finish}}
   end
 
   test "a generated greeting uses one LLM request and no native reply" do
@@ -599,19 +1044,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     assert_receive {:vxpipe_event, %ParticipantTranscription{final: true, text: ^text}}, 2000
   end
 
-  defp answer(model, text, options \\ []) do
-    json =
-      JSON.encode!(%{
-        "type" => "participant_message",
-        "participant_id" => "assistant",
-        "agent_mode" => "speaker",
-        "message" => text
-      })
-
-    {:ok, response} = ModelResponse.new([text: json, tool_calls: []] ++ options)
-    send(model, {:test_agent_runtime_response, {:ok, response}})
-  end
-
   defp hear(wire, sink, text, options \\ []) do
     assert_receive {:live_sent, ^wire,
                     %{"type" => "reply.text", "text" => ^text, "reply_id" => id}},
@@ -650,74 +1082,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     completed
   end
 
-  defp start_room(opening, caller_options \\ %{}, fixture \\ :plain) do
-    source = %{
-      schema_version: Flow.schema_version(),
-      wait_sounds: %{call_setup: nil},
-      incoming_call: %{caller: "caller", handled_by: "assistant"},
-      defaults: %{
-        model_type: "speech_to_speech",
-        capabilities: %{
-          llm: %{provider: "fixture", model: "echo"},
-          speech_to_speech: %{provider: "fish_audio", model: "live-3"}
-        }
-      },
-      participants: %{
-        "caller" => %{
-          type: "human",
-          connection: %{service: "web", mode: "receive", admission: "start_call"}
-        },
-        "assistant" => %{
-          type: "agent",
-          prompt: "Help the caller.",
-          first_message: opening,
-          tools: %{},
-          transfers: []
-        }
-      }
-    }
-
-    source = update_in(source, [:defaults, :capabilities], &Map.merge(&1, caller_options))
-
-    source =
-      case fixture do
-        :tool ->
-          put_in(source, [:participants, "assistant", :tools], %{
-            "submitted_host_tool" => %{
-              type: "host",
-              tool: "submitted_host_tool",
-              conversation_mode: "blocking"
-            }
-          })
-
-        :data ->
-          source
-          |> Map.put(:call_variables, %{sections: CallEngine.TestDataRequestVoice.sections()})
-          |> put_in([:participants, "assistant", :variable_permissions], %{"crm" => ["read"]})
-          |> put_in(
-            [:participants, "assistant", :tools],
-            CallEngine.TestDataRequestVoice.tools(%{})
-          )
-
-        other when other in [:plain, :archive] ->
-          source
-      end
-
-    assert {:ok, flow} = Flow.new(source, resource_id: "speech-llm", revision: 1)
-
-    assert {:ok, invocation} =
-             CallInvocation.new(
-               %{flow: %{id: "speech-llm", revision: 1}, transport: %{type: "web"}},
-               tenant_id: "tenant-llm",
-               actor_id: "operator"
-             )
-
-    assert {:ok, plan} =
-             FlowCompiler.compile(flow, invocation, %{
-               host_tools: %{"submitted_host_tool" => CallEngine.TestSubmittedHostTool}
-             })
-
-    plan = if fixture == :data, do: CallEngine.TestDataRequestVoice.pin(plan, flow), else: plan
+  defp start_room(opening, caller_options \\ %{}, fixture \\ :plain, opts \\ []) do
+    plan = CallEngine.TestFishLiveRoom.plan(opening, caller_options, fixture, opts)
     sink = start_supervised!({TestAudioOutputSink, observer: self()})
     bindings = %{{plan.tenant_id, "fish_audio", "default"} => %{"api_key" => "test-only"}}
 

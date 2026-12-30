@@ -3,6 +3,7 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
   use Lynx.Case
 
   alias Vxpipe.CallEngine.Flow.TranscriptRequirements
+  alias Vxpipe.CallEngine.RoomAuthority.SpeechReplies
   alias Vxpipe.CallEngine.Speech.{LLMReply, ResponsePath}
   @moduletag :laws
 
@@ -17,6 +18,14 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(alone(), expects: ResponsePath.caller_source(:agent, false) == :sts)
     law(human(), expects: ResponsePath.caller_source(:provider, true) == :human_stt)
     law(native_only(), expects: ResponsePath.caller_source(:provider, false) == :sts)
+  end
+
+  laws "a valid plan pin outranks runtime availability for both reply owners" do
+    law(selected(), expects: ResponsePath.caller_source(:human_stt, :agent, true) == :human_stt)
+    law(gap(), expects: ResponsePath.caller_source(:human_stt, :agent, false) == :human_stt)
+    law(direct(), expects: ResponsePath.caller_source(:human_stt, :provider, false) == :human_stt)
+    law(pinned_native(), expects: ResponsePath.caller_source(:sts, :agent, true) == :sts)
+    law(legacy(), expects: ResponsePath.caller_source(nil, :agent, true) == :sts)
   end
 
   # The compiler supplies validated bindings and aggregates all agents before choosing.
@@ -35,6 +44,15 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     )
 
     law(people(), expects: TranscriptRequirements.source(false, false, false, false) == :none)
+  end
+
+  # Source authority comes from the room and turn identity is scoped to the activation.
+  laws "only a fresh authorized commit can reserve inference or a queue slot" do
+    law(fresh(), expects: SpeechReplies.fresh?(true, false, false))
+    law(denied(), expects: not SpeechReplies.fresh?(false, false, false))
+    law(replayed(), expects: not SpeechReplies.fresh?(true, true, false))
+    law(queued(), expects: not SpeechReplies.fresh?(true, false, true))
+    law(both(), expects: not SpeechReplies.fresh?(true, true, true))
   end
 
   laws "only a reply with no speech can retire without playout evidence" do

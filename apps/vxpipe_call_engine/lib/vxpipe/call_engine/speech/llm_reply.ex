@@ -35,12 +35,15 @@ defmodule Vxpipe.CallEngine.Speech.LLMReply do
 
   def new(generation) when is_reference(generation), do: %__MODULE__{generation: generation}
 
+  @spec admitted?(t(), reference()) :: boolean()
+  def admitted?(state, turn), do: MapSet.member?(state.turns, turn)
+
   @spec admit(t(), reference(), term(), reference(), atom(), term()) :: result()
   def admit(%{generation: generation} = state, generation, turn, context, kind, text)
       when kind in [:fixed, :generated, :committed] and is_reference(context) and
              is_reference(turn) do
     cond do
-      MapSet.member?(state.turns, turn) -> :ignored
+      admitted?(state, turn) -> :ignored
       kind != :generated and not valid_text?(text) -> :ignored
       state.reply != nil -> {:error, :awaiting_settlement}
       MapSet.size(state.turns) >= @max_turns -> {:error, :turn_limit}
