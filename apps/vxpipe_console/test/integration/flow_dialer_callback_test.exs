@@ -4,7 +4,7 @@ defmodule Vxpipe.Console.Integration.FlowDialerCallbackTest do
   alias Vxpipe.AgentRuntime.{ModelResponse, ToolCall}
   alias Vxpipe.Calls
   alias Vxpipe.Calls.Dialer.{Scope, Sweeper}
-  alias Vxpipe.Console.Test.FlowDialerClock
+  alias Vxpipe.Console.Test.{FlowDialerClock, FlowDialerPhone}
   alias Vxpipe.Console.TestDataRequestFlow, as: CRM
   alias Vxpipe.Examples.DataRequestReceiver
   alias Vxpipe.Gateway.Dialer
@@ -118,6 +118,28 @@ defmodule Vxpipe.Console.Integration.FlowDialerCallbackTest do
     assert before.history.variable_snapshots == after_callback.history.variable_snapshots
     stop(ctx, run)
     assert CRM.callback(ctx, id).status == 404
+  end
+
+  test "a webhook cannot supply an initially missing protected routing number", context do
+    {ctx, run, key} = transfer(context, "customer", "desk_number")
+
+    assert %{status: :failed, reason: "destination_connection_unavailable"} =
+             settled(ctx, run.id, key)
+
+    stop(ctx, run)
+    refute_received {:test_telephony_dial, _}
+  end
+
+  test "a configured callback to the caller uses its pinned number and the receiving line",
+       context do
+    {ctx, run, _key} = transfer(context, "caller", "phone_number")
+    {dial, _leg} = FlowDialerPhone.ringing()
+    assert dial.to == "+1234567890"
+    assert dial.from == "+15550001000"
+    stop(ctx, run)
+    assert_receive {:test_telephony_end_leg, end_leg}, 2_000
+    assert end_leg.leg.leg_id == dial.leg_id
+    refute_received {:test_telephony_dial, _}
   end
 
   test "redelivery, redial and editing preserve the admitted request and destination", context do
@@ -268,6 +290,67 @@ defmodule Vxpipe.Console.Integration.FlowDialerCallbackTest do
     assert_receive {:delivery, worker, ^path, headers, raw}, 5_000
     assert_receive {:test_agent_runtime_stream, _, _}, 5_000
     {run, worker, headers, raw}
+  end
+
+  defp transfer(context, section, variable) do
+    input = dynamic_phone(section, variable)
+    ctx = context |> FlowDialerPhone.configure() |> saved(input)
+    {run, worker, headers, raw} = deliver(ctx, "/crm")
+    body = JSON.decode!(raw)
+    id = body["request_id"]
+    assert body["caller"]["phone_number"] == "+1234567890"
+    verify(ctx, headers, raw, id)
+    send(worker, :acknowledge)
+
+    values = put_in(CRM.values(), ["customer", "desk_number"], "+15550001099")
+    assert %{status: 202, body: %{"global_revision" => 1}} = CRM.callback(ctx, id, values)
+    {:ok, view} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+    panel = Vxpipe.Console.FlowDialerJSON.render(view).snapshot
+
+    assert get_in(panel, ~w(variables value sections customer value desk_number)) ==
+             "+15550001099"
+
+    refute_received {:test_telephony_dial, _}
+    {:ok, %{activation_id: activation}} = Dialer.status(ctx.scope, run.id, ctx.options)
+    key = press(run, activation, 1, "6")
+    assert {:ok, %{status: :pending}} = Dialer.press(ctx.scope, run.id, key, ctx.options)
+    {ctx, run, key}
+  end
+
+  defp dynamic_phone(section, variable) do
+    phone = %{
+      "type" => "human",
+      "description" => "Staff desk",
+      "connection" => %{
+        "service" => "saved-phone",
+        "mode" => "dial",
+        "number_from_variable" => %{"section" => section, "variable" => variable},
+        "caller_id" => %{"type" => "incoming_number"}
+      }
+    }
+
+    CRM.source()
+    |> Map.put("name", "Customer desk")
+    |> put_in(
+      ["call_variables", "sections", "customer", "schema", "properties", "desk_number"],
+      %{"type" => "string"}
+    )
+    |> put_in(
+      ["call_variables", "sections", "caller"],
+      CRM.section(%{"phone_number" => "string"})
+    )
+    |> put_in(["participants", "caller", "connection"], %{
+      "service" => "saved-phone",
+      "mode" => "receive",
+      "admission" => "start_call",
+      "number" => "+15550001000"
+    })
+    |> put_in(["participants", "desk"], phone)
+    |> put_in(["participants", "intake", "first_message"], %{"mode" => "generated"})
+    |> put_in(["participants", "intake", "transfers"], ["desk"])
+    |> put_in(["participants", "intake", "keypad_actions"], %{
+      "caller" => %{"6" => %{"type" => "transfer", "participant" => "desk"}}
+    })
   end
 
   defp draft(ctx, variant) do
