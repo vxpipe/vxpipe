@@ -4,6 +4,11 @@
 
 ### Added
 
+- Open [Review](docs/en/usage/flows/index.md#review-a-flow) in the flow editor
+  to find errors and warnings, jump to the affected setting and see which
+  agents use each model. Review also explains when caller transcription is
+  required and keeps your selected recognizer.
+
 - Check whether a speech-to-speech model needs a separate caller or agent
   recognizer with `requires_input_stt` and `requires_output_stt` in the
   [model catalog](docs/en/usage/platform-api.md#tenants-flows-and-provider-catalogs).

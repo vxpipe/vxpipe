@@ -5,7 +5,7 @@ import { FlowEditorToolbar } from "./editor-toolbar";
 
 afterEach(cleanup);
 
-const callbacks = () => ({ onEditFlowName: vi.fn(), onSaveDraft: vi.fn(), onPublish: vi.fn(), onShowIssues: vi.fn() });
+const callbacks = () => ({ onEditFlowName: vi.fn(), onSaveDraft: vi.fn(), onPublish: vi.fn() });
 
 test("a publication status slot replaces revision counters without hiding unsaved edits", () => {
   render(<FlowEditorHeader backHref="/flows" revision={7} publishedRevision={6} dirty
@@ -51,14 +51,13 @@ test("publish and its menu are grouped; Save as draft is revealed and saves an u
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
 });
 
-test("header exposes revision, published state and actionable validation without blocking Save", () => {
+test("header delegates findings to Review without blocking Save", () => {
   const actions = callbacks();
-  render(<FlowEditorHeader backHref="/flows" flowName="Reception" revision={3} publishedRevision={2} issueCount={2} dirty {...actions} />);
+  render(<FlowEditorHeader backHref="/flows" flowName="Reception" revision={3} publishedRevision={2} allIssues={[{ code: "invalid_flow", path: ["name"], reason: "Enter a name." }, { code: "invalid_flow", path: [], reason: "Incomplete draft." }]} dirty {...actions} />);
   expect(screen.queryByText("v3")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "v2 · Unpublished changes" })).toBeInTheDocument();
   expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "2 issues" }));
-  expect(actions.onShowIssues).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "2 issues" })).toBeNull();
   fireEvent.keyDown(screen.getByRole("button", { name: "More actions" }), { key: "ArrowDown" });
   fireEvent.click(screen.getByRole("menuitem", { name: "Save as draft" }));
   expect(actions.onSaveDraft).toHaveBeenCalledOnce();
@@ -118,7 +117,7 @@ test.each([{}, { readOnly: true }, { saveDisabled: true }, { authoringDisabled: 
   fireEvent.click(menu.getByRole("menuitem", { name: "JSON editor" }));
   expect(source).toHaveBeenCalledOnce();
 });
-test.each([{ revision: 3, issueCount: 1 }, { revision: 3, jsonDraftCount: 1 }, { dirty: true, saveDisabled: true }])("publish blocks invalid, unapplied or unsavable edits: %j", (state) => {
+test.each([{ revision: 3, allIssues: [{ code: "invalid_flow", path: ["name"], reason: "Enter a name." }] }, { revision: 3, jsonDraftCount: 1 }, { dirty: true, saveDisabled: true }])("publish blocks invalid, unapplied or unsavable edits: %j", (state) => {
   render(<FlowEditorHeader backHref="/flows" onShowSource={vi.fn()} {...state} {...callbacks()} />);
   expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "More actions" })).toBeEnabled();

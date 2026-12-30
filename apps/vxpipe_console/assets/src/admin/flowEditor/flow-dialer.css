@@ -58,7 +58,7 @@
 }
 .dialer-return[data-active="true"] button:last-child:hover { background: var(--admin-red-soft); }
 .dialer-return[data-active="true"] button:first-child svg { color: var(--admin-green); }
-.dialer-return span { color: var(--admin-green); font-size: 12px; font-weight: 600; }
+.dialer-return .dialer-live { color: var(--admin-green); font-size: 12px; font-weight: 600; }
 .dialer-details {
   display: flex;
   flex-direction: column;

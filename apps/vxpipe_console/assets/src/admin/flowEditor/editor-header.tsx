@@ -1,7 +1,8 @@
+import "./editor-header.css";
 import { PublicationStatus } from "./publication-status";
 import type { FlowPublication } from "../flowPublication";
 import { useRef, type FormEventHandler, type ReactNode } from "react"
-import { ArrowLeft, CircleAlert, Code, EllipsisVertical, LoaderCircle, Pencil, Rocket, Save } from "lucide-react"
+import { ArrowLeft, Code, EllipsisVertical, LoaderCircle, Pencil, Rocket, Save } from "lucide-react"
 
 import { TextField } from "./editor-fields"
 import type { SourceIssue } from "./types"
@@ -21,7 +22,6 @@ export type EditorHeaderProps = {
   publicationStatus?: ReactNode;
   publication?: FlowPublication;
   dirty?: boolean;
-  issueCount?: number;
   allIssues?: SourceIssue[];
   readOnly?: boolean;
   saving?: boolean;
@@ -31,7 +31,6 @@ export type EditorHeaderProps = {
   onEditFlowName: () => void;
   onSaveDraft: () => void;
   onPublish: () => void;
-  onShowIssues: () => void;
   onShowSource?: () => void;
   jsonDraftCount?: number;
   onShowJsonDraft?: () => void;
@@ -43,12 +42,12 @@ export type EditorHeaderProps = {
 
 export function FlowEditorHeader({ revision, publishedRevision, publication, allIssues, saveDisabled = false,
   authoringDisabled = false, ...props }: EditorHeaderProps) {
-  const { saving, loading, publishing, readOnly = false, dirty = false, issueCount = 0, jsonDraftCount = 0 } = props;
+  const { saving, loading, publishing, readOnly = false, dirty = false, jsonDraftCount = 0 } = props;
   const disabled = !!(saving || loading || publishing || readOnly);
   const draftDisabled = disabled || saveDisabled || authoringDisabled;
   const publishDisabled = disabled || authoringDisabled || jsonDraftCount > 0 ||
     (saveDisabled && (dirty || revision === undefined)) ||
-    (allIssues ? allIssues.some(isPublishBlockingIssue) : issueCount > 0);
+    (allIssues ?? []).some(isPublishBlockingIssue);
   return <FlowEditorHeaderView {...props} {...{ disabled, draftDisabled, publishDisabled }}
     publicationStatus={props.publicationStatus ?? <PublicationStatus publication={publication ?? {
             version: publishedRevision ?? null, revision: publishedRevision ?? null,
@@ -66,12 +65,10 @@ export function FlowEditorHeaderView({
   layout = "canvas",
   publicationStatus,
   dirty = false,
-  issueCount = 0,
   readOnly = false,
   onEditFlowName,
   onSaveDraft,
   onPublish,
-  onShowIssues,
   onShowSource,
   jsonDraftCount = 0,
   onShowJsonDraft,
@@ -86,6 +83,7 @@ export function FlowEditorHeaderView({
   publishDisabled: boolean;
 }) {
   const openingSource = useRef(false);
+  const publishLabel = saving ? "Saving…" : publishing ? "Publishing…" : "Publish";
   return (
     <div
       data-flow-editor-header
@@ -96,41 +94,38 @@ export function FlowEditorHeaderView({
           : "absolute left-4 right-4 top-2 lg:right-[calc(34rem+0.75rem)] lg:left-3 lg:top-3"
       ].join(" ")}
     >
-      <div className="flex min-h-10 items-stretch">
-      <a href={backHref} aria-label="Back to flows" className="flex w-10 shrink-0 items-center justify-center rounded-l-md border-r border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        onClick={onBack ? (event) => { event.preventDefault(); onBack(); } : undefined}>
-        <ArrowLeft className="h-4 w-4" />
-      </a>
-      <div className="flex min-w-0 flex-1 flex-wrap items-stretch">
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 px-2 py-1">
-          <div className="min-w-0 max-w-full sm:max-w-64">
+      <div className="flow-header-main">
+        <a href={backHref} aria-label="Back to flows" className="flex size-10 items-center justify-center rounded-l-md border-r border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={onBack ? (event) => { event.preventDefault(); onBack(); } : undefined}>
+          <ArrowLeft className="h-4 w-4" />
+        </a>
+        <div className="flow-header-identity flex min-w-0 items-center gap-2 px-2">
+          <div className="min-w-0 max-w-64">
             <h1 className="sr-only">{flowName || "New flow"}</h1>
             <button
               type="button"
               className="flex max-w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm font-semibold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={onEditFlowName}
               aria-label="Edit flow name"
+              title={flowName || "New flow"}
               disabled={disabled}
             >
               <span className="min-w-0 truncate">{flowName || "New flow"}</span>
               <Pencil className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             </button>
           </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {publicationStatus}
-          {dirty && <span>Unsaved changes</span>}
-          {readOnly && <Badge variant="outline">Read only</Badge>}
+          <div className="flow-header-status flex shrink-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {publicationStatus}
+            {dirty && <span>Unsaved changes</span>}
+            {readOnly && <Badge variant="outline">Read only</Badge>}
+          </div>
         </div>
-        </div>
-        <div className={headerActions ? "ml-auto flex max-w-full flex-wrap items-stretch" : "ml-auto flex items-stretch"}>
+        <div className="flow-header-actions flex flex-wrap items-stretch justify-between">
           {headerActions}
-          {issueCount > 0 && <Button variant="ghost" size="sm" onClick={onShowIssues} className="h-auto min-h-10 rounded-none border-l border-border px-3 text-destructive has-[>svg]:px-3 focus-visible:ring-inset">
-            <CircleAlert className="h-4 w-4" />{issueCount} {issueCount === 1 ? "issue" : "issues"}
-          </Button>}
-          <div role="group" aria-label="Publish actions" className="inline-flex shrink-0 items-stretch border-l border-border">
-            <Button variant="ghost" size="sm" className="h-auto min-h-10 rounded-none px-3 has-[>svg]:px-3 focus-visible:ring-inset" onClick={onPublish} disabled={publishDisabled}>
+          <div role="group" aria-label="Publish actions" className="ml-auto inline-flex shrink-0 items-stretch border-l border-border">
+            <Button variant="ghost" size="sm" className="h-auto min-h-10 rounded-none px-3 has-[>svg]:px-3 focus-visible:ring-inset" title={publishLabel} aria-label={publishLabel} onClick={onPublish} disabled={publishDisabled}>
               {saving || publishing ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Rocket className="h-4 w-4" />}
-              {saving ? "Saving…" : publishing ? "Publishing…" : "Publish"}
+              <span>{publishLabel}</span>
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -157,11 +152,10 @@ export function FlowEditorHeaderView({
             </DropdownMenu>
           </div>
         </div>
-        {jsonDraftCount > 0 && <div role="status" className="flex w-full flex-wrap items-center gap-x-2 px-2 py-1 text-xs text-muted-foreground">
+        {jsonDraftCount > 0 && <div role="status" className="col-span-full flex w-full flex-wrap items-center gap-x-2 px-2 py-1 text-xs text-muted-foreground">
           <span>Apply or discard JSON edits before saving.</span>
           <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onShowJsonDraft}>Review JSON edits{jsonDraftCount > 1 ? ` (${jsonDraftCount})` : ""}</Button>
         </div>}
-      </div>
       </div>
       {toolbar}
     </div>

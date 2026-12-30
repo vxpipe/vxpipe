@@ -121,8 +121,8 @@ export const TurnIssues: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await page.findByRole("button", { name: /^\d+ issues$/ }));
-    const drawer = within(await page.findByRole("dialog", { name: "Flow issues" }));
-    await expect(drawer.getByRole("button", { name: /Show .*Before turn/ })).toBeVisible();
-    await expect(drawer.getByRole("button", { name: /Show .*After turn/ })).toBeVisible();
+    const review = within(await page.findByRole("region", { name: "Flow review" }));
+    await expect(review.getByRole("button", { name: /Show .*Before turn/ })).toBeVisible();
+    await expect(review.getByRole("button", { name: /Show .*After turn/ })).toBeVisible();
   },
 };
