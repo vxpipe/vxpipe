@@ -18,9 +18,14 @@ defmodule Vxpipe.Console.Test.FlowDialerPhone do
 
   @sound "https://example.invalid/dialer-phone.wav"
 
-  def configure(ctx, fail? \\ false) do
+  def configure(ctx, settings \\ []) do
     {:ok, keyring} = CredentialKeyring.new("editor", %{"editor" => :crypto.strong_rand_bytes(32)})
-    ctx = ManagedPhoneCall.configure(Map.put(ctx, :context, repo: Repo, keyring: keyring))
+
+    ctx =
+      ctx
+      |> Map.put(:context, repo: Repo, keyring: keyring)
+      |> ManagedPhoneCall.configure(Keyword.take(settings, [:carrier_mode]))
+
     {CallAdmission, runtime} = ctx.phone_endpoint.router.call_admission.backend
 
     legs = start_supervised!({DynamicSupervisor, strategy: :one_for_one, name: __MODULE__.Legs})
@@ -40,7 +45,7 @@ defmodule Vxpipe.Console.Test.FlowDialerPhone do
     path = Application.app_dir(:vxpipe_call_engine, "priv/audio/wait_sounds/connection-cue.wav")
 
     result =
-      if fail?,
+      if settings[:fail?],
         do: {:error, :download_failed},
         else: {:ok, %Download{body: File.read!(path), content_type: "audio/wav"}}
 

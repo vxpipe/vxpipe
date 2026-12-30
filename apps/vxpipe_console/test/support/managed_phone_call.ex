@@ -31,6 +31,7 @@ defmodule Vxpipe.Console.Test.ManagedPhoneCall do
   def configure(c, options \\ []) do
     prepare = Keyword.get(options, :prepare_endpoint, &Function.identity/1)
     verify = Keyword.get(options, :verify, &check_private/2)
+    carrier = Keyword.get(options, :carrier_mode, "observer")
     mount = Endpoint.config(:gateway_mount)
     engine = Application.fetch_env!(:vxpipe_call_engine, CallEngine.Application)
 
@@ -55,7 +56,7 @@ defmodule Vxpipe.Console.Test.ManagedPhoneCall do
     configure_speech()
 
     {public, private} = :crypto.generate_key(:eddsa, :ed25519)
-    carrier_token = "observer:#{:erlang.pid_to_list(self())}"
+    carrier_token = "#{carrier}:#{:erlang.pid_to_list(self())}"
 
     assert {:ok, _} =
              ProviderCredentials.provision(

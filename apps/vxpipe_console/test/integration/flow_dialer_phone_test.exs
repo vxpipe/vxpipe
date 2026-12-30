@@ -13,7 +13,7 @@ defmodule Vxpipe.Console.Integration.FlowDialerPhoneTest do
   @sound "https://example.invalid/dialer-phone.wav"
 
   setup tags do
-    ctx = configure(setup_editor(), Map.get(tags, :fail?, false))
+    ctx = configure(setup_editor(), fail?: Map.get(tags, :fail?, false))
     saved(ctx, phone_source(Map.get(tags, :route, :direct)))
   end
 
