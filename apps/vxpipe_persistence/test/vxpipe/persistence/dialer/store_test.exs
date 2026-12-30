@@ -163,6 +163,28 @@ defmodule Vxpipe.Persistence.Dialer.StoreTest do
     assert {:error, :not_found} = Store.fetch(Repo, ctx.scope, ready.id, clock([3599, 3600]))
   end
 
+  test "a hangup crossing the cutoff cannot extend or recreate a run", ctx do
+    {:ok, ready} = Store.issue(Repo, ctx.scope, ctx.draft, @now)
+    {:ok, run, :new} = Store.reserve(Repo, ctx.scope, ready.id, "owner", @now)
+    {:ok, active} = Store.activate(Repo, run, "room", "inc", @now)
+
+    # First the stop crosses the cutoff while acquiring the row lock.
+    assert {:error, :not_found} =
+             Store.stop(Repo, ctx.scope, ready.id, :hangup, clock([3599, 3600]))
+
+    assert Repo.get!(DialerRun, ready.id).state == :active
+
+    # In the opposite order, hangup wins but teardown is still pending.
+    assert {:ok, %{state: :stopping, reason: :hangup}} =
+             Store.stop(Repo, ctx.scope, ready.id, :hangup, at(3599))
+
+    assert {:error, :not_found} = Store.finish(Repo, active, :disconnected, clock([3599, 3600]))
+    assert {:ok, 1} = Store.purge(Repo, at(3600), 1)
+    assert {:error, :not_found} = Store.stop(Repo, ctx.scope, ready.id, :hangup, at(3600))
+    assert {:error, :not_found} = Store.finish(Repo, active, :disconnected, at(3601))
+    refute Repo.get(DialerRun, ready.id)
+  end
+
   test "only an active owner can replace earlier reviews for its own editor across revisions",
        ctx do
     finish = fn scope ->

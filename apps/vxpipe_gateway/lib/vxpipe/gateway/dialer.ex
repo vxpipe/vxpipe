@@ -5,7 +5,7 @@ defmodule Vxpipe.Gateway.Dialer do
   """
   alias Vxpipe.CallEngine
   alias Vxpipe.Calls.Dialer.{Control, Run, Usage}
-  alias Vxpipe.Gateway.Dialer.{Observer, Owner}
+  alias Vxpipe.Gateway.Dialer.{MediaCleanup, Observer, Owner}
 
   defdelegate prepare(scope, options), to: Control
 
@@ -235,9 +235,9 @@ defmodule Vxpipe.Gateway.Dialer do
 
   @doc false
   def local(run_id, operation) do
-    case Registry.lookup(__MODULE__.Registry, run_id) do
-      [{pid, _}] -> GenServer.call(pid, operation, 8_000)
-      [] -> {:error, :owner_lost}
+    case owner(run_id) do
+      nil -> {:error, :owner_lost}
+      pid -> GenServer.call(pid, operation, 8_000)
     end
   catch
     :exit, _ -> {:error, :unavailable}
@@ -271,15 +271,19 @@ defmodule Vxpipe.Gateway.Dialer do
 
   @doc false
   def reap(run) do
-    case Registry.lookup(__MODULE__.Registry, run.run_id) do
-      [{pid, _}] -> GenServer.cast(pid, {:reap, run.id})
-      [] -> orphaned(run)
+    case owner(run.run_id) do
+      nil -> orphaned(run)
+      pid -> GenServer.cast(pid, {:reap, run.id})
     end
   end
 
+  defp owner(id), do: GenServer.whereis({:via, Registry, {__MODULE__.Registry, id}})
+
   defp orphaned(%{room_id: nil}), do: :retired
 
-  defp orphaned(run) do
+  defp orphaned(run), do: MediaCleanup.confirm(run, retire_room(run))
+
+  defp retire_room(run) do
     tenant = run.draft.tenant_key
 
     case CallEngine.monitor_room_completion(tenant, run.room_id, run.incarnation_id) do

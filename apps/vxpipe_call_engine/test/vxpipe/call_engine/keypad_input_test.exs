@@ -28,6 +28,12 @@ defmodule Vxpipe.CallEngine.KeypadInputTest do
     assert {:error, :room_unavailable} =
              CallEngine.keypad_input(tenant, room, "stale", "caller", "1", event)
 
+    assert {:error, :room_unavailable} =
+             CallEngine.dialer_activation(tenant, room, "stale", "caller", "browser")
+
+    assert {:error, :invalid_keypad_input} =
+             CallEngine.dialer_activation(tenant, room, incarnation, "caller", "browser")
+
     assert :ok = CallEngine.end_call(tenant, room, incarnation)
 
     assert {:error, :room_unavailable} =

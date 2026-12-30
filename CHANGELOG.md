@@ -4,11 +4,14 @@
 
 ### Added
 
-- Try a saved incoming flow from **Dialer** in the flow editor. Talk through
+- [Test an incoming draft](docs/en/usage/flows/index.md#test-an-incoming-draft)
+  from **Dialer** in the flow editor. Talk through
   your browser, press keys to navigate menus, and follow the transcript,
-  variables and transfers as they happen. Changes save as a draft before
-  dialing. Test calls stay out of Calls and expire one hour after they start.
-  Configured integrations and phone transfers can have real effects.
+  variables and transfers as they happen. Choose **End call** to review
+  the result, then try another draft. Changes save before dialing.
+  Test calls stay out of Calls and expire one hour after creation.
+  Staff phones can ring, models can incur charges, and tools can update
+  external systems.
   [Signed webhooks](docs/en/usage/integrations.md#verify-a-delivery)
   identify the draft and include the deadline for a response.
 - Try a prerelease with its exact container image tag, such as

@@ -3,8 +3,49 @@
 (() => {
   const probe = window.structuredProbe;
   const dialer = window.dialerProbe = { microphones: [], sinks: [] };
+  // Count subscriptions and scan for private briefing markers without
+  // retaining response bodies, session material or request headers.
+  dialer.watchTraffic = markers => {
+    dialer.subscriptions = dialer.observations = 0;
+    dialer.leaked = false;
+    dialer.containsPrivate = text => markers.some(marker => text.includes(marker));
+    for (const kind of ["WebSocket", "EventSource"]) {
+      window[kind] = new Proxy(window[kind], {
+        construct(Target, args) {
+          dialer.subscriptions++;
+          return Reflect.construct(Target, args);
+        },
+      });
+    }
+    const fetch = window.fetch;
+    window.fetch = async (...args) => {
+      const briefing = dialer.briefing;
+      const afterHandshake = probe.events.some(event => event.type === "bot-ready");
+      const response = await fetch(...args);
+      const path = new URL(response.url).pathname;
+      if (path.includes("/dialer/")) {
+        const content = await response.clone().text();
+        if (dialer.containsPrivate(content)) dialer.leaked = true;
+        if (afterHandshake && response.ok && path.endsWith("/dialer/status")) {
+          const status = JSON.parse(content);
+          dialer.menuReady = status.media === "connected" && status.ready === true && !!status.activation_id;
+        }
+        if (response.ok && path.endsWith("/dialer/observe")) {
+          dialer.observations++;
+          if (briefing) dialer.inspectedBriefing = true;
+        }
+      }
+      return response;
+    };
+  };
   const getMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   navigator.mediaDevices.getUserMedia = async constraints => {
+    if (dialer.holdPermission) {
+      dialer.holdPermission = false;
+      const allowed = await new Promise(resolve => { dialer.answer = resolve; });
+      delete dialer.answer;
+      if (!allowed) throw new DOMException("Test microphone refusal", "NotAllowedError");
+    }
     const stream = await getMedia(constraints);
     dialer.microphones.push(...stream.getAudioTracks());
     return stream;

@@ -20,7 +20,7 @@ type Events = {
   confirmed(binding: ReviewBinding): void;
   active(): void;
   ending(): void;
-  terminal(reason: string | null): void;
+  terminal(reason: string | null, requestedHangup: boolean): void;
 };
 
 /** The microphone, peer and keypad share a lifetime. Inspection can outlive them. */
@@ -35,17 +35,19 @@ export function callerAttempt(api: DialerApi, acquire: typeof openBrowserMedia, 
   let offered = false;
   let menu: string | undefined;
   let ended = false;
+  let requestedHangup = false;
 
   function terminal(reason: string | null) {
     if (ended) return;
     ended = true;
     local.abort();
     keys = media = prepared = control = undefined;
-    events.terminal(reason);
+    events.terminal(reason, requestedHangup);
   }
 
   function stop(error?: string) {
     if (ended || signal.aborted) return;
+    requestedHangup = !!keys && error === undefined;
     if (control) control.stop(keys ? "hangup" : "cancelled", error);
     else {
       if (prepared) void api.leave(prepared.requestId, "cancelled").catch(() => undefined);

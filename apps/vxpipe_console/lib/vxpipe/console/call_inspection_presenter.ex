@@ -23,7 +23,12 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
   }
 
   alias Vxpipe.Calls.Dialer.Inspection
-  alias Vxpipe.Console.{CallInspectionGuardrails, CallInspectionResult}
+
+  alias Vxpipe.Console.{
+    CallInspectionAudioQuality,
+    CallInspectionGuardrails,
+    CallInspectionResult
+  }
 
   @tool_kinds [
     :tool_call_started,
@@ -104,28 +109,8 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
       "metrics_availability" => metrics_availability,
       "completeness" => completeness(result.history.archive_status)
     }
-    |> put_quality(result.audio_quality)
+    |> CallInspectionAudioQuality.put(result.audio_quality)
     |> Vxpipe.Console.InspectionActivity.project(result)
-  end
-
-  @quality_fields ~w(participant_id leg_id stream_epoch direction observation transport codec
-    partial stale final expected missing jitter_ms peak_jitter_ms underruns missing_audio_ms buffer)a
-
-  defp put_quality(response, :unavailable),
-    do: Map.put(response, "audio_quality_unavailable", true)
-
-  defp put_quality(response, []), do: response
-
-  defp put_quality(response, streams) do
-    rows =
-      Enum.map(streams, fn stream ->
-        stream
-        |> Map.take(@quality_fields)
-        |> Map.new(fn {key, value} -> {Atom.to_string(key), value} end)
-        |> Map.put("duration_ms", stream.end_ms - stream.start_ms)
-      end)
-
-    Map.put(response, "audio_quality", rows)
   end
 
   defp recording_details(result, "recorded") do

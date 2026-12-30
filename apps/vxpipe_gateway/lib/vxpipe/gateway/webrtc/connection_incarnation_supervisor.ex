@@ -4,6 +4,7 @@ defmodule Vxpipe.Gateway.WebRTC.ConnectionIncarnationSupervisor do
   use Supervisor
 
   alias Vxpipe.Gateway.{CallCleanup, CallCleanupSupervisor, Session}
+  alias Vxpipe.Gateway.Dialer.MediaCleanup
   alias Vxpipe.Gateway.Session.Snapshot
   alias Vxpipe.Gateway.WebRTC.{Connection, ConnectionPeerSupervisor}
 
@@ -62,8 +63,10 @@ defmodule Vxpipe.Gateway.WebRTC.ConnectionIncarnationSupervisor do
     [Supervisor.child_spec({Task, watch}, restart: :temporary, significant: true)]
   end
 
-  defp register_cleanup(%Snapshot{dialer: {_, proof}, admission_owner: session}),
-    do: Session.track_transport(session, proof)
+  defp register_cleanup(%Snapshot{dialer: {_, proof}, admission_owner: session} = snapshot) do
+    with :ok <- MediaCleanup.register(:transport, snapshot),
+         do: Session.track_transport(session, proof)
+  end
 
   defp register_cleanup(session) do
     case Snapshot.cleanup_binding(session) do

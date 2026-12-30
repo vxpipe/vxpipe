@@ -28,7 +28,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaSessionTest do
   @automatic_bitrate -1_000
   @signal_voice 3_001
 
-  for provider <- [:telnyx, :twilio] do
+  for {provider, webhook_copy?} <- [telnyx: true, twilio: false] do
     test "#{provider} forwards caller stream DTMF only for the selected source" do
       provider = unquote(provider)
       plan = compile_plan()
@@ -51,7 +51,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaSessionTest do
         CallAdmission.handle_live_event([], claim, activation, self(), event)
       end
 
-      if provider == :telnyx do
+      if unquote(webhook_copy?) do
         assert :ok =
                  dispatch.(claim, %{event | stream_id: nil, provider_event_id: "webhook-copy"})
       end

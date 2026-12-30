@@ -36,7 +36,7 @@ defmodule Vxpipe.Console.Integration.FlowDialerExpiryTest do
     :ok = :telemetry.attach(id, @event, &__MODULE__.report/4, self())
     on_exit(fn -> :telemetry.detach(id) end)
     source = put_in(direct(), [:participants, "desk", :connection, :ring_timeout_ms], 60_000)
-    ctx = saved(ctx, source)
+    ctx = saved(ctx, Map.put(source, :limits, %{max_duration_ms: 86_400_000}))
 
     %{
       ctx
@@ -51,6 +51,7 @@ defmodule Vxpipe.Console.Integration.FlowDialerExpiryTest do
     @mode mode
     test "an unresponsive #{@mode} carrier cannot hold a room or keep its private data", ctx do
       %{run: run, dial: dial, leg: leg} = call = dial(ctx)
+      assert run.draft.max_duration_ms == 86_400_000
       assert DateTime.diff(run.expires_at, run.created_at, :microsecond) == 3_600_000_000
       assert dial.limits.answered + dial.limits.ring + 5 < @left
       assert Repo.get!(DialerTransfer, dial.leg_id).run_id == run.run_id

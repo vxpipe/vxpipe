@@ -14,6 +14,7 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
   alias Vxpipe.Gateway.AudioQuality.Observer
   alias Vxpipe.Gateway.Media.STSInput
   alias Vxpipe.Gateway.WebRTC.Connection.Readiness
+  alias Vxpipe.Gateway.WebRTC.Connection.RTVIOutput
   alias Vxpipe.Gateway.WebRTC.Connection.SourceAudio
   alias Vxpipe.Gateway.WebRTC.Connection.SourceCutover
   alias Vxpipe.Gateway.WebRTC.SourceReceiver
@@ -34,7 +35,7 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
     ToolCallStarted
   }
 
-  alias Vxpipe.Gateway.RTVI.{ToolProjection, TurnState}
+  alias Vxpipe.Gateway.RTVI.TurnState
 
   alias Vxpipe.Gateway.WebRTC.{
     ConnectionPeerSupervisor,
@@ -495,7 +496,7 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
         {:vxpipe_event, %TextOutput{connection_id: connection_id} = event},
         %{connection_id: connection_id} = state
       ) do
-    {:noreply, project_turn_event(event, state)}
+    {:noreply, RTVIOutput.project_turn(event, state)}
   end
 
   def handle_info(
@@ -506,7 +507,7 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
              event.incarnation_id == session.incarnation_id do
     # Transcript routing may include other listeners; spoken-turn progress belongs
     # to the originating connection and must not occupy this listener's turn queue.
-    send_event(event, state)
+    RTVIOutput.send_event(event, state)
     {:noreply, state}
   end
 
@@ -514,35 +515,35 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
         {:vxpipe_event, %AgentSpeechStarted{connection_id: connection_id} = event},
         %{connection_id: connection_id} = state
       ) do
-    {:noreply, project_turn_event(event, state)}
+    {:noreply, RTVIOutput.project_turn(event, state)}
   end
 
   def handle_info(
         {:vxpipe_event, %AgentSpeechProgressed{connection_id: connection_id} = event},
         %{connection_id: connection_id} = state
       ) do
-    {:noreply, project_turn_event(event, state)}
+    {:noreply, RTVIOutput.project_turn(event, state)}
   end
 
   def handle_info(
         {:vxpipe_event, %AgentTurnCompleted{connection_id: connection_id} = event},
         %{connection_id: connection_id} = state
       ) do
-    {:noreply, project_turn_event(event, state)}
+    {:noreply, RTVIOutput.project_turn(event, state)}
   end
 
   def handle_info(
         {:vxpipe_event, %AgentTurnInterrupted{connection_id: connection_id} = event},
         %{connection_id: connection_id} = state
       ) do
-    {:noreply, project_turn_event(event, state)}
+    {:noreply, RTVIOutput.project_turn(event, state)}
   end
 
   def handle_info(
         {:vxpipe_event, %AgentTurnFailed{connection_id: connection_id} = event},
         %{connection_id: connection_id} = state
       ) do
-    send_event(event, state)
+    RTVIOutput.send_event(event, state)
     {:noreply, state}
   end
 
@@ -556,7 +557,7 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
              ToolCallFailed,
              ToolCallCancelled
            ] and event.connection_id == connection_id do
-    send_tool_event(event, state)
+    RTVIOutput.send_tool(event, state)
     {:noreply, state}
   end
 
@@ -564,7 +565,7 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
         {:vxpipe_event, %ParticipantTurnStarted{connection_id: connection_id} = event},
         %{connection_id: connection_id} = state
       ) do
-    send_event(event, state)
+    RTVIOutput.send_event(event, state)
     {:noreply, state}
   end
 
@@ -574,7 +575,7 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
       )
       when event.tenant_id == session.tenant_id and event.room_id == session.room_id and
              event.incarnation_id == session.incarnation_id do
-    send_event(event, state)
+    RTVIOutput.send_event(event, state)
     {:noreply, state}
   end
 
@@ -582,13 +583,13 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
         {:vxpipe_event, %ParticipantTurnCompleted{connection_id: connection_id} = event},
         %{connection_id: connection_id} = state
       ) do
-    send_event(event, state)
+    RTVIOutput.send_event(event, state)
     {:noreply, state}
   end
 
   def handle_info({:vxpipe_transfer_progress, attempt_id, progress}, state) do
     TransferSideband.send_progress(attempt_id, progress, state)
-    send_encoded(RTVICodec.encode_transfer_progress(attempt_id, progress), state)
+    RTVIOutput.transfer_progress(attempt_id, progress, state)
     {:noreply, state}
   end
 
@@ -662,44 +663,6 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
     do: send(owner, {:dialer_media, proof, self(), state.connection_id, event})
 
   defp notify_dialer(_, _), do: :ok
-
-  defp send_event(event, state) do
-    with channel_ref when not is_nil(channel_ref) <- state.rtvi_channel_ref,
-         {:ok, message} <- RTVICodec.encode_event(event) do
-      :ok = PeerConnection.send_data(state.peer_connection, channel_ref, message)
-    end
-  end
-
-  defp send_tool_event(event, state) do
-    with channel_ref when not is_nil(channel_ref) <- state.rtvi_channel_ref,
-         {:ok, message} <- ToolProjection.encode(event, state.session.tool_visibility) do
-      :ok = PeerConnection.send_data(state.peer_connection, channel_ref, message)
-    end
-  end
-
-  defp project_turn_event(event, state) do
-    {rtvi_turn_state, actions} = TurnState.project(state.rtvi_turn_state, event)
-    state = %{state | rtvi_turn_state: rtvi_turn_state}
-    Enum.each(actions, &send_turn_action(&1, state))
-    state
-  end
-
-  defp send_turn_action({:event, event}, state), do: send_event(event, state)
-
-  defp send_turn_action({:spoken_progress, output, event_id, status}, state) do
-    send_encoded(RTVICodec.encode_spoken_progress(output, event_id, status), state)
-  end
-
-  defp send_turn_action({:interruption_context, event}, state) do
-    send_encoded(RTVICodec.encode_interruption_context(event), state)
-  end
-
-  defp send_encoded(encoded, state) do
-    with channel_ref when not is_nil(channel_ref) <- state.rtvi_channel_ref,
-         {:ok, message} <- encoded do
-      :ok = PeerConnection.send_data(state.peer_connection, channel_ref, message)
-    end
-  end
 
   defp call(connection_id, message) do
     case Registry.lookup(Vxpipe.Gateway.WebRTC.Registry, {:connection, connection_id}) do

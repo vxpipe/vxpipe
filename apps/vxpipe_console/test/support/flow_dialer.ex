@@ -29,9 +29,9 @@ defmodule Vxpipe.Console.Test.FlowDialer do
     Tenant
   }
 
-  def setup_editor do
+  def setup_editor(sandbox_options \\ []) do
     if is_nil(Process.whereis(Repo)), do: start_supervised!(Repo)
-    sandbox = Ecto.Adapters.SQL.Sandbox.start_owner!(Repo, shared: true)
+    sandbox = Ecto.Adapters.SQL.Sandbox.start_owner!(Repo, [shared: true] ++ sandbox_options)
     on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(sandbox) end)
 
     options = [
@@ -143,9 +143,9 @@ defmodule Vxpipe.Console.Test.FlowDialer do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "test:scripted"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{

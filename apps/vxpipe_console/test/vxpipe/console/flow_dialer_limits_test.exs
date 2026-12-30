@@ -2,10 +2,17 @@ defmodule Vxpipe.Console.FlowDialerLimitsTest do
   use ExUnit.Case, async: false
   import Vxpipe.Console.Test.FlowDialer
 
-  alias Vxpipe.Calls.{Administration, PublicId}
+  alias Vxpipe.Calls.{Administration, ProviderCredentials, PublicId}
   alias Vxpipe.Calls.Dialer.{Control, Scope}
   alias Vxpipe.Gateway.Dialer
-  alias Vxpipe.Persistence.{IdentitySessionStore, Repo}
+
+  alias Vxpipe.Persistence.{
+    CredentialKeyring,
+    IdentitySessionStore,
+    ProviderCredentialStore,
+    Repo
+  }
+
   alias Vxpipe.Persistence.Schema.{DialerRun, IdentityMembership, Tenant}
 
   @moduletag capture_log: true
@@ -45,6 +52,34 @@ defmodule Vxpipe.Console.FlowDialerLimitsTest do
     :ok = IdentitySessionStore.revoke_one(ctx.digest, DateTime.utc_now())
     assert {:error, :forbidden} = Dialer.start(ctx.scope, pending.id, ctx.options)
     assert Repo.get!(DialerRun, pending.id).run_id == nil
+  end
+
+  test "a model credential withdrawn or rebound during permission cannot start the call", c do
+    {:ok, ring} = CredentialKeyring.new("editor", %{"editor" => :crypto.strong_rand_bytes(32)})
+    repo = {ProviderCredentialStore, [repo: Repo, keyring: ring]}
+    options = Keyword.put(c.options, :provider_credential_repository, repo)
+
+    provision = fn ->
+      payload = %{"api_key" => Base.url_encode64(:crypto.strong_rand_bytes(32))}
+      ProviderCredentials.provision(c.tenant, "google", "desk", "api_key", payload, options)
+    end
+
+    {:ok, original} = provision.()
+    model = %{provider: "google", model: "gemini-2.5-flash", credential_name: "desk"}
+    draft = put_in(source(), [:defaults, :capabilities, :llm], model)
+    ctx = saved(%{c | options: options}, draft)
+    assert {:ok, pending} = Dialer.prepare(ctx.scope, options)
+    assert :ok = ProviderCredentials.delete(c.tenant, original.id, options)
+
+    assert {:error, %{code: :provider_credential_unavailable}} =
+             Dialer.start(ctx.scope, pending.id, options)
+
+    assert Repo.get!(DialerRun, pending.id).run_id == nil
+    {:ok, replacement} = provision.()
+    refute replacement.id == original.id
+    assert {:error, :stale_bindings} = Dialer.start(ctx.scope, pending.id, options)
+    assert Repo.get!(DialerRun, pending.id).run_id == nil
+    assert {:ok, _fresh} = Dialer.prepare(ctx.scope, options)
   end
 
   test "the same editor can test in another tenant and a coworker can test the same flow", c do

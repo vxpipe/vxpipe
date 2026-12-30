@@ -6,8 +6,9 @@ sidebar:
 ---
 
 Callers can press keys to transfer a call or set a boolean variable. Staff on a
-phone can use keys to transfer the caller. For an incoming flow, use **Dialer**
-in the flow editor to try the caller's keys in your browser before publishing.
+phone can use keys to transfer the caller. For an incoming flow, use
+[Dialer](index.md#test-an-incoming-draft) in the flow editor to try the
+caller's keys in your browser before publishing.
 A transfer can ring a real staff phone, even in a draft.
 
 ## Entry keypad menu

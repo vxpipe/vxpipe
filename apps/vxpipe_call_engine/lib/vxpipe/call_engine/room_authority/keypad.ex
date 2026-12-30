@@ -8,10 +8,17 @@ defmodule Vxpipe.CallEngine.RoomAuthority.Keypad do
   alias Vxpipe.CallEngine.RoomAuthority.Entry.Input, as: EntryInput
   alias Vxpipe.CallEngine.Tool.ParticipantTransfer.Request
 
-  def binding(state, participant, connection) do
-    if attached?(state, participant, connection),
-      do: {:ok, activation(RoomAuthority.active_participant(state), state)},
-      else: {:error, :invalid_keypad_input}
+  def binding(state, incarnation, participant, connection) do
+    cond do
+      incarnation != state.snapshot.incarnation_id ->
+        {:error, :room_unavailable}
+
+      attached?(state, participant, connection) ->
+        {:ok, activation(RoomAuthority.active_participant(state), state)}
+
+      true ->
+        {:error, :invalid_keypad_input}
+    end
   end
 
   # A human receiver has no model activation. Its attachment changes on each
@@ -78,9 +85,16 @@ defmodule Vxpipe.CallEngine.RoomAuthority.Keypad do
   end
 
   def handle(command, state) do
-    if authorized?(command, state),
-      do: dispatch(command, state),
-      else: {:reply, {:error, :invalid_keypad_input}, state}
+    cond do
+      command.incarnation_id != state.snapshot.incarnation_id ->
+        {:reply, {:error, :room_unavailable}, state}
+
+      authorized?(command, state) ->
+        dispatch(command, state)
+
+      true ->
+        {:reply, {:error, :invalid_keypad_input}, state}
+    end
   end
 
   def stale?(source, active, expected, actual),

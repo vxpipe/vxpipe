@@ -67,6 +67,55 @@ text-call starting point; supply the selected provider credential before saving.
 The [Platform API](../platform-api.md#tenants-flows-and-provider-catalogs) and
 [Platform MCP](../platform-mcp.md) save and publish the same source.
 
+## Test an incoming draft
+
+Open an incoming flow and select **Dialer**. You need permission to edit the
+flow in this tenant. You can try it before publishing, even if you have no
+access to Calls or diagnostics. You can have one test call at a time in each
+tenant, including across tabs and flows.
+
+**Check the destinations first.** Your browser takes the caller's place.
+The rest of the flow runs with the configured services. A staff phone or SIP
+extension can ring as soon as the call connects. Models and telephony can
+incur charges, and [data requests](in-call-data-requests.md) and
+[tools](calling-tools.md) can change records in other systems. Use test
+destinations if you want to avoid contacting real people or updating live data.
+Outgoing flows and staff who answer in a browser are unsupported in the dialer.
+
+1. Check the caller in the header. **WebRTC** has no caller phone number.
+   For an incoming phone or SIP connection, the simulated caller is
+   `+1234567890`. The receiving line or extension stays as configured.
+2. Select **Start call**. The editor saves any changes as a draft and checks
+   that revision. Allow microphone access when your browser asks. You can
+   cancel while waiting. The dialer waits for permission before it fetches
+   a wait sound or connects the call.
+3. Speak or use the [keypad](keypad-menus.md#keypad-presses-during-a-call).
+   Watch **Conversation** and **Variables** to check what the flow did.
+   For example, if an agent's keypad maps **1** to
+   `service_request.callback_requested`, press **1** and check that the
+   variable changes to `true`.
+4. Switch to **Editor** to inspect or edit the graph during the call. The
+   current call keeps its original revision. Mute the microphone and turn
+   off the speaker independently. If your browser blocks playback, choose
+   **Enable sound**. The opening and menu timer keep running while sound
+   is blocked, so the flow can transfer or hang up before you hear it.
+5. Select **End call** to review the result. Switch away and back to see
+   **Previous call**, or select **Call again** to try another revision.
+   A new connection replaces the previous result. If your connection fails,
+   wait for the old call to finish closing before starting another.
+
+Only the originating editor tab can control or review the call. Leaving the
+editor, reloading or losing edit access ends your access to the result.
+Test calls stay out of **Calls** and have no audio recording. A gap in live
+updates can leave an incomplete result.
+
+The usual flow and tenant duration settings apply. Vxpipe ends any remaining
+call and deletes its private data one hour after the test was created,
+including time spent connecting. For example, a test created at 12:00 and
+ended at 12:05 expires at 13:00. That deadline also applies if you're still
+talking. Deletion leaves your saved draft intact. Charges and copies held
+by external services can remain.
+
 ## Direction and entry participant
 
 Select the Entry card to open **Call settings → Connection**. Set the handler,

@@ -232,8 +232,7 @@ defmodule Vxpipe.CallEngine.MediaPolicy.AuthorityTest do
     refute_receive {:media_policy_applied, _, _}
     assert {:error, :already_registered} = Authority.register_enforcer(server, joining)
 
-    monitor = Process.monitor(server)
-    Process.exit(joining, :kill)
+    monitor = kill_monitored_enforcer(server, joining)
 
     assert_receive {:DOWN, ^monitor, :process, ^server,
                     {:media_policy_enforcer_unavailable, ^joining, :killed}},
@@ -458,8 +457,7 @@ defmodule Vxpipe.CallEngine.MediaPolicy.AuthorityTest do
     assert {:ok, %Snapshot{revision: 0}} = Authority.register_enforcer(server, enforcer)
     assert_receive {:media_policy_applied, ^enforcer, %Snapshot{revision: 0}}
 
-    monitor = Process.monitor(server)
-    Process.exit(enforcer, :kill)
+    monitor = kill_monitored_enforcer(server, enforcer)
 
     assert_receive {:DOWN, ^monitor, :process, ^server,
                     {:media_policy_enforcer_unavailable, ^enforcer, :killed}},
@@ -495,8 +493,7 @@ defmodule Vxpipe.CallEngine.MediaPolicy.AuthorityTest do
     server = start_authority(plan(%{}))
     enforcer = start_enforcer()
     assert {:ok, _} = Authority.register_connection_enforcer(server, enforcer, self())
-    monitor = Process.monitor(server)
-    Process.exit(enforcer, :kill)
+    monitor = kill_monitored_enforcer(server, enforcer)
 
     assert_receive {:DOWN, ^monitor, :process, ^server,
                     {:media_policy_enforcer_unavailable, ^enforcer, :killed}}
@@ -841,8 +838,7 @@ defmodule Vxpipe.CallEngine.MediaPolicy.AuthorityTest do
     assert_receive {:DOWN, ^owner_monitor, :process, ^owner, :killed}
     assert Authority.snapshot(server) == snapshot
     assert {:ok, _} = Authority.leave(server, "joining")
-    monitor = Process.monitor(server)
-    Process.exit(actor, :kill)
+    monitor = kill_monitored_enforcer(server, actor)
 
     assert_receive {:DOWN, ^monitor, :process, ^server,
                     {:media_policy_enforcer_unavailable, ^actor, :killed}}
@@ -1045,6 +1041,29 @@ defmodule Vxpipe.CallEngine.MediaPolicy.AuthorityTest do
     assert_receive {:DOWN, ^monitor, :process, ^staged, :killed}, 1_000
     assert snapshot.present_participant_ids == MapSet.new(["monitor"])
     assert Authority.snapshot(server) == snapshot
+  end
+
+  defp kill_monitored_enforcer(server, enforcer) do
+    # A kill can overtake a monitor sent by a different process. Confirm both
+    # monitors before the kill so :noproc cannot hide the actual exit reason.
+    monitor = Process.monitor(server)
+    deadline = System.monotonic_time(:millisecond) + 1_000
+    await_monitor(server, self(), deadline)
+    await_monitor(enforcer, server, deadline)
+    Process.exit(enforcer, :kill)
+    monitor
+  end
+
+  defp await_monitor(target, watcher, deadline) do
+    {:monitored_by, watchers} = Process.info(target, :monitored_by)
+
+    unless watcher in watchers do
+      assert System.monotonic_time(:millisecond) < deadline,
+             "Expected #{inspect(watcher)} to monitor #{inspect(target)}"
+
+      :erlang.yield()
+      await_monitor(target, watcher, deadline)
+    end
   end
 
   defp private_scope(owner),

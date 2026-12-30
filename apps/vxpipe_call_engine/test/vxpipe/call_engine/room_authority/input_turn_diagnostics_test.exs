@@ -1,13 +1,8 @@
 defmodule Vxpipe.CallEngine.RoomAuthority.InputTurnDiagnosticsTest do
   use ExUnit.Case, async: false
 
-  setup do
-    Vxpipe.CallEngine.TestCallSettings.start!(__MODULE__)
-    :ok
-  end
-
   alias Vxpipe.CallEngine.Archive.Recorder
-  alias Vxpipe.CallEngine.Diagnostics.{CaptureHandoff}
+  alias Vxpipe.CallEngine.Diagnostics.{CallSettings, CaptureHandoff}
   alias Vxpipe.CallEngine.Event.{ParticipantTurnStarted, ParticipantTurnCompleted}
   alias Vxpipe.CallEngine.Provider.SpeechToText.Signal
   alias Vxpipe.CallEngine.Room.Snapshot
@@ -23,10 +18,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurnDiagnosticsTest do
   }
 
   setup do
-    {:ok, handoff} =
-      CaptureHandoff.new(self(), settings: Vxpipe.CallEngine.TestCallSettings.get(__MODULE__))
-
-    %{handoff: handoff}
+    settings = CallSettings.new(%{enabled: true, revision: 1})
+    {:ok, handoff} = CaptureHandoff.new(self(), settings: settings)
+    %{handoff: handoff, settings: settings}
   end
 
   test "accepted completion links exact allocation and turn refs to room IDs without response text",
@@ -124,12 +118,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurnDiagnosticsTest do
     refute_received {:vxpipe_diagnostic_capture, _, _, _, _}
   end
 
-  test "saturation cannot prevent normal completion", _ctx do
-    {:ok, handoff} =
-      CaptureHandoff.new(self(),
-        settings: Vxpipe.CallEngine.TestCallSettings.get(__MODULE__),
-        maximum_count: 1
-      )
+  test "saturation cannot prevent normal completion", ctx do
+    {:ok, handoff} = CaptureHandoff.new(self(), settings: ctx.settings, maximum_count: 1)
 
     assert :ok = CaptureHandoff.offer(handoff, {:reset, 0, :partial_start, 0})
     signal = %{turn_started(0) | allocation_generation: make_ref(), turn_ref: make_ref()}
@@ -143,12 +133,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurnDiagnosticsTest do
     assert %{overflow: 1, pending_count: 1} = CaptureHandoff.stats(handoff)
   end
 
-  test "unowned capture never receives evidence" do
+  test "unowned capture never receives evidence", ctx do
     {:ok, unowned} =
-      CaptureHandoff.new(self(),
-        settings: Vxpipe.CallEngine.TestCallSettings.get(__MODULE__),
-        owner: Process.whereis(:init)
-      )
+      CaptureHandoff.new(self(), settings: ctx.settings, owner: Process.whereis(:init))
 
     for current <- [state(self()), %{state(self()) | text_capability: nil}] do
       handoff = unowned
@@ -404,12 +391,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurnDiagnosticsTest do
     refute_received {:vxpipe_diagnostic_capture, _, _, {:response_landmark, _, _, _, _, _}, _}
   end
 
-  test "full diagnostic queues cannot suppress text or relabel a later sentence as first" do
-    {:ok, handoff} =
-      CaptureHandoff.new(self(),
-        settings: Vxpipe.CallEngine.TestCallSettings.get(__MODULE__),
-        maximum_count: 1
-      )
+  test "full diagnostic queues cannot suppress text or relabel a later sentence as first", ctx do
+    {:ok, handoff} = CaptureHandoff.new(self(), settings: ctx.settings, maximum_count: 1)
 
     {state, command} = response_turn(handoff)
     assert :ok = CaptureHandoff.offer(handoff, {:reset, 0, :partial_start, 0})

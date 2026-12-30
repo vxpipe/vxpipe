@@ -10,6 +10,7 @@ defmodule Vxpipe.Gateway.Dialer.Admission do
   alias Vxpipe.Calls.Dialer.{Control, Meter, Run}
   alias Vxpipe.Gateway.{Dialer, SessionSupervisor}
   alias Vxpipe.Gateway.CallAdmission.CallEngineOptions
+  alias Vxpipe.Gateway.Dialer.MediaCleanup
   alias Vxpipe.Gateway.Telephony.OutgoingLegConnector
 
   @derive {Inspect, only: []}
@@ -176,7 +177,8 @@ defmodule Vxpipe.Gateway.Dialer.Admission do
       if session,
         do: DynamicSupervisor.terminate_child(SessionSupervisor, session.admission_owner)
 
-      CallEngine.hangup_call(room.tenant_id, room.room_id, room.incarnation_id)
+      _ = CallEngine.hangup_call(room.tenant_id, room.room_id, room.incarnation_id)
+      MediaCleanup.stop_transport(room)
     end)
   catch
     :exit, _ -> :ok

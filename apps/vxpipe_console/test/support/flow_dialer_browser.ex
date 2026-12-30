@@ -85,12 +85,14 @@ defmodule Vxpipe.Console.Test.FlowDialerBrowser do
   defp configure(ctx) do
     {:ok, ring} = CredentialKeyring.new("editor", %{"editor" => :crypto.strong_rand_bytes(32)})
 
+    # A phone scenario has already provisioned its services with a test keyring.
     options =
-      Keyword.merge(ctx.options,
+      [
         provider_credential_repository: {ProviderCredentialStore, [repo: Repo, keyring: ring]},
         admin_repository: {AdminStore, Repo},
         telephony_service_repository: {TelephonyServiceStore, [repo: Repo, keyring: ring]}
-      )
+      ]
+      |> Keyword.merge(ctx.options)
 
     settings = Application.fetch_env!(:vxpipe_call_engine, CallEngine.Application)
     original = Application.fetch_env!(:vxpipe_calls, Calls)
@@ -142,6 +144,18 @@ defmodule Vxpipe.Console.Test.FlowDialerBrowser do
 
   def click(command, label),
     do: command.(["find", "role", "button", "click", "--name", label, "--exact"])
+
+  def revoke_editing(ctx) do
+    import Ecto.Query, only: [from: 2]
+    alias Vxpipe.Persistence.Schema.IdentityRolePermission
+
+    {1, _} =
+      Repo.delete_all(
+        from(grant in IdentityRolePermission,
+          where: grant.role_id == ^ctx.role.id and grant.permission_key == "flows.write"
+        )
+      )
+  end
 
   def evaluate(command, expression), do: command.(["eval", expression])
   def wait_for(command, condition), do: command.(["wait", "--fn", condition])

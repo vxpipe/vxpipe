@@ -66,7 +66,7 @@ export function dialerSession(bind: ReturnType<typeof dialerClient>, acquire = o
         attached = true;
         replaceReview(status);
       },
-      terminal(reason) {
+      terminal(reason, requestedHangup) {
         if (current !== attempt) return;
         attempt = undefined;
         if (reason === "revoked") { clear(denied); return; }
@@ -80,7 +80,10 @@ export function dialerSession(bind: ReturnType<typeof dialerClient>, acquire = o
           update({error: expired}, idle);
           return;
         }
-        update({phase: "ended", error: message(reason, true), interrupted: false, keyStatus: undefined, playbackBlocked: false});
+        // End call closes the peer immediately. Gateway can observe that
+        // disconnect before the stop request arrives. Keep its reason in the review.
+        const error = requestedHangup && reason === "disconnected" ? undefined : message(reason, true);
+        update({phase: "ended", error, interrupted: false, keyStatus: undefined, playbackBlocked: false});
         review?.finish(reason);
       },
     });
