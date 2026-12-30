@@ -623,7 +623,29 @@ defmodule Vxpipe.Gateway.Telephony.SIP.Owner do
     %{state | media_request: request}
   end
 
-  defp forward_audio(state, _packet), do: state
+  # The playout timer can be ahead of the leg's reply in this mailbox.
+  # A zero-time wait preserves the request on timeout and never delays playout.
+  defp forward_audio(state, packet) do
+    case :gen_server.wait_response(state.media_request, 0) do
+      :timeout ->
+        state
+
+      response ->
+        next = %{state | media_request: nil}
+
+        if resume_media?(
+             response,
+             SourceEpoch.held?(state.source_gate),
+             packet.source_epoch == state.source_epoch
+           ),
+           do: forward_audio(next, packet),
+           else: next
+    end
+  end
+
+  @doc false
+  def resume_media?(response, held?, current?),
+    do: response == {:reply, :ok} and not held? and current?
 
   defp dispatch(state, kind, fields) do
     module = if state.direction == :incoming, do: Leg, else: OutgoingLeg
