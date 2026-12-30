@@ -17,7 +17,7 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
     LegUsage,
     OutgoingLegDialer,
     OutgoingLegIdentity,
-    IngressIdentity,
+    OutgoingLegRegistration,
     KeypadInput,
     OutgoingLegLifecycle,
     InitialLegLifecycle
@@ -303,7 +303,7 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
        when kind in [:outgoing, :answered, :answering_machine, :ended] do
     case identity_from_event(state, event) do
       {:ok, binding} ->
-        case register_and_bind(state, binding) do
+        case OutgoingLegRegistration.bind(state, binding) do
           :ok -> handle_adopted_event(event, binding, succeed(state, :accepted, binding))
           {:error, reason} -> {:reply, {:error, reason}, state}
         end
@@ -321,7 +321,7 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
        when kind in [:outgoing, :answered, :ended] do
     case identity_from_event(state, event) do
       {:ok, binding} ->
-        case register_and_bind(state, binding) do
+        case OutgoingLegRegistration.bind(state, binding) do
           :ok -> handle_adopted_event(event, binding, state)
           {:error, reason} -> {:reply, {:error, reason}, state}
         end
@@ -606,41 +606,8 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
   defp adopt_submission(state, submission) do
     with {:ok, binding} <-
            identity_from_submission(state, submission),
-         :ok <- register_and_bind(state, binding) do
+         :ok <- OutgoingLegRegistration.bind(state, binding) do
       {:ok, binding}
-    end
-  end
-
-  defp register_and_bind(%{carrier_control_id: known}, %MediaBinding{
-         provider_call_control_id: received
-       })
-       when not is_nil(known) and known != received,
-       do: {:error, :telephony_leg_mismatch}
-
-  defp register_and_bind(state, %MediaBinding{} = binding) do
-    key =
-      IngressIdentity.leg_key(
-        state.service.identity,
-        binding.remote_attempt_id || binding.provider_call_leg_id
-      )
-
-    case Registry.register(Vxpipe.Gateway.Telephony.LegRegistry, key, {:outgoing, state.service}) do
-      {:ok, _owner} ->
-        case Vxpipe.Gateway.Telephony.IngressRegistration.register(
-               state.service,
-               binding.provider_call_leg_id,
-               :outgoing
-             ) do
-          {:ok, ingress_keys} ->
-            bind_registered(state, [key | ingress_keys], binding)
-
-          {:error, _reason} ->
-            Registry.unregister(Vxpipe.Gateway.Telephony.LegRegistry, key)
-            {:error, :telephony_leg_already_owned}
-        end
-
-      {:error, {:already_registered, _owner}} ->
-        {:error, :telephony_leg_already_owned}
     end
   end
 
@@ -787,28 +754,6 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
   end
 
   defp release_pending_media(state), do: {:ok, state}
-
-  defp bind_registered(%{cancel_reason: reason}, _keys, _binding) when not is_nil(reason), do: :ok
-
-  defp bind_registered(%{service: %{transport: :direct}}, _keys, _binding), do: :ok
-
-  defp bind_registered(state, keys, binding) do
-    case MediaAdmission.bind(state.media_admission, binding) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        # A verified late callback may be the only source of the control
-        # ID. Retain the identity for cancellation without admitting media.
-        if Staff.keep_for_hangup?(not is_nil(state.dialer), reason) do
-          send(self(), :abandon)
-          :ok
-        else
-          Enum.each(keys, &Registry.unregister(Vxpipe.Gateway.Telephony.LegRegistry, &1))
-          {:error, reason}
-        end
-    end
-  end
 
   defp observe_usage(state, event) do
     %{state | usage: LegUsage.observe(state.usage, event)}
