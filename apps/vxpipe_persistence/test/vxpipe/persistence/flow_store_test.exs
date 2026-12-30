@@ -213,15 +213,20 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
     # Simulate the prior validator having accepted this exact draft.
     assert :ok = FlowStore.update_validation_errors(Repo, tenant.key, id, number, [])
 
-    assert {:ok, old} =
+    assert {:error, :invalid_transcript_sources} =
              FlowStore.publish_revision(Repo, tenant.key, id, number, DateTime.utc_now())
 
+    assert {:ok, %{publication: %{version: 1}}} =
+             FlowStore.publish_revision(Repo, tenant.key, id, number, DateTime.utc_now(), :legacy)
+
+    assert {:ok, old} = FlowStore.fetch_published_revision(Repo, tenant.key, id)
     assert old.validation_errors == []
 
     assert {:error, {:flow_not_publishable, [^issue]}} =
              Flows.publish(tenant.key, id, number, options)
 
     assert {:ok, live} = FlowStore.fetch_published_revision(Repo, tenant.key, id)
+    assert live.publication.version == 1
     assert live.validation_errors == [issue]
     assert live.source == old.source
     assert live.source_digest == old.source_digest

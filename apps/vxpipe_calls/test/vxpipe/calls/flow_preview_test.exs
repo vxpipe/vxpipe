@@ -55,6 +55,18 @@ defmodule Vxpipe.Calls.FlowPreviewTest do
     %{actor: actor, tenant: tenant.key, id: saved.flow_id, options: options, source: source}
   end
 
+  test "isolated previews use the server's current transcript policy without authoring it", ctx do
+    options = Keyword.put(ctx.options, :transcript_policy, :legacy)
+    assert {:ok, preview} = FlowPreview.prepare(ctx.actor, ctx.tenant, ctx.id, 1, options)
+    assert preview.plan.diagnostic
+    assert preview.plan.transcript_policy == :selected
+    assert preview.plan.transcript_sources.caller == :human_stt
+    assert preview.plan.transcript_sources.outputs == %{}
+    refute preview.plan.media_policy.record_audio
+    {_, repository} = ctx.options[:flow_repository]
+    assert Agent.get(repository, &(map_size(&1.calls) == 0 and map_size(&1.tokens) == 0))
+  end
+
   test "an isolated draft replaced during compilation cannot reach the diagnostic room", ctx do
     options =
       Keyword.put(ctx.options, :call_id_generator, fn ->

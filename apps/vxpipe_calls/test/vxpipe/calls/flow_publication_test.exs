@@ -15,7 +15,7 @@ defmodule Vxpipe.Calls.FlowPublicationTest do
 
   test "a selected caller changes the live behavior once for identical Live 3 JSON" do
     flow = live_three()
-    assert :legacy = FlowPublication.current()
+    assert :selected = FlowPublication.current()
     assert {:publish, @legacy} = FlowPublication.decide(flow, nil, nil, :legacy)
     assert :unchanged = FlowPublication.decide(flow, flow, @legacy, :legacy)
     assert {:publish, @selected} = FlowPublication.decide(flow, flow, @legacy, :selected)

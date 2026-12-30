@@ -61,6 +61,42 @@ defmodule Vxpipe.Calls.Dialer.DraftTest do
     %{actor: actor, tenant: tenant.key, id: saved.flow_id, options: options, source: source}
   end
 
+  test "a private dialer call and its retained metadata keep only stable transcript sources",
+       ctx do
+    speech = %{provider: "morse_code", model: "morse"}
+
+    source =
+      ctx.source
+      |> put_in([:defaults, :model_type], "speech_to_speech")
+      |> put_in([:defaults, :capabilities, :speech_to_speech], speech)
+
+    assert {:ok, saved} = Flows.save(ctx.tenant, source, ctx.options)
+    options = Keyword.put(ctx.options, :transcript_policy, :legacy)
+    assert {:ok, check} = Draft.check(ctx.actor, ctx.tenant, saved.flow_id, 1, options)
+    assert {:ok, call} = Draft.build(ctx.actor, check, options)
+    assert is_nil(call.flow_publication_version)
+    assert call.plan.transcript_policy == :selected
+    assert call.plan.transcript_sources.caller == :human_stt
+    assert call.plan.transcript_sources.outputs == %{"agent" => :sts}
+    assert call.plan.origin == :flow_editor_dialer
+    refute call.plan.media_policy.record_audio
+    assert {:ok, retained} = Inspection.capture(call.plan)
+    assert retained.transcript_sources == call.plan.transcript_sources
+    assert retained.transcript_policy == :selected
+    enriched = Map.put(call.plan.transcript_sources, :private, "runtime-only")
+    assert {:ok, filtered} = Inspection.capture(%{call.plan | transcript_sources: enriched})
+    refute :erlang.term_to_binary(filtered) =~ "runtime-only"
+    assert {:ok, second} = Draft.build(ctx.actor, check, options)
+    refute second.plan.call_id == call.plan.call_id
+    assert second.plan.transcript_sources == call.plan.transcript_sources
+    {_, repo} = ctx.options[:flow_repository]
+
+    assert {:error, :flow_not_published} =
+             TestMemoryRepository.fetch_published_revision(repo, ctx.tenant, saved.flow_id)
+
+    assert Agent.get(repo, &(map_size(&1.calls) == 0 and map_size(&1.tokens) == 0))
+  end
+
   test "an issue added without a new revision invalidates a check during preparation", ctx do
     {_, repository} = ctx.options[:flow_repository]
 

@@ -15,6 +15,7 @@ defmodule Vxpipe.Calls.Flows do
     FlowCredentials,
     FlowGuardrailIds,
     FlowKeySequence,
+    FlowPublication,
     FlowPublicationIssues,
     FlowRevision,
     FlowVoiceRequirements,
@@ -529,16 +530,21 @@ defmodule Vxpipe.Calls.Flows do
   defp validate_draft(flow, tenant_key, options) do
     errors = FlowPublicationIssues.model_errors(flow)
 
+    # Incomplete drafts still need support checks and a duration. Their plans
+    # are discarded here and cannot be used to prepare a call.
+    policy = FlowPublication.draft_check_policy(FlowPublication.current(), errors)
+
     with {:ok, duration} <-
            validate_support(
              flow,
              tenant_key,
-             Keyword.put(options, :draft_validation, true)
+             Keyword.put(options, :draft_validation, true),
+             policy
            ),
          do: {:ok, errors, recording_warnings(flow, options), duration}
   end
 
-  defp validate_support(flow, tenant_key, options) do
+  defp validate_support(flow, tenant_key, options, policy) do
     invocation_input = %{
       flow: %{id: flow.resource_id, revision: flow.revision},
       initial_variables: %{},
@@ -552,7 +558,7 @@ defmodule Vxpipe.Calls.Flows do
              call_id: "flow-validation-call",
              room_id: "flow-validation-room"
            ),
-         {:ok, plan} <- CallPlanCompiler.compile(flow, invocation, options) do
+         {:ok, plan} <- CallPlanCompiler.compile(flow, invocation, options, policy) do
       {:ok, plan.max_duration_ms}
     else
       {:error, %Error{} = error} -> {:error, error}

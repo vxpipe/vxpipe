@@ -11,7 +11,7 @@ defmodule Vxpipe.Persistence.TelephonyCallStoreTest do
   @now ~U[2026-09-11 10:15:00.000000Z]
   @started_at ~U[2026-09-11 10:15:01.000000Z]
 
-  setup do
+  setup context do
     options = [
       credential_repository: {CredentialStore, Repo},
       flow_repository: {FlowStore, Repo},
@@ -42,25 +42,21 @@ defmodule Vxpipe.Persistence.TelephonyCallStoreTest do
 
     assert {:ok, draft} = Calls.save_flow(tenant.key, flow_input(), options)
 
-    assert {:ok, _published} =
-             Calls.publish_flow(tenant.key, draft.flow_id, 1, options)
+    if context[:legacy_publication] do
+      assert {:ok, _} =
+               FlowStore.publish_revision(Repo, tenant.key, draft.flow_id, 1, @now, :legacy)
+    else
+      assert {:ok, _} = Calls.publish_flow(tenant.key, draft.flow_id, 1, options)
+    end
 
     %{tenant: tenant, options: options}
   end
 
+  @tag :legacy_publication
   test "rolling deploys retain the legacy plan shape until all readers upgrade", context do
     alias Vxpipe.Persistence.ResolvedPlanCodec
     key = :write_telephony_connection_types
-    prior = Application.fetch_env(:vxpipe_calls, key)
-
-    on_exit(fn ->
-      case prior do
-        {:ok, value} -> Application.put_env(:vxpipe_calls, key, value)
-        :error -> Application.delete_env(:vxpipe_calls, key)
-      end
-    end)
-
-    Application.put_env(:vxpipe_calls, key, false)
+    disable_connection_type_writes()
     scope = {:tenant, context.tenant.key}
 
     assert {:ok, claim} =
@@ -137,6 +133,39 @@ defmodule Vxpipe.Persistence.TelephonyCallStoreTest do
 
     assert {:error, :invalid_stored_call_plan} =
              ResolvedPlanCodec.decode(:erlang.term_to_binary(malformed))
+  end
+
+  test "legacy telephony fields do not strip a selected transcript policy on replay", context do
+    alias Vxpipe.Persistence.ResolvedPlanCodec
+    disable_connection_type_writes()
+    scope = {:tenant, context.tenant.key}
+
+    claim = fn ->
+      Calls.claim_incoming_telephony(scope, "primary-phone", incoming_event(), context.options)
+    end
+
+    assert {:ok, first} = claim.()
+    row = Repo.one!(Call)
+    wire = :erlang.binary_to_term(row.resolved_plan, [:safe])
+
+    refute Map.has_key?(
+             Map.fetch!(wire.participants, first.participant_ref).telephony_service,
+             :connection_type
+           )
+
+    assert wire.transcript_policy == :selected
+    assert wire.transcript_sources.caller == :human_stt
+    assert {:ok, plan} = ResolvedPlanCodec.decode(row.resolved_plan)
+    assert plan.transcript_policy == :selected
+    assert plan.transcript_sources == wire.transcript_sources
+
+    Application.put_env(:vxpipe_calls, :write_telephony_connection_types, true)
+    assert {:duplicate, replay} = claim.()
+    assert replay.call.id == first.call.id
+    assert replay.call.plan.transcript_policy == :selected
+    assert replay.call.plan.transcript_sources == wire.transcript_sources
+    assert replay.call.plan_digest == row.plan_digest
+    assert ResolvedPlanCodec.encode(replay.call.plan) == row.resolved_plan
   end
 
   for transport <- ["memory", "sip"] do
@@ -680,6 +709,20 @@ defmodule Vxpipe.Persistence.TelephonyCallStoreTest do
     %{
       host_tools: %{}
     }
+  end
+
+  defp disable_connection_type_writes do
+    key = :write_telephony_connection_types
+    prior = Application.fetch_env(:vxpipe_calls, key)
+
+    on_exit(fn ->
+      case prior do
+        {:ok, value} -> Application.put_env(:vxpipe_calls, key, value)
+        :error -> Application.delete_env(:vxpipe_calls, key)
+      end
+    end)
+
+    Application.put_env(:vxpipe_calls, key, false)
   end
 
   defp flow_input do

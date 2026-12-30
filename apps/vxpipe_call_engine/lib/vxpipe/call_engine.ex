@@ -24,22 +24,44 @@ defmodule Vxpipe.CallEngine do
   alias Vxpipe.CallEngine.RoomAudioHandle
   alias Vxpipe.CallEngine.RoomMixer.Subscription
 
+  @doc "Server policy for new drafts, publications and embedded calls."
+  @spec transcript_policy() :: :legacy | :selected
+  def transcript_policy do
+    if Application.get_env(:vxpipe_call_engine, :write_caller_transcript_sources, false),
+      do: :selected,
+      else: :legacy
+  end
+
   @spec compile_flow(Flow.t(), CallInvocation.t(), map(), keyword()) ::
           {:ok, ResolvedCallPlan.t()} | {:error, Error.t()}
-  def compile_flow(flow, invocation, registries, options \\ [])
+  def compile_flow(flow, invocation, registries, options \\ []) do
+    compile_flow_for_policy(flow, invocation, registries, options, transcript_policy())
+  end
 
-  def compile_flow(
+  # Calls supplies the policy recorded at publication or determined for a saved draft.
+  @doc false
+  @spec compile_flow_for_policy(
+          Flow.t(),
+          CallInvocation.t(),
+          map(),
+          keyword(),
+          :legacy | :selected
+        ) ::
+          {:ok, ResolvedCallPlan.t()} | {:error, Error.t()}
+  def compile_flow_for_policy(
         %Flow{} = flow,
         %CallInvocation{} = invocation,
         registries,
-        options
+        options,
+        policy
       )
-      when is_map(registries) and is_list(options) do
+      when is_map(registries) and is_list(options) and policy in [:legacy, :selected] do
     {catalog_store, compiler_options} =
       Keyword.pop(options, :mcp_catalog_store, CatalogStore)
 
     with {:ok, integrations} <- catalog_snapshot(catalog_store) do
       registries = Map.put(registries, :mcp_integrations, integrations)
+      compiler_options = Keyword.put(compiler_options, :transcript_policy, policy)
       FlowCompiler.compile(flow, invocation, registries, compiler_options)
     end
   end

@@ -8,8 +8,11 @@ defmodule Vxpipe.Calls.FlowPublication do
 
   @legacy %{transcript_policy: nil, transcript_sources: nil}
 
-  # Install compatible readers everywhere before enabling new writes.
-  def current, do: :legacy
+  defdelegate current(), to: Vxpipe.CallEngine, as: :transcript_policy
+
+  @doc false
+  def draft_check_policy(writer, []), do: writer
+  def draft_check_policy(_writer, [_ | _]), do: :legacy
 
   def policy(@legacy), do: {:ok, :legacy}
 

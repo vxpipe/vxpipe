@@ -21,6 +21,26 @@ The server selects a route, source revision and publication version together and
 
 Joining or resuming a prepared call uses its stored plan. Calls created before version tracking retain their existing plans even when their original publication version is unknown.
 
+## Caller transcript rollout
+
+1. Apply the publication and call version migrations. Upgrade every process
+   that reads, prepares, publishes or starts calls. Leave
+   `VXPIPE_WRITE_CALLER_TRANSCRIPT_SOURCES` unset while older readers remain.
+2. Verify each serving node can start a prepared call with stored transcript
+   sources and each publishing node refuses a downgrade. Set
+   `VXPIPE_WRITE_CALLER_TRANSCRIPT_SOURCES=true` consistently and restart the
+   processes. The same choice governs draft validation, the Dialer, isolated
+   previews, embedded compilation and trusted Gateway calls.
+3. For an existing Live 3 Flow with a caller recognizer, test the saved draft.
+   Existing publications keep their original caller source. Explicitly
+   publish to change new calls. Repeating the publish keeps the version,
+   routes and publication date.
+4. To stop new writes, unset the variable and restart the processes. Keep
+   the schema and readers that understand both formats. They can still
+   serve an adopted publication. A writer using the old policy refuses
+   changes that would downgrade it. Re-enable the setting before publishing
+   changes to that Flow.
+
 ## History
 
 Migration preserves the known current publication's existing number and date. Previously published revisions whose publication dates were overwritten cannot be reconstructed reliably; the initial history may therefore have fewer than three rows. Historical call references remain unchanged. Newly created flows publish as version 1; subsequent publications advance by one.

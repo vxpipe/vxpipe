@@ -12,6 +12,11 @@ config :vxpipe_calls,
        :write_telephony_connection_types,
        config_env() == :test or nonempty_env.("VXPIPE_WRITE_TELEPHONY_CONNECTION_TYPES") == "true"
 
+# Upgrade all serving and publishing readers before opting in to new publications.
+config :vxpipe_call_engine,
+       :write_caller_transcript_sources,
+       config_env() == :test or nonempty_env.("VXPIPE_WRITE_CALLER_TRANSCRIPT_SOURCES") == "true"
+
 if rate = nonempty_env.("VXPIPE_ROOM_SAMPLE_RATE") do
   sample_rate =
     case rate do

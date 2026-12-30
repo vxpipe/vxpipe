@@ -4,6 +4,26 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
   alias Vxpipe.CallEngine.{CallInvocation, Flow, FlowCompiler}
   alias Vxpipe.CallEngine.Flow.CapabilityRequirements
 
+  test "embedded compilation uses the current server policy, including when a legacy option is supplied" do
+    source = put_in(flow_source(), [:defaults, :model_type], "speech_to_speech")
+    assert {:ok, flow} = Flow.new(source, resource_id: "flow", revision: 1)
+
+    assert {:ok, invocation} =
+             CallInvocation.new(%{flow: %{id: "flow", revision: 1}, transport: %{type: "web"}},
+               tenant_id: "tenant",
+               actor_id: "actor"
+             )
+
+    for options <- [[], [transcript_policy: :legacy]] do
+      assert {:ok, plan} =
+               Vxpipe.CallEngine.compile_flow(flow, invocation, %{host_tools: %{}}, options)
+
+      assert plan.transcript_policy == :selected
+      assert plan.transcript_sources.caller == :human_stt
+      assert plan.transcript_sources.outputs == %{"agent" => :sts}
+    end
+  end
+
   test "legacy uses Fish input only on agents with delegated replies, including an override" do
     source =
       flow_source()

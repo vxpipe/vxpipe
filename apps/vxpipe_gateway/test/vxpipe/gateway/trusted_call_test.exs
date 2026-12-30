@@ -3,6 +3,26 @@ defmodule Vxpipe.Gateway.TrustedCallTest do
 
   alias Vxpipe.Gateway.TrustedCall
 
+  test "trusted rooms share current transcript selection while preserving tool visibility" do
+    assert {:error, :invalid_config} =
+             TrustedCall.new(Keyword.put(options(), :transcript_policy, :legacy))
+
+    assert {:ok, trusted} = TrustedCall.new(Keyword.put(options(), :tool_visibility, "full"))
+
+    assert {:ok, plan} =
+             TrustedCall.compile(
+               trusted,
+               [tenant_id: "tenant", actor_id: "actor"],
+               "trusted-room"
+             )
+
+    assert plan.transcript_policy == :selected
+    assert plan.transcript_sources.caller == :human_stt
+    assert plan.transcript_sources.entry_caller == "caller"
+    assert plan.room_id == "trusted-room"
+    assert plan.tool_visibility.default == :full
+  end
+
   test "trusted input uses inline selections with only the host-tool registry" do
     assert {:ok, trusted} = TrustedCall.new(options())
     assert trusted.registries == %{host_tools: %{}}
