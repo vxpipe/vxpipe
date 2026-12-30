@@ -27,4 +27,14 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(no_speech(), expects: not listed(true, false, true))
     law(no_language(), expects: not listed(false, true, false))
   end
+
+  # The worker owns both validator and snapshot. A failure invalidates both.
+  def fresh(result, validator), do: result == :ok or (result == :not_modified and validator)
+
+  laws "only a successful fetch or a validated snapshot may be used" do
+    law(replace(v), expects: fresh(:ok, v))
+    law(unchanged(), expects: fresh(:not_modified, true))
+    law(no_cache(), expects: not fresh(:not_modified, false))
+    law(clear(v), expects: not fresh(:unavailable, v))
+  end
 end
