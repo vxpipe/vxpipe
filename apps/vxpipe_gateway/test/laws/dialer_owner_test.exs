@@ -3,8 +3,17 @@ defmodule Vxpipe.Gateway.DialerOwnerLawsTest do
   use Lynx.Case
 
   alias Vxpipe.Gateway.Dialer
-  alias Vxpipe.Gateway.Dialer.Callback
+  alias Vxpipe.Gateway.Dialer.{Callback, MediaCleanup}
   @moduletag :laws
+
+  # On the original node the session registers before issuing a grant and
+  # the transport registers before it can bind. Each key lasts until DOWN.
+  laws "a lost owner cannot release a slot with local cleanup outstanding" do
+    law(room(), expects: MediaCleanup.outcome(:pending, true, true) == :pending)
+    law(session(), expects: MediaCleanup.outcome(:retired, false, true) == :pending)
+    law(transport(), expects: MediaCleanup.outcome(:retired, true, false) == :pending)
+    law(finished(), expects: MediaCleanup.outcome(:retired, true, true) == :retired)
+  end
 
   # Before scheduling an owner cleanup, liveness uses both original
   # deadlines. The owner checks the current row on delivery as well.

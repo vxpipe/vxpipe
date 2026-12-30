@@ -4,6 +4,7 @@ defmodule Vxpipe.Gateway.Session do
   use GenServer
 
   alias Vxpipe.Gateway.{CallCleanup, CallCleanupSupervisor}
+  alias Vxpipe.Gateway.Dialer.MediaCleanup
   alias Vxpipe.Gateway.Session.Snapshot
 
   @claim_timeout 5_000
@@ -264,6 +265,10 @@ defmodule Vxpipe.Gateway.Session do
         {:reply, {:ok, state.snapshot},
          %{state | state: :claimed, claimant: claimant, claimant_monitor: monitor}}
     end
+  end
+
+  defp register_cleanup(%{snapshot: %{dialer: {_, _}, cleanup_binding: nil} = snapshot} = state) do
+    with :ok <- MediaCleanup.register(:session, snapshot), do: {:ok, state}
   end
 
   defp register_cleanup(state) do
