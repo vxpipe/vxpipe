@@ -1,7 +1,7 @@
 defmodule Vxpipe.Calls.TestMemoryFlowPublications do
   @moduledoc false
 
-  alias Vxpipe.Calls.FlowPublication
+  alias Vxpipe.Calls.{FlowPublication, PublishedFlow}
 
   def fetch(state, key, revision) do
     with {:ok, revisions} <- Map.fetch(state.flows, key),
@@ -13,6 +13,7 @@ defmodule Vxpipe.Calls.TestMemoryFlowPublications do
 
       publication = %{
         version: current && current.version,
+        event_id: current && current.version,
         revision: current && current.revision,
         transcript_policy: current && current.transcript_policy,
         transcript_sources: current && current.transcript_sources,
@@ -80,8 +81,29 @@ defmodule Vxpipe.Calls.TestMemoryFlowPublications do
     end
   end
 
+  def current?(state, call) do
+    with [event | _] <- Map.get(state.publications, {call.tenant_key, call.flow_id}),
+         true <-
+           PublishedFlow.current?(
+             call.flow_revision,
+             call.flow_publication_version,
+             event.revision,
+             event.version
+           ) do
+      PublishedFlow.verify_call(event, call) == :ok
+    else
+      _ -> false
+    end
+  end
+
   defp stamp(%{tenant_key: tenant, flow_id: id} = route, {tenant, id}, event) do
-    %{route | published_at: if(route.flow_revision == event.revision, do: event.published_at)}
+    live? = route.flow_revision == event.revision
+
+    %{
+      route
+      | published_at: if(live?, do: event.published_at),
+        flow_publication_version: if(live?, do: event.version)
+    }
   end
 
   defp stamp(route, _, _), do: route

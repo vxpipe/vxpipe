@@ -39,6 +39,7 @@ defmodule Vxpipe.Calls.PreparedCall do
   ]
   defstruct @enforce_keys ++
               [
+                flow_publication_version: nil,
                 hangup_requested_at: nil,
                 incarnation_binding_verified: false,
                 gateway_cleanup_required: false,
@@ -67,6 +68,7 @@ defmodule Vxpipe.Calls.PreparedCall do
           tenant_key: String.t(),
           flow_id: String.t(),
           flow_revision: pos_integer(),
+          flow_publication_version: pos_integer() | nil,
           schema_version: String.t(),
           participant_routes: %{String.t() => String.t()},
           entry_caller: String.t(),

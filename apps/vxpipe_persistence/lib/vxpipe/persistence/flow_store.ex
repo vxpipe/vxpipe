@@ -7,7 +7,8 @@ defmodule Vxpipe.Persistence.FlowStore do
 
   alias Vxpipe.Persistence.{DataDestinationRetirement, FlowId, FlowPublications, TelnyxRouting}
   alias Ecto.Multi
-  alias Vxpipe.Calls.{FlowRevision, FlowVoiceSummaries, ParticipantRoute, TelephonyRoute}
+  alias Vxpipe.Calls.FlowVoiceSummaries
+  alias Vxpipe.Persistence.FlowRevisionRecord
   alias Vxpipe.Persistence.Schema.{Flow, Tenant}
   alias Vxpipe.Persistence.Schema.FlowRevision, as: StoredRevision
   alias Vxpipe.Persistence.Schema.FlowVoiceSummary, as: StoredVoiceSummary
@@ -171,7 +172,7 @@ defmodule Vxpipe.Persistence.FlowStore do
          tenant: tenant
        }} ->
         {:ok,
-         to_revision(
+         FlowRevisionRecord.load(
            repo,
            flow,
            stored_revision,
@@ -212,7 +213,7 @@ defmodule Vxpipe.Persistence.FlowStore do
 
       {flow, revision, timezone} ->
         {:ok,
-         to_revision(
+         FlowRevisionRecord.load(
            repo,
            flow,
            revision,
@@ -230,15 +231,45 @@ defmodule Vxpipe.Persistence.FlowStore do
       from(flow in Flow,
         join: tenant in assoc(flow, :tenant),
         left_join: revision in StoredRevision,
-        on: revision.id == flow.published_revision_id,
+        on: revision.id == flow.published_revision_id and revision.flow_id == flow.id,
         where: tenant.key == ^tenant_key and flow.id == ^FlowId.database_id(flow_id),
-        select: {flow, revision}
+        select: {flow, revision, tenant.timezone}
       )
 
     case repo.one(query) do
-      nil -> {:error, :not_found}
-      {_flow, nil} -> {:error, :flow_not_published}
-      {_flow, revision} -> fetch_revision(repo, tenant_key, flow_id, revision.revision)
+      nil ->
+        {:error, :not_found}
+
+      {%{published_revision_id: nil}, nil, _} ->
+        {:error, :flow_not_published}
+
+      {_, nil, _} ->
+        {:error, :invalid_publication}
+
+      {flow, revision, zone} ->
+        stored = repo.preload(revision, [:participant_routes, :telephony_routes])
+
+        result =
+          FlowRevisionRecord.load(
+            repo,
+            flow,
+            stored,
+            stored.participant_routes,
+            stored.telephony_routes,
+            tenant_key,
+            zone
+          )
+
+        if Vxpipe.Calls.PublishedFlow.current?(
+             stored.revision,
+             flow.published_version,
+             result.publication.revision,
+             result.publication.version
+           ) do
+          with {:ok, _} <- Vxpipe.Calls.PublishedFlow.policy(result), do: {:ok, result}
+        else
+          {:error, :flow_publication_changed}
+        end
     end
   end
 
@@ -316,7 +347,16 @@ defmodule Vxpipe.Persistence.FlowStore do
           )
 
         {:ok,
-         to_revision(repo, flow, revision, routes, telephony_routes, tenant_key, timezone, writer)}
+         FlowRevisionRecord.load(
+           repo,
+           flow,
+           revision,
+           routes,
+           telephony_routes,
+           tenant_key,
+           timezone,
+           writer
+         )}
       end)
 
     case repo.transaction(multi) do
@@ -410,15 +450,16 @@ defmodule Vxpipe.Persistence.FlowStore do
         where:
           tenant.key == ^tenant_key and route.public_id == ^route_key and
             not is_nil(route.published_at) and flow.published_revision_id == revision.id,
-        select: {route, tenant.key, type(flow.id, :string), revision.revision}
+        select:
+          {route, tenant.key, type(flow.id, :string), revision.revision, flow.published_version}
       )
 
     case repo.one(query) do
       nil ->
         {:error, :route_unavailable}
 
-      {route, key, flow_id, flow_revision} ->
-        {:ok, to_route(route, key, flow_id, flow_revision)}
+      {route, key, flow_id, flow_revision, version} ->
+        {:ok, FlowRevisionRecord.route(route, key, flow_id, flow_revision, version)}
     end
   end
 
@@ -569,15 +610,17 @@ defmodule Vxpipe.Persistence.FlowStore do
         where:
           route.service == ^service and route.number == ^number and
             not is_nil(route.published_at) and flow.published_revision_id == revision.id,
-        select: {route, tenant.key, type(flow.id, :string), revision.revision},
+        select:
+          {route, tenant.key, type(flow.id, :string), revision.revision, flow.published_version},
         limit: 2
       )
 
     matches = repo.all(scope_telephony_routes(query, scope))
 
     case matches do
-      [{route, tenant_key, flow_id, flow_revision}] ->
-        {:ok, to_telephony_route(route, tenant_key, flow_id, flow_revision)}
+      [{route, tenant_key, flow_id, flow_revision, version}] ->
+        {:ok,
+         FlowRevisionRecord.telephony_route(route, tenant_key, flow_id, flow_revision, version)}
 
       _none_or_ambiguous ->
         {:error, :route_unavailable}
@@ -706,68 +749,6 @@ defmodule Vxpipe.Persistence.FlowStore do
       join: revision in assoc(route, :flow_revision),
       where: revision.flow_id == ^flow_id
     )
-  end
-
-  defp to_revision(
-         repo,
-         flow,
-         revision,
-         routes,
-         telephony_routes,
-         tenant_key,
-         timezone,
-         writer \\ Vxpipe.Calls.FlowPublication.current()
-       ) do
-    published? = flow.published_revision_id == revision.id
-
-    %FlowRevision{
-      tenant_key: tenant_key,
-      tenant_timezone: timezone || "UTC",
-      flow_id: Integer.to_string(flow.id),
-      revision: revision.revision,
-      schema_version: revision.schema_version,
-      source: Vxpipe.Calls.FlowModelFields.project(revision.source),
-      source_digest: revision.source_digest,
-      compiled_metadata: revision.compiled_metadata,
-      validation_errors: Vxpipe.Calls.FlowModelFields.errors(revision.validation_errors),
-      validation_warnings: revision.validation_warnings || [],
-      routes:
-        routes
-        |> Enum.map(&to_route(&1, tenant_key, Integer.to_string(flow.id), revision.revision))
-        |> Enum.sort_by(& &1.participant_ref),
-      telephony_routes:
-        telephony_routes
-        |> Enum.map(
-          &to_telephony_route(&1, tenant_key, Integer.to_string(flow.id), revision.revision)
-        )
-        |> Enum.sort_by(& &1.participant_ref),
-      published_at: if(published?, do: flow.published_at),
-      publication: FlowPublications.read(repo, flow.id, writer),
-      inserted_at: revision.inserted_at
-    }
-  end
-
-  defp to_route(route, tenant_key, flow_id, flow_revision) do
-    %ParticipantRoute{
-      key: route.public_id,
-      tenant_key: tenant_key,
-      flow_id: flow_id,
-      flow_revision: flow_revision,
-      participant_ref: route.participant_ref,
-      published_at: route.published_at
-    }
-  end
-
-  defp to_telephony_route(route, tenant_key, flow_id, flow_revision) do
-    %TelephonyRoute{
-      tenant_key: tenant_key,
-      flow_id: flow_id,
-      flow_revision: flow_revision,
-      participant_ref: route.participant_ref,
-      service: route.service,
-      number: route.number,
-      published_at: route.published_at
-    }
   end
 
   defp scope_telephony_routes(query, {:tenant, tenant_key}) do
