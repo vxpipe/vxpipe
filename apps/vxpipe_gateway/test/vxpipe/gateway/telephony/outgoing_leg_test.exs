@@ -1752,13 +1752,27 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegTest do
                      %{leg_id: ^id, from: "+15550001000", limits: %{ring: 20, answered: 95}}}
 
     assert_receive {:dialer_usage, _, [%{call_id: "call-outbound"} | _]}, 1_000
+    assert {:ok, ^leg} = LegSupervisor.lookup_outgoing(id)
     ref = Process.monitor(leg)
-    :atomics.put(clock, 1, 120)
-    send(leg, :dialer_cutoff)
-    assert_receive {:test_telephony_end_leg, %EndLeg{leg: %{leg_id: ^id}}}, 1_000
-    assert_receive {:DOWN, ^ref, :process, ^leg, :normal}, 1_000
-    assert {:error, :leg_not_found} = LegSupervisor.lookup_outgoing(id)
-    refute_received {:test_telephony_dial, _}
+    [{_, partition, _, _}] = Supervisor.which_children(Vxpipe.Gateway.Telephony.LegRegistry)
+
+    # Look up the leg after it exits but before the registry handles its exit.
+    :ok = :sys.suspend(partition)
+
+    try do
+      :atomics.put(clock, 1, 120)
+      send(leg, :dialer_cutoff)
+      assert_receive {:test_telephony_end_leg, %EndLeg{leg: %{leg_id: ^id}}}, 1_000
+      assert_receive {:DOWN, ^ref, :process, ^leg, :normal}, 1_000
+      assert {:error, :leg_not_found} = LegSupervisor.lookup_outgoing(id)
+
+      assert {:error, :leg_not_found} =
+               LegSupervisor.dispatch(service(self(), []).identity, outgoing_event(id), 1_000)
+
+      refute_received {:test_telephony_dial, _}
+    after
+      :sys.resume(partition)
+    end
   end
 
   test "a late callback is refused even when the dialer cutoff message is still queued",
