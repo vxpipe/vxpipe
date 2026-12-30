@@ -3,6 +3,7 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
   use Lynx.Case
 
   alias Vxpipe.CallEngine.Flow.TranscriptRequirements
+  alias Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources
   alias Vxpipe.CallEngine.RoomAuthority.SpeechReplies
   alias Vxpipe.CallEngine.Speech.{LLMReply, ResponsePath}
   @moduletag :laws
@@ -26,6 +27,19 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(direct(), expects: ResponsePath.caller_source(:human_stt, :provider, false) == :human_stt)
     law(pinned_native(), expects: ResponsePath.caller_source(:sts, :agent, true) == :sts)
     law(legacy(), expects: ResponsePath.caller_source(nil, :agent, true) == :sts)
+  end
+
+  # The presenter receives a matching participant from a validated call.
+  laws "inspection discloses only complete speaker labels" do
+    law(label_native(), expects: TranscriptSources.inspection_pair(:sts, :sts) == {:sts, :sts})
+
+    law(label_independent(),
+      expects: TranscriptSources.inspection_pair(:human_stt, :sts) == {:human_stt, :sts}
+    )
+
+    law(label_absent(), expects: is_nil(TranscriptSources.inspection_pair(:none, :sts)))
+    law(label_unknown(), expects: is_nil(TranscriptSources.inspection_pair(:sts, :unknown)))
+    law(label_missing(), expects: is_nil(TranscriptSources.inspection_pair(:human_stt, nil)))
   end
 
   # The compiler supplies validated bindings and aggregates all agents before choosing.

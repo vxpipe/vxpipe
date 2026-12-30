@@ -1147,12 +1147,24 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
       speech_to_speech: selection(:speech_to_speech, "morse_code", "morse")
     }
 
-    participants = Map.put(plan.participants, "assistant", %{assistant | capabilities: sts_caps})
+    participants =
+      Map.put(plan.participants, "assistant", %{
+        assistant
+        | capabilities: sts_caps,
+          model_type: :speech_to_speech
+      })
+
     plan = %{plan | participants: participants}
     prepared_call = %{assessment.prepared_call | plan: plan}
     response = CallInspectionPresenter.present(%{assessment | prepared_call: prepared_call})
 
-    assert [caller, presented_assistant, _support] = response["participants"]
+    assert [caller, presented_assistant, support] = response["participants"]
+
+    assert presented_assistant["value"]["transcript_sources"] ==
+             %{"caller" => "human_stt", "output" => "sts"}
+
+    refute Map.has_key?(caller["value"], "transcript_sources")
+    refute Map.has_key?(support["value"], "transcript_sources")
 
     assert caller["value"]["capabilities"] == [
              %{"name" => "STT", "provider" => "morse_code", "model" => "morse"}

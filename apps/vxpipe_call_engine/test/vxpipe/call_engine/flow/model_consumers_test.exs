@@ -27,6 +27,22 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
     assert sources.caller == :human_stt
     assert sources.outputs == %{"agent" => :sts, "specialist" => :sts}
 
+    alias Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources
+    assert {:ok, legacy} = compile_for_policy(flow, [])
+    assert {:ok, selected} = compile_for_policy(flow, transcript_policy: :selected)
+    assert TranscriptSources.for_agent(legacy, "agent") == {:human_stt, :sts}
+    assert TranscriptSources.for_agent(legacy, "specialist") == {:sts, :sts}
+    assert TranscriptSources.for_agent(selected, "agent") == {:human_stt, :sts}
+    assert TranscriptSources.for_agent(selected, "specialist") == {:human_stt, :sts}
+    assert is_nil(TranscriptSources.for_agent(selected, "caller"))
+    malformed = put_in(selected.transcript_sources.outputs["agent"], :unknown)
+    assert is_nil(TranscriptSources.for_agent(malformed, "agent"))
+    assert is_nil(TranscriptSources.for_agent(selected, "absent"))
+
+    assert is_nil(
+             TranscriptSources.for_agent(%{selected | transcript_sources: nil}, "specialist")
+           )
+
     native = update_in(source, [:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
     assert {:ok, flow} = Flow.new(native, resource_id: "flow", revision: 2)
     assert {:ok, %{caller: :sts}, true} = CapabilityRequirements.transcript_choices(flow)

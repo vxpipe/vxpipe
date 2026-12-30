@@ -146,10 +146,23 @@ defmodule Vxpipe.Calls.Dialer.DraftTest do
     participant =
       put_in(participant.capabilities.llm.provider_options, %{"value" => "runtime-only"})
 
-    private = %{private | participants: Map.put(private.participants, "agent", participant)}
+    sources = %Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources{
+      entry_caller: plan.entry_caller,
+      caller: :human_stt,
+      outputs: %{}
+    }
+
+    private = %{
+      private
+      | participants: Map.put(private.participants, "agent", participant),
+        transcript_policy: :selected,
+        transcript_sources: %{sources | outputs: %{"unknown" => "runtime-only"}}
+    }
+
     assert {:ok, metadata} = Inspection.capture(private)
     refute String.contains?(:erlang.term_to_binary(metadata), "runtime-only")
     assert metadata.entry_caller == "visitor"
+    assert metadata.transcript_sources == sources
     assert Map.fetch!(metadata.participants, "agent").capabilities.llm.model == "test"
     assert Map.keys(Map.fetch!(metadata.participants, "agent").tools) == ["lookup"]
     assert {:error, :not_found} = Inspection.capture(%{plan | origin: nil})

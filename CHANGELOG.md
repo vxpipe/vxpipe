@@ -9,6 +9,8 @@
   agents use each model. Review also explains when caller transcription is
   required and keeps your selected recognizer.
 
+- Authorized call inspections now identify the caller and agent transcript
+  sources for each speech-to-speech agent, including transfer destinations.
 - Check whether a speech-to-speech model needs a separate caller or agent
   recognizer with `requires_input_stt` and `requires_output_stt` in the
   [model catalog](docs/en/usage/platform-api.md#tenants-flows-and-provider-catalogs).

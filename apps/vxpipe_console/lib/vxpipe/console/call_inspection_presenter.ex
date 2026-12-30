@@ -1,10 +1,9 @@
 defmodule Vxpipe.Console.CallInspectionPresenter do
   @moduledoc "Converts permitted call-inspection records into the versioned JSON response."
 
-  alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Archive.MessagePayload
   alias Vxpipe.CallEngine.ResolvedCallPlan
-  alias Vxpipe.CallEngine.ResolvedCallPlan.Participant
+  alias Vxpipe.CallEngine.ResolvedCallPlan.{Participant, TranscriptSources}
 
   alias Vxpipe.CallEngine.Usage.EffectiveAmount
 
@@ -26,6 +25,7 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
 
   alias Vxpipe.Console.{
     CallInspectionAudioQuality,
+    CallInspectionCapabilities,
     CallInspectionGuardrails,
     CallInspectionResult
   }
@@ -216,19 +216,23 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
     %{
       "id" => id,
       "revision" => participant_revision(id, history),
-      "value" => %{
-        "id" => id,
-        "name" => participant_name(flow_key, plan),
-        "role" => participant_role(flow_key, participant, plan),
-        "state" => participant_state(id, history),
-        "description" => participant.description,
-        "connection" => connection(participant, call),
-        "capabilities" => capabilities(participant),
-        "system_prompt" => participant.prompt,
-        "transfer_policies" =>
-          Enum.map(participant.transfers, &%{"name" => &1, "description" => ""}),
-        "tools" => tools(participant)
-      }
+      "value" =>
+        %{
+          "id" => id,
+          "name" => participant_name(flow_key, plan),
+          "role" => participant_role(flow_key, participant, plan),
+          "state" => participant_state(id, history),
+          "description" => participant.description,
+          "connection" => connection(participant, call),
+          "system_prompt" => participant.prompt,
+          "transfer_policies" =>
+            Enum.map(participant.transfers, &%{"name" => &1, "description" => ""}),
+          "tools" => tools(participant)
+        }
+        |> CallInspectionCapabilities.put(
+          participant.capabilities,
+          TranscriptSources.for_agent(plan, flow_key)
+        )
     }
   end
 
@@ -301,30 +305,6 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
       true ->
         nil
     end
-  end
-
-  defp capabilities(participant) do
-    [
-      participant.capabilities.speech_to_text,
-      participant.capabilities.llm,
-      participant.capabilities.text_to_speech,
-      participant.capabilities.speech_to_speech
-    ]
-    |> Enum.map(&capability/1)
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp capability(nil), do: nil
-
-  defp capability(%CapabilitySelection{} = selection) do
-    options = Map.get(selection, :options, %{})
-
-    %{
-      "name" => capability_name(selection.kind),
-      "provider" => selection.provider,
-      "model" =>
-        Map.get(selection, :model) || Map.get(options, :model) || Map.get(options, "model")
-    }
   end
 
   defp tools(%Participant{tools: tools}) do
@@ -731,22 +711,16 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
     %{
       "kind" => "participant-capability",
       "participant_id" => participant_id,
-      "capability" => capability_name(amount.capability)
+      "capability" => CallInspectionCapabilities.name(amount.capability)
     }
   end
 
   defp metric_scope(%EffectiveAmount{} = amount) do
-    %{"kind" => "room-capability", "capability" => capability_name(amount.capability)}
+    %{
+      "kind" => "room-capability",
+      "capability" => CallInspectionCapabilities.name(amount.capability)
+    }
   end
-
-  defp capability_name(:decisions), do: "Decisions"
-  defp capability_name(:llm), do: "LLM"
-  defp capability_name(:model_inference), do: "LLM"
-  defp capability_name(:speech_to_text), do: "STT"
-  defp capability_name(:text_to_speech), do: "TTS"
-  defp capability_name(:speech_to_speech), do: "STS"
-  defp capability_name(:tool), do: "Tool"
-  defp capability_name(:telephony), do: "Telephony"
 
   defp unit(unit) when unit in @scalar_units, do: Atom.to_string(unit)
 
