@@ -507,6 +507,47 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     assert after_barrier.payload == <<0xFB, 2, 0xFF, 0xFE, 0xFF, 0xFE>>
   end
 
+  @tag :reporting_fault
+  test "retiring a congested stream releases its barrier and settles outstanding silence once" do
+    ingress =
+      start_ingress(self(),
+        maximum_frames: 1,
+        maximum_consecutive_overflows: 1,
+        on_overflow: :retire
+      )
+
+    policy = snapshot(0, ["part-human"], %{}, true)
+    assert :ok = Enforcer.apply(ingress, policy, 500)
+    generation = make_ref()
+    assert :ok = Ingress.bind_native_generation(ingress, generation, 0)
+    send(ingress, {:vxpipe_wait_input, :lookup, :begin})
+    :ok = Ingress.push(ingress, audio_frame(1, <<8>>))
+    assert_receive {:vxpipe_stt_audio, ^ingress, timing, _, _}
+    :ok = Ingress.push(ingress, audio_frame(2, <<8>>))
+    send(ingress, {:vxpipe_wait_input, :lookup, :end})
+    push = fn i -> Ingress.push(ingress, audio_frame(i, <<9>>, received_at: 1_001)) end
+    :ok = push.(3)
+    token = make_ref()
+    send(ingress, {:stt_endpoint_barrier, self(), token})
+    assert {:error, :media_overloaded} = push.(4)
+    assert_receive {:"$gen_cast", {:reporting_overload, ^generation, 0}}
+    assert_receive {:stt_endpoint_drained, ^token}
+    assert %{count: 1, bytes: 3} = :sys.get_state(ingress).gap
+    send(ingress, {:vxpipe_stt_audio_result, self(), timing, 1, :ok})
+    assert %{count: 0, bytes: 0} = :sys.get_state(ingress).gap
+    assert :ok = Ingress.close(ingress)
+    assert :ok = Ingress.open(ingress)
+    assert {:error, :stale_policy} = Ingress.bind_native_generation(ingress, make_ref(), 1)
+    assert :ok = push.(5)
+    assert :ok = Ingress.bind_native_generation(ingress, generation, 0)
+    assert :ok = push.(6)
+    assert :ok = Ingress.bind_native_generation(ingress, make_ref(), 0)
+    assert :ok = push.(7)
+    assert_receive {:vxpipe_stt_audio, ^ingress, _, %{sequence_number: 7}, _}
+    refute_received {:vxpipe_stt_audio, ^ingress, _, _, _}
+    refute_received {:stt_endpoint_drained, ^token}
+  end
+
   test "timing acknowledgements do not report caller delivery or clear caller overflow" do
     ingress = start_ingress(self(), maximum_frames: 1)
     send(ingress, {:vxpipe_wait_input, :lookup, :begin})

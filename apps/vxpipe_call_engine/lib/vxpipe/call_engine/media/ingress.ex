@@ -7,7 +7,15 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
 
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.Media.{AudioFrame, DataGate}
-  alias Vxpipe.CallEngine.Media.Ingress.{AudioOrigin, EndpointSilence, Readiness, WaitGap}
+
+  alias Vxpipe.CallEngine.Media.Ingress.{
+    AudioOrigin,
+    EndpointSilence,
+    Overflow,
+    Readiness,
+    WaitGap
+  }
+
   alias Vxpipe.CallEngine.MediaPolicy.{Snapshot, SpeechToTextDemand}
   alias Vxpipe.CallEngine.Readiness.Resource
 
@@ -162,6 +170,7 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
          connection_id: Keyword.fetch!(options, :connection_id)
        },
        opening_input_admission: Keyword.get(options, :input_admission, :open),
+       on_overflow: Keyword.get(options, :on_overflow, :stop),
        source_cutoff_at: nil,
        source_cutover?: false,
        source_cutover_pending?: false,
@@ -279,12 +288,9 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
   end
 
   def handle_call({:bind_native_generation, generation, interval}, _from, state) do
-    current_interval =
-      if state.policy,
-        do: Snapshot.interval(state.policy, :speech_to_text, state.identity.participant_id)
-
-    if interval == current_interval do
-      {:reply, :ok, %{state | native_generation: generation}}
+    if interval == stt_interval(state) do
+      overflow = Overflow.bind(state.on_overflow, generation, interval)
+      {:reply, :ok, %{state | native_generation: generation, on_overflow: overflow}}
     else
       {:reply, {:error, :stale_policy}, state}
     end
@@ -607,11 +613,21 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
     state = %{state | consecutive_overflows: consecutive_overflows}
 
     if consecutive_overflows >= state.maximum_consecutive_overflows do
-      :ok = SpeechToText.fail(state.capability, :media_overloaded)
-      {:stop, :media_overloaded, {:error, :media_overloaded}, state}
+      saturated(state)
     else
       {:reply, {:error, :queue_full}, state}
     end
+  end
+
+  defp saturated(%{on_overflow: {:bound, generation, interval}} = state) do
+    :ok = SpeechToText.overloaded(state.capability, generation, interval)
+    retired = state |> Overflow.retire(generation) |> finish_barrier()
+    {:reply, {:error, :media_overloaded}, retired}
+  end
+
+  defp saturated(state) do
+    :ok = SpeechToText.fail(state.capability, :media_overloaded)
+    {:stop, :media_overloaded, {:error, :media_overloaded}, state}
   end
 
   defp dispatch_if_idle(%{in_flight: nil}), do: send(self(), :dispatch)
@@ -625,8 +641,14 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
   defp later_cutoff(nil, current), do: current
   defp later_cutoff(previous, current), do: max(previous, current)
 
+  defp stt_interval(%{policy: nil}), do: nil
+
+  defp stt_interval(state),
+    do: Snapshot.interval(state.policy, :speech_to_text, state.identity.participant_id)
+
   defp input_open?(state) do
     state.opening_input_admission == :open and state.policy_demand? and
+      Overflow.open?(state.on_overflow, state.native_generation, stt_interval(state)) and
       AudioOrigin.current?(
         state.audio_origin,
         state.policy,
@@ -649,6 +671,15 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
 
   defp install_policy(state, snapshot, demand?, source_origin_changed?) do
     state = finish_barrier(state)
+
+    # The recognizer can receive the new policy and connect before ingress.
+    # A controlled source already resynchronizes as part of its cutover.
+    if state.on_overflow != :stop and not state.source_cutover? and demand? do
+      notify_origin(
+        state.origin_notifier,
+        {:vxpipe_stt_ingress_policy, self(), state.identity.connection_id}
+      )
+    end
 
     origin =
       if not source_origin_changed? and

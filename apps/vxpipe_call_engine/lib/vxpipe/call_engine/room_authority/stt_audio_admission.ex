@@ -23,6 +23,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
 
   def open_connection_input(_connection), do: :ok
 
+  def policy_installed(state, connection_id, ingress) do
+    case Map.get(state.connections, connection_id) do
+      %{speech_to_text: %{ingress: ^ingress}} -> synchronize(state, connection_id)
+      _stale -> :ok
+    end
+  end
+
   @spec synchronize(State.t(), String.t()) :: :ok | {:error, term()}
   def synchronize(%State{} = state, connection_id) do
     case selected_source(state, connection_id) do
@@ -38,11 +45,15 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
          %State{participant_transfer_runtime: %{plan: plan}} = state,
          connection_id
        ) do
-    with agent when is_binary(agent) <- selected_agent(state, plan),
-         {:ok, caller} <- Map.fetch(plan.participants, plan.entry_caller),
+    agent = selected_agent(state, plan)
+
+    with {:ok, caller} <- Map.fetch(plan.participants, plan.entry_caller),
          %{role: :human, admission: :main, participant_id: source} = connection <-
            Map.get(state.connections, connection_id),
-         true <- source == caller.participant_id do
+         true <- source == caller.participant_id,
+         true <-
+           is_binary(agent) or
+             match?(%{reporting_only?: true}, Map.get(state.speech_to_text_runtime, source)) do
       {:ok, connection, agent}
     else
       _not_selected -> :error
@@ -87,8 +98,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
 
     with {:ok, generation, interval, origin} <- binding,
          :ok <- Ingress.bind_native_generation(ingress, generation, interval) do
-      origin = if is_map(origin) and Map.get(origin, :agent_id) == agent, do: origin
-      Ingress.bind_audio_origin(ingress, origin)
+      bind_origin(ingress, origin, agent)
     end
+  end
+
+  defp bind_origin(_ingress, _origin, nil), do: :ok
+
+  defp bind_origin(ingress, origin, agent) do
+    origin = if is_map(origin) and Map.get(origin, :agent_id) == agent, do: origin
+    Ingress.bind_audio_origin(ingress, origin)
   end
 end

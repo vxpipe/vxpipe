@@ -683,6 +683,72 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     refute_received {:test_agent_runtime_stream, _, _}
   end
 
+  @tag :selected_caller
+  @tag :caller_recovery
+  test "recovery invalidates the last lookup and a question from the failed generation" do
+    {wire, sink, authority} = selected_room(:data, "generated")
+    assert_receive {:test_agent_runtime_stream, model, _}, 2_000
+    recognize(authority, "Before the gap")
+    assert [{_, _}] = :sys.get_state(authority).speech_reply.pending
+    {peer, _, token} = stall(authority)
+    assert :sys.get_state(authority).sts_last_input == :unavailable
+    send(authority, {:caller_recovery_prepared, peer, "speech-caller", token, {:ok, 1}})
+    assert_receive {:play_caller_recovery, ^authority, ^token, :hearing, 1}, 2_000
+    send(authority, {:caller_recovery_playout, peer, "speech-caller", token, :completed})
+    assert_receive {:play_caller_recovery, ^authority, ^token, :repeat, 1}, 2_000
+    send(authority, {:caller_recovery_playout, peer, "speech-caller", token, :completed})
+    answer(model, "Welcome.")
+    hear(wire, sink, "Welcome.")
+    state = :sys.get_state(authority)
+    assert state.speech_reply.pending == []
+    assert state.agent_turns == %{}
+    [log] = Map.values(state.data_messages)
+    assert ["Before the gap"] = CallEngine.RoomAuthority.CallerMessages.messages(log)
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  @tag :selected_caller
+  @tag :caller_recovery
+  test "eligible recognition recovery replaces the selected generation and only the repeat can reply" do
+    {_, _, authority} = selected_room(:plain)
+    {peer, stt, token} = stall(authority)
+    old = :sys.get_state(stt).session
+    send(authority, {:caller_recovery_prepared, peer, "speech-caller", token, {:ok, 1}})
+    assert_receive {:play_caller_recovery, ^authority, ^token, :hearing, 1}, 2_000
+    send(authority, {:caller_recovery_playout, peer, "speech-caller", token, :completed})
+    assert_receive {:play_caller_recovery, ^authority, ^token, :repeat, 1}, 2_000
+    refute :sys.get_state(stt).session.generation == old.generation
+    send(authority, {:caller_recovery_playout, peer, "speech-caller", token, :completed})
+    recognize(authority, "Repeat")
+    assert_receive {:test_agent_runtime_stream, _, request}, 2000
+    assert List.last(request.messages).content =~ "Repeat"
+    assert :sys.get_state(authority).connections["speech-caller"].speech_recovery == :eligible
+    refute_received {:vxpipe_connection_unavailable, _}
+  end
+
+  @tag :selected_caller
+  @tag :caller_recovery
+  test "exhausted recognition cannot trigger a new request during carrier exit" do
+    {_, _, authority} = selected_room(:plain)
+    {peer, _, token} = stall(authority)
+    send(authority, {:caller_recovery_prepared, peer, "speech-caller", token, {:error, :failed}})
+    assert_receive {:vxpipe_connection_unavailable, :speech_to_text_unavailable}, 2_000
+    recognize(authority, "Late")
+    assert :sys.get_state(authority).agent_turns == %{}
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  defp stall(authority) do
+    connection = :sys.get_state(authority).connections["speech-caller"]
+    stt = connection.speech_to_text.capability
+    send(authority, {:caller_recovery_bound, connection.pid, "speech-caller"})
+    _ = :sys.get_state(authority)
+    assert %{session: session, caller_recovery_enabled?: true} = :sys.get_state(stt)
+    send(stt, {:vxpipe_speech_closed, session, :provider_failed})
+    assert_receive {:prepare_caller_recovery, ^authority, token}, 2_000
+    {connection.pid, stt, token}
+  end
+
   for stale <- [:attachment, :activation] do
     @tag :selected_caller
     @tag :native_queue

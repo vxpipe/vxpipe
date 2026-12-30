@@ -314,6 +314,7 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
              speech_to_text_usage(runtime),
              provider_private: runtime.provider_private,
              initial_policy: policy,
+             reporting_only?: runtime.reporting_only?,
              activity_agent_id: runtime.activity_agent_id
            ) do
       bind_connection_speech_to_text(

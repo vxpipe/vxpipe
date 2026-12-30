@@ -13,7 +13,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
     :activation_id,
     :usage_provider
   ]
-  defstruct @enforce_keys ++ [activity_agent_id: nil]
+  defstruct @enforce_keys ++ [activity_agent_id: nil, reporting_only?: false]
 
   @type t :: %__MODULE__{
           provider: {module(), term()},
@@ -23,6 +23,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextRuntime do
           participant_id: String.t(),
           activation_id: String.t() | nil,
           usage_provider: Vxpipe.CallEngine.Usage.ProviderContext.t(),
+          reporting_only?: boolean(),
           activity_agent_id: String.t() | nil
         }
 

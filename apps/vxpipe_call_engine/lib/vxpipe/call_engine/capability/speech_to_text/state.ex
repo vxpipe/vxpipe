@@ -37,6 +37,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
                 stall_watch: nil,
                 reported_stall: nil,
                 caller_recovery_enabled?: false,
+                reporting_only?: false,
                 acoustic_epoch: nil,
                 last_activity: nil,
                 diagnostic_source: nil,
@@ -51,6 +52,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
   @type t :: %__MODULE__{
           descriptor: Descriptor.t() | nil,
           activity_agent_id: String.t() | nil,
+          reporting_only?: boolean(),
           identity: map(),
           last_provider_sequence: integer(),
           media_format: map(),
@@ -554,6 +556,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
       {:ok,
        %__MODULE__{
          activity_agent_id: Keyword.get(options, :activity_agent_id),
+         reporting_only?: Keyword.get(options, :reporting_only?, false),
          descriptor: descriptor,
          identity: identity,
          last_provider_sequence: -1,

@@ -165,6 +165,106 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
     assert {:ok, %{allocation_generation: nil}} =
              SpeechToText.input_binding(connection.speech_to_text.capability)
 
+    reopen_after_hold(ctx, fixture)
+    assert :sys.get_state(ctx.capability).caller_source == :human_stt
+  end
+
+  @tag :reporting_fault
+  test "a human-only interval still binds the reporting recognizer for overload handling" do
+    ctx = room(true, %{}, :morse, "provider", false, false, transcript_policy: :selected)
+    id = ctx.command.connection_id
+    state = :sys.get_state(ctx.authority)
+    stt = state.connections[id].speech_to_text
+
+    {:ok, %{allocation_generation: generation, resource: resource}} =
+      SpeechToText.input_binding(stt.capability)
+
+    assert is_reference(generation)
+
+    :ok =
+      CallEngine.Media.Ingress.bind_native_generation(stt.ingress, nil, resource.policy_interval)
+
+    between_agents = %{state | speech_to_speech_runtime: nil, entry_run: nil}
+    assert :ok = CallEngine.RoomAuthority.STTAudioAdmission.synchronize(between_agents, id)
+    assert :sys.get_state(stt.ingress).native_generation == generation
+  end
+
+  @tag :reporting_fault
+  test "a ready replacement after an overload rebinds when ingress catches up to policy" do
+    ctx = room(true, %{}, :morse, "provider", false, false, transcript_policy: :selected)
+    id = ctx.command.connection_id
+    state = :sys.get_state(ctx.authority)
+    stt = state.connections[id].speech_to_text
+    old = :sys.get_state(stt.capability)
+    lose_reporter(:overloaded, ctx, stt.capability, old.session)
+    assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt.capability)
+    policy = old.policy
+    effective = %{policy.effective | save_transcripts: not policy.effective.save_transcripts}
+    next = %{policy | revision: policy.revision + 1, effective: effective}
+    assert :ok = CallEngine.MediaPolicy.Enforcer.apply(stt.capability, next, 500)
+
+    %{allocation_generation: new} =
+      await_new_stt_origin(stt.capability, old.session.generation, :binding)
+
+    assert is_reference(new) and new != old.session.generation
+
+    assert {:error, :stale_policy} =
+             CallEngine.RoomAuthority.STTAudioAdmission.synchronize(state, id)
+
+    _ = :sys.get_state(ctx.authority)
+    assert :ok = CallEngine.MediaPolicy.Enforcer.apply(stt.ingress, next, 500)
+    _ = :sys.get_state(ctx.authority)
+    ingress = stt.ingress
+    assert :sys.get_state(ingress).native_generation == new
+    # This controlled ordering only installed policy on the capability and
+    # ingress. Room permissions have not advanced, so assert delivery there.
+    observer = self()
+    :sys.replace_state(ingress, &%{&1 | owner: observer})
+    push_selected_stt(ctx)
+    assert_receive {:vxpipe_media_ingress, ^ingress, {:delivered, 0}}, 1_000
+  end
+
+  @tag :selected_caller
+  @tag :gap_transfer
+  test "rolling back a transfer after an optional gap reopens with a fresh reporter" do
+    ctx =
+      room(true, %{}, :morse, "provider", false, true,
+        transcript_policy: :selected,
+        media_policy: %{save_transcripts: true}
+      )
+
+    connection = :sys.get_state(ctx.authority).connections[ctx.command.connection_id]
+    stt = connection.speech_to_text.capability
+    allocation = :sys.get_state(stt).session
+    lose_reporter(:overloaded, ctx, stt, allocation)
+    assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt)
+    epoch = reopen_after_hold(ctx, connection.pid)
+    updated = :sys.get_state(ctx.authority).connections[ctx.command.connection_id]
+
+    assert {:ok, %{allocation_generation: fresh}} =
+             SpeechToText.input_binding(updated.speech_to_text.capability)
+
+    assert is_reference(fresh) and fresh != allocation.generation
+
+    reporter = updated.speech_to_text.capability
+    interval = :sys.get_state(reporter).policy_revision
+    :ok = SpeechToText.overloaded(reporter, allocation.generation, interval)
+    :ok = SpeechToText.overloaded(reporter, fresh, interval + 1)
+    assert {:ok, %{allocation_generation: ^fresh}} = SpeechToText.input_binding(reporter)
+
+    ctx =
+      ctx
+      |> Map.put(:attachment, TestTransferConnection.attachment(ctx.command))
+      |> Map.put(:source_epoch, epoch)
+
+    push_selected_stt(ctx)
+    assert_caller_text(ctx)
+    push_sts(ctx)
+    assert byte_size(collect_output(ctx.sink, [])) > 0
+    refute_received {:vxpipe_connection_unavailable, _}
+  end
+
+  defp reopen_after_hold(ctx, fixture) do
     :sys.replace_state(ctx.authority, &SpeechToSpeech.hold(&1, :transfer))
     assert_receive {:test_sts_source_hold, ^fixture, scope}, 2_000
     :sys.replace_state(ctx.authority, &SpeechToSpeech.release/1)
@@ -182,7 +282,221 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
     assert_receive {:test_sts_source_arm, ^fixture, arm}, 2_000
     assert arm.receipt == receipt
     assert :ok = TestTransferConnection.complete_source_arm(fixture, {:ok, arm.active_epoch})
+    _ = :sys.get_state(ctx.authority)
+    arm.active_epoch
+  end
+
+  @tag :selected_caller
+  @tag :caller_boundary
+  test "loss of optional recognition cannot attribute a new lookup to an earlier turn" do
+    ctx =
+      room(true, Voice.tools(%{}), :morse, "provider", false, false, transcript_policy: :selected)
+
+    push_human_stt(ctx)
+    assert_caller_text(ctx)
+    state = :sys.get_state(ctx.authority)
+    assert is_binary(state.sts_last_input)
+    stt = state.connections[ctx.command.connection_id].speech_to_text.capability
+    allocation = :sys.get_state(stt).session
+    send(stt, {:vxpipe_speech_closed, allocation, :provider_failed})
+    assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt)
+    state = :sys.get_state(ctx.authority)
+    assert state.sts_last_input == :unavailable
+    assert state.sts_trigger == nil
+
+    assert {:error, _} =
+             DataWait.request(Map.put(ctx.data.context, :native_turn, state.sts_last_input))
+  end
+
+  @tag :selected_caller
+  @tag :origin_recovery
+  test "an optional reporter can fail while a new media policy is being prepared" do
+    ctx =
+      room(true, %{}, :morse, "provider", :no_transcripts, false, transcript_policy: :selected)
+
+    state = :sys.get_state(ctx.authority)
+    stt = state.connections[ctx.command.connection_id].speech_to_text.capability
+    allocation = :sys.get_state(stt).session
+    policy = MediaPolicyAuthority.snapshot(state.media_policy_authority)
+    privacy = Map.fetch!(state.participant_transfer_runtime.plan.participants, "privacy")
+
+    assert {:ok, candidate} =
+             MediaPolicyAuthority.preview_presence(
+               state.media_policy_authority,
+               MapSet.put(policy.present_participant_ids, privacy.participant_id)
+             )
+
+    options = [
+      owner: self(),
+      attempt_id: "reporting-policy",
+      deadline_ms: System.monotonic_time(:millisecond) + 5_000
+    ]
+
+    assert {:ok, %{token: token}} = SpeechToText.prepare_policy(stt, candidate, options)
+    send(stt, {:vxpipe_speech_closed, allocation, :provider_failed})
+    assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt)
+    assert :ok = SpeechToText.discard_policy(stt, token)
     assert :sys.get_state(ctx.capability).caller_source == :human_stt
+    push_sts(ctx)
+    assert byte_size(collect_output(ctx.sink, [])) > 0
+    refute_received {:vxpipe_connection_unavailable, _}
+  end
+
+  for fault <- [
+        :stalled,
+        :invalid,
+        :closed,
+        :overloaded,
+        :closed_while_full,
+        :closed_before_frame
+      ] do
+    @tag :reporting_fault
+    @tag :selected_caller
+    @tag :caller_boundary
+    @tag :caller_recovery
+    test "optional reporting #{fault} records a gap without ending direct conversation or switching text" do
+      optional_gap(unquote(fault))
+    end
+  end
+
+  defp lose_reporter(:stalled, ctx, stt, allocation) do
+    push_selected_stt(%{ctx | pcm: binary_part(ctx.pcm, 0, 6_400)})
+    assert_receive {:vxpipe_event, %ParticipantTurnStarted{}}, 2_000
+    turn = await_stt_turn_ref(stt)
+    # The Morse fixture supplies the real turn. Model the local acoustic
+    # endpoint that would arm a stall timer on a hosted recognizer.
+    :sys.replace_state(stt, &put_in(&1.descriptor.speech_start_evidence, :local_acoustic))
+    send(stt, {:vxpipe_acoustic_epoch, allocation, 2})
+    evidence = %{source_epoch: 2, sequence: 1, at_ms: System.monotonic_time(:millisecond)}
+    send(stt, {:vxpipe_acoustic_activity, allocation, turn, :speech_ended, evidence})
+    watch = :sys.get_state(stt).stall_watch
+    send(stt, {:stt_stall_timeout, watch.token})
+  end
+
+  defp lose_reporter(:invalid, _, stt, allocation) do
+    send(stt, {:vxpipe_speech, %CallEngine.Speech.Event{session: allocation, kind: :turn_ended}})
+  end
+
+  defp lose_reporter(fault, ctx, stt, allocation)
+       when fault in [:overloaded, :closed_while_full, :closed_before_frame] do
+    ingress = ctx.attachment.media_ingress
+    :sys.replace_state(ingress, &%{&1 | maximum_frames: 1, maximum_consecutive_overflows: 2})
+
+    push = fn seq ->
+      TestTransferConnection.run(ctx.command, fn ->
+        CallEngine.push_audio(ctx.attachment, stt_frame(ctx, binary_part(ctx.pcm, 0, 320), seq))
+      end)
+    end
+
+    interval = :sys.get_state(stt).policy_revision
+    :ok = :sys.suspend(stt)
+
+    try do
+      if fault == :closed_before_frame do
+        send(stt, {:vxpipe_speech_closed, allocation, :provider_failed})
+      end
+
+      assert :ok = push.(0)
+      %{in_flight: in_flight, native_generation: generation} = :sys.get_state(ingress)
+      assert generation == allocation.generation
+      assert in_flight.sequence_number == 0
+      assert {:error, :queue_full} = push.(1)
+
+      if fault == :closed_while_full do
+        send(stt, {:vxpipe_speech_closed, allocation, :provider_failed})
+      end
+
+      assert {:error, :media_overloaded} = push.(2)
+      assert :ok = push.(3)
+
+      for rebound <- [nil, generation] do
+        assert :ok = CallEngine.Media.Ingress.bind_native_generation(ingress, rebound, interval)
+        assert :ok = push.(4)
+      end
+
+      :ok = SpeechToText.overloaded(stt, generation, interval)
+      assert :sys.get_state(ingress).total_bytes == in_flight.bytes
+    after
+      try do
+        :ok = :sys.resume(stt)
+      catch
+        :exit, {:noproc, _} -> :ok
+      end
+    end
+
+    assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt)
+    retired = :sys.get_state(ingress)
+    assert :queue.is_empty(retired.queue)
+    assert retired.total_bytes == 0 and is_nil(retired.in_flight)
+  end
+
+  defp lose_reporter(:closed, _, stt, allocation),
+    do: send(stt, {:vxpipe_speech_closed, allocation, :provider_failed})
+
+  def observe_reporting_failure(_, _, _, {observer, stt}) do
+    if self() == stt, do: send(observer, :reporting_provider_failure)
+  end
+
+  defp optional_gap(fault) do
+    archive = [
+      enabled: true,
+      writer: {CallEngine.TestCollectingArchiveWriter, self()},
+      maximum_pending_facts: 64,
+      retry_delay_ms: 5,
+      drain_timeout_ms: 1_000
+    ]
+
+    ctx =
+      room(true, %{}, :morse, "provider", false, false,
+        transcript_policy: :selected,
+        archive: archive
+      )
+
+    connection = :sys.get_state(ctx.authority).connections[ctx.command.connection_id]
+    stt = connection.speech_to_text.capability
+    allocation = :sys.get_state(stt).session
+    send(ctx.authority, {:caller_recovery_bound, connection.pid, ctx.command.connection_id})
+    _ = :sys.get_state(ctx.authority)
+    monitor = Process.monitor(Session.provider(allocation))
+    handler = {__MODULE__, make_ref()}
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:vxpipe, :call_engine, :provider, :failure],
+        &__MODULE__.observe_reporting_failure/4,
+        {self(), stt}
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    lose_reporter(fault, ctx, stt, allocation)
+    assert_receive {:DOWN, ^monitor, :process, _, _}, 2_000
+
+    assert_receive {:test_archive_fact,
+                    %{
+                      kind: :caller_speech_recovery,
+                      payload: %{"phase" => "transcript_unavailable"}
+                    }},
+                   2_000
+
+    assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt)
+
+    if fault in [:invalid, :closed, :closed_while_full, :closed_before_frame] do
+      assert_received :reporting_provider_failure
+    end
+
+    refute_received :reporting_provider_failure
+    assert :sys.get_state(ctx.capability).caller_source == :human_stt
+    push_human_stt(ctx)
+    push_sts(ctx)
+    assert byte_size(collect_output(ctx.sink, [])) > 0
+    refute_received {:vxpipe_connection_unavailable, _}
+    refute_received {:prepare_caller_recovery, _, _}
+    refute_received {:test_archive_fact, %{kind: :caller_speech_recovery}}
+    caller = ctx.caller
+
+    refute_received {:vxpipe_event,
+                     %ParticipantTranscription{participant_id: ^caller, final: true}}
   end
 
   test "provider-controlled room ignores a delayed caller signal from an old STT allocation" do
@@ -682,6 +996,88 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
     refute_received {:test_audio_output_interrupt, _, _, _}
     refute_received {:vxpipe_event, %AgentTurnInterrupted{}}
     settle_and_assert_reply(context, output)
+  end
+
+  for mode <- ["external", "hybrid"], controlled? <- [true, false] do
+    @tag :selected_caller
+    @tag :caller_boundary
+    @tag :origin_recovery
+    test "a failed open #{mode} turn retires its activity with source control #{controlled?}" do
+      ctx =
+        room(true, %{}, :morse, unquote(mode), false, unquote(controlled?),
+          transcript_policy: :selected
+        )
+
+      id = ctx.command.connection_id
+      connection = :sys.get_state(ctx.authority).connections[id]
+      peer = connection.pid
+      stt = connection.speech_to_text.capability
+      send(ctx.authority, {:caller_recovery_bound, peer, id})
+      _ = :sys.get_state(ctx.authority)
+      %{session: session, caller_recovery_enabled?: true} = :sys.get_state(stt)
+      push_selected_stt(%{ctx | pcm: binary_part(ctx.pcm, 0, 6_400)})
+      assert_receive {:vxpipe_event, %ParticipantTurnStarted{}}, 2_000
+      assert is_map(:sys.get_state(ctx.authority).speech_to_speech_capability.activity_turn)
+      monitor = Process.monitor(ctx.capability)
+      send(stt, {:vxpipe_speech_closed, session, :provider_failed})
+      assert_receive {:prepare_caller_recovery, _, token}, 2_000
+      send(ctx.authority, {:caller_recovery_prepared, peer, id, token, {:ok, 1}})
+      assert is_map(await_new_stt_origin(stt, session.generation))
+
+      {ctx, output_generation} =
+        if unquote(controlled?) do
+          refreshed = release_recovered_source(ctx, peer, session)
+          # A real Gateway hold withdraws the cue grant. The room must
+          # prepare playback again after the connection confirms its epoch.
+          refute_received {:play_caller_recovery, _, ^token, :hearing, 1}
+          assert_receive {:prepare_caller_recovery, _, ^token}, 2_000
+          send(ctx.authority, {:caller_recovery_prepared, peer, id, token, {:ok, 2}})
+          {refreshed, 2}
+        else
+          {ctx, 1}
+        end
+
+      rebound = recovered_sts_context(ctx, monitor)
+      assert_receive {:play_caller_recovery, _, ^token, :hearing, ^output_generation}, 2_000
+      send(ctx.authority, {:caller_recovery_playout, peer, id, token, :completed})
+      assert_receive {:play_caller_recovery, _, ^token, :repeat, ^output_generation}, 2_000
+      send(ctx.authority, {:caller_recovery_playout, peer, id, token, :completed})
+      refute_received {:vxpipe_event, %ParticipantTurnCompleted{}}
+      assert :sys.get_state(ctx.authority).speech_to_speech_capability.activity_turn == nil
+      push_sts(rebound)
+      push_selected_stt(ctx, 1)
+      assert_caller_text(ctx)
+      settle_and_assert_reply(rebound, collect_output(ctx.sink, []))
+      refute_received {:vxpipe_connection_unavailable, _}
+    end
+  end
+
+  defp release_recovered_source(ctx, peer, session) do
+    assert_receive {:test_sts_source_hold, ^peer, scope}, 2_000
+    send(ctx.authority, {:caller_recovery_withdrawn, peer, ctx.command.connection_id})
+    assert :sys.get_state(ctx.authority).source_cutover.old_stt_generation == session.generation
+
+    receipt = %{
+      attachment: scope.attachment,
+      token: scope.token,
+      receiver: self(),
+      old_epoch: make_ref(),
+      held_epoch: make_ref()
+    }
+
+    assert :ok = TestTransferConnection.complete_source_hold(peer, {:ok, receipt})
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+    assert :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+
+    assert :ok =
+             TestTransferConnection.run(ctx.command, fn ->
+               send(ctx.authority, {:caller_recovery_bound, self(), ctx.command.connection_id})
+               :ok
+             end)
+
+    ctx
+    |> Map.put(:attachment, TestTransferConnection.attachment(ctx.command))
+    |> Map.put(:source_epoch, arm.active_epoch)
   end
 
   test "external room control waits for the selected human-STT end boundary" do
@@ -2347,8 +2743,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
   defp poll_stt_origin(stt, old_generation, field, deadline) do
     case SpeechToText.input_binding(stt) do
       {:ok, binding} ->
-        case Map.get(binding, field) do
-          %{allocation_generation: generation} = origin when generation != old_generation ->
+        origin = if field == :binding, do: binding, else: Map.get(binding, field)
+
+        case origin do
+          %{allocation_generation: generation} = origin
+          when is_reference(generation) and generation != old_generation ->
             origin
 
           _pending ->

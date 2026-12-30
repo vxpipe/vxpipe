@@ -139,14 +139,24 @@ defmodule Vxpipe.CallEngine.ParticipantCapabilitySupervisor do
             provider_private: private_init,
             usage: usage
           ] ++
-          Keyword.take(initialization_options, [:initial_policy, :preparation, :activity_agent_id])
+          Keyword.take(initialization_options, [
+            :initial_policy,
+            :preparation,
+            :activity_agent_id,
+            :reporting_only?
+          ])
+
+      on_overflow =
+        if Keyword.get(initialization_options, :reporting_only?), do: :retire, else: :stop
 
       tree_options = [
         owner: room_authority,
         incarnation_id: command.incarnation_id,
         connection_id: command.connection_id,
         capability_options: capability_options,
-        ingress_options: identity ++ [origin_notifier: room_authority] ++ media_ingress_options
+        ingress_options:
+          identity ++
+            [origin_notifier: room_authority, on_overflow: on_overflow] ++ media_ingress_options
       ]
 
       result =

@@ -101,6 +101,23 @@ defmodule Vxpipe.CallEngine.RoomAuthority.CallerSpeechRecoveryTest do
     end
   end
 
+  @tag :origin_recovery
+  test "an expired replacement cannot stay held waiting for a matching source" do
+    {state, episode, expiry} = active_episode(:rebinding)
+    token = make_ref()
+    episode = Map.put(episode, :source_hold, token)
+    state = put_in(state.connections["phone"].speech_recovery, episode)
+    cutover = %{token: token, connection_id: "phone", holds: MapSet.new(), reason: :policy}
+    updated = CallerSpeechRecovery.expired(%{state | source_cutover: cutover}, "phone", expiry)
+    assert_receive {:vxpipe_connection_unavailable, :speech_to_text_unavailable}
+    assert updated.connections["phone"].speech_recovery == :closing
+
+    for other <- [%{cutover | token: make_ref()}, %{cutover | holds: MapSet.new([:transfer])}] do
+      CallerSpeechRecovery.expired(%{state | source_cutover: other}, "phone", expiry)
+      refute_received {:vxpipe_connection_unavailable, _}
+    end
+  end
+
   defp active_episode(phase) do
     identity = %{tenant_id: "tenant", call_id: "call", room_id: "room", incarnation_id: "rinc"}
     port = Port.new(Handoff.new(self(), 4), identity, %{"revision" => 0})

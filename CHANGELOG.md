@@ -19,6 +19,8 @@
   detection itself, even when the optional caller recognizer is idle.
 - A question queued during a greeting can no longer reach a replacement
   agent or a new caller connection.
+- When caller recognition restarts during a turn, speech agents that rely
+  on the recognizer for turn boundaries can hear the repeated question.
 
 ## 0.9.0-rc.1 - 2026-12-30
 

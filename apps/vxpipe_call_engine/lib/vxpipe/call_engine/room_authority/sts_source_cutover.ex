@@ -4,12 +4,25 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.Diagnostics.ProbeCapture
   alias Vxpipe.CallEngine.Media.{Ingress, STSIngress}
-  alias Vxpipe.CallEngine.RoomAuthority.State
+  alias Vxpipe.CallEngine.RoomAuthority.{ConnectionLifecycle, State}
   alias Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput
   alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech
 
   @connection_budget_ms 8_000
   @room_budget_ms 9_000
+
+  def origin_invalidated(state, ingress, identity, origin, producer_generation) do
+    if ConnectionLifecycle.current_source_ingress?(state, ingress, identity) do
+      old_generation =
+        if is_reference(producer_generation),
+          do: producer_generation,
+          else: if(is_map(origin), do: Map.get(origin, :allocation_generation))
+
+      hold(state, :policy, old_generation)
+    else
+      state
+    end
+  end
 
   def hold(%State{} = state, reason), do: hold(state, reason, nil)
 
@@ -228,7 +241,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
               epoch
             )
 
-          %{state | source_cutover: nil}
+          Vxpipe.CallEngine.RoomAuthority.CallerSpeechRecovery.source_reopened(
+            %{state | source_cutover: nil},
+            cutover.connection_id,
+            cutover.token
+          )
 
         {:error, reason, state} ->
           fail(state, reason)
