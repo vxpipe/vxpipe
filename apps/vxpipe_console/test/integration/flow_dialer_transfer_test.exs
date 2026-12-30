@@ -1,13 +1,14 @@
 defmodule Vxpipe.Console.Integration.FlowDialerTransferTest do
   use ExUnit.Case, async: false
   import Vxpipe.Console.Test.FlowDialer
+  import Vxpipe.Console.Test.FlowDialerBrowser
   import Vxpipe.Console.Test.FlowDialerPhone
   alias Vxpipe.CallEngine.TestTextToSpeechTransport, as: Voice
   alias Vxpipe.Console.FlowDialerJSON
   alias Vxpipe.Gateway.{Dialer, TelnyxFixture, TestTelephonySocket}
   alias Vxpipe.Gateway.Telephony.{LegSupervisor, MediaSupervisor, OutgoingLeg}
   alias Vxpipe.Persistence.Repo
-  alias Vxpipe.Persistence.Schema.{Call, DialerTransfer}
+  alias Vxpipe.Persistence.Schema.{Call, DialerRun, DialerTransfer}
 
   @moduletag :integration
   @moduletag capture_log: true, timeout: 45_000
@@ -59,6 +60,77 @@ defmodule Vxpipe.Console.Integration.FlowDialerTransferTest do
     assert_private(ctx, run)
     refute_received {:ex_webrtc, ^client, {:data, ^channel, _}}
     refute_received {:test_telephony_dial, _}
+  end
+
+  @tag :flow_dialer_browser
+  @tag timeout: 90_000
+  test "Chrome sees the transfer once, never the private briefing, and loses the call on revocation",
+       ctx do
+    run_browser(ctx, fn browser ->
+      evaluate(
+        browser,
+        "dialerProbe.watchTraffic(['#{@notice}', 'Please press 1', 'synthetic-saved-phone-speech'])"
+      )
+
+      click(browser, "Dialer")
+      click(browser, "Start call")
+      # The handshake can precede the status poll that replaces Entry's menu.
+      wait_for(browser, """
+      dialerProbe.menuReady && !!document.querySelector('button[aria-label="Key 6"]:enabled')
+      """)
+
+      click(browser, "Key 6")
+      {dial, leg} = ringing()
+      [row] = Repo.all(DialerRun)
+      assert :ok = OutgoingLeg.dispatch(leg, event(:answered), 2_000)
+      socket = open_phone(ctx, row, dial)
+      assert_receive {:test_tts_control, voice, speak}, 4_000
+      assert JSON.decode!(speak)["text"] =~ @notice
+      assert_receive {:test_tts_control, ^voice, _}, 2_000
+
+      # Force a fresh read while the private briefing is pending. A poll that
+      # started before the staff leg answered does not establish isolation.
+      assert {:ok, %{attachment: %{admission: :transfer_preparation}}} =
+               MediaSupervisor.snapshot(dial.leg_id)
+
+      evaluate(browser, "dialerProbe.briefing = true; window.dispatchEvent(new Event('online'))")
+      wait_for(browser, "dialerProbe.inspectedBriefing === true")
+      observed = evaluate(browser, "dialerProbe.briefing = false; dialerProbe.observations")
+      refute evaluate(browser, "dialerProbe.leaked")
+      complete_notice(voice)
+      await_ready(dial)
+      send_digit(socket, 100)
+
+      wait_for(browser, """
+      ((text) => text.includes('Keypad press 6') && text.includes('Transfer to Desk · completed'))
+        (document.querySelector('.dialer-details').textContent)
+      """)
+
+      assert evaluate(browser, """
+             ((text) => ['Keypad press 6', 'Transfer to Desk · started', 'Desk joined', 'Transfer to Desk · completed'].every(label =>
+                 text.split(label).length === 2))(document.querySelector('.dialer-details').textContent)
+             """)
+
+      assert {:ok, %{attachment: %{admission: :main}}} = MediaSupervisor.snapshot(dial.leg_id)
+      assert evaluate(browser, "dialerProbe.observations") > observed
+      revoke_editing(ctx)
+      evaluate(browser, "window.dispatchEvent(new Event('online'))")
+      wait_for(browser, "document.body.innerText.includes('You need edit access')")
+      wait_for(browser, "dialerProbe.microphones[0].readyState === 'ended'")
+      assert_receive {:test_telephony_end_leg, end_leg}, 3_000
+      assert end_leg.leg.leg_id == dial.leg_id
+
+      assert evaluate(browser, """
+             !document.querySelector('.dialer-details .vx-call-header') &&
+               !dialerProbe.leaked && dialerProbe.subscriptions === 0 &&
+               !dialerProbe.containsPrivate(JSON.stringify(structuredProbe.events)) &&
+               !structuredProbe.requests.some(r => r.path.split('/').includes('calls')) &&
+               structuredProbe.events.every(e => ['bot-ready', 'signalling'].includes(e.type))
+             """)
+
+      refute_received {:test_telephony_dial, _}
+      refute Repo.exists?(Call)
+    end)
   end
 
   test "a busy destination fails the transfer once and preserves the caller menu", ctx do

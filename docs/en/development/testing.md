@@ -133,12 +133,15 @@ Run the Flow dialer checks from the umbrella root with `agent-browser` and Chrom
 installed. The tests sign in as a flow editor on loopback, send a known audio
 signal through the browser peer and check for a spoken reply. They cover Entry
 with and without an opening, unanswered menus during blocked playback, keypad
-actions, a transfer and a private review. They use local Morse speech and a
-scripted model.
+actions, a transfer and a private review. They also exercise permission
+changes and a staff-only briefing. Allow time for the muted call to run
+past three minutes and reach its flow limit.
+The tests use a synthetic microphone, local Morse speech, a scripted model
+and a simulated phone service.
 
 ```shell
 mix assets.build
-mix test --include integration apps/vxpipe_console/test/integration/flow_dialer_{browser,entry}_test.exs
+mix test --only flow_dialer_browser apps/vxpipe_console/test/integration/flow_dialer*_test.exs
 ```
 
 ## Live providers
