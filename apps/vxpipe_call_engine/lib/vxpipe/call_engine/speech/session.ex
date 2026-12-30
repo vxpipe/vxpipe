@@ -457,11 +457,10 @@ defmodule Vxpipe.CallEngine.Speech.Session do
   end
 
   @doc false
-  def input_quiescent?(allocation) do
+  def input_quiescent?(allocation, transfer \\ nil) do
     with {:ok, %{producer: producer, module: module, descriptor: %{kind: :sts}}} <-
            metadata(allocation),
-         true <- is_pid(producer) and function_exported?(module, :input_quiescent?, 1),
-         true <- provider_input_quiescent?(module, producer),
+         true <- is_pid(producer) and provider_input_quiescent?(module, producer, transfer),
          true <- call(allocation, :input_evidence_idle?) do
       true
     else
@@ -482,8 +481,16 @@ defmodule Vxpipe.CallEngine.Speech.Session do
 
   def append_history(_allocation, _entry), do: {:error, :invalid_history}
 
-  defp provider_input_quiescent?(module, provider) do
-    apply(module, :input_quiescent?, [provider]) == true
+  defp provider_input_quiescent?(module, provider, transfer) do
+    case transfer do
+      nil ->
+        function_exported?(module, :input_quiescent?, 1) and
+          module.input_quiescent?(provider) == true
+
+      ref when is_reference(ref) ->
+        function_exported?(module, :transfer_input_quiescent?, 2) and
+          module.transfer_input_quiescent?(provider, ref) == true
+    end
   catch
     _, _ -> false
   end

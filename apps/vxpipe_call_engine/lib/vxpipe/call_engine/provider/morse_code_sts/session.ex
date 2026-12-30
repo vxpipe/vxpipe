@@ -47,6 +47,9 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeSTS.Session do
   def input_quiescent?(pid), do: GenServer.call(pid, :input_quiescent?, 1_000)
 
   @impl true
+  def transfer_input_quiescent?(pid, ref), do: GenServer.call(pid, {:transfer_idle?, ref}, 1_000)
+
+  @impl true
   def interrupt(pid, turn_ref) when is_reference(turn_ref),
     do: GenServer.call(pid, {:interrupt, turn_ref}, 5_000)
 
@@ -199,6 +202,20 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeSTS.Session do
 
   def handle_call(:input_quiescent?, _from, state) do
     {:reply, not state.input_dirty? and input_idle?(state), state}
+  end
+
+  # The transfer receipt only removes its tool. It cannot emit audio.
+  def handle_call({:transfer_idle?, ref}, _from, state) do
+    idle? =
+      case state.pending_tools do
+        %{^ref => %{name: "transfer"}} = pending when map_size(pending) == 1 ->
+          transfer_ready?(state.input_dirty?, state.decoder.started?, input_idle?(state, pending))
+
+        _ ->
+          false
+      end
+
+    {:reply, idle?, state}
   end
 
   def handle_call({:input_activity, :ended}, _from, state) do
@@ -447,10 +464,13 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeSTS.Session do
     end
   end
 
-  defp input_idle?(state) do
+  @doc false
+  def transfer_ready?(dirty?, started?, idle?), do: not dirty? and not started? and idle?
+
+  defp input_idle?(state, allowed_tools \\ %{}) do
     not state.external_started? and is_nil(state.input_turn) and
       is_nil(state.decoder_final) and state.pending_replies == %{} and
-      state.pending_tools == %{} and is_nil(state.output)
+      state.pending_tools == allowed_tools and is_nil(state.output)
   end
 
   defp start_reply(state, kind, reference, text) do

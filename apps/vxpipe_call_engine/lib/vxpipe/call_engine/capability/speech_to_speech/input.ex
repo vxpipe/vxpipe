@@ -55,11 +55,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Input do
     %{state | held?: true, input_epoch: nil, caller_turns: %{}, activity_admission: :idle}
   end
 
-  def input_quiescent?(%{descriptor: %{turn_control: mode}, session: session})
+  def input_quiescent?(%{descriptor: %{turn_control: mode}, session: session}, call)
       when mode in ["external", "hybrid"],
-      do: Session.input_quiescent?(session)
+      do: Session.input_quiescent?(session, call)
 
-  def input_quiescent?(_state), do: true
+  def input_quiescent?(_state, nil), do: true
 
   def release(%{input: nil, input_required?: true}, _epoch), do: {:error, :not_ready}
 

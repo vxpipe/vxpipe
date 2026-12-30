@@ -64,6 +64,8 @@ defmodule Vxpipe.CallEngine.Speech.STSProvider do
   @callback input_activity(pid(), :started | :ended) :: :ok | {:error, atom()}
   @doc "A bounded, provider-owned proof that no prior input can produce later native evidence."
   @callback input_quiescent?(pid()) :: boolean()
+  @doc "Prove idle input with only the initiating transfer pending and no later output from its receipt."
+  @callback transfer_input_quiescent?(pid(), reference()) :: boolean()
   @doc "Provider output still pending, complete, or requiring a final quiet interval."
   @callback data_output_boundary(pid()) :: :busy | :idle | {:quiet, pos_integer()}
   @doc "Local decoder boundary for a wait on the same origin. Ignores output and tool work."
@@ -80,6 +82,7 @@ defmodule Vxpipe.CallEngine.Speech.STSProvider do
   @callback close(pid()) :: :ok | {:error, atom()}
   @optional_callbacks finish_usage: 1,
                       input_quiescent?: 1,
+                      transfer_input_quiescent?: 2,
                       caller_input_idle?: 1,
                       data_output_boundary: 1,
                       set_input_hold: 2,

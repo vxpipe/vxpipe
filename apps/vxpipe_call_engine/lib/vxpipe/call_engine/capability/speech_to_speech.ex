@@ -122,11 +122,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
   end
 
   @spec hold(pid()) :: :ok | {:error, term()}
-  def hold(capability) when is_pid(capability) do
-    GenServer.call(capability, :hold, @call_timeout)
-  catch
-    :exit, _reason -> {:error, :unavailable}
-  end
+  @spec hold(pid(), :default | {:activity_transfer, reference() | nil}) :: :ok | {:error, term()}
+  def hold(capability, requirement \\ :default) when is_pid(capability),
+    do: Hold.request(capability, requirement, @call_timeout)
 
   @spec apply_policy(pid(), term()) :: :ok | {:error, term()}
   def apply_policy(capability, policy) when is_pid(capability) do
@@ -361,6 +359,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
   end
 
   def handle_call(:hold, _from, state), do: Hold.hold(state)
+
+  def handle_call({:hold, scope}, {pid, _}, state), do: Hold.require(state, pid, scope)
 
   def handle_call({:release, epoch}, _from, state) when is_reference(epoch),
     do: Hold.release(state, epoch)

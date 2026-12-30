@@ -2,9 +2,19 @@ defmodule Vxpipe.CallEngine.SpeechToSpeech.OutputHoldLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.Output
+  alias Vxpipe.CallEngine.Provider.MorseCodeSTS.Session, as: Morse
   alias Vxpipe.CallEngine.Speech.STSControl
   alias Vxpipe.Providers.Google.STSOutput
   @moduletag :laws
+
+  # The provider has matched the sole pending transfer. Runtime checks
+  # also require an idle channel and the exact admitted tool in the room.
+  laws "a pending transfer cannot excuse buffered audio or other native work" do
+    law(clean(), expects: Morse.transfer_ready?(false, false, true))
+    law(buffered(), expects: not Morse.transfer_ready?(true, false, true))
+    law(decoding(), expects: not Morse.transfer_ready?(false, true, true))
+    law(busy(), expects: not Morse.transfer_ready?(false, false, false))
+  end
 
   # The consumer and operation were authorized by the channel. The task
   # must still observe a live allocation and time remaining on the command.

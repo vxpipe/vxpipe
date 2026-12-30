@@ -65,6 +65,9 @@ defmodule Vxpipe.Providers.MorseCode.STSSession do
   defdelegate input_quiescent?(pid), to: Native
 
   @impl true
+  defdelegate transfer_input_quiescent?(pid, ref), to: Native
+
+  @impl true
   defdelegate interrupt(pid, turn_ref), to: Native
 
   @impl true

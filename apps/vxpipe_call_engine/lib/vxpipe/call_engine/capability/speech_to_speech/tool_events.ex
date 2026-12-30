@@ -87,6 +87,22 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ToolEvents do
     end
   end
 
+  def transfer_ready?(%{tool_calls: calls}, nil), do: calls == %{}
+
+  def transfer_ready?(%{tool_calls: calls} = state, call)
+      when is_reference(call) and map_size(calls) == 1 do
+    case calls do
+      %{^call => %{name: "transfer", admitted?: true, evidence: %{epoch: epoch}}}
+      when epoch == state.input_epoch ->
+        current?(state, call)
+
+      _ ->
+        false
+    end
+  end
+
+  def transfer_ready?(_, _), do: false
+
   def holding?(state) do
     state.tool_calls
     |> Map.values()
