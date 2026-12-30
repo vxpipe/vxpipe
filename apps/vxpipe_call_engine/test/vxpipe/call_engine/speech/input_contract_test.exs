@@ -49,6 +49,53 @@ defmodule Vxpipe.CallEngine.Speech.InputContractTest do
     assert {_usage, []} = SpeechToTextSession.finish(usage, :cancelled, @observed_at)
   end
 
+  test "admitted STT audio can reach the provider without a second channel turn" do
+    {allocation, channel, worker, provider} = probe_session()
+    :ok = :sys.suspend(worker)
+    request = admit_audio(allocation, channel)
+    :ok = :sys.suspend(channel)
+
+    try do
+      :ok = :sys.resume(worker)
+      assert_receive {:probe_input, ^provider}, 500
+      assert :timeout = :gen_server.wait_response(request, 0)
+    after
+      :ok = :sys.resume(channel)
+    end
+
+    assert {:reply, :ok} = :gen_server.wait_response(request, 500)
+    assert :ok = Session.push_audio(allocation, <<1, 0>>)
+    assert_receive {:probe_input, ^provider}, 500
+    assert :ok = Session.close(allocation)
+  end
+
+  test "cancelling the allocation after admission prevents queued STT audio reaching the provider" do
+    {allocation, channel, worker, provider} = probe_session()
+    :ok = :sys.suspend(worker)
+    request = admit_audio(allocation, channel)
+    Vxpipe.CallEngine.Speech.Allocation.cancel(allocation)
+    :ok = :sys.resume(worker)
+
+    assert {:reply, {:error, :session_failed}} = :gen_server.wait_response(request, 500)
+    refute_received {:probe_input, ^provider}
+  end
+
+  test "an old STT dispatch reference cannot send audio again or consume the next admission" do
+    {allocation, channel, worker, provider} = probe_session()
+    permit = :sys.get_state(channel).input_permit
+    request = admit_audio(allocation, channel)
+    assert_receive {:probe_input, ^provider}, 500
+    assert {:reply, :ok} = :gen_server.wait_response(request, 500)
+
+    command = %{ref: make_ref(), deadline: System.monotonic_time(:millisecond) + 2_000}
+    Input.submit_stt(worker, permit, SpeechSessionProbe, provider, command, <<2, 0>>)
+    _ = :sys.get_state(worker)
+    refute_received {:probe_input, ^provider}
+    assert :ok = Session.push_audio(allocation, <<3, 0>>)
+    assert_receive {:probe_input, ^provider}, 500
+    assert :ok = Session.close(allocation)
+  end
+
   test "duplicate dispatch and late completion cannot release a newer input slot" do
     owner = start_supervised!({SpeechSessionOwner, self()})
     tree = start_supervised!({CapabilityTree, owner: self()})
@@ -79,7 +126,8 @@ defmodule Vxpipe.CallEngine.Speech.InputContractTest do
 
     first = push.(:first)
     assert_receive {:probe_input, ^provider}, 500
-    old_command = :sys.get_state(channel).input.command
+    first_slot = :sys.get_state(channel)
+    old_command = first_slot.input.command
     Input.submit(allocation, old_command, <<1, 0>>)
     send(provider, :release_input)
     assert_receive {:input_finished, :first, :ok}, 500
@@ -88,8 +136,12 @@ defmodule Vxpipe.CallEngine.Speech.InputContractTest do
 
     second = push.(:second)
     assert_receive {:probe_input, ^provider}, 500
-    new_command = :sys.get_state(channel).input.command
+    second_slot = :sys.get_state(channel)
+    new_command = second_slot.input.command
     refute old_command.ref == new_command.ref
+    refute first_slot.input_permit == second_slot.input_permit
+    GenServer.cast(channel, {:input_result, first_slot.input_permit, input, :ok})
+    GenServer.cast(channel, {:input_result, second_slot.input_permit, self(), :ok})
     GenServer.cast(channel, {:input_result, old_command.ref, input, :ok})
     send(channel, {:input_expired, old_command.ref})
     assert :sys.get_state(channel).input.command.ref == new_command.ref
@@ -115,6 +167,35 @@ defmodule Vxpipe.CallEngine.Speech.InputContractTest do
     assert {:error, :stale_event} = Session.ack(replacement, old_ready)
     assert :ok = Session.ack(replacement, ready)
     assert :ok = Session.push_audio(replacement, <<0, 0>>)
+  end
+
+  defp probe_session do
+    tree = start_supervised!({CapabilityTree, owner: self()})
+
+    {:ok, allocation, :starting} =
+      Session.start(CapabilityTree.scope(tree),
+        provider: SpeechSessionProbe,
+        private: [observer: self(), input_result: :ok]
+      )
+
+    assert_receive {:probe_initializing, provider, channel}, 500
+    assert_receive {:vxpipe_speech, ready}, 500
+    :ok = Session.ack(allocation, ready)
+
+    {allocation, GenServer.whereis(channel), GenServer.whereis(Input.address(allocation)),
+     provider}
+  end
+
+  defp admit_audio(allocation, channel) do
+    command = %{
+      ref: make_ref(),
+      token: :atomics.new(1, []),
+      deadline: System.monotonic_time(:millisecond) + 2_000
+    }
+
+    request = :gen_server.send_request(channel, {:input, allocation, command, <<0, 0>>})
+    assert :sys.get_state(channel).input.command.ref == command.ref
+    request
   end
 
   defp deferred_session do

@@ -15,6 +15,17 @@ defmodule Vxpipe.Gateway.Telephony.SIP.MediaLawsTest do
 
   @moduletag :laws
 
+  # OTP matches the exact request. The runtime tests cover mailbox ordering
+  # and retaining the outstanding request when a zero-time wait expires.
+  laws "only successful handoff of the previous frame permits current source audio" do
+    law(ready(), expects: Owner.resume_media?({:reply, :ok}, false, true))
+    law(held(), expects: not Owner.resume_media?({:reply, :ok}, true, true))
+    law(stale_source(), expects: not Owner.resume_media?({:reply, :ok}, false, false))
+    law(unanswered(), expects: not Owner.resume_media?(:timeout, false, true))
+    law(leg_down(), expects: not Owner.resume_media?({:error, :closed}, false, true))
+    law(rejected(), expects: not Owner.resume_media?({:reply, {:error, :failed}}, false, true))
+  end
+
   laws "SIP pickup cannot release packets older than the reorder window" do
     law(last_frame(), expects: Jitter.fresh?(160_000))
     law(stale_frame(), expects: not Jitter.fresh?(160_001))

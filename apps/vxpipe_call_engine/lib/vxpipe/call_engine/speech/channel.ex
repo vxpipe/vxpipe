@@ -27,8 +27,8 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
   @credit_timeout 15_000
   @maximum_pending 32
 
-  def start_link(allocation),
-    do: GenServer.start_link(__MODULE__, allocation, name: address(allocation))
+  def start_link({allocation, _} = pair),
+    do: GenServer.start_link(__MODULE__, pair, name: address(allocation))
 
   def address(allocation), do: CapabilityTree.address({allocation.generation, :channel})
   def bind(channel), do: GenServer.call(channel, :bind, 5_000)
@@ -85,7 +85,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     as: :request
 
   @impl true
-  def init(allocation) do
+  def init({allocation, permit}) do
     {:ok,
      %{
        allocation: allocation,
@@ -106,6 +106,8 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
        prepared?: false,
        events: EventQueue.new(),
        input: nil,
+       input_permit: permit,
+       input_worker: nil,
        control_from: nil,
        response_contexts: ResponseContexts.new(),
        response_starts: ResponseStarts.new(),
@@ -136,6 +138,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
      %{
        state
        | module: module,
+         input_worker: GenServer.whereis(Input.address(state.allocation)),
          descriptor: descriptor,
          diagnostics?: diagnostics?,
          usage?: usage?,
@@ -304,8 +307,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
               unsafe_events?: false
             }
 
-            Input.submit(allocation, command, audio)
-            {:noreply, %{state | input: input, response_contexts: contexts}}
+            {:noreply, Input.dispatch(%{state | response_contexts: contexts}, input, audio)}
 
           error ->
             {:reply, error, state}
@@ -554,9 +556,9 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
 
   def handle_cast({:input_result, reference, worker, result}, state) do
     case state.input do
-      %{command: %{ref: ^reference} = command, claimed?: true} = input ->
+      %{command: command, claimed?: true} = input ->
         cond do
-          worker != GenServer.whereis(Input.address(state.allocation)) ->
+          worker != state.input_worker or reference != Input.result_reference(state, command) ->
             {:noreply, state}
 
           Allocation.valid?(state.allocation) and ChannelFailure.drainable_stt_failure?(state) and

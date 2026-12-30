@@ -59,6 +59,9 @@
 
 ### Fixed
 
+- SIP calls can retain short sounds when the previous audio delivery has
+  already finished at playout time. Speech recognition also needs fewer
+  internal messages to accept each audio frame under load.
 - When a late answer first identifies a cancelled phone call, Vxpipe sends
   one hangup request and preserves retries for unconfirmed hangups.
 - Retry a flow’s first save after a lost response without creating a duplicate

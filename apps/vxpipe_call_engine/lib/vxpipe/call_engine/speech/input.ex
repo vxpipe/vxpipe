@@ -4,22 +4,68 @@ defmodule Vxpipe.CallEngine.Speech.Input do
 
   alias Vxpipe.CallEngine.Speech.{Allocation, CapabilityTree, Channel}
 
-  def start_link(allocation),
-    do: GenServer.start_link(__MODULE__, allocation, name: address(allocation))
+  def start_link({allocation, _} = pair),
+    do: GenServer.start_link(__MODULE__, pair, name: address(allocation))
 
   def address(allocation), do: CapabilityTree.address({allocation.generation, :input})
 
   def submit(allocation, command, audio),
     do: GenServer.cast(address(allocation), {:input, command, audio})
 
-  @impl true
-  def init(allocation), do: {:ok, allocation}
+  # STT admission and dispatch are one channel turn. The worker rechecks
+  # cancellation and expiry immediately before invoking the bound provider.
+  def dispatch(%{descriptor: %{kind: :stt}} = state, input, audio) do
+    next =
+      submit_stt(
+        state.input_worker,
+        state.input_permit,
+        state.module,
+        state.producer,
+        input.command,
+        audio
+      )
+
+    %{state | input: %{input | claimed?: true}, input_permit: next}
+  end
+
+  def dispatch(state, input, audio) do
+    submit(state.allocation, input.command, audio)
+    %{state | input: input}
+  end
+
+  def result_reference(%{descriptor: %{kind: :stt}} = state, _command), do: state.input_permit
+  def result_reference(_state, command), do: command.ref
+
+  # One admitted command at a time. Both peers advance to the same fresh
+  # reference, so a replay cannot reach the provider or settle a later slot.
+  def submit_stt(worker, permit, module, provider, command, audio) do
+    next = make_ref()
+    GenServer.cast(worker, {:stt, permit, next, module, provider, command, audio})
+    next
+  end
 
   @impl true
-  def handle_cast({:input, command, audio}, allocation) do
-    result = execute(allocation, command, audio)
-    GenServer.cast(Channel.address(allocation), {:input_result, command.ref, self(), result})
-    {:noreply, allocation}
+  def init({allocation, permit}) do
+    channel = GenServer.whereis(Channel.address(allocation))
+    {:ok, %{allocation: allocation, channel: channel, permit: permit}}
+  end
+
+  @impl true
+  def handle_cast(
+        {:stt, permit, next, module, provider, command, audio},
+        %{permit: permit} = state
+      ) do
+    result = deliver(state.allocation, module, provider, command, audio)
+    GenServer.cast(state.channel, {:input_result, next, self(), result})
+    {:noreply, %{state | permit: next}}
+  end
+
+  def handle_cast({:stt, _, _, _, _, _, _}, state), do: {:noreply, state}
+
+  def handle_cast({:input, command, audio}, state) do
+    result = execute(state.allocation, command, audio)
+    GenServer.cast(state.channel, {:input_result, command.ref, self(), result})
+    {:noreply, state}
   end
 
   @impl true
@@ -37,9 +83,7 @@ defmodule Vxpipe.CallEngine.Speech.Input do
     with true <- remaining > 0 and Allocation.valid?(allocation),
          {:ok, module, provider} <-
            GenServer.call(Channel.address(allocation), {:claim_input, command.ref}, remaining) do
-      if command.deadline > System.monotonic_time(:millisecond) and Allocation.valid?(allocation),
-        do: execute_provider(module, provider, command, audio),
-        else: {:error, :session_failed}
+      deliver(allocation, module, provider, command, audio)
     else
       _failure -> {:error, :session_failed}
     end
@@ -48,6 +92,23 @@ defmodule Vxpipe.CallEngine.Speech.Input do
   catch
     _kind, _reason -> {:error, :session_failed}
   end
+
+  defp deliver(allocation, module, provider, command, audio) do
+    if deliverable?(
+         Allocation.valid?(allocation),
+         command.deadline,
+         System.monotonic_time(:millisecond)
+       ),
+       do: execute_provider(module, provider, command, audio),
+       else: {:error, :session_failed}
+  rescue
+    _error -> {:error, :session_failed}
+  catch
+    _kind, _reason -> {:error, :session_failed}
+  end
+
+  @doc false
+  def deliverable?(valid?, deadline, now), do: valid? and now < deadline
 
   defp accepted(:ok), do: :ok
   defp accepted({:error, :busy}), do: {:error, :busy}
