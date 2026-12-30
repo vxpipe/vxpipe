@@ -59,6 +59,8 @@
 
 ### Fixed
 
+- When audio output fails, Vxpipe alerts the connection and shuts down the
+  affected playback workers without waiting for a crash report.
 - SIP calls can retain short sounds when the previous audio delivery has
   already finished at playout time. Speech recognition also needs fewer
   internal messages to accept each audio frame under load.

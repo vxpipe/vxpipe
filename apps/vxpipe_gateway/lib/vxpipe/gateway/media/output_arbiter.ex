@@ -7,6 +7,7 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
   alias Vxpipe.CallEngine.Media.{AudioOutputFrame, MixedFrame, RoomFormat}
   alias Vxpipe.CallEngine.Readiness.Resource
   alias Vxpipe.Gateway.Media.OutputArbiter.{PreparedRoom, Readiness}
+  alias Vxpipe.Gateway.Media.OutputFailure
   alias Vxpipe.Gateway.Telemetry
 
   @timeout 5_000
@@ -634,10 +635,7 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
     %{state | requests: :gen_server.reqids_add(id, {action, timer, ref}, state.requests)}
   end
 
-  defp unavailable(state) do
-    send(state.owner, {:vxpipe_connection_unavailable, :audio_output})
-    {:stop, :audio_output_unavailable, state}
-  end
+  defp unavailable(state), do: OutputFailure.stop(state, :arbiter)
 
   defp token, do: "output-#{System.unique_integer([:positive, :monotonic])}"
 end

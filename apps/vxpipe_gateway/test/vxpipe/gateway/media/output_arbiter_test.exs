@@ -7,6 +7,15 @@ defmodule Vxpipe.Gateway.Media.OutputArbiterTest do
   alias Vxpipe.Gateway.TestOpusEncoder
   alias Vxpipe.Gateway.WebRTC.AudioEgress
 
+  test "losing the native output notifies the owner and shuts down the arbiter" do
+    {output, native} = start_output()
+    monitor = Process.monitor(output)
+    Process.exit(native, :kill)
+
+    assert_receive {:vxpipe_connection_unavailable, :audio_output}
+    assert_receive {:DOWN, ^monitor, :process, ^output, {:shutdown, :audio_output_unavailable}}
+  end
+
   test "direct WebRTC encodes 16 kHz PCM and advances the RTP clock by 960" do
     format = %{sample_rate: 16_000, channels: 1, frame_samples: 320}
 
