@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.STTRecoveryTelemetryLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
   alias Vxpipe.CallEngine.Capability.SpeechToText
-  alias Vxpipe.CallEngine.RoomAuthority.CallerSpeechRecovery
+  alias Vxpipe.CallEngine.RoomAuthority.{CallerSpeechRecovery, STSSourceCutover}
 
   alias Vxpipe.CallEngine.Media.Ingress.Overflow
 
@@ -29,5 +29,14 @@ defmodule Vxpipe.CallEngine.STTRecoveryTelemetryLawsTest do
     law(matched(), expects: Overflow.current?(1, 2, 1, 2))
     law(old_generation(), expects: not Overflow.current?(1, 2, 3, 2))
     law(old_policy(), expects: not Overflow.current?(1, 2, 1, 4))
+  end
+
+  # The worker rechecks exact identities and the room phase owns the budget.
+  # The hold count is taken from the room both before arm and on final admission.
+  laws "a held source needs successful closure and an unopposed release request" do
+    law(release(), expects: STSSourceCutover.release_allowed?(0, true, true))
+    law(another_hold(), expects: not STSSourceCutover.release_allowed?(1, true, true))
+    law(not_requested(), expects: not STSSourceCutover.release_allowed?(0, false, true))
+    law(failed_close(), expects: not STSSourceCutover.release_allowed?(0, true, false))
   end
 end

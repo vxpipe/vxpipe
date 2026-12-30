@@ -8,6 +8,20 @@ defmodule Vxpipe.Gateway.WebRTC.Connection.SourceCutover do
   # bounded margin for the receiver marker and Connection reply.
   @maximum_budget_ms 8_000
 
+  def receipt(%{
+        source_gate: %{
+          held?: true,
+          status: :held,
+          token: token,
+          receipt: %{receiver: receiver, held_epoch: epoch, token: token} = receipt
+        },
+        source_receiver: receiver,
+        source_epoch: epoch
+      }),
+      do: receipt
+
+  def receipt(_), do: nil
+
   def hold(scope, caller, state) do
     with :ok <- authorize(scope, caller, state),
          :ok <- available_source(state),

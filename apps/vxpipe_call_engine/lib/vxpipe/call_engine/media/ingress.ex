@@ -96,30 +96,22 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
     end
   end
 
-  @spec open(pid()) :: :ok | {:error, :unavailable}
-  def open(ingress) when is_pid(ingress) do
-    try do
-      GenServer.call(ingress, :open, @call_timeout)
-    catch
-      :exit, _reason -> {:error, :unavailable}
-    end
-  end
+  @spec open(pid()) :: :ok | {:error, :source_epoch_required | :unavailable}
+  def open(ingress) when is_pid(ingress), do: source_request(ingress, :open)
 
-  def open(ingress, source_epoch)
-      when is_pid(ingress) and is_reference(source_epoch) do
-    try do
-      GenServer.call(ingress, {:open_source_epoch, source_epoch}, @call_timeout)
-    catch
-      :exit, _reason -> {:error, :unavailable}
-    end
-  end
+  def open(ingress, source_epoch) when is_pid(ingress) and is_reference(source_epoch),
+    do: source_request(ingress, {:open_source_epoch, source_epoch})
 
-  def enable_source_cutover(ingress) when is_pid(ingress) do
-    try do
-      GenServer.call(ingress, :enable_source_cutover, @call_timeout)
-    catch
-      :exit, _reason -> {:error, :unavailable}
-    end
+  def enable_source_cutover(ingress) when is_pid(ingress),
+    do: source_request(ingress, :enable_source_cutover)
+
+  def confirm_source_hold(ingress) when is_pid(ingress),
+    do: source_request(ingress, :confirm_source_hold)
+
+  defp source_request(ingress, message) do
+    GenServer.call(ingress, message, @call_timeout)
+  catch
+    :exit, _reason -> {:error, :unavailable}
   end
 
   def bind_native_generation(ingress, generation, interval)
@@ -264,6 +256,13 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
 
   def handle_call({:open_source_epoch, _epoch}, _from, state),
     do: {:reply, {:error, :source_cutover_disabled}, state}
+
+  # A replacement starts closed without inheriting the retired producer's pending flag.
+  def handle_call(:confirm_source_hold, _from, state) do
+    if state.source_cutover? and state.opening_input_admission == :closed,
+      do: {:reply, :ok, state},
+      else: {:reply, {:error, :source_epoch_required}, state}
+  end
 
   def handle_call(:enable_source_cutover, _from, state),
     do: {:reply, :ok, %{state | source_cutover?: true}}

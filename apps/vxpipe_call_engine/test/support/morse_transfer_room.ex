@@ -18,9 +18,10 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
     speech = %{provider: "morse_code", model: "morse-duplex", options: %{}}
 
     caller_models =
-      if not Map.has_key?(destination_capabilities, :speech_to_speech),
-        do: %{speech_to_text: %{provider: "morse_code", model: "morse"}},
-        else: %{}
+      if Keyword.get(options, :caller_stt?, false) or
+           not Map.has_key?(destination_capabilities, :speech_to_speech),
+         do: %{speech_to_text: %{provider: "morse_code", model: "morse"}},
+         else: %{}
 
     source = %{
       schema_version: Flow.schema_version(),

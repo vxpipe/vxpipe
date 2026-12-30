@@ -284,6 +284,187 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     assert generation > 0
   end
 
+  @tag :gap_lost_signal
+  test "a replacement connected before attaching still releases the controlled source" do
+    verify_attached_source(:ready)
+  end
+
+  defp verify_attached_source(timing) do
+    change = if timing == :interval, do: %{save_transcripts: false}, else: %{}
+
+    ctx =
+      morse_room(%{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}},
+        source_control?: true,
+        transcript_policy: :selected,
+        caller_stt?: true,
+        media_policy: %{save_transcripts: true},
+        destination_policy: change
+      )
+
+    %{pid: peer, speech_to_text: original} =
+      :sys.get_state(ctx.authority).connections[ctx.command.connection_id]
+
+    first = :sys.get_state(original.capability).session
+    if timing == :interval, do: close_reporter(original.capability, first)
+    :ok = GenServer.call(peer, :defer_readiness)
+    task = transfer(ctx)
+    assert_receive {:test_sts_source_hold, ^peer, hold}, 1_000
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_transfer_readiness_waiting, ^peer}, 3_000
+
+    state = :sys.get_state(ctx.authority)
+    assert state.source_cutover.phase == :held
+    current = state.connections[ctx.command.connection_id].speech_to_text
+
+    if timing != :interval do
+      refute current.capability == original.capability
+
+      assert {:ok, %{status: :ready, allocation_generation: fresh}} =
+               CallEngine.Capability.SpeechToText.input_binding(current.capability)
+
+      refute fresh == first.generation
+      # Equivalent to the connection signal arriving before the capability was bound.
+      :sys.replace_state(ctx.authority, fn state ->
+        %{state | source_cutover: %{state.source_cutover | fresh_stt?: false, stt_ready?: false}}
+      end)
+
+      if timing == :retired,
+        do: close_reporter(current.capability, :sys.get_state(current.capability).session)
+    end
+
+    :ok = GenServer.call(peer, :complete_readiness)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 3_000
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert {:ok, %{"destination" => "billing"}} = Task.await(task, 4_000)
+
+    assert {:ok, %{allocation_generation: generation}} =
+             CallEngine.Capability.SpeechToText.input_binding(current.capability)
+
+    if timing == :retired,
+      do: assert(is_nil(generation)),
+      else: assert(is_reference(generation) and generation != first.generation)
+
+    assert :sys.get_state(current.ingress).source_epoch == arm.active_epoch
+  end
+
+  @tag :gap_recheck
+  test "a replacement recognizer stays closed while the armed source is being verified" do
+    ctx =
+      morse_room(%{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}},
+        source_control?: true,
+        transcript_policy: :selected,
+        caller_stt?: true
+      )
+
+    original = TestTransferConnection.attachment(ctx.command).media_ingress
+    task = transfer(ctx)
+    assert_receive {:test_sts_source_hold, peer, hold}, 1_000
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 4_000
+    :ok = GenServer.call(peer, :defer_readiness)
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert_receive {:test_transfer_readiness_waiting, ^peer}, 2_000
+
+    state = :sys.get_state(ctx.authority)
+    assert state.source_cutover.phase == :armed
+    assert state.speech_to_speech_capability.participant_id == ctx.destination.participant_id
+    refute is_reference(state.speech_to_speech_capability.input_epoch)
+    ingress = TestTransferConnection.attachment(ctx.command).media_ingress
+    refute ingress == original
+    assert :ok = CallEngine.Media.Ingress.confirm_source_hold(ingress)
+
+    frame = %CallEngine.Media.AudioFrame{
+      tenant_id: ctx.command.tenant_id,
+      room_id: ctx.command.room_id,
+      incarnation_id: ctx.command.incarnation_id,
+      participant_id: ctx.command.participant_id,
+      connection_id: ctx.command.connection_id,
+      track_id: "microphone",
+      codec: :linear16,
+      sample_rate: 16_000,
+      channels: 1,
+      sequence_number: 1,
+      timestamp: 160,
+      payload: <<1, 0>>,
+      received_at: System.monotonic_time(:millisecond),
+      source_epoch: arm.active_epoch
+    }
+
+    assert :ok = CallEngine.Media.Ingress.push(ingress, frame)
+
+    assert %{opening_input_admission: :closed, in_flight: nil, total_bytes: 0} =
+             :sys.get_state(ingress)
+
+    refute_received {:vxpipe_transfer_progress, _, %{destination: "billing", phase: :completed}}
+    :ok = GenServer.call(peer, :complete_readiness)
+    assert {:ok, %{"destination" => "billing"}} = Task.await(task, 4_000)
+    assert :sys.get_state(ingress).source_epoch == arm.active_epoch
+
+    assert {:error, :stale_source_epoch} =
+             CallEngine.Media.Ingress.push(ingress, %{frame | source_epoch: make_ref()})
+  end
+
+  for fault <- [:new_generation, :arm_rejected, :deadline] do
+    @tag :gap_recheck
+    test "a delayed arm cannot complete a transfer after #{fault}" do
+      fail_delayed_arm(unquote(fault))
+    end
+  end
+
+  defp fail_delayed_arm(fault) do
+    ctx =
+      morse_room(%{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}},
+        source_control?: true,
+        transcript_policy: :selected,
+        caller_stt?: true
+      )
+
+    state = :sys.get_state(ctx.authority)
+    speech = state.connections[ctx.command.connection_id].speech_to_text
+    close_reporter(speech.capability, :sys.get_state(speech.capability).session)
+    monitor = Process.monitor(ctx.authority)
+    task = transfer(ctx)
+    assert_receive {:test_sts_source_hold, peer, hold}, 1_000
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 3_000
+    pending = :sys.get_state(ctx.authority).pending_participant_transfer
+
+    case fault do
+      :new_generation ->
+        :ok = GenServer.call(peer, :renew_readiness)
+        :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+
+      :arm_rejected ->
+        :ok = TestTransferConnection.complete_source_arm(peer, {:error, :deadline_elapsed})
+
+      :deadline ->
+        send(ctx.authority, {:vxpipe_participant_transfer_deadline, pending.task.ref})
+    end
+
+    assert {:error, :unavailable} = Task.await(task, 2_000)
+    assert_receive {:DOWN, ^monitor, :process, _, :handoff_release_failed}, 2_000
+    refute_received {:vxpipe_transfer_progress, _, %{phase: :completed, destination: "billing"}}
+  end
+
+  defp acknowledge_hold(peer, hold) do
+    receipt = %{
+      attachment: hold.attachment,
+      token: hold.token,
+      receiver: self(),
+      old_epoch: make_ref(),
+      held_epoch: make_ref()
+    }
+
+    :ok = TestTransferConnection.complete_source_hold(peer, {:ok, receipt})
+  end
+
+  defp close_reporter(capability, session) do
+    send(capability, {:vxpipe_speech_closed, session, :provider_failed})
+
+    assert {:ok, %{allocation_generation: nil}} =
+             CallEngine.Capability.SpeechToText.input_binding(capability)
+  end
+
   for allowed? <- [true, false] do
     @tag :selected_caller
     @tag :caller_boundary

@@ -13,6 +13,16 @@ defmodule Vxpipe.Gateway.Telephony.SourceGate do
   @spec new() :: nil
   def new, do: nil
 
+  def receipt(%{
+        source_gate: {:held, epoch},
+        socket_owner: receiver,
+        source_request: nil,
+        source_hold_receipt: %{receiver: receiver, old_epoch: epoch} = receipt
+      }),
+      do: receipt
+
+  def receipt(_), do: nil
+
   @spec hold(t()) :: t()
   def hold(nil), do: {:held, nil}
   def hold({:held, epoch}), do: {:held, epoch}

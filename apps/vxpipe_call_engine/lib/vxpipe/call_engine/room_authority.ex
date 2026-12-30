@@ -424,7 +424,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
       when response_ref == request_id,
       do:
         {:noreply,
-         ParticipantTransfer.Committer.resume(STSSourceCutover.handle_response(message, state))}
+         ParticipantTransfer.MediaRelease.resume(STSSourceCutover.handle_response(message, state))}
 
   def handle_info(
         {[:alias | response_ref], _response} = message,
@@ -434,7 +434,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
       do: {:noreply, STSSourceCutover.handle_response(message, state)}
 
   def handle_info({:vxpipe_sts_source_cutover_timeout, token}, state) do
-    {:noreply, STSSourceCutover.timeout(token, state)}
+    {:noreply, ParticipantTransfer.MediaRelease.resume(STSSourceCutover.timeout(token, state))}
   end
 
   def handle_info({:vxpipe_stt_ingress_policy, ingress, connection_id}, state) do

@@ -23,7 +23,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ReadinessBinding do
     :options,
     :attempt
   ]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [source_hold: nil]
 
   def options(options) do
     [
@@ -63,9 +63,30 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ReadinessBinding do
        room: room_bindings(state),
        participants: participant_bindings(plan, state),
        options: readiness_options(state),
+       source_hold: source_hold(state),
        attempt: attempt(state.pending_participant_transfer)
      }}
   end
+
+  # Recovery also owns a source hold although it has no candidate attempt.
+  defp source_hold(%{pending_participant_transfer: nil}), do: nil
+  defp source_hold(%{source_cutover: nil}), do: nil
+  defp source_hold(%{source_cutover: %{phase: :failed}}), do: :failed
+  defp source_hold(%{source_cutover: %{ingress_close_ok?: false}}), do: :failed
+
+  defp source_hold(%{source_cutover: %{phase: phase} = hold} = state)
+       when phase in [:held, :armed] do
+    case Map.get(state.connections, hold.connection_id) do
+      %{pid: pid, room_monitor: attachment, speech_to_text: speech}
+      when pid == hold.connection and attachment == hold.attachment ->
+        if hold.stt_ready? or speech != nil, do: {hold.connection_id, hold.token}, else: :pending
+
+      _unavailable ->
+        :failed
+    end
+  end
+
+  defp source_hold(_state), do: :pending
 
   defp readiness_options(
          %{entry_run: %{binding: {entry, _, _}}, pending_participant_transfer: nil} = state

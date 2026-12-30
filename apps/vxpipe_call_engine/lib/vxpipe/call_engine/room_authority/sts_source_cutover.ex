@@ -26,6 +26,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
 
   def hold(%State{} = state, reason), do: hold(state, reason, nil)
 
+  def hold(%State{source_cutover: %{phase: :armed}} = state, _reason, _generation),
+    do: fail(state, :source_changed_during_release)
+
   def hold(%State{source_cutover: %{}} = state, reason, old_generation) do
     cutover = state.source_cutover
 
@@ -119,7 +122,23 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
             (is_nil(state.speech_to_speech_capability) and is_nil(state.speech_to_speech_recovery))
     }
 
-    maybe_arm(%{state | source_cutover: cutover})
+    state = %{state | source_cutover: cutover}
+    # A replacement may connect before the room has attached it, after
+    # acknowledgement retired its predecessor. Inspect it again on release.
+    if cutover.phase == :held and not cutover.stt_ready?,
+      do: resume_held(state),
+      else: maybe_arm(state)
+  end
+
+  defp resume_held(state) do
+    state = bind_observed_source(state)
+
+    state =
+      if native_ready?(state) and is_map(state.speech_to_speech_recovery),
+        do: SpeechToSpeech.recover(state),
+        else: state
+
+    maybe_arm(state)
   end
 
   def connected(
@@ -181,6 +200,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
 
   def handle_response(_message, _state), do: :unmatched
 
+  def timeout(_token, %State{source_cutover: %{phase: :armed}} = state), do: state
+
   def timeout(token, %State{source_cutover: %{token: token}} = state) do
     fail(state, :deadline_elapsed)
   end
@@ -211,14 +232,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
     if valid_receipt?(receipt, cutover) do
       state = %{state | source_cutover: %{cutover | phase: :held, receipt: receipt}}
       state = if cutover.ingress_close_ok?, do: retire_source_recognizer(state), else: state
-      state = bind_observed_source(state)
-
-      state =
-        if native_ready?(state) and is_map(state.speech_to_speech_recovery),
-          do: SpeechToSpeech.recover(state),
-          else: state
-
-      maybe_arm(state)
+      resume_held(state)
     else
       fail(state, :invalid_source_receipt)
     end
@@ -228,38 +242,51 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
        when epoch == cutover.active_epoch do
     Process.cancel_timer(cutover.timer)
 
-    if MapSet.size(cutover.holds) > 0 do
-      restart_hold(state, cutover)
-    else
-      case reopen(state, epoch) do
-        {:ok, state} ->
-          _ =
-            ProbeCapture.commit_source(
-              state.snapshot,
+    cond do
+      MapSet.size(cutover.holds) > 0 ->
+        restart_hold(state, cutover)
+
+      match?(
+        %{handoff: %{source_token: token}} when token == cutover.token,
+        state.pending_participant_transfer
+      ) ->
+        %{state | source_cutover: %{cutover | phase: :armed}}
+
+      true ->
+        case reopen(state, epoch) do
+          {:ok, state} ->
+            _ =
+              ProbeCapture.commit_source(
+                state.snapshot,
+                cutover.connection_id,
+                cutover.token,
+                epoch
+              )
+
+            Vxpipe.CallEngine.RoomAuthority.CallerSpeechRecovery.source_reopened(
+              %{state | source_cutover: nil},
               cutover.connection_id,
-              cutover.token,
-              epoch
+              cutover.token
             )
 
-          Vxpipe.CallEngine.RoomAuthority.CallerSpeechRecovery.source_reopened(
-            %{state | source_cutover: nil},
-            cutover.connection_id,
-            cutover.token
-          )
-
-        {:error, reason, state} ->
-          fail(state, reason)
-      end
+          {:error, reason, state} ->
+            fail(state, reason)
+        end
     end
   end
 
   defp response({:error, reason}, state), do: fail(state, {:source_rejected, reason})
   defp response(_unexpected, state), do: fail(state, :invalid_source_response)
 
+  @doc false
+  def release_allowed?(count, requested?, closed?),
+    do: count == 0 and requested? and closed?
+
+  defp released?(hold),
+    do: release_allowed?(MapSet.size(hold.holds), hold.release_requested?, hold.ingress_close_ok?)
+
   defp maybe_arm(%State{source_cutover: %{phase: :held} = cutover} = state) do
-    if cutover.ingress_close_ok? and cutover.release_requested? and cutover.stt_ready? and
-         cutover.sts_ready? and
-         MapSet.size(cutover.holds) == 0 do
+    if released?(cutover) and cutover.stt_ready? and cutover.sts_ready? do
       arm(state, cutover)
     else
       state
@@ -351,6 +378,44 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
         fail(state, :source_unavailable)
     end
   end
+
+  # Transport acknowledgement is not media admission. Keep the microphone
+  # closed until the transfer owner verifies the original graph one last time.
+  def complete_transfer(
+        %State{source_cutover: %{phase: :armed, token: token, active_epoch: epoch} = hold} = state,
+        token,
+        epoch,
+        preparation
+      ) do
+    with true <- released?(hold),
+         {:ok, state} <- release_destination(state, preparation),
+         :ok <- open_stt(state, epoch) do
+      _ = ProbeCapture.commit_source(state.snapshot, hold.connection_id, token, epoch)
+
+      {:ok,
+       Vxpipe.CallEngine.RoomAuthority.CallerSpeechRecovery.source_reopened(
+         %{state | source_cutover: nil},
+         hold.connection_id,
+         token
+       )}
+    else
+      _failed -> {:error, :source_unavailable}
+    end
+  end
+
+  def complete_transfer(_, _, _, _), do: {:error, :source_changed}
+
+  defp release_destination(state, %{speech_to_speech: %{pid: pid}}) do
+    with %{pid: ^pid} <- state.speech_to_speech_capability,
+         %{speech_to_speech_capability: %{pid: ^pid, input_epoch: epoch}} = released
+         when is_reference(epoch) <- release_sts(state) do
+      {:ok, released}
+    else
+      _failed -> {:error, :destination_unavailable}
+    end
+  end
+
+  defp release_destination(state, _no_sts), do: {:ok, state}
 
   defp reopen(state, source_epoch) do
     state = release_sts(state)

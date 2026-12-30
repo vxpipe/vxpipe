@@ -120,7 +120,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanCommitter do
     source_tts = state.text_to_speech_capability
     supervisor = Map.fetch!(state.participant_supervisors, request.source_participant_id)
 
-    state = SpeechToSpeech.release(state)
+    state =
+      if Map.has_key?(pending.handoff, :source_token),
+        do: state,
+        else: SpeechToSpeech.release(state)
+
     state = Vxpipe.CallEngine.RoomAuthority.TurnState.clear(state)
 
     state = %{
