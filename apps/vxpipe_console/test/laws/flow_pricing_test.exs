@@ -16,4 +16,15 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(no_usage(), expects: not token_minute(true, true, false, true))
     law(other_charge(), expects: not token_minute(true, true, true, false))
   end
+
+  # Model the source boundary for any exact, compatible, valid model rate.
+  def listed(true, directory, _models_dev), do: directory
+  def listed(false, _directory, models_dev), do: models_dev
+
+  laws "a missing rate cannot be filled by the other source" do
+    law(speech(other), expects: listed(true, true, other))
+    law(language(other), expects: listed(false, other, true))
+    law(no_speech(), expects: not listed(true, false, true))
+    law(no_language(), expects: not listed(false, true, false))
+  end
 end
