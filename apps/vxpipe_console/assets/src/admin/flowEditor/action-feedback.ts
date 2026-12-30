@@ -1,5 +1,6 @@
 import { actionOutcome, type ActionFeedback, type ActionResult } from "./errorPresentation";
-import { backendIssue, backendIssues, retainBackendIssue } from "./issues";
+import { recheckedOnPublish } from "./draft-issues";
+import { backendIssue, backendIssues, mergeBackendIssues, retainBackendIssue } from "./issues";
 import type { FlowSource, SourceIssue } from "./types";
 export type EditorActionFeedback = {
   toast: ActionFeedback | null;
@@ -19,19 +20,25 @@ function retainAll(issues: SourceIssue[], previous: FlowSource, next: FlowSource
   });
 }
 export function applyActionResult(previous: EditorActionFeedback, current: FlowSource, action: "save" | "publish", result: ActionResult, submitted = current, currentClientIssues?: SourceIssue[]): EditorActionFeedback {
-  const toast = actionOutcome(current, action, result);
-  const issue = backendIssue(current, result);
   const listed = backendIssues(current, result);
   const explicitList = result.error?.validationErrors ?? result.validationErrors;
-  const hasExplicitList = Array.isArray(explicitList) && explicitList.length > 0;
-  // The top-level publish aggregate stays in the toast; per-field fallback uses
-  // only the populated draft list so a stale aggregate cannot outlive its children.
-  const backend = action === "save" && toast.tone === "success" ? undefined
-    : hasExplicitList ? undefined
-    : issue ? retainBackendIssue(issue, submitted, current, currentClientIssues) : previous.backend;
-  const backendIssuesRetained = action === "save" && toast.tone === "success"
-    ? (listed.length ? retainAll(listed, submitted, current, currentClientIssues) : undefined)
-    : listed.length ? retainAll(listed, submitted, current, currentClientIssues) : previous.backendIssues;
+  const hasList = !!explicitList?.length;
+  const first = listed[0];
+  const redact = hasList && listed.some(item => item.unrecognized || item.code === "private_flow_material");
+  const toast = actionOutcome(current, action, redact && result.error
+    ? { ...result, error: { code: result.error.code, reason: first.reason, path: first.path } } : result);
+  const success = toast.tone === "success";
+  const rechecked = (item: SourceIssue) => recheckedOnPublish(item.code) || item.unrecognized;
+  const old = previous.backendIssues ?? (previous.backend ? [previous.backend] : []);
+  const retained = retainAll(listed, submitted, current, currentClientIssues);
+  // Only an authoritative list replaces other fields. A singleton rejection
+  // says nothing about a previous failure on an unrelated field.
+  const replace = hasList || (action === "save" && success);
+  const backendIssuesRetained = replace ? retained : success ? old.filter(item => !rechecked(item))
+    : mergeBackendIssues(old, retained);
+  const issue = backendIssue(current, result);
+  const backend = replace ? undefined : issue ? retainBackendIssue(issue, submitted, current, currentClientIssues)
+    : success && previous.backend && rechecked(previous.backend) ? undefined : previous.backend;
   return { toast, backend, ...(backendIssuesRetained?.length ? { backendIssues: backendIssuesRetained } : {}),
     saveDisabled: previous.saveDisabled || !!toast.disableSave,
     authoringDisabled: previous.authoringDisabled || !!toast.disableAuthoring,

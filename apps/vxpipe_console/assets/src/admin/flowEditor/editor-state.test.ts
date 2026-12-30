@@ -227,3 +227,92 @@ test("persisted draft issues initialize feedback on open and reload", async () =
   expect(reloaded.feedback.backendIssues).toHaveLength(2);
   expect(reloaded.saved?.revision).toBe(4);
 });
+
+test.each(["llm", "speech_to_text"])("a server-only %s requirement survives a partial catalogue and an unrelated edit", kind => {
+  const doc = fishSpeechFixture("live-3", "missing");
+  const row = { code: "missing_model_selection", path: ["defaults", "capabilities", kind],
+    reason: kind === "llm" ? "intake requires llm for agent replies." :
+      "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text. Required by intake (speech model)." };
+  const state = createEditorState({ document: doc, validationErrors: [row] });
+  const renamed = editName(state, "New name");
+  expect(renamed.feedback.backendIssues).toEqual([row]);
+  expect(editorReducer(renamed, { type: "start", action: "publish" }).pending).toBeUndefined();
+  const saving = editorReducer(renamed, { type: "start", action: "save" });
+  const saved = editorReducer(saving, { type: "complete", id: saving.pending!.id, result: {
+    status: 201, revision: 4, flowId: "appointments", validationErrors: [row],
+  } });
+  expect(saved.feedback.backendIssues).toEqual([row]);
+  const fixed = structuredClone(saved.document);
+  Object.assign(fixed.source.defaults!.capabilities!, { [kind]: { provider: "test", model: "selected" } });
+  expect(editorReducer(saved, { type: "edit", document: fixed }).feedback.backendIssues).toBeUndefined();
+});
+
+test("recording advice survives an edit during save, toggling off and back on, and a chained publish", () => {
+  const warning = { code: "recording_unavailable", path: ["media_policy", "record_audio"], reason: "Cannot record." };
+  const record = (enabled: boolean) => ({ ...document, source: { ...document.source, media_policy: { record_audio: enabled } } });
+  const state = createEditorState({ document: record(true), validationWarnings: [warning] });
+  const off = editorReducer(state, { type: "edit", document: record(false) });
+  expect(off.validationWarnings ?? []).toHaveLength(0);
+  const on = editorReducer(off, { type: "edit", document: record(true) });
+  expect(on.validationWarnings).toEqual([warning]);
+  const saving = editorReducer(on, { type: "start", action: "publish" });
+  const edited = editorReducer(saving, { type: "edit", document: record(false) });
+  const published = editorReducer(edited, { type: "complete", id: saving.pending!.id,
+    result: { status: 201, revision: 4, flowId: "appointments", validationWarnings: [warning] } });
+  expect(published.validationWarnings ?? []).toHaveLength(0);
+  const restored = editorReducer(published, { type: "edit", document: record(true) });
+  const done = editorReducer(restored, { type: "complete", id: published.pending!.id, result: { status: 200, revision: 4 } });
+  expect(done.validationWarnings).toEqual([warning]);
+  const retry = editorReducer(done, { type: "start", action: "save" });
+  const cleared = editorReducer(retry, { type: "complete", id: retry.pending!.id, result: { status: 201, revision: 5 } });
+  expect(cleared.validationWarnings ?? []).toHaveLength(0);
+});
+
+test("an explicit empty warning list from Publish clears saved recording advice", async () => {
+  const { createEditorApi } = await import("./editor-api");
+  const api = createEditorApi("tenant", "fixture", async () => Response.json({
+    flow: { flow_id: "appointments", revision: 3, validation_warnings: [] },
+  }));
+  const initial = createEditorState({
+    saved: { flowId: "appointments", revision: 3, publishedRevision: null },
+    document: { ...document, source: { ...document.source, media_policy: { record_audio: true } } },
+    validationWarnings: [{ code: "recording_unavailable" }],
+  });
+  const pending = editorReducer(initial, { type: "start", action: "publish" }).pending!;
+  const result = await api.execute(pending, new AbortController().signal);
+  const completed = editorReducer({ ...initial, pending }, { type: "complete", id: pending.id, result });
+  expect(completed.validationWarnings).toEqual([]);
+});
+
+test("editing another native agent's unused LLM does not release the requiring agent", () => {
+  const doc = fishSpeechFixture("live-3", "missing");
+  doc.source.participants.native = { type: "agent", prompt: "Help with reception.", capabilities: {
+    speech_to_speech: { provider: "fish_audio", model: "realtime-1-mini" },
+  } };
+  const error = { code: "missing_model_selection", path: ["defaults", "capabilities", "llm"],
+    reason: "intake requires llm for agent replies." };
+  const state = createEditorState({ document: doc, validationErrors: [error] });
+  const changed = structuredClone(doc);
+  const native = changed.source.participants.native;
+  if (native.type === "agent") native.capabilities!.llm = { provider: "test", model: "other" };
+  const edited = editorReducer(state, { type: "edit", document: changed });
+  expect(edited.feedback.backendIssues).toEqual([error]);
+  expect(editorReducer(edited, { type: "start", action: "publish" }).pending).toBeUndefined();
+});
+
+test("a partial correction to a grouped speech LLM finding keeps the unresolved agent without metadata", () => {
+  const doc = fishSpeechFixture("live-3", "missing");
+  doc.source.participants.other = { type: "agent", prompt: "Help with reception." };
+  const intake = "intake requires llm for agent replies.";
+  const error = { code: "missing_model_selection", path: ["defaults", "capabilities", "llm"],
+    reason: intake + " other requires llm for agent replies." };
+  const state = createEditorState({ document: doc, validationErrors: [error] });
+  const changed = structuredClone(doc);
+  changed.source.participants.other.capabilities = { llm: { provider: "test", model: "selected" } };
+  const edited = editorReducer(state, { type: "edit", document: changed });
+  expect(edited.feedback.backendIssues).toEqual([{ ...error, reason: intake }]);
+  expect(editorReducer(edited, { type: "start", action: "publish" }).pending).toBeUndefined();
+  const fixed = structuredClone(changed);
+  fixed.source.participants.intake.capabilities = changed.source.participants.other.capabilities;
+  expect(editorReducer(edited, { type: "edit", document: fixed }).feedback.backendIssues).toBeUndefined();
+});

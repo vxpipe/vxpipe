@@ -15,6 +15,9 @@
 
 ### Fixed
 
+- A failed save or publish keeps unrelated errors visible. For example, changing
+  a phone's ring time leaves a caller ID inventory error in place until the
+  number changes or a server check clears it.
 - Morse speech agents using external or hybrid turn detection can transfer
   callers between turns and resume the conversation if the destination
   is unavailable.

@@ -83,3 +83,45 @@ test("independent backend errors survive edits that leave their field value unch
   const next = structuredClone(source); next.name = "Renamed";
   expect(feedbackAfterEdit(failed, source, next).backend).toEqual(failed.backend);
 });
+
+test.each(["caller_id_not_in_inventory", "phone_entry_loop"])("%s stays through unrelated edits and singular failures until recheck", code => {
+  const pbx = code === "phone_entry_loop";
+  const item = { code, path: ["participants", "desk", "connection", pbx ? "number" : "caller_id"], reason: "Recheck the connection" };
+  const doc = structuredClone(source);
+  const connection = { mode: "dial" as const, admission: "transfer" as const, service: pbx ? "asterisk" : "telnyx",
+    number: pbx ? "300" : "+15550001234", ...(pbx ? { sip_credential_id: "office" } :
+      { caller_id: { type: "number" as const, number: "+15550002345" } }) };
+  doc.participants.desk = { type: "human", connection };
+  if (pbx) doc.incoming_call = { caller: "caller", handled_by: "desk", phone_handler: { fallback: "intake" } };
+  const draft = applyActionResult(emptyActionFeedback(), doc, "save", { status: 201, revision: 3, validationErrors: [item] }, doc, []);
+  expect(draft.backendIssues).toEqual([item]);
+  const next = structuredClone(doc);
+  next.name = "Renamed";
+  const desk = next.participants.desk;
+  if (desk.type !== "human") throw new Error("Missing staff fixture");
+  desk.connection.ring_timeout_ms = 15000;
+  next.participants.caller = { type: "human", connection: { mode: "receive", service: "telnyx", number: "+15550001010" } };
+  const after = feedbackAfterEdit(draft, doc, next, []);
+  expect(after.backendIssues).toEqual([item]);
+  const rejected = applyActionResult(after, next, "save", result, next, []);
+  expect(rejected.backendIssues).toEqual([item, result.error]);
+  const changed = structuredClone(next);
+  if (changed.participants.desk.type === "human") {
+    if (pbx) changed.participants.desk.connection.number = "301";
+    else changed.participants.desk.connection.caller_id = { type: "incoming_number" };
+  }
+  expect(feedbackAfterEdit(rejected, next, changed, []).backendIssues).toEqual([result.error]);
+  expect(applyActionResult(rejected, next, "publish", { status: 200, revision: 3 }).backendIssues).toEqual([result.error]);
+});
+
+test("unknown errors survive a rename without exposing aggregate details and clear after recheck", () => {
+  const failed = applyActionResult(emptyActionFeedback(), source, "publish", {
+    status: 409, error: { code: "flow_not_publishable", reason: "private detail", validationErrors: [
+      { code: "future_check", reason: "private detail", path: ["internal"] },
+    ] },
+  });
+  expect(failed.toast?.message).not.toContain("private detail");
+  const after = feedbackAfterEdit(failed, source, { ...source, name: "New" }, []);
+  expect(after.backendIssues?.[0]?.unrecognized).toBe(true);
+  expect(applyActionResult(after, source, "publish", { status: 200, revision: 3 }).backendIssues).toBeUndefined();
+});

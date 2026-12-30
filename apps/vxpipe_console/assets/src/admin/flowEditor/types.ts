@@ -182,4 +182,4 @@ export type FlowSource = {
   participant_key_sequence?: number;
 };
 export type SourceDocument = { source: FlowSource; readOnly: boolean; participantKeyFloor?: number; notice?: string };
-export type SourceIssue = { code: string; path: string[]; reason: string };
+export type SourceIssue = { code: string; path: string[]; reason: string; unrecognized?: boolean };
