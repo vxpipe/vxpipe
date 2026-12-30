@@ -6,15 +6,43 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
   alias Vxpipe.CallEngine.Speech.ResponsePath
 
   def transcripts(%Flow{} = flow) do
-    agents =
-      for {key, %{kind: :agent} = agent} <- flow.participants do
-        {speech, _path} =
-          response_binding(agent.capabilities, flow.default_capabilities, :speech_to_speech, key)
+    TranscriptRequirements.resolve(
+      transcript_agents(flow),
+      flow.default_capabilities.speech_to_text
+    )
+  end
 
-        {key, model_type(agent, flow), speech}
-      end
+  @doc "Return the selected sources and whether every agent already uses them under legacy rules."
+  def transcript_choices(%Flow{} = flow) do
+    agents = transcript_agents(flow)
 
-    TranscriptRequirements.resolve(agents, flow.default_capabilities.speech_to_text)
+    requirements =
+      TranscriptRequirements.resolve(agents, flow.default_capabilities.speech_to_text)
+
+    if TranscriptRequirements.supported?(requirements) do
+      sources =
+        Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources.new(flow.entry_caller, requirements)
+
+      {:ok, sources, Enum.all?(agents, &same_caller?(&1, requirements.caller))}
+    else
+      {:error, :invalid_transcript_sources}
+    end
+  end
+
+  defp same_caller?({_key, :llm, _}, _caller), do: true
+
+  defp same_caller?({_key, :speech_to_speech, speech}, caller) do
+    reply = :speech_to_speech |> ResponsePath.resolve(speech) |> ResponsePath.reply_source()
+    ResponsePath.caller_source(reply, caller == :human_stt) == caller
+  end
+
+  defp transcript_agents(flow) do
+    for {key, %{kind: :agent} = agent} <- flow.participants do
+      {speech, _path} =
+        response_binding(agent.capabilities, flow.default_capabilities, :speech_to_speech, key)
+
+      {key, model_type(agent, flow), speech}
+    end
   end
 
   def consumers(%Flow{} = flow, requirements \\ nil) do

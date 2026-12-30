@@ -533,7 +533,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
                ) do
           {:ok,
            %SpeechToSpeechRuntime{
-             reply_source: if(activation == :speech_with_llm, do: :agent, else: :provider),
+             reply_source: Vxpipe.CallEngine.Speech.ResponsePath.reply_source(activation),
              call_id: plan.call_id,
              participant_id: participant.participant_id,
              activation_id: participant.activation_id,

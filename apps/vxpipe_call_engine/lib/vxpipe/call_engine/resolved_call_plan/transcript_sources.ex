@@ -45,8 +45,7 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
          true <- valid_bindings?(plan, context) do
       requirements = requirements(participants, caller)
 
-      requirements.caller in [:human_stt, :sts, :none] and requirements.unresolved == [] and
-        Enum.all?(requirements.outputs, fn {_, source} -> source == :sts end) and
+      TranscriptRequirements.supported?(requirements) and
         sources == new(entry, requirements)
     else
       _ -> false
