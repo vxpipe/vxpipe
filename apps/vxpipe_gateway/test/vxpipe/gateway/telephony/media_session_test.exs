@@ -431,6 +431,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaSessionTest do
              MediaSession.handle_call({:event, self(), event}, self(), active_state)
   end
 
+  @tag :gap_handoff
   test "authorizes, forwards and settles a room source hold then arm" do
     room = self()
     token = make_ref()
@@ -488,6 +489,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaSessionTest do
 
     assert held_state.source_gate == {:held, old_epoch}
     assert held_state.source_request == nil
+    assert held_state.source_hold_receipt == receipt
 
     active_epoch = make_ref()
 
@@ -510,6 +512,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaSessionTest do
 
     assert reply_to2 == self()
     assert arming_state.source_gate == {:held, old_epoch}
+    assert is_nil(arming_state.source_hold_receipt)
 
     assert {:noreply, armed_state} =
              MediaSession.handle_info(
@@ -520,6 +523,70 @@ defmodule Vxpipe.Gateway.Telephony.MediaSessionTest do
     assert_receive {_tag2, {:ok, ^active_epoch}}
     assert armed_state.source_gate == {:active, active_epoch}
     assert armed_state.source_request == nil
+  end
+
+  @tag :gap_handoff
+  test "a failed or expired source request cannot leave a receipt authorizing handoff" do
+    alias Vxpipe.Gateway.Telephony.SourceGate
+
+    for kind <- [:hold, :arm], failure <- [:timeout, :failed] do
+      attachment = make_ref()
+      token = make_ref()
+      old = make_ref()
+
+      receipt = %{
+        token: token,
+        attachment: attachment,
+        old_epoch: old,
+        held_epoch: make_ref(),
+        receiver: self()
+      }
+
+      state = %{
+        socket_owner: self(),
+        attachment: %ConnectionAttachment{
+          admission: :main,
+          room_monitor: attachment,
+          room_authority: self(),
+          media_ingress: nil
+        },
+        source_gate: {:held, old},
+        source_hold_receipt: receipt,
+        source_request: nil
+      }
+
+      assert SourceGate.receipt(state) == receipt
+      action = if kind == :hold, do: :vxpipe_sts_source_hold, else: :vxpipe_sts_source_arm
+      reply = if kind == :hold, do: :vxpipe_sts_source_hold_ack, else: :vxpipe_sts_source_arm_ack
+
+      scope = %{
+        attachment: attachment,
+        token: token,
+        active_epoch: make_ref(),
+        receipt: receipt,
+        deadline_ms: System.monotonic_time(:millisecond) + 2_000
+      }
+
+      assert {:reply, {:error, :unauthorized}, ^state} =
+               MediaSession.handle_call({action, scope}, {make_ref(), make_ref()}, state)
+
+      tag = make_ref()
+      assert {:noreply, pending} = MediaSession.handle_call({action, scope}, {self(), tag}, state)
+      assert_receive {^action, %{token: ^token}}
+      assert is_nil(SourceGate.receipt(pending))
+
+      message =
+        if failure == :timeout,
+          do: {:vxpipe_sts_source_timeout, token},
+          else: {reply, token, {:error, :failed}}
+
+      assert {:noreply, failed} = MediaSession.handle_info(message, pending)
+      assert_receive {^tag, {:error, _}}
+      assert is_nil(SourceGate.receipt(failed))
+
+      assert {:noreply, ^failed} =
+               MediaSession.handle_info({reply, token, {:ok, receipt}}, failed)
+    end
   end
 
   test "rejects a source hold from a caller that is not the room authority" do

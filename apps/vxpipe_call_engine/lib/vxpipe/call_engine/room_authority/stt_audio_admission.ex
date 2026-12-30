@@ -4,15 +4,23 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.Media.Ingress
   alias Vxpipe.CallEngine.RoomAuthority.State
+  alias Vxpipe.CallEngine.SpeechToTextActivitySource
 
-  @spec enable_source_cutover(State.t(), String.t(), pid()) :: :ok | {:error, :unavailable}
-  def enable_source_cutover(%State{speech_to_speech_runtime: nil}, _id, _ingress), do: :ok
+  @spec enable_source_cutover(State.t(), String.t(), pid(), pid()) ::
+          {:ok, State.t()} | {:error, term()}
+  def enable_source_cutover(%State{} = state, id, capability, ingress) do
+    case selected_source(state, id) do
+      {:ok, %{source_control?: true} = connection, _agent}
+      when not is_nil(state.speech_to_speech_runtime) or connection.controlled_stt? == true ->
+        with :ok <- SpeechToText.enable_source_cutover(capability),
+             :ok <- Ingress.enable_source_cutover(ingress) do
+          # Control belongs to the attachment. A later transfer can replace
+          # the recognizer without changing who owns the microphone.
+          {:ok, put_in(state.connections[id], Map.put(connection, :controlled_stt?, true))}
+        end
 
-  def enable_source_cutover(%State{} = state, connection_id, ingress)
-      when is_binary(connection_id) and is_pid(ingress) do
-    case selected_source(state, connection_id) do
-      {:ok, %{source_control?: true}, _agent} -> Ingress.enable_source_cutover(ingress)
-      _not_selected -> :ok
+      _not_selected ->
+        {:ok, state}
     end
   end
 
@@ -23,14 +31,38 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
 
   def open_connection_input(_connection), do: :ok
 
+  def policy_installed(state, connection_id, ingress) do
+    case Map.get(state.connections, connection_id) do
+      %{speech_to_text: %{ingress: ^ingress}} -> synchronize(state, connection_id)
+      _stale -> :ok
+    end
+  end
+
   @spec synchronize(State.t(), String.t()) :: :ok | {:error, term()}
   def synchronize(%State{} = state, connection_id) do
     case selected_source(state, connection_id) do
-      {:ok, %{speech_to_text: %{capability: capability, ingress: ingress}} = connection, agent} ->
-        bind_current(state, connection_id, connection, capability, ingress, agent)
+      {:ok, %{speech_to_text: %{capability: capability}}, _agent} ->
+        with {:ok, binding} <- SpeechToText.input_binding(capability) do
+          bind_observed(state, connection_id, capability, binding)
+        end
 
       _not_selected ->
         :ok
+    end
+  end
+
+  def controlled_source(state, id) do
+    case selected_source(state, id) do
+      {:ok,
+       %{
+         controlled_stt?: true,
+         source_control?: true,
+         speech_to_text: %{capability: _, ingress: _}
+       } = connection, _agent} ->
+        {:ok, connection}
+
+      _ ->
+        :error
     end
   end
 
@@ -38,12 +70,18 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
          %State{participant_transfer_runtime: %{plan: plan}} = state,
          connection_id
        ) do
-    with agent when is_binary(agent) <- selected_agent(state, plan),
-         {:ok, caller} <- Map.fetch(plan.participants, plan.entry_caller),
+    agent = selected_agent(state, plan)
+
+    with {:ok, caller} <- Map.fetch(plan.participants, plan.entry_caller),
          %{role: :human, admission: :main, participant_id: source} = connection <-
            Map.get(state.connections, connection_id),
-         true <- source == caller.participant_id do
-      {:ok, connection, agent}
+         true <- source == caller.participant_id,
+         true <-
+           is_binary(agent) or Map.get(connection, :controlled_stt?, false) or
+             match?(%{reporting_only?: true}, Map.get(state.speech_to_text_runtime, source)) do
+      # The ingress was created for the entry controller. Its raw audio
+      # origin can outlive that agent, but never grants turn authority.
+      {:ok, connection, SpeechToTextActivitySource.controller_agent_id(plan, source)}
     else
       _not_selected -> :error
     end
@@ -61,34 +99,37 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
 
   defp selected_agent(_state, _plan), do: nil
 
-  defp bind_current(state, connection_id, connection, capability, ingress, agent) do
-    expected_identity = %{
-      tenant_id: state.snapshot.tenant_id,
-      room_id: state.snapshot.room_id,
-      incarnation_id: state.snapshot.incarnation_id,
-      participant_id: connection.participant_id,
-      connection_id: connection_id
-    }
-
-    binding =
-      case SpeechToText.input_binding(capability) do
-        {:ok,
-         %{
-           identity: ^expected_identity,
-           allocation_generation: generation,
-           resource: %{policy_interval: interval},
-           audio_origin: origin
-         }} ->
-          {:ok, generation, interval, origin}
-
-        _unready_or_changed ->
-          {:error, :source_origin_unavailable}
-      end
-
-    with {:ok, generation, interval, origin} <- binding,
-         :ok <- Ingress.bind_native_generation(ingress, generation, interval) do
-      origin = if is_map(origin) and Map.get(origin, :agent_id) == agent, do: origin
-      Ingress.bind_audio_origin(ingress, origin)
+  # A release requires positive evidence from the selected connection. A
+  # routine synchronization may legitimately have no selected caller yet.
+  def bind_observed(state, connection_id, capability, binding) do
+    with {:ok, %{speech_to_text: %{capability: ^capability, ingress: ingress}} = connection,
+          agent} <-
+           selected_source(state, connection_id),
+         true <-
+           binding.identity == %{
+             tenant_id: state.snapshot.tenant_id,
+             room_id: state.snapshot.room_id,
+             incarnation_id: state.snapshot.incarnation_id,
+             participant_id: connection.participant_id,
+             connection_id: connection_id
+           },
+         :ok <-
+           Ingress.bind_native_generation(
+             ingress,
+             binding.allocation_generation,
+             binding.source_intervals
+           ) do
+      bind_origin(ingress, binding.audio_origin, agent)
+    else
+      {:error, _} = error -> error
+      _unready_or_changed -> {:error, :source_origin_unavailable}
     end
+  end
+
+  defp bind_origin(_ingress, _origin, nil), do: :ok
+
+  defp bind_origin(ingress, origin, agent) do
+    origin = if is_map(origin) and Map.get(origin, :agent_id) == agent, do: origin
+    Ingress.bind_audio_origin(ingress, origin)
   end
 end

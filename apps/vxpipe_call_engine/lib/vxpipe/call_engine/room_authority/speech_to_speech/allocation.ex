@@ -4,7 +4,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Allocation do
   alias Vxpipe.CallEngine.{ParticipantCapabilitySupervisor, SpeechToSpeechRuntime}
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech, as: Capability
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.Tree
-  alias Vxpipe.CallEngine.RoomAuthority.{FirstMessage, SpeechToSpeech.ToolStartup}
+
+  alias Vxpipe.CallEngine.RoomAuthority.{
+    CallerTranscript,
+    FirstMessage,
+    SpeechToSpeech.ToolStartup
+  }
+
   alias Vxpipe.CallEngine.Usage.ProviderContext
 
   def start_input(capability, binding) do
@@ -33,12 +39,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Allocation do
     caller = Map.fetch!(plan.participants, plan.entry_caller)
     human_id = caller.participant_id
 
-    caller_source =
-      Vxpipe.CallEngine.Speech.ResponsePath.caller_source(
-        runtime.reply_source,
-        not is_nil(Map.get(state.speech_to_text_runtime, human_id))
-      )
-
     capability_options =
       [
         owner: self(),
@@ -64,7 +64,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Allocation do
           connection_id: connection.attach_command.connection_id,
           participant_id: human_id
         },
-        caller_source: caller_source,
+        caller_source: CallerTranscript.source(state, runtime, human_id),
         policy: effective,
         policy_revision: revision,
         usage_context: usage_context(state, runtime)

@@ -219,7 +219,9 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
   end
 
   def handle_call({:vxpipe_handoff_gate, action, scope}, {caller, _}, state) do
-    case Vxpipe.Gateway.Media.HandoffGate.control(action, scope, caller, state) do
+    receipt = SourceCutover.receipt(state)
+
+    case Vxpipe.Gateway.Media.HandoffGate.control(action, scope, caller, state, receipt) do
       {:ok, state} -> {:reply, :ok, state}
       {:error, reason} -> {:reply, {:error, reason}, state}
     end

@@ -1523,6 +1523,176 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechTest do
     assert :sys.get_state(provider).external_started?
   end
 
+  for mode <- ["external", "hybrid"] do
+    @tag :activity_transfer
+    test "#{mode} hold retains the initiating transfer until rollback reports the result" do
+      capability = activity_capability(unquote(mode))
+      call = transfer_call(capability)
+      assert :ok = SpeechToSpeech.admit_tool(capability, call, :blocking)
+      provider = Vxpipe.CallEngine.Speech.Session.provider(:sys.get_state(capability).session)
+      refute Vxpipe.Providers.MorseCode.STSSession.input_quiescent?(provider)
+      refute Vxpipe.Providers.MorseCode.STSSession.transfer_input_quiescent?(provider, make_ref())
+      assert :ok = SpeechToSpeech.hold(capability, {:activity_transfer, call})
+      assert {:error, :held} = SpeechToSpeech.push_text(capability, "during transfer")
+      assert :ok = SpeechToSpeech.release(capability, make_ref())
+      assert :ok = SpeechToSpeech.send_tool_result(capability, call, %{"ok" => false})
+      assert Vxpipe.Providers.MorseCode.STSSession.input_quiescent?(provider)
+    end
+  end
+
+  for fault <- [:unadmitted, :unrelated, :omitted, :dirty, :active, :other_tool] do
+    @tag :activity_transfer
+    test "controlled transfer hold rejects #{fault} evidence" do
+      verify_unsafe_transfer(unquote(fault))
+    end
+  end
+
+  defp verify_unsafe_transfer(fault) do
+    capability = activity_capability(if(fault == :active, do: "external", else: "hybrid"))
+
+    if fault == :dirty do
+      {:ok, pcm} = encode("E")
+      assert :ok = SpeechToSpeech.push_audio(capability, @human, binary_part(pcm, 0, 1_920))
+    end
+
+    if fault == :active, do: :ok = SpeechToSpeech.input_activity(capability, :started)
+
+    name = if fault == :other_tool, do: "echo", else: "transfer"
+    call = transfer_call(capability, name)
+    unless fault == :unadmitted, do: :ok = SpeechToSpeech.admit_tool(capability, call, :blocking)
+
+    requested =
+      case fault do
+        :unrelated -> make_ref()
+        :omitted -> nil
+        _ -> call
+      end
+
+    if fault == :dirty do
+      assert {:error, :unavailable} =
+               SpeechToSpeech.hold(capability, {:activity_transfer, requested})
+
+      assert_receive {:vxpipe_sts_unavailable, ^capability, :unsafe_hold}
+    else
+      assert {:error, :unsafe_hold} =
+               SpeechToSpeech.hold(capability, {:activity_transfer, requested})
+
+      refute :sys.get_state(capability).held?
+    end
+  end
+
+  @tag :activity_transfer
+  test "the initiating transfer cannot cover another unsettled tool" do
+    capability = activity_capability("external")
+    other = transfer_call(capability, "echo")
+    assert :ok = SpeechToSpeech.admit_tool(capability, other, :non_blocking)
+    ref = transfer_call(capability)
+    assert :ok = SpeechToSpeech.admit_tool(capability, ref, :blocking)
+    provider = Vxpipe.CallEngine.Speech.Session.provider(:sys.get_state(capability).session)
+    refute Vxpipe.Providers.MorseCode.STSSession.transfer_input_quiescent?(provider, ref)
+    assert {:error, :unsafe_hold} = SpeechToSpeech.hold(capability, {:activity_transfer, ref})
+  end
+
+  @tag :activity_transfer
+  test "the transfer hold requires a provider proof for the matching reference" do
+    {capability, _provider, ref} = admitted_contract_transfer()
+    assert {:error, :unavailable} = SpeechToSpeech.hold(capability, {:activity_transfer, ref})
+    assert_receive {:vxpipe_sts_unavailable, ^capability, :unsafe_hold}
+  end
+
+  @tag :activity_transfer
+  test "a cancelled transfer cannot prove a hold" do
+    {capability, provider, ref} = admitted_contract_transfer()
+    assert :ok = GenServer.call(provider, {:emit, :tool_cancelled, [call_ref: ref]})
+
+    assert_receive {:vxpipe_sts_tool_event, ^capability, @agent,
+                    %{event: %{kind: :tool_cancelled, call_ref: ^ref}}}
+
+    assert {:error, :unsafe_hold} = SpeechToSpeech.hold(capability, {:activity_transfer, ref})
+  end
+
+  @tag :activity_transfer
+  test "an accepted transfer result cannot authorize a second hold" do
+    capability = activity_capability("external")
+    ref = transfer_call(capability)
+    assert :ok = SpeechToSpeech.admit_tool(capability, ref, :blocking)
+    assert :ok = SpeechToSpeech.send_tool_result(capability, ref, %{"ok" => false})
+    assert {:error, :unsafe_hold} = SpeechToSpeech.hold(capability, {:activity_transfer, ref})
+  end
+
+  defp admitted_contract_transfer do
+    {_tree, capability, _sink} = start_contract_capability(turn_control: "external")
+    provider = Vxpipe.CallEngine.Speech.Session.provider(:sys.get_state(capability).session)
+    ref = make_ref()
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :tool_call,
+                [call_ref: ref, turn_ref: make_ref(), tool_name: "transfer", arguments: %{}]}
+             )
+
+    assert_receive {:vxpipe_sts_tool_event, ^capability, @agent, %{event: %{call_ref: ^ref}}}
+    assert :ok = SpeechToSpeech.admit_tool(capability, ref, :blocking)
+    {capability, provider, ref}
+  end
+
+  @tag :activity_transfer
+  test "a tool from an earlier caller epoch cannot establish a fresh transfer hold" do
+    capability = activity_capability("external")
+    ref = transfer_call(capability)
+    assert :ok = SpeechToSpeech.admit_tool(capability, ref, :blocking)
+    assert :ok = SpeechToSpeech.release(capability, make_ref())
+    assert {:error, :unsafe_hold} = SpeechToSpeech.hold(capability, {:activity_transfer, ref})
+  end
+
+  @tag :activity_transfer
+  test "a provider mute does not prove a clean activity boundary" do
+    {_tree, capability, _sink} =
+      start_capability(
+        policy: unrestricted(),
+        provider: {Vxpipe.Providers.MorseCode.DuplexSTSSession, []}
+      )
+
+    assert {:error, :unsafe_hold} = SpeechToSpeech.hold(capability, {:activity_transfer, nil})
+    refute :sys.get_state(capability).held?
+  end
+
+  @tag :activity_transfer
+  test "only the capability owner can request the controlled transfer hold" do
+    capability = activity_capability("external")
+    supervisor = start_supervised!({Task.Supervisor, []})
+
+    task =
+      Task.Supervisor.async(supervisor, fn ->
+        SpeechToSpeech.hold(capability, {:activity_transfer, nil})
+      end)
+
+    assert {:error, :unauthorized} = Task.await(task)
+    refute :sys.get_state(capability).held?
+    assert :ok = SpeechToSpeech.hold(capability, {:activity_transfer, nil})
+  end
+
+  defp activity_capability(mode) do
+    {_tree, capability, _sink} =
+      start_capability(
+        policy: unrestricted(),
+        provider: {Vxpipe.Providers.MorseCode.STSSession, [turn_control: mode]}
+      )
+
+    capability
+  end
+
+  defp transfer_call(capability, name \\ "transfer") do
+    assert :ok = SpeechToSpeech.push_text(capability, "TOOL #{name} {}")
+
+    assert_receive {:vxpipe_sts_tool_event, ^capability, @agent,
+                    %{event: %{kind: :tool_call, call_ref: call}}},
+                   1_000
+
+    call
+  end
+
   test "direct external activity start cannot survive capability hold" do
     {_tree, capability, _sink} =
       start_capability(

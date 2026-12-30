@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
 
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.Media.Ingress.AudioOrigin
-  alias Vxpipe.CallEngine.MediaPolicy.Snapshot
+  alias Vxpipe.CallEngine.MediaPolicy.{Snapshot, SpeechToTextDemand}
   alias Vxpipe.CallEngine.Readiness.Resource
 
   def media_format(ingress) do
@@ -19,8 +19,33 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
          do: {:ok, resource, status}
   end
 
+  # Match the whole prepared input, including its track, when a retained
+  # recognizer retires between graph collection and handoff.
+  def input_status(%Resource{instance: ingress} = input, provider, deadline) do
+    with {:ok, binding} <- current_binding(ingress, deadline),
+         {:ok, current} <-
+           SpeechToText.current_input_binding(binding.capability, remaining(deadline)),
+         :ok <- validate_provider(binding, current),
+         true <- current.resource == provider or current.retired_resource == provider,
+         {:ok, ^binding} <- current_binding(ingress, deadline),
+         {:ok, ^input, status, _} <- report(binding, %{current | resource: provider}) do
+      {:ok, current, status}
+    else
+      _changed -> {:error, :unavailable}
+    end
+  end
+
+  defp current_binding(ingress, deadline) do
+    case remaining(deadline) do
+      0 -> {:error, :deadline_elapsed}
+      timeout -> call(ingress, :readiness_binding, timeout)
+    end
+  end
+
+  defp remaining(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
+
   def resources(ingress, provider \\ :current) do
-    with {:ok, resource, _status, dependencies} <- observe(ingress, provider),
+    with {:ok, resource, _status, dependencies} <- observe(ingress, provider, :resources),
          do: {:ok, [resource | dependencies]}
   end
 
@@ -89,6 +114,10 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
       activity_agent_id: state.activity_agent_id,
       audio_origin: state.audio_origin,
       native_generation: state.native_generation,
+      controlled_intervals:
+        if(state.source_cutover?,
+          do: SpeechToTextDemand.source_intervals(state.policy, state.identity.participant_id)
+        ),
       source_epoch: state.source_epoch,
       source_cutover_pending?: state.source_cutover_pending?,
       prepared_track: state.prepared_track,
@@ -108,19 +137,83 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
     end
   end
 
-  defp observe(ingress, selection \\ :current) do
+  defp observe(ingress, selection \\ :current, purpose \\ :probe) do
     with {:ok, binding} <- call(ingress, :readiness_binding),
          {:ok, provider} <- input_binding(binding, selection),
          :ok <- validate_interval(binding, provider, selection),
-         {:ok, ^binding} <- call(ingress, :readiness_binding) do
-      case validate_provider(binding, provider) do
-        :ok -> report(prepare_binding(binding, provider), provider)
-        {:error, _reason} -> {:ok, binding.resource, :failed, []}
+         {:ok, current} <- call(ingress, :readiness_binding),
+         :ok <- check_binding(binding, current, provider, selection, purpose) do
+      case validate_provider(current, provider) do
+        :ok -> report(prepare_binding(current, provider), provider)
+        {:error, _reason} -> {:ok, current.resource, :failed, []}
       end
     else
+      :recapture -> {:error, :room_changed}
       _unavailable_or_changed -> {:error, :unavailable}
     end
   end
+
+  defp check_binding(same, same, _provider, _selection, _purpose), do: :ok
+
+  # Connection can finish while readiness is reading the provider. Only
+  # accept installation of that very generation on the unchanged input.
+  defp check_binding(
+         %{activity_agent_id: nil, controlled_intervals: intervals} = prior,
+         %{native_generation: generation} = current,
+         %{status: :ready, allocation_generation: expected, source_intervals: intervals},
+         :current,
+         _purpose
+       )
+       when is_reference(generation) and is_map(intervals) do
+    if installing?(prior.native_generation, generation, expected) and
+         current == %{prior | native_generation: generation},
+       do: :ok,
+       else: :changed
+  end
+
+  # The live recognizer can finish connecting while a separate candidate
+  # is preparing. Reject this sample. Only the handoff owner can recapture
+  # the graph under the original hold, lease and deadline.
+  defp check_binding(
+         %{controlled_intervals: intervals} = prior,
+         current,
+         %{resource: selected} = provider,
+         %Resource{binding: {_, :prepared_policy, _}} = selected,
+         :resources
+       )
+       when is_map(intervals) do
+    if validate_provider(prior, provider) == :ok and provider.status != :failed and
+         initial_installation?(prior, current),
+       do: :recapture,
+       else: :changed
+  end
+
+  defp check_binding(_, _, _, _, _), do: :changed
+
+  defp initial_installation?(prior, current) do
+    current == %{
+      prior
+      | native_generation: current.native_generation,
+        audio_origin: current.audio_origin,
+        available?: current.available?
+    } and
+      (not prior.available? or current.available?) and
+      first_binding?(
+        prior.native_generation,
+        current.native_generation,
+        prior.audio_origin,
+        current.audio_origin
+      )
+  end
+
+  @doc false
+  def first_binding?(generation, next, origin, observed) do
+    (is_nil(generation) or generation == next) and (is_nil(origin) or origin == observed) and
+      (generation != next or origin != observed)
+  end
+
+  @doc false
+  def installing?(prior, current, expected), do: is_nil(prior) and current == expected
 
   defp input_binding(binding, :current), do: SpeechToText.input_binding(binding.capability)
 
@@ -238,8 +331,8 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
 
   defp validate_track(_track), do: {:error, :invalid_track}
 
-  defp call(ingress, message) do
-    GenServer.call(ingress, message, 1_000)
+  defp call(ingress, message, timeout \\ 1_000) do
+    GenServer.call(ingress, message, min(timeout, 1_000))
   catch
     :exit, _reason -> {:error, :unavailable}
   end

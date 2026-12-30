@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.Readiness.CandidatePreparation do
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.Media.ConnectionReadiness
   alias Vxpipe.CallEngine.MediaPolicy.Effective
-  alias Vxpipe.CallEngine.Readiness.ResourceQuery
+  alias Vxpipe.CallEngine.Readiness.{ReportingInput, ResourceQuery}
   alias Vxpipe.CallEngine.{RoomMixer, TranscriptRouter}
 
   def prepare(captured, options) do
@@ -207,6 +207,15 @@ defmodule Vxpipe.CallEngine.Readiness.CandidatePreparation do
            }}
 
         {:error, reason} ->
+          reason =
+            if reason == :unavailable and
+                 ReportingInput.retired?(
+                   Map.get(state.speech, id),
+                   Keyword.fetch!(options, :deadline_ms)
+                 ),
+               do: :room_changed,
+               else: reason
+
           {:error, failure(:media_connection, request, reason), state}
       end
     end)

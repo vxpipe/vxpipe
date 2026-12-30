@@ -1,14 +1,19 @@
 defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.TransferSound
+  alias Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.{SourceHold, TransferSound}
   alias Vxpipe.CallEngine.Media.{OutputSink, PreparedConnection}
   alias Vxpipe.CallEngine.MediaPolicy.Authority
-  alias Vxpipe.CallEngine.Readiness.{Collector, Inventory, Preparation, Probe, RoomInventory}
+
+  alias Vxpipe.CallEngine.Readiness.{Collector, Inventory, Preparation, Probe}
+  alias Vxpipe.CallEngine.Readiness.{ReportingInput, RoomInventory}
+
   alias Vxpipe.CallEngine.{RoomAuthority, RoomCapabilitySupervisor, Telemetry}
   alias Vxpipe.CallEngine.WaitSounds.Player
 
   @readiness_check_interval_ms 100
+
+  def run(:verify_source, phase, ready), do: SourceHold.verify(phase, ready)
 
   def run(stage, scope, payload) do
     started_at = Telemetry.started_at()
@@ -60,8 +65,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
         %{generation: System.unique_integer([:positive, :monotonic])}
       )
 
-    with {:ok, binding} <- RoomAuthority.readiness_binding(phase.authority),
-         policy = Authority.snapshot(binding.policy_authority),
+    with {:ok, binding} <- SourceHold.await_binding(phase.authority, scope),
+         policy = Authority.snapshot(binding.policy_authority, remaining(scope)),
          true <- MapSet.member?(policy.present_participant_ids, request.source_participant_id),
          {:ok, candidate} <-
            Authority.preview_presence(binding.policy_authority, policy.present_participant_ids),
@@ -71,6 +76,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
              connection.adapter.recover(connection, scope)
            end),
          {:ok, graph} <- Preparation.run(phase.authority, candidate, remaining(scope)),
+         graph = ReportingInput.for_transfer(graph, request, scope.deadline_ms),
          {:ok, collector} <- collect(graph.resources, binding, scope),
          :ok <- await_ready(collector, scope, [], {phase, :recovering, nil}),
          :ok <- clear(connections),
@@ -81,8 +87,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
          :ok <- RoomInventory.validate(phase.authority, graph.inventory, remaining(scope)),
          :ok <-
            each(connections, fn {id, connection} ->
-             demand = Map.fetch!(graph.inventory.inventory.connections, id).demand
-             connection.adapter.release(connection, scope, demand)
+             SourceHold.release(connection, id, scope, graph.inventory)
            end) do
       {:ok, %{connections: connections, scope: scope, text_to_speech: text_to_speech}}
     else
@@ -142,8 +147,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
          {:ok, ready} <- validate_adopted_release(ready, collector, phase),
          :ok <-
            each(ready.connections, fn {id, binding} ->
-             demand = Map.fetch!(ready.graph.inventory.inventory.connections, id).demand
-             binding.adapter.release(binding, ready.scope, demand)
+             SourceHold.release(binding, id, ready.scope, ready.release_inventory)
            end),
          :ok <- validate_inventory({phase.authority, ready.release_inventory}, ready.scope),
          :ok <- Probe.verify(ready.graph.resources, remaining(ready.scope)),
@@ -256,9 +260,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
   end
 
   defp prepare_media(phase, request, scope) do
-    with {:ok, initial} <- RoomAuthority.readiness_binding(phase.authority, remaining(scope)),
+    with {:ok, initial} <- SourceHold.await_binding(phase.authority, scope),
          {:ok, receipts} <- prepare_private(initial, scope),
-         {:ok, binding} <- RoomAuthority.readiness_binding(phase.authority, remaining(scope)),
+         {:ok, binding} <- SourceHold.await_binding(phase.authority, scope),
          base = Authority.snapshot(binding.policy_authority, remaining(scope)),
          present =
            base.present_participant_ids
@@ -384,7 +388,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
   defp prepare_current_graph(%{adopted?: true} = prepared, phase, request, _retained) do
     scope = prepared.scope
 
-    with {:ok, binding} <- RoomAuthority.readiness_binding(phase.authority, remaining(scope)),
+    with {:ok, binding} <- SourceHold.await_binding(phase.authority, scope),
          policy = Authority.snapshot(binding.policy_authority, remaining(scope)),
          true <-
            MapSet.member?(policy.present_participant_ids, request.destination_participant_id),
@@ -409,7 +413,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
 
       case Preparation.run(phase.authority, candidate, remaining(scope)) do
         {:ok, graph} ->
-          {:ok, %{prepared | graph: graph}}
+          {:ok,
+           %{prepared | graph: ReportingInput.for_transfer(graph, request, scope.deadline_ms)}}
 
         {:error, reason} ->
           cond do
@@ -445,7 +450,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
       case Preparation.prepare_candidate(phase.authority, media.candidate, options, held) do
         {:ok, graph} ->
           _ = PreparedConnection.discard_preparations(retained -- graph.preparations)
-          {:ok, Map.put(prepared, :graph, graph)}
+
+          {:ok,
+           Map.put(
+             prepared,
+             :graph,
+             ReportingInput.for_transfer(graph, request, scope.deadline_ms)
+           )}
 
         {:error, reason, partial} ->
           retained = Enum.uniq(retained ++ partial)

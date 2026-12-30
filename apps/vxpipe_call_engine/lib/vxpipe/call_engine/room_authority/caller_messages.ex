@@ -66,7 +66,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.CallerMessages do
 
   def transcript(state, event, %MapSet{} = recipients) do
     with agent when is_binary(agent) <- recipient(state, event),
-         true <- visible?(MapSet.member?(recipients, agent), event.text != ""),
+         true <- visible?(MapSet.member?(recipients, agent), String.trim(event.text) != ""),
          %{attachment: attachment} <- Map.get(state.connections, event.connection_id) do
       capture(state, agent, event.participant_id, event.connection_id, attachment, %CallerMessage{
         id: event.id,

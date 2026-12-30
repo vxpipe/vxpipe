@@ -15,12 +15,18 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
 
   def morse_room(destination_capabilities, options \\ []) do
     configure_provider()
-    speech = %{provider: "morse_code", model: "morse-duplex", options: %{}}
+
+    speech =
+      case Keyword.get(options, :turn_control) do
+        nil -> %{provider: "morse_code", model: "morse-duplex", options: %{}}
+        mode -> %{provider: "morse_code", model: "morse", options: %{turn_control: mode}}
+      end
 
     caller_models =
-      if not Map.has_key?(destination_capabilities, :speech_to_speech),
-        do: %{speech_to_text: %{provider: "morse_code", model: "morse"}},
-        else: %{}
+      if Keyword.get(options, :caller_stt?, false) or
+           not Map.has_key?(destination_capabilities, :speech_to_speech),
+         do: %{speech_to_text: %{provider: "morse_code", model: "morse"}},
+         else: %{}
 
     source = %{
       schema_version: Flow.schema_version(),
@@ -58,6 +64,43 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
       }
     }
 
+    source =
+      if Keyword.get(options, :privacy_participant?, false) do
+        put_in(source, [:participants, "privacy"], %{
+          type: "human",
+          connection: %{service: "web", mode: "receive", admission: "start_call"},
+          capabilities: %{},
+          while_present: Keyword.get(options, :privacy_policy, %{record_audio: false})
+        })
+      else
+        source
+      end
+
+    source =
+      if Keyword.get(options, :onward?, false) do
+        models = Keyword.get(options, :onward_models, destination_capabilities)
+        type = if Map.has_key?(models, :speech_to_speech), do: "speech_to_speech", else: "llm"
+
+        next = %{
+          source.participants["billing"]
+          | while_present: %{record_audio: false},
+            capabilities: models,
+            model_type: type
+        }
+
+        next =
+          if Keyword.get(options, :rollback?, false),
+            do: put_in(next, [:capabilities, :llm, :model], "test:unavailable"),
+            else: next
+
+        source
+        |> put_in([:participants, "billing", :transfers], ["support"])
+        |> put_in([:participants, "support"], next)
+      else
+        source
+      end
+
+    source = Map.put(source, :media_policy, Keyword.get(options, :media_policy, %{}))
     assert {:ok, spec} = Flow.new(source, resource_id: "sts-transfer", revision: 1)
 
     assert {:ok, invocation} =
@@ -67,7 +110,14 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
                actor_id: "actor-sts-transfer"
              )
 
-    assert {:ok, plan} = FlowCompiler.compile(spec, invocation, %{host_tools: %{}})
+    assert {:ok, plan} =
+             FlowCompiler.compile(
+               spec,
+               invocation,
+               %{host_tools: %{}},
+               Keyword.take(options, [:transcript_policy])
+             )
+
     caller = Map.fetch!(plan.participants, "caller")
     agent = Map.fetch!(plan.participants, "assistant")
     destination = Map.fetch!(plan.participants, "billing")
@@ -127,9 +177,27 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
     }
   end
 
+  # Hold the outbound tool receipt without delaying handoff signaling.
+  def with_delayed_tool_receipt(source, fun) do
+    bridge = CallEngine.Capability.SpeechToSpeech.Tree.tool_completions(source)
+    :ok = :sys.suspend(bridge)
+
+    try do
+      fun.()
+    after
+      :sys.resume(bridge)
+    end
+  end
+
   defp configure_provider do
     settings = Application.fetch_env!(:vxpipe_call_engine, CallEngine.Application)
-    speech = [providers: %{DuplexSTSSession => [enabled: true]}]
+
+    speech = [
+      providers: %{
+        DuplexSTSSession => [enabled: true],
+        Vxpipe.Providers.MorseCode.STSSession => [enabled: true]
+      }
+    ]
 
     Application.put_env(
       :vxpipe_call_engine,

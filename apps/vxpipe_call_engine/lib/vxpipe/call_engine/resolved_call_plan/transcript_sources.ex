@@ -43,11 +43,7 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
          true <- valid_identities?(participants),
          true <- TransferTurnControl.valid_plan?(plan),
          true <- valid_bindings?(plan, context) do
-      agents =
-        for {key, %Participant{kind: :agent} = agent} <- participants,
-            do: {key, agent.model_type, agent.capabilities.speech_to_speech}
-
-      requirements = TranscriptRequirements.resolve(agents, caller.capabilities.speech_to_text)
+      requirements = requirements(participants, caller)
 
       requirements.caller in [:human_stt, :sts, :none] and requirements.unresolved == [] and
         Enum.all?(requirements.outputs, fn {_, source} -> source == :sts end) and
@@ -59,6 +55,30 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
 
   def valid?(plan, _context),
     do: not Map.has_key?(plan, :transcript_policy) and not Map.has_key?(plan, :transcript_sources)
+
+  @doc "Only an optional reporting stream can fail without losing caller turns or control."
+  def reporting_only?(
+        %{transcript_sources: %__MODULE__{caller: :human_stt, entry_caller: key}} = plan,
+        %Participant{flow_key: key} = human
+      ) do
+    requirements = requirements(plan.participants, human)
+
+    requirements.required_by == [] and requirements.unresolved == [] and
+      Enum.all?(plan.participants, fn
+        {_, %Participant{kind: :agent} = agent} -> is_nil(agent.capabilities.llm)
+        _ -> true
+      end)
+  end
+
+  def reporting_only?(_, _), do: false
+
+  defp requirements(participants, caller) do
+    agents =
+      for {key, %Participant{kind: :agent} = agent} <- participants,
+          do: {key, agent.model_type, agent.capabilities.speech_to_speech}
+
+    TranscriptRequirements.resolve(agents, caller.capabilities.speech_to_text)
+  end
 
   defp valid_identities?(participants) do
     ids = Enum.map(participants, fn {_key, participant} -> participant.participant_id end)

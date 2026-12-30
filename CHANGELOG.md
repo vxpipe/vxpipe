@@ -13,6 +13,27 @@
 - Flow validation groups missing models by editable field and lists the agents
   that require caller recognition, including transfer and fallback destinations.
 
+### Fixed
+
+- Morse speech agents using external or hybrid turn detection can transfer
+  callers between turns and resume the conversation if the destination
+  is unavailable.
+- Transfers no longer fail when caller recognition finishes connecting during
+  the microphone check.
+- A new agent can hear the caller while the previous speech agent finishes
+  its transfer. Calls stay connected when the previous agent shuts down.
+- Callers can keep speaking when recording permissions change or the last
+  transcript recipient leaves, including after a transfer from a speech agent.
+- Transfers to staff and agents now wait for the caller's microphone to
+  reconnect before reporting success.
+- Calls can resume after a transfer to a speech agent that handles turn
+  detection itself, even when the optional caller recognizer is idle or
+  has stopped sending transcripts.
+- A question queued during a greeting can no longer reach a replacement
+  agent or a new caller connection.
+- When caller recognition restarts during a turn, speech agents that rely
+  on the recognizer for turn boundaries can hear the repeated question.
+
 ## 0.9.0-rc.1 - 2026-12-30
 
 ### Added

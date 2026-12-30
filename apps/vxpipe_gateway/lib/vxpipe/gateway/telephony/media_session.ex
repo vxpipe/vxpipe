@@ -129,6 +129,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaSession do
            private_media: nil,
            speech_normalizer: nil,
            source_gate: SourceGate.new(),
+           source_hold_receipt: nil,
            source_request: nil,
            sts_input: nil,
            monitors: monitors,
@@ -190,7 +191,9 @@ defmodule Vxpipe.Gateway.Telephony.MediaSession do
   end
 
   def handle_call({:vxpipe_handoff_gate, action, scope}, {caller, _}, state) do
-    case Vxpipe.Gateway.Media.HandoffGate.control(action, scope, caller, state) do
+    receipt = SourceGate.receipt(state)
+
+    case Vxpipe.Gateway.Media.HandoffGate.control(action, scope, caller, state, receipt) do
       {:ok, state} ->
         state = report_eligibility(state, recovery_eligible?(state))
         {:reply, :ok, state}
@@ -630,7 +633,8 @@ defmodule Vxpipe.Gateway.Telephony.MediaSession do
       gate = if kind == :hold, do: SourceGate.hold(state.source_gate), else: state.source_gate
       request = %{kind: kind, from: from, token: token, timer: timer}
 
-      {:noreply, %{state | source_gate: gate, source_request: request}}
+      {:noreply,
+       Map.put(%{state | source_gate: gate, source_request: request}, :source_hold_receipt, nil)}
     else
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
@@ -691,7 +695,9 @@ defmodule Vxpipe.Gateway.Telephony.MediaSession do
     }
 
     GenServer.reply(request.from, {:ok, receipt})
-    {:noreply, %{state | source_gate: {:held, old_epoch}, source_request: nil}}
+
+    {:noreply,
+     %{state | source_gate: {:held, old_epoch}, source_request: nil, source_hold_receipt: receipt}}
   end
 
   defp settle_source_request({:ok, epoch}, %{kind: :arm} = request, state)

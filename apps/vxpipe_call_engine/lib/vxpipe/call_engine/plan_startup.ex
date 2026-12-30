@@ -473,6 +473,8 @@ defmodule Vxpipe.CallEngine.PlanStartup do
            %SpeechToTextRuntime{
              call_id: plan.call_id,
              participant_id: participant.participant_id,
+             reporting_only?:
+               ResolvedCallPlan.TranscriptSources.reporting_only?(plan, participant),
              activity_agent_id:
                Vxpipe.CallEngine.SpeechToTextActivitySource.controller_agent_id(
                  plan,
@@ -482,12 +484,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
              provider: runtime_provider,
              provider_private: provider_private,
              usage_provider: usage_provider,
-             media_ingress:
-               Keyword.put(
-                 media_ingress,
-                 :input_admission,
-                 admission
-               )
+             media_ingress: Keyword.put(media_ingress, :input_admission, admission)
            }}
         else
           _invalid_runtime -> unsupported_speech_configuration(participant, :speech_to_text)

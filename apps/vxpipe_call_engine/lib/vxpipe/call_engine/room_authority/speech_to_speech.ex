@@ -21,7 +21,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
   }
 
   alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.{
-    ActivityControl,
     Allocation,
     AgentTranscript,
     CallerTurns,
@@ -29,7 +28,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
     OriginRecovery,
     ToolStartup,
     ToolEvents,
-    Tools
+    Tools,
+    TransferHold
   }
 
   import Evidence,
@@ -462,29 +462,16 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
   @spec hold(State.t()) :: State.t()
   def hold(%State{} = state), do: hold(state, :transfer)
 
-  def hold(%State{speech_to_speech_capability: nil} = state, reason),
-    do: STSSourceCutover.hold(state, reason)
-
   def hold(%State{} = state, reason) when reason in [:transfer, :policy] do
+    fresh? = is_nil(state.source_cutover)
     state = STSSourceCutover.hold(state, reason)
-    capability = state.speech_to_speech_capability.pid
-    hold_result = Capability.hold(capability)
 
-    cond do
-      ActivityControl.mode(state) in ["external", "hybrid"] ->
-        stop(state)
-
-      reason == :transfer and hold_result == :ok ->
-        retire_caller_epoch(state)
-
-      true ->
-        state |> Tools.cancel_pending() |> retire_caller_epoch()
+    case TransferHold.take(state, reason, fresh?) do
+      :absent -> state
+      :stop -> stop(state)
+      :retire_input -> retire_caller_epoch(state)
+      :cancel_tools -> state |> Tools.cancel_pending() |> retire_caller_epoch()
     end
-  catch
-    :exit, _reason ->
-      if ActivityControl.mode(state) in ["external", "hybrid"],
-        do: stop(state),
-        else: state |> Tools.cancel_pending() |> retire_caller_epoch()
   end
 
   @spec release(State.t()) :: State.t()
@@ -571,6 +558,28 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
     _ =
       ParticipantCapabilitySupervisor.stop_speech_to_speech(state.speech_to_speech_capability.pid)
 
+    clear_binding(state)
+  catch
+    :exit, _reason -> clear_binding(state)
+  end
+
+  def detach_for_transfer(state, invocation_id, mode) do
+    ToolStartup.cancel_timer(state)
+
+    calls =
+      Map.reject(state.sts_tool_calls, fn {_ref, call} -> call.tool_call_id == invocation_id end)
+
+    state = %{state | sts_tool_calls: calls} |> Tools.cancel_pending() |> finish_usage()
+
+    if mode == :detach, do: retire_input_handle(state.speech_to_speech_capability)
+
+    if state.speech_to_speech_monitor,
+      do: Process.demonitor(state.speech_to_speech_monitor, [:flush])
+
+    %{clear_binding(state) | speech_to_speech_runtime: nil}
+  end
+
+  defp clear_binding(state) do
     %{
       state
       | speech_to_speech_capability: nil,
@@ -587,24 +596,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
         sts_tool_calls: %{},
         sts_tool_sequence: 0
     }
-  catch
-    :exit, _reason ->
-      %{
-        state
-        | speech_to_speech_capability: nil,
-          speech_to_speech_monitor: nil,
-          speech_to_speech_ready?: false,
-          speech_to_speech_recovery: nil,
-          sts_turns: %{},
-          sts_hangup: nil,
-          sts_output_sequence: 0,
-          sts_trigger: nil,
-          sts_last_input: nil,
-          sts_caller_turns: %{},
-          sts_caller_sequence: 0,
-          sts_tool_calls: %{},
-          sts_tool_sequence: 0
-      }
   end
 
   def source_disconnected(

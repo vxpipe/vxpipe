@@ -4,11 +4,118 @@ defmodule Vxpipe.Gateway.Media.HandoffGateTest do
   alias Vxpipe.CallEngine.EntryHandoff
   alias Vxpipe.Gateway.Media.HandoffGate
 
+  for prior <- [:retained, :replacement] do
+    @tag :gap_handoff
+    test "a #{prior} source needs the same receipt at both the room and transport before staff release" do
+      verify_receipt(unquote(prior))
+    end
+  end
+
+  defp verify_receipt(prior) do
+    alias Vxpipe.CallEngine.Media.Ingress
+
+    ingress =
+      start_supervised!(
+        {Ingress,
+         capability: self(),
+         input_admission: :closed,
+         tenant_id: "demo",
+         room_id: "room",
+         incarnation_id: "room",
+         participant_id: "caller",
+         connection_id: "controlled",
+         maximum_frames: 2,
+         maximum_bytes: 4096,
+         maximum_age_ms: 1000,
+         maximum_consecutive_overflows: 3}
+      )
+
+    :ok = Ingress.enable_source_cutover(ingress)
+    if prior == :retained, do: :ok = Ingress.close(ingress)
+    monitor = make_ref()
+    scope = attempt(:model, 41, worker: true)
+
+    state = %{
+      attach_command: %{incarnation_id: "room"},
+      attachment: %{media_ingress: ingress, room_monitor: monitor},
+      sts_input: nil
+    }
+
+    assert {:ok, held} = HandoffGate.control(:hold, scope, self(), state)
+    release = Map.put(scope, :speech_to_speech?, false)
+
+    receipt = %{
+      attachment: monitor,
+      token: make_ref(),
+      receiver: self(),
+      held_epoch: make_ref(),
+      old_epoch: make_ref()
+    }
+
+    assert {:error, :source_epoch_required} =
+             HandoffGate.control(:release, release, self(), held, receipt)
+
+    release = Map.put(release, :source_hold_token, receipt.token)
+
+    for stale <- [
+          nil,
+          %{receipt | attachment: make_ref()},
+          %{receipt | token: make_ref()},
+          %{receipt | held_epoch: receipt.old_epoch}
+        ] do
+      assert {:error, :source_epoch_required} =
+               HandoffGate.control(:release, release, self(), held, stale)
+    end
+
+    assert {:ok, %{handoff_gate: nil, sts_input: nil}} =
+             HandoffGate.control(:release, release, self(), held, receipt)
+
+    assert :ok = Ingress.confirm_source_hold(ingress)
+    assert :ok = Ingress.open(ingress, make_ref())
+  end
+
+  @tag :gap_handoff
+  test "handoff release still fails when the microphone ingress is gone" do
+    ingress =
+      start_supervised!(
+        {Task,
+         fn ->
+           receive do
+             :close -> :ok
+           end
+         end}
+      )
+
+    monitor = Process.monitor(ingress)
+    send(ingress, :close)
+    assert_receive {:DOWN, ^monitor, :process, ^ingress, :normal}
+    scope = attempt(:model, 42, worker: true)
+
+    state = %{
+      attach_command: %{incarnation_id: "room"},
+      attachment: %{media_ingress: ingress},
+      sts_input: nil
+    }
+
+    assert {:ok, held} = HandoffGate.control(:hold, scope, self(), state)
+    release = Map.put(scope, :speech_to_speech?, false)
+    assert {:error, :unavailable} = HandoffGate.control(:release, release, self(), held)
+  end
+
   test "a released Entry primary hands its closed caller gate to its own backup once" do
     primary = attempt(:opening_completed, 10)
     backup = attempt(:primary_failed, 11)
     state = %{attach_command: %{incarnation_id: "room"}}
     assert {:ok, held} = HandoffGate.control(:hold, primary, self(), state)
+
+    assert {:error, :stale_handoff} =
+             HandoffGate.control(
+               :release,
+               Map.put(primary, :speech_to_speech?, false),
+               self(),
+               held
+             )
+
     assert {:ok, next} = HandoffGate.control(:hold, backup, self(), held)
     assert %{held?: true, scope: ^backup} = next.handoff_gate
     assert next.handoff_gate.monitor == held.handoff_gate.monitor
@@ -129,6 +236,9 @@ defmodule Vxpipe.Gateway.Media.HandoffGateTest do
         correlation_id: Keyword.get(opts, :correlation, "turn")
       }
     }
+
+    phase =
+      if Keyword.get(opts, :worker), do: Map.put(phase, :worker, phase.preparer), else: phase
 
     owner = start_supervised!({Task, fn -> serve(phase) end}, id: make_ref())
     %{owner: owner, attempt_id: id, generation: generation, deadline_ms: deadline}

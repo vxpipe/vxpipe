@@ -37,6 +37,24 @@ defmodule Vxpipe.CallEngine.MediaPolicy.SpeechToTextDemand do
       source_audio_intervals(previous, source) != source_audio_intervals(snapshot, source)
   end
 
+  # A room-controlled microphone also rotates on audio-only permission
+  # changes when the speech agent does its own turn detection.
+  def source_authority_changed?(previous, snapshot, source, agent, controlled?) do
+    activity_authority_changed?(previous, snapshot, source, agent) or
+      (controlled? and not is_nil(previous) and
+         source_audio_intervals(previous, source) != source_audio_intervals(snapshot, source))
+  end
+
+  def source_intervals(nil, _source), do: nil
+
+  def source_intervals(snapshot, source) do
+    %{
+      speech_to_text: Snapshot.interval(snapshot, :speech_to_text, source),
+      input: Snapshot.interval(snapshot, :audio_input, source),
+      output: Snapshot.interval(snapshot, :audio_output, source)
+    }
+  end
+
   defp source_audio_intervals(snapshot, source) do
     {
       Snapshot.interval(snapshot, :audio_input, source),

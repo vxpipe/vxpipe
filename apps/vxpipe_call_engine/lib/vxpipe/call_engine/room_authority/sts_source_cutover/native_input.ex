@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Capability.SpeechToText
+  alias Vxpipe.CallEngine.SpeechToTextActivitySource
   alias Vxpipe.CallEngine.MediaPolicy.{Authority, Snapshot, SpeechToTextDemand}
   alias Vxpipe.CallEngine.RoomAuthority.{ConnectionLifecycle, State, STTAudioAdmission}
 
@@ -11,15 +12,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput do
   def retire(connection_id, %State{} = state) do
     case Map.get(state.connections, connection_id) do
       %{speech_to_text: %{capability: capability}} = connection ->
-        old_generation = generation(capability)
-        state = ConnectionLifecycle.release_speech_to_text(connection_id, state)
-        current = Map.fetch!(state.connections, connection_id)
-        start? = selected?(current.participant_id, state)
-        demanded? = demanded?(state, current.participant_id)
+        case SpeechToText.input_binding(capability) do
+          {:ok, %{reporting: :gap}} ->
+            update_cutover(state, nil, false)
 
-        if start?, do: send(connection.pid, {:vxpipe_startup_speech, connection.room_monitor})
-
-        update_cutover(state, old_generation, not (start? and demanded?))
+          binding ->
+            restart(state, connection_id, connection, binding)
+        end
 
       _no_stt ->
         update_cutover(state, nil, true)
@@ -28,14 +27,32 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput do
     :exit, _reason -> update_cutover(state, nil, false)
   end
 
-  defp generation(capability) do
-    case SpeechToText.input_binding(capability) do
-      {:ok, %{allocation_generation: generation}} -> generation
-      _not_ready -> nil
+  defp restart(state, connection_id, connection, binding) do
+    old_generation =
+      case binding do
+        {:ok, %{allocation_generation: generation}} -> generation
+        _not_ready -> nil
+      end
+
+    state = ConnectionLifecycle.release_speech_to_text(connection_id, state)
+    current = Map.fetch!(state.connections, connection_id)
+    start? = selected?(current.participant_id, state)
+    demanded? = demanded?(state, current.participant_id)
+    wait? = wait_for_input?(start?, demanded?, is_map(state.source_cutover.retained_input))
+    state = update_cutover(state, old_generation, not wait?)
+
+    if start? do
+      send(connection.pid, {:vxpipe_startup_speech, connection.room_monitor})
+      put_in(state.source_cutover.stt_replacement, :requested)
+    else
+      state
     end
-  catch
-    :exit, _reason -> nil
   end
+
+  # An undemanded recognizer needs no provider session, but the retained
+  # microphone still has to attach before the transfer can verify it.
+  @doc false
+  def wait_for_input?(selected?, demanded?, retained?), do: selected? and (demanded? or retained?)
 
   defp update_cutover(%State{source_cutover: %{}} = state, old_generation, ready?) do
     update_in(state.source_cutover, fn cutover ->
@@ -47,10 +64,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput do
 
   defp demanded?(%State{} = state, participant_id) do
     agent_id =
-      case state.speech_to_speech_runtime do
-        %{participant_id: agent} when is_binary(agent) -> agent
-        _absent -> nil
-      end
+      SpeechToTextActivitySource.controller_agent_id(
+        state.participant_transfer_runtime.plan,
+        participant_id
+      )
 
     case state.media_policy_authority do
       authority when is_pid(authority) ->

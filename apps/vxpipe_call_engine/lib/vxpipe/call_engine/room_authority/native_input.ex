@@ -145,6 +145,21 @@ defmodule Vxpipe.CallEngine.RoomAuthority.NativeInput do
 
   defp cancel_input(state, _), do: state
 
+  def unavailable(state), do: %{state | sts_last_input: :unavailable, sts_trigger: nil}
+
+  def discard(state, turn) do
+    _ = cancel(turn)
+
+    if state.sts_last_input == {:recognizing, turn.command_id} do
+      Vxpipe.CallEngine.RoomAuthority.NativeTrigger.resume(
+        unavailable(state),
+        turn.command_id
+      )
+    else
+      state
+    end
+  end
+
   defp cancel(%{lookup: {_, from}} = turn) do
     GenServer.reply(from, {:error, :forbidden})
     %{turn | lookup: nil}

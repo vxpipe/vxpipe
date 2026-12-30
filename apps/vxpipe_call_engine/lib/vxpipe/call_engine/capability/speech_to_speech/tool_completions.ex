@@ -15,6 +15,15 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ToolCompletions do
     :exit, _reason -> {:error, :unavailable}
   end
 
+  # Only the owning room can settle a terminal result without delivering
+  # it to the departed provider. A stale notice cannot consume a new lease.
+  def acknowledge_retiring(bridge, lease) do
+    GenServer.call(bridge, {:acknowledge_retiring, lease}, 1_000)
+  catch
+    :exit, {:timeout, _call} -> {:error, :timeout}
+    :exit, _reason -> {:error, :unavailable}
+  end
+
   def redeliver(bridge, invocation_id),
     do: GenServer.cast(bridge, {:redeliver, invocation_id})
 
@@ -40,7 +49,18 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ToolCompletions do
   @impl true
   def handle_call(:leases, _from, state), do: {:reply, Map.values(state.leases), state}
 
-  def handle_call({:acknowledge, invocation_id, lease_id}, _from, state) do
+  def handle_call({:acknowledge_retiring, lease}, {caller, _}, state) do
+    if caller == state.owner and Map.get(state.leases, lease.invocation_id) == lease do
+      settle(state, lease.invocation_id, lease.lease_id)
+    else
+      {:reply, :stale, state}
+    end
+  end
+
+  def handle_call({:acknowledge, invocation_id, lease_id}, _from, state),
+    do: settle(state, invocation_id, lease_id)
+
+  defp settle(state, invocation_id, lease_id) do
     with %{lease_id: ^lease_id} <- Map.get(state.leases, invocation_id),
          :ok <- InvocationRegistry.acknowledge_completion(state.registry, invocation_id, lease_id) do
       {:reply, :ok, %{state | leases: Map.delete(state.leases, invocation_id)}}

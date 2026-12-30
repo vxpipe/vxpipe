@@ -22,6 +22,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanHandoff do
     HumanBriefing,
     HumanCommitter,
     HumanPreparation,
+    MediaRelease,
     Pending,
     Phase,
     Preparation,
@@ -453,7 +454,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanHandoff do
       {:recover, %{stage: :recovering, deadline_ms: deadline, cause: cause}, {:ok, recovered}} ->
         with :ok <- Authorizer.authorize_source(pending.request, state),
              :ok <- Phase.finish(%{pending | deadline_ms: deadline}) do
-          state = record_output_generation(state, recovered)
+          state = MediaRelease.record_generation(state, recovered)
           state = restore_text_to_speech(state, recovered.text_to_speech)
           state = History.failed(state, pending.request, cause, :completed)
           Progress.publish(pending, :recovered, [], state, cause)
@@ -513,20 +514,24 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanHandoff do
             {:stop, Pending.failure_reason(pending, state, :handoff_commit_failed), state}
         end
 
-      {:release, %{stage: :releasing}, {:ok, ready}} ->
-        with :ok <- validate_release(ready, state) do
-          demonitor_outbound_leg(pending.preparation)
-          state = record_output_generation(state, ready)
+      {stage, %{stage: :releasing}, {:ok, ready}} ->
+        case MediaRelease.check(stage, pending, ready, state) do
+          {:waiting, state} ->
+            {:noreply, state}
 
-          state =
-            case pending.preparation do
-              %Preparation{} -> Committer.finish_ready(pending, state)
-              %HumanPreparation{} -> HumanCommitter.finish_ready(pending, ready, state)
-            end
+          {:ready, state} ->
+            demonitor_outbound_leg(pending.preparation)
 
-          {:noreply, state}
-        else
-          _changed -> release_failed(pending, state)
+            state =
+              case pending.preparation do
+                %Preparation{} -> Committer.finish_ready(pending, state)
+                %HumanPreparation{} -> HumanCommitter.finish_ready(pending, ready, state)
+              end
+
+            {:noreply, state}
+
+          _changed ->
+            release_failed(pending, state)
         end
 
       {_, %{stage: :releasing}, _failure} ->
@@ -542,20 +547,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanHandoff do
 
   def handoff_result(_reference, _stage, _result, state), do: {:noreply, state}
 
-  defp validate_release(ready, state) do
-    with {:ok, current} <- Vxpipe.CallEngine.RoomAuthority.ReadinessBinding.capture(state),
-         true <- current == ready.release_inventory.binding do
-      Vxpipe.CallEngine.MediaPolicy.Authority.validate_candidate(
-        state.media_policy_authority,
-        ready.release_inventory.candidate
-      )
-    else
-      _changed -> {:error, :handoff_changed}
-    end
-  catch
-    :exit, _reason -> {:error, :handoff_unavailable}
-  end
-
   defp release_failed(pending, state) do
     Phase.cancel(pending)
     cause = Map.get(pending.handoff, :failure, :destination_media_unavailable)
@@ -563,15 +554,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanHandoff do
     Pending.reply(pending, {:error, :unavailable})
     state = History.failed(state, pending.request, cause, :failed)
     {:stop, Pending.failure_reason(pending, state, :handoff_release_failed), state}
-  end
-
-  defp record_output_generation(state, released) do
-    connections =
-      Enum.reduce(released.connections, state.connections, fn {id, _binding}, connections ->
-        Map.update!(connections, id, &Map.put(&1, :output_generation, released.scope.generation))
-      end)
-
-    %{state | connections: connections}
   end
 
   defp restore_text_to_speech(state, nil), do: state

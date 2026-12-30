@@ -375,6 +375,82 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeechTest do
     assert [lease] == GenServer.call(bridge, :leases)
   end
 
+  # Use a rejected host invocation to supply a real terminal error from
+  # the bridge independently of whether a provider can produce the timing.
+  for delivery <- [:current, :rejected, :timeout] do
+    @tag :retiring_routing
+    test "a retired source settles only its own terminal lease on #{delivery}" do
+      verify_retiring_lease(unquote(delivery))
+    end
+  end
+
+  defp verify_retiring_lease(delivery) do
+    alias Vxpipe.CallEngine.Capability.SpeechToSpeech.Tree
+    alias Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.RetiringSpeechSource
+
+    alias Vxpipe.CallEngine.Tool.{
+      CurrentTime,
+      InvocationBinding,
+      InvocationRegistry,
+      PlatformResult
+    }
+
+    {_tree, pid} = start_real_capability()
+    registry = Tree.invocation_registry(pid)
+    state = state()
+    id = "transfer-test"
+
+    binding = %InvocationBinding{
+      name: "transfer",
+      conversation_mode: :blocking,
+      handler: {:host, CurrentTime}
+    }
+
+    assert {:accepted, :blocking} =
+             InvocationRegistry.submit(
+               registry,
+               binding,
+               %{"invalid" => true},
+               transfer_context(state),
+               id
+             )
+
+    assert_receive {:vxpipe_sts_tool_completion, bridge, lease}, 1_000
+    assert {:error, _} = lease.completion.outcome
+
+    source = %{participant_id: @agent, completion_bridge: bridge, invocation_id: id}
+    state = %{state | pending_agent_teardowns: %{pid => source}}
+
+    case delivery do
+      :current ->
+        previous = %PlatformResult{effect: :participant_transfer_committed, result: %{}}
+        stale = %{lease | completion: %{lease.completion | outcome: {:ok, previous}}}
+        assert :unhandled = RetiringSpeechSource.complete(state, bridge, stale)
+        assert [lease] == GenServer.call(bridge, :leases)
+        assert {:retire, :ok, ^pid, @agent} = RetiringSpeechSource.complete(state, bridge, lease)
+        assert [] == GenServer.call(bridge, :leases)
+        assert :unhandled = RetiringSpeechSource.complete(state, bridge, lease)
+
+      :rejected ->
+        :ok = InvocationRegistry.acknowledge_completion(registry, id, lease.lease_id)
+
+        assert {:retire, {:error, :unavailable}, ^pid, @agent} =
+                 RetiringSpeechSource.complete(state, bridge, lease)
+
+        assert [lease] == GenServer.call(bridge, :leases)
+
+      :timeout ->
+        :ok = :sys.suspend(bridge)
+
+        try do
+          assert {:retire, {:error, :timeout}, ^pid, @agent} =
+                   RetiringSpeechSource.complete(state, bridge, lease)
+        after
+          :sys.resume(bridge)
+        end
+    end
+  end
+
   test "STS tool cancellation settles pending calls and late results are ignored" do
     state =
       state()

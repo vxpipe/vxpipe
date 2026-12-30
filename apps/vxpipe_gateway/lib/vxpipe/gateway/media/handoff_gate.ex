@@ -77,13 +77,17 @@ defmodule Vxpipe.Gateway.Media.HandoffGate do
         do: RoomAudioEgress.release(binding.room_output, scope.generation),
         else: OutputSink.release(binding.output, scope.generation)
 
-    scope = Map.put(scope, :speech_to_speech?, Keyword.get(demand, :speech_to_speech?, false))
+    scope =
+      scope
+      |> Map.put(:speech_to_speech?, Keyword.get(demand, :speech_to_speech?, false))
+      |> Map.put(:source_hold_token, Keyword.get(demand, :source_hold_token))
+
     with :ok <- result, do: request(binding, {:release, scope})
   end
 
   def adopt(binding, scope), do: request(binding, {:adopt, scope})
 
-  def control(action, scope, caller, state) do
+  def control(action, scope, caller, state, receipt \\ nil) do
     with {:ok, phase} <- Phase.scope(scope.owner),
          true <- phase.attempt_id == scope.attempt_id and phase.deadline_ms == scope.deadline_ms,
          true <- phase.incarnation_id == state.attach_command.incarnation_id,
@@ -91,7 +95,9 @@ defmodule Vxpipe.Gateway.Media.HandoffGate do
            match?(%Task{pid: ^caller}, Map.get(phase, :worker)) or
              (action == :hold and match?(%Task{pid: ^caller}, Map.get(phase, :preparer))),
          true <- scope.deadline_ms > System.monotonic_time(:millisecond) do
-      apply_control(action, scope, phase, state)
+      if action == :release,
+        do: release_control(scope, state, receipt),
+        else: apply_control(action, scope, phase, state)
     else
       _invalid -> {:error, :stale_handoff}
     end
@@ -160,10 +166,14 @@ defmodule Vxpipe.Gateway.Media.HandoffGate do
     end
   end
 
-  defp apply_control(:release, scope, _phase, %{handoff_gate: %{scope: held} = gate} = state) do
-    with {required?, ^held} when is_boolean(required?) <- Map.pop(scope, :speech_to_speech?),
+  defp apply_control(_action, _scope, _phase, _state), do: {:error, :stale_handoff}
+
+  defp release_control(scope, %{handoff_gate: %{scope: held} = gate} = state, receipt) do
+    with {token, scope} <- Map.pop(scope, :source_hold_token),
+         {required?, ^held} when is_boolean(required?) <- Map.pop(scope, :speech_to_speech?),
+         :ok <- confirm_hold(state.attachment, token, receipt),
          {:ok, sts_input} <- STSInput.release_handoff(state, required?),
-         :ok <- open_speech_ingress(state.attachment.media_ingress) do
+         :ok <- open_speech_ingress(state.attachment, token) do
       Process.demonitor(gate.monitor, [:flush])
       {:ok, %{state | handoff_gate: nil, sts_input: sts_input}}
     else
@@ -172,7 +182,7 @@ defmodule Vxpipe.Gateway.Media.HandoffGate do
     end
   end
 
-  defp apply_control(_action, _scope, _phase, _state), do: {:error, :stale_handoff}
+  defp release_control(_, _, _), do: {:error, :stale_handoff}
 
   defp entry_key(
          %{
@@ -199,8 +209,36 @@ defmodule Vxpipe.Gateway.Media.HandoffGate do
 
   defp entry_key(_, _), do: nil
 
-  defp open_speech_ingress(nil), do: :ok
-  defp open_speech_ingress(ingress), do: Ingress.open(ingress)
+  # Transport release permits the room to arm. A fresh replacement ingress
+  # must also stay closed, even though it has no pending epoch of its own.
+  defp confirm_hold(_attachment, nil, nil), do: :ok
+
+  defp confirm_hold(%{room_monitor: ref, media_ingress: ingress}, expected, %{
+         attachment: attachment,
+         token: token,
+         receiver: receiver,
+         old_epoch: old,
+         held_epoch: held
+       })
+       when is_reference(ref) and is_reference(token) and
+              is_pid(receiver) and is_reference(old) and is_reference(held) and old != held do
+    if deferred_open?(expected, token, ref == attachment),
+      do: verify_ingress(ingress),
+      else: {:error, :source_epoch_required}
+  end
+
+  defp confirm_hold(_, _, _), do: {:error, :source_epoch_required}
+
+  defp verify_ingress(nil), do: :ok
+  defp verify_ingress(ingress), do: Ingress.confirm_source_hold(ingress)
+
+  defp open_speech_ingress(%{media_ingress: nil}, _token), do: :ok
+  defp open_speech_ingress(attachment, nil), do: Ingress.open(attachment.media_ingress)
+  defp open_speech_ingress(_attachment, _token), do: :ok
+
+  @doc false
+  def deferred_open?(expected, actual, attached?),
+    do: not is_nil(expected) and expected == actual and attached?
 
   defp request(binding, {action, scope}),
     do: GenServer.call(binding.instance, {:vxpipe_handoff_gate, action, scope}, 1_000)

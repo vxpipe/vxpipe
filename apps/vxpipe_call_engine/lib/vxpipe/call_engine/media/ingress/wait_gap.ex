@@ -12,6 +12,9 @@ defmodule Vxpipe.CallEngine.Media.Ingress.WaitGap do
 
   def available?(gap, maximum), do: gap.bytes < min(maximum, 131_072)
 
+  def discard_queued(%{timing?: true, bytes: bytes}), do: %__MODULE__{count: 1, bytes: bytes}
+  def discard_queued(_), do: %__MODULE__{}
+
   def acknowledge(gap, %{timing?: false}), do: gap
   def acknowledge(gap, flight), do: %{gap | count: gap.count - 1, bytes: gap.bytes - flight.bytes}
 

@@ -22,28 +22,15 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.Committer do
     {:ok, result, state} =
       commit_available(pending.request, preparation, preparation.participant.snapshot, state)
 
-    state = SpeechToSpeech.release(%{state | held_participant_ids: MapSet.new()})
+    state = %{state | held_participant_ids: MapSet.new()}
 
-    if preparation.speech_to_speech && state.source_cutover do
-      pending = %{pending | handoff: Map.put(pending.handoff, :awaiting_input?, true)}
-      %{state | pending_participant_transfer: pending}
-    else
-      finish(pending, result, state)
-    end
+    state =
+      if Map.has_key?(pending.handoff, :source_token),
+        do: state,
+        else: SpeechToSpeech.release(state)
+
+    finish(pending, result, state)
   end
-
-  def resume(
-        %State{
-          source_cutover: nil,
-          pending_participant_transfer:
-            %Pending{handoff: %{awaiting_input?: true} = handoff} = pending
-        } = state
-      )
-      when not is_map_key(handoff, :failure) do
-    finish(pending, Completion.result(pending.request), state)
-  end
-
-  def resume(state), do: state
 
   defp finish(%{preparation: %{speech_to_speech: %{pid: pid}}} = pending, result, state) do
     case state.speech_to_speech_capability do
@@ -59,14 +46,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.Committer do
 
   defp commit_available(request, preparation, destination_snapshot, state) do
     source_text_to_speech = state.text_to_speech_capability
-    source_supervisor = Map.fetch!(state.participant_supervisors, request.source_participant_id)
-
-    pending_agent_teardowns =
-      Map.put_new(state.pending_agent_teardowns, request.source_capability, %{
-        participant_id: request.source_participant_id,
-        participant_supervisor: source_supervisor
-      })
-
     state = Vxpipe.CallEngine.RoomAuthority.TurnState.clear(state)
 
     state = %{
@@ -78,7 +57,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.Committer do
             preparation.first_activation?
           ),
         speech_reply: nil,
-        pending_agent_teardowns: pending_agent_teardowns,
         pending_participant_transfer: nil,
         text_capability: text_capability(preparation, destination_snapshot),
         text_capability_required?: not is_nil(preparation.destination.agent_activation),

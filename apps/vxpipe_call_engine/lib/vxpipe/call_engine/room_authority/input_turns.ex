@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
 
   alias Vxpipe.CallEngine.Archive.Recorder, as: ArchiveRecorder
   alias Vxpipe.CallEngine.Command.SendText
-  alias Vxpipe.CallEngine.RoomAuthority.{CallerMessages, NativeInput}
+  alias Vxpipe.CallEngine.RoomAuthority.{CallerMessages, CallerTranscript, NativeInput}
   alias Vxpipe.CallEngine.Error
   alias Vxpipe.CallEngine.Diagnostics.CaptureHandoff
 
@@ -95,6 +95,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
     case ConnectionLifecycle.authorized_speech_to_text(capability, identity, state) do
       {:ok, connection_id, connection} ->
         cond do
+          Map.get(connection, :speech_recovery) == :closing ->
+            state
+
           EntryInput.suppress_speech?(state, signal) ->
             state
 
@@ -125,14 +128,17 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
   end
 
   defp delegated_caller?(
-         %{
-           speech_to_speech_runtime: %{reply_source: :agent},
-           speech_to_speech_capability: %{connection_id: id}
-         },
+         %{speech_to_speech_capability: %{connection_id: id}} = state,
          id,
          kind
-       ),
-       do: kind in [:turn_started, :turn_ended, :transcript_updated]
+       ) do
+    kind in [:turn_started, :turn_ended, :transcript_updated] and
+      CallerTranscript.source(
+        state,
+        state.speech_to_speech_runtime,
+        state.connections[id].participant_id
+      ) != :human_stt
+  end
 
   defp delegated_caller?(_, _, _), do: false
 
@@ -216,6 +222,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
         agent_mode: TurnState.mode(state),
         policy_revision: signal.policy_revision,
         provider_turn_index: signal.provider_turn_index,
+        evidence: CallerTranscript.capture(state, connection_id, signal),
         allocation_generation: signal.allocation_generation,
         turn_ref: signal.turn_ref
       }
@@ -225,12 +232,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
           do:
             {observation, signal.allocation_generation, signal.turn_ref, turn.id, turn.command_id}
 
-      case AgentOutput.interrupt(
-             audio_turn_interrupter(turn, connection_id, connection),
-             state,
-             interruption_observation
-           ) do
+      case interrupt_onset(state, connection_id, connection, turn, interruption_observation) do
         {:ok, state} ->
+          state = drop_previous_turn(state, connection_id)
+
           started = %ParticipantTurnStarted{
             id: Id.generate(:event),
             sequence: state.next_sequence,
@@ -269,6 +274,19 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
     end
   end
 
+  defp interrupt_onset(state, connection_id, connection, turn, observation) do
+    # In a speech-with-LLM call only the duplex provider owns barge-in.
+    if CallerTranscript.reply_recipient(state, connection_id) do
+      {:ok, state}
+    else
+      AgentOutput.interrupt(
+        audio_turn_interrupter(turn, connection_id, connection),
+        state,
+        observation
+      )
+    end
+  end
+
   defp audio_turn_interrupter(turn, connection_id, connection) do
     %TurnInterrupter{
       participant_id: connection.participant_id,
@@ -283,7 +301,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
     turn = connection.speech_to_text.turn
 
     if matching_active_turn?(turn, signal) and is_binary(signal.text) and
-         signal.text != turn.last_text do
+         signal.text != turn.last_text and
+         CallerTranscript.current?(state, Map.get(turn, :evidence)) do
       turn = %{turn | last_text: signal.text}
 
       state
@@ -307,29 +326,44 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
   defp complete_audio_turn(signal, connection_id, connection, state, observation) do
     turn = connection.speech_to_text.turn
 
-    if matching_active_turn?(turn, signal) and is_binary(signal.text) do
-      observation = observe_completion(observation, turn)
-      turn = %{turn | last_text: signal.text}
-
-      state =
+    cond do
+      not matching_active_turn?(turn, signal) or not is_binary(signal.text) ->
         state
-        |> put_connection_turn(connection_id, turn)
-        |> then(&emit_participant_transcription(connection_id, turn, signal.text, true, &1))
-        |> emit_participant_audio_turn_completed(connection_id, turn)
-        |> put_connection_turn(connection_id, nil)
-        |> ActivityControl.finish(connection_id, signal)
-        |> NativeInput.resume_caller(turn)
 
-      dispatch_committed_audio_turn(
-        connection_id,
-        connection,
-        turn,
-        signal.text,
-        state,
-        observation
-      )
-    else
-      state
+      not CallerTranscript.current?(state, Map.get(turn, :evidence)) ->
+        discard_audio_turn(state, connection_id)
+
+      true ->
+        observation = observe_completion(observation, turn)
+        turn = %{turn | last_text: signal.text}
+
+        state = put_connection_turn(state, connection_id, turn)
+        {state, recipients} = publish_transcription(connection_id, turn, signal.text, true, state)
+
+        state =
+          state
+          |> emit_participant_audio_turn_completed(connection_id, turn)
+          |> put_connection_turn(connection_id, nil)
+          |> ActivityControl.finish(connection_id, signal)
+          |> NativeInput.resume_caller(turn)
+
+        cond do
+          not CallerTranscript.permitted?(state, turn, recipients) ->
+            CallerIdle.reconcile(state)
+
+          CallerTranscript.reply_recipient(state, connection_id) != nil ->
+            CallerTranscript.committed(state, turn)
+
+          true ->
+            dispatch_committed_audio_turn(
+              connection_id,
+              connection,
+              turn,
+              signal.text,
+              state,
+              observation
+            )
+        end
     end
   end
 
@@ -351,7 +385,12 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
 
   defp observe_turn(_observation, _turn, _kind), do: nil
 
-  defp emit_participant_transcription(connection_id, turn, text, final, state) do
+  defp emit_participant_transcription(connection_id, turn, text, false, state) do
+    {state, _} = publish_transcription(connection_id, turn, text, false, state)
+    state
+  end
+
+  defp publish_transcription(connection_id, turn, text, final, state) do
     connection = Map.fetch!(state.connections, connection_id)
 
     event = %ParticipantTranscription{
@@ -374,7 +413,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
       EventPublisher.publish_transcript_with_recipients(state, connection.pid, event,
         media_policy_revision: turn.policy_revision,
         virtual_recipient_participant_id:
-          CallerMessages.recipient(state, event) ||
+          CallerTranscript.recipient(state, connection_id) ||
+            CallerMessages.recipient(state, event) ||
             Vxpipe.CallEngine.RoomAuthority.NativeTrigger.recipient(state, event)
       )
 
@@ -388,7 +428,26 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
 
     state = CallerMessages.transcript(state, event, recipients)
     state = NativeInput.external_final(state, event, recipients)
-    %{state | next_sequence: state.next_sequence + 1}
+    state = CallerTranscript.published(state, event)
+    {%{state | next_sequence: state.next_sequence + 1}, recipients}
+  end
+
+  @doc false
+  def discard_audio_turn(state, connection_id),
+    do: state |> drop_previous_turn(connection_id) |> CallerIdle.reconcile()
+
+  # An abandoned onset did not reach an endpoint. Only an actual end
+  # emits ParticipantTurnCompleted. A replacement keeps idle suspended.
+  defp drop_previous_turn(state, connection_id) do
+    case state.connections[connection_id].speech_to_text.turn do
+      nil ->
+        state
+
+      turn ->
+        state
+        |> NativeInput.discard(turn)
+        |> put_connection_turn(connection_id, nil)
+    end
   end
 
   defp emit_participant_audio_turn_completed(state, connection_id, turn) do
@@ -531,7 +590,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InputTurns do
 
   defp current_native_signal?(%Signal{kind: kind} = signal, connection, state)
        when kind in [:turn_started, :transcript_updated, :turn_ended] do
-    if state.speech_to_speech_runtime == nil do
+    if state.speech_to_speech_runtime == nil and not CallerTranscript.selected?(state) do
       true
     else
       with true <- is_reference(signal.allocation_generation),

@@ -238,7 +238,31 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
   end
 
   test "an unrelated membership revision retains and rebinds an already ready replacement" do
-    context = preparation_room()
+    rebind_after_observer(preparation_room())
+  end
+
+  @tag :gap_rebase
+  test "refreshing the same controlled audio restriction keeps the prepared recognizer" do
+    context =
+      preparation_room(
+        media_policy: %{record_audio: true, save_transcripts: true},
+        restriction: %{save_transcripts: false, record_audio: false}
+      )
+
+    [{owner, _}] =
+      Registry.lookup(CallEngine.RoomRegistry, {context.plan.tenant_id, context.plan.room_id})
+
+    :sys.replace_state(owner, fn state ->
+      :ok = SpeechToText.enable_source_cutover(context.capability)
+      state
+    end)
+
+    assert context.candidate.base_snapshot.effective.record_audio
+    refute context.candidate.snapshot.effective.record_audio
+    rebind_after_observer(context)
+  end
+
+  defp rebind_after_observer(context) do
     options = preparation_options()
     assert {:ok, original, :ready} = SpeechToText.readiness(context.capability)
 
@@ -299,6 +323,15 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     assert {:ok, _participant} = CallEngine.join_participant(context.join)
     assert {:ok, committed, :ready} = SpeechToText.readiness(context.capability)
     assert committed.generation == before.generation
+    assert {:ok, binding} = SpeechToText.input_binding(context.capability)
+    installed = :sys.get_state(ingress).policy
+
+    assert binding.source_intervals ==
+             CallEngine.MediaPolicy.SpeechToTextDemand.source_intervals(
+               installed,
+               context.caller.participant_id
+             )
+
     assert {:ok, ^rebound_input, :ready} = Ingress.readiness_binding(rebound_input)
     assert :ok = CallEngine.push_audio(context.attachment, preparation_frame(context, 1))
     assert_receive {:test_stt_audio, ^replacement, <<1>>}
@@ -666,7 +699,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     ingress_monitor = Process.monitor(ingress)
     :ok = :sys.suspend(capability)
 
-    {:ok, owner, _snapshot} =
+    {:ok, _owner, _snapshot} =
       CallEngine.ParticipantSupervisor.lookup(
         context.plan.tenant_id,
         context.plan.room_id,
@@ -988,7 +1021,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
 
     plan =
       compile_plan(
-        media_policy: %{save_transcripts: true},
+        media_policy: Keyword.get(options, :media_policy, %{save_transcripts: true}),
         restrictor?: true,
         observer?: true,
         restriction: Keyword.get(options, :restriction, %{save_transcripts: false})

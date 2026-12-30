@@ -7,7 +7,15 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
 
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.Media.{AudioFrame, DataGate}
-  alias Vxpipe.CallEngine.Media.Ingress.{AudioOrigin, EndpointSilence, Readiness, WaitGap}
+
+  alias Vxpipe.CallEngine.Media.Ingress.{
+    AudioOrigin,
+    EndpointSilence,
+    Overflow,
+    Readiness,
+    WaitGap
+  }
+
   alias Vxpipe.CallEngine.MediaPolicy.{Snapshot, SpeechToTextDemand}
   alias Vxpipe.CallEngine.Readiness.Resource
 
@@ -88,30 +96,22 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
     end
   end
 
-  @spec open(pid()) :: :ok | {:error, :unavailable}
-  def open(ingress) when is_pid(ingress) do
-    try do
-      GenServer.call(ingress, :open, @call_timeout)
-    catch
-      :exit, _reason -> {:error, :unavailable}
-    end
-  end
+  @spec open(pid()) :: :ok | {:error, :source_epoch_required | :unavailable}
+  def open(ingress) when is_pid(ingress), do: source_request(ingress, :open)
 
-  def open(ingress, source_epoch)
-      when is_pid(ingress) and is_reference(source_epoch) do
-    try do
-      GenServer.call(ingress, {:open_source_epoch, source_epoch}, @call_timeout)
-    catch
-      :exit, _reason -> {:error, :unavailable}
-    end
-  end
+  def open(ingress, source_epoch) when is_pid(ingress) and is_reference(source_epoch),
+    do: source_request(ingress, {:open_source_epoch, source_epoch})
 
-  def enable_source_cutover(ingress) when is_pid(ingress) do
-    try do
-      GenServer.call(ingress, :enable_source_cutover, @call_timeout)
-    catch
-      :exit, _reason -> {:error, :unavailable}
-    end
+  def enable_source_cutover(ingress) when is_pid(ingress),
+    do: source_request(ingress, :enable_source_cutover)
+
+  def confirm_source_hold(ingress) when is_pid(ingress),
+    do: source_request(ingress, :confirm_source_hold)
+
+  defp source_request(ingress, message) do
+    GenServer.call(ingress, message, @call_timeout)
+  catch
+    :exit, _reason -> {:error, :unavailable}
   end
 
   def bind_native_generation(ingress, generation, interval)
@@ -162,6 +162,7 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
          connection_id: Keyword.fetch!(options, :connection_id)
        },
        opening_input_admission: Keyword.get(options, :input_admission, :open),
+       on_overflow: Keyword.get(options, :on_overflow, :stop),
        source_cutoff_at: nil,
        source_cutover?: false,
        source_cutover_pending?: false,
@@ -256,6 +257,13 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
   def handle_call({:open_source_epoch, _epoch}, _from, state),
     do: {:reply, {:error, :source_cutover_disabled}, state}
 
+  # A replacement starts closed without inheriting the retired producer's pending flag.
+  def handle_call(:confirm_source_hold, _from, state) do
+    if state.source_cutover? and state.opening_input_admission == :closed,
+      do: {:reply, :ok, state},
+      else: {:reply, {:error, :source_epoch_required}, state}
+  end
+
   def handle_call(:enable_source_cutover, _from, state),
     do: {:reply, :ok, %{state | source_cutover?: true}}
 
@@ -278,13 +286,12 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
      }}
   end
 
-  def handle_call({:bind_native_generation, generation, interval}, _from, state) do
-    current_interval =
-      if state.policy,
-        do: Snapshot.interval(state.policy, :speech_to_text, state.identity.participant_id)
+  def handle_call({:bind_native_generation, generation, expected}, _from, state) do
+    interval = stt_interval(state)
 
-    if interval == current_interval do
-      {:reply, :ok, %{state | native_generation: generation}}
+    if current_intervals?(state, expected, interval) do
+      overflow = Overflow.bind(state.on_overflow, generation, interval)
+      {:reply, :ok, %{state | native_generation: generation, on_overflow: overflow}}
     else
       {:reply, {:error, :stale_policy}, state}
     end
@@ -607,11 +614,21 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
     state = %{state | consecutive_overflows: consecutive_overflows}
 
     if consecutive_overflows >= state.maximum_consecutive_overflows do
-      :ok = SpeechToText.fail(state.capability, :media_overloaded)
-      {:stop, :media_overloaded, {:error, :media_overloaded}, state}
+      saturated(state)
     else
       {:reply, {:error, :queue_full}, state}
     end
+  end
+
+  defp saturated(%{on_overflow: {:bound, generation, interval}} = state) do
+    :ok = SpeechToText.overloaded(state.capability, generation, interval)
+    retired = state |> Overflow.retire(generation) |> finish_barrier()
+    {:reply, {:error, :media_overloaded}, retired}
+  end
+
+  defp saturated(state) do
+    :ok = SpeechToText.fail(state.capability, :media_overloaded)
+    {:stop, :media_overloaded, {:error, :media_overloaded}, state}
   end
 
   defp dispatch_if_idle(%{in_flight: nil}), do: send(self(), :dispatch)
@@ -625,8 +642,14 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
   defp later_cutoff(nil, current), do: current
   defp later_cutoff(previous, current), do: max(previous, current)
 
+  defp stt_interval(%{policy: nil}), do: nil
+
+  defp stt_interval(state),
+    do: Snapshot.interval(state.policy, :speech_to_text, state.identity.participant_id)
+
   defp input_open?(state) do
     state.opening_input_admission == :open and state.policy_demand? and
+      Overflow.open?(state.on_overflow, state.native_generation, stt_interval(state)) and
       AudioOrigin.current?(
         state.audio_origin,
         state.policy,
@@ -635,20 +658,35 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
       )
   end
 
-  defp delivery_intervals(%{policy: nil}), do: nil
+  # An uncontrolled reporter can retain its generation across audio-only
+  # revisions. Controlled and activity inputs require the complete origin.
+  defp current_intervals?(
+         %{source_cutover?: false, activity_agent_id: nil},
+         %{speech_to_text: expected},
+         interval
+       ),
+       do: expected == interval
 
-  defp delivery_intervals(state) do
-    source = state.identity.participant_id
+  defp current_intervals?(state, expected, _) when is_map(expected),
+    do: expected == delivery_intervals(state)
 
-    %{
-      speech_to_text: Snapshot.interval(state.policy, :speech_to_text, source),
-      input: Snapshot.interval(state.policy, :audio_input, source),
-      output: Snapshot.interval(state.policy, :audio_output, source)
-    }
-  end
+  defp current_intervals?(_, expected, interval), do: expected == interval
+
+  defp delivery_intervals(state),
+    do: SpeechToTextDemand.source_intervals(state.policy, state.identity.participant_id)
 
   defp install_policy(state, snapshot, demand?, source_origin_changed?) do
     state = finish_barrier(state)
+
+    # The recognizer can receive the new policy and connect before ingress.
+    # A controlled source already resynchronizes as part of its cutover.
+    if (state.on_overflow != :stop or is_binary(state.activity_agent_id)) and
+         not state.source_cutover? and demand? do
+      notify_origin(
+        state.origin_notifier,
+        {:vxpipe_stt_ingress_policy, self(), state.identity.connection_id}
+      )
+    end
 
     origin =
       if not source_origin_changed? and
@@ -703,19 +741,10 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
     state.policy_demand? != demand? or
       Snapshot.interval(previous, :speech_to_text, source) !=
         Snapshot.interval(current, :speech_to_text, source) or
-      Snapshot.interval(previous, :audio_input, source) !=
-        Snapshot.interval(current, :audio_input, source) or
-      Snapshot.interval(previous, :audio_output, source) !=
-        Snapshot.interval(current, :audio_output, source) or
-      activity_authority_changed?(previous, current, source, agent)
+      SpeechToTextDemand.source_authority_changed?(previous, current, source, agent, true)
   end
 
   defp source_origin_changed?(_state, _snapshot, _demand?), do: false
-
-  defp activity_authority_changed?(previous, current, source, agent) when is_binary(agent),
-    do: SpeechToTextDemand.activity_authority_changed?(previous, current, source, agent)
-
-  defp activity_authority_changed?(_previous, _current, _source, _agent), do: false
 
   defp source_epoch_current?(_frame, %{source_cutover?: false}), do: true
   defp source_epoch_current?(_frame, %{source_epoch: nil}), do: true

@@ -23,6 +23,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
             when state.caller_recovery_enabled? and is_nil(state.pending_policy) and
                    is_nil(state.private_allocation)
 
+  defguardp reporting_gap?(state)
+            when state.reporting_only? and
+                   (state.readiness_status == :ready or state.reporter_ready?) and
+                   is_nil(state.private_allocation) and not is_nil(state.session)
+
   def start_link(options) do
     case Keyword.get(options, :name) do
       nil -> GenServer.start_link(__MODULE__, options)
@@ -61,11 +66,21 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     :exit, _reason -> {:error, :unavailable}
   end
 
-  def input_binding(capability) do
-    GenServer.call(capability, :input_binding, @call_timeout)
+  def enable_source_cutover(capability) do
+    GenServer.call(capability, :enable_source_cutover, @call_timeout)
   catch
     :exit, _reason -> {:error, :unavailable}
   end
+
+  def input_binding(capability), do: current_input_binding(capability, @call_timeout)
+
+  def current_input_binding(capability, timeout) when is_integer(timeout) and timeout > 0 do
+    GenServer.call(capability, :input_binding, min(timeout, @call_timeout))
+  catch
+    :exit, _reason -> {:error, :unavailable}
+  end
+
+  def current_input_binding(_capability, _expired), do: {:error, :deadline_elapsed}
 
   def input_binding(capability, resource) do
     GenServer.call(capability, {:input_binding, resource}, @call_timeout)
@@ -160,6 +175,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     :ok
   end
 
+  @spec overloaded(pid(), reference(), non_neg_integer() | nil) :: :ok
+  def overloaded(capability, generation, interval) when is_reference(generation),
+    do: GenServer.cast(capability, {:reporting_overload, generation, interval})
+
   @spec fail(pid(), :media_overloaded) :: :ok
   def fail(capability, reason) when reason in [:media_overloaded] do
     GenServer.cast(capability, {:fail, reason})
@@ -236,6 +255,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
   def handle_call({:prepared_policy_readiness, token}, _from, state),
     do: {:reply, PolicyPreparation.readiness(state, token), state}
 
+  def handle_call(:enable_source_cutover, {owner, _}, %{owner: owner} = state),
+    do: {:reply, :ok, %{state | source_cutover?: true}}
+
+  def handle_call(:enable_source_cutover, _from, state), do: {:reply, {:error, :not_owner}, state}
+
   def handle_call(:input_binding, _from, state),
     do: {:reply, State.input_binding(state), state}
 
@@ -310,7 +334,15 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
            ),
          {:ok, updated} <- PolicyPreparation.install(state, snapshot) do
       AudioTap.policy_change(state.diagnostic_tap, State.diagnostic_intervals(updated))
-      {:reply, :ok, adopt_private_allocation(state, updated)}
+      updated = adopt_private_allocation(state, updated)
+
+      retired = retired_generation(state.session, updated.session)
+
+      if updated.source_cutover? or is_reference(retired) do
+        send(updated.owner, {:vxpipe_stt_policy_bound, self(), updated.identity, retired})
+      end
+
+      {:reply, :ok, updated}
     else
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -329,6 +361,18 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
   end
 
   @impl true
+  def handle_cast(
+        {:reporting_overload, generation, interval},
+        %{reporting_only?: true, session: %{generation: generation}, policy_revision: interval} =
+          state
+      ) do
+    if reporting_gap?(state),
+      do: retire_reporter(state, :media_overloaded),
+      else: stop_unavailable(:media_overloaded, state)
+  end
+
+  def handle_cast({:reporting_overload, _, _}, state), do: {:noreply, state}
+
   def handle_cast({:fail, reason}, state) do
     stop_unavailable(reason, state)
   end
@@ -365,7 +409,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
 
   def handle_info({:caller_recovery_enabled, owner, enabled?}, %{owner: owner} = state)
       when is_boolean(enabled?) do
-    {:noreply, %{state | caller_recovery_enabled?: enabled?}}
+    {:noreply, %{state | caller_recovery_enabled?: enabled? and not state.reporting_only?}}
   end
 
   def handle_info(
@@ -389,26 +433,43 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
         {:stt_stall_timeout, token},
         %{session: session, stall_watch: %{token: token, session: session} = watch} = state
       ) do
-    if is_nil(state.pending_policy) and is_nil(state.private_allocation) and
-         Map.has_key?(state.turn_indexes, watch.turn) do
-      send(
-        state.owner,
-        {:vxpipe_stt_stalled, self(), state.identity, session, watch.turn, watch.at_ms}
-      )
+    cond do
+      not Map.has_key?(state.turn_indexes, watch.turn) or not is_nil(state.private_allocation) ->
+        {:noreply, %{state | stall_watch: nil}}
 
-      {:noreply, %{state | stall_watch: nil, reported_stall: watch}}
-    else
-      {:noreply, %{state | stall_watch: nil}}
+      reporting_gap?(state) ->
+        retire_reporter(state, :stalled)
+
+      not is_nil(state.pending_policy) ->
+        {:noreply, %{state | stall_watch: nil}}
+
+      true ->
+        send(
+          state.owner,
+          {:vxpipe_stt_stalled, self(), state.identity, session, watch.turn, watch.at_ms}
+        )
+
+        {:noreply, %{state | stall_watch: nil, reported_stall: watch}}
     end
   end
 
   def handle_info({:vxpipe_speech, event}, state) do
     result =
       case State.event(state, event) do
-        {:ok, %Signal{} = signal, updated} -> handle_signal(signal, updated)
-        {:metadata, evidence, current} -> {:noreply, Usage.metadata(current, evidence)}
-        {:error, :stale_session} -> {:noreply, state}
-        {:error, _reason} -> stop_unavailable(:invalid_provider_message, state)
+        {:ok, %Signal{} = signal, updated} ->
+          handle_signal(signal, updated)
+
+        {:metadata, evidence, current} ->
+          {:noreply, Usage.metadata(current, evidence)}
+
+        {:error, :stale_session} ->
+          {:noreply, state}
+
+        {:error, _reason} when reporting_gap?(state) ->
+          retire_reporter(state, :invalid_provider_message)
+
+        {:error, _reason} ->
+          stop_unavailable(:invalid_provider_message, state)
       end
 
     announce_readiness(result, state)
@@ -452,7 +513,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
         {:noreply, state}
 
       {:error, :unavailable} ->
-        reason = if recovery_enabled?(state), do: :recovery, else: :unavailable
+        reason =
+          if recovery_enabled?(state) or reporting_gap?(state), do: :recovery, else: :unavailable
+
         acknowledge_audio(ingress, reference, frame.sequence_number, {:error, reason})
         observed_failure(state)
 
@@ -474,6 +537,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     _ = State.close(state)
     :ok
   end
+
+  defp retired_generation(nil, _current), do: nil
+  defp retired_generation(%{generation: id}, %{generation: id}), do: nil
+  defp retired_generation(%{generation: id}, _replacement), do: id
 
   defp handle_signal(%Signal{provider_sequence: sequence}, state)
        when sequence <= state.last_provider_sequence do
@@ -541,6 +608,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
   defp observed_failure(%{reported_stall: %{turn: :provider_failed}} = state),
     do: {:noreply, state}
 
+  defp observed_failure(state) when reporting_gap?(state),
+    do: retire_reporter(state, :provider_failed)
+
   defp observed_failure(state) when recovery_enabled?(state) do
     offset = System.monotonic_time(:millisecond)
 
@@ -554,6 +624,18 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
   end
 
   defp observed_failure(state), do: stop_unavailable(:provider_failed, state)
+
+  defp retire_reporter(state, reason) do
+    # Keep the ingress bound so native audio and control can continue. Retire
+    # the failed recognizer without redirecting text to the duplex session.
+    maybe_report_provider_failure(reason, State.telemetry_provider(state))
+    send(state.owner, {:vxpipe_stt_gap, self(), state.identity, state.session.generation})
+    {:ok, resource, _} = State.readiness(state)
+    retired = %{generation: state.session.generation, resource: resource}
+    closed = state |> Usage.finish_session(:failed) |> State.close()
+    Watch.changed()
+    {:noreply, %{closed | retired_reporter: retired}}
+  end
 
   defp stop_unavailable(reason, state) do
     state = Usage.finish_session(state, :failed)

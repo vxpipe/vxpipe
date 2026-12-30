@@ -28,7 +28,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ProcessDown do
 
   def handle(monitor, _reason, %{data_playback: %{monitor: monitor, wait: wait}} = state) do
     if state.data_wait == nil, do: Vxpipe.CallEngine.RoomAuthority.DataInput.release(state, wait)
-    {:noreply, CallerIdle.reconcile(%{state | data_playback: nil})}
+
+    next =
+      Vxpipe.CallEngine.RoomAuthority.SpeechReplies.resume_pending(%{state | data_playback: nil})
+
+    {:noreply, CallerIdle.reconcile(next)}
   end
 
   def handle(monitor, _reason, %{entry_run: %{monitor: monitor}} = state) do

@@ -85,6 +85,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
          pending.owner == Keyword.fetch!(options, :owner) and
          pending.deadline_ms == Keyword.fetch!(options, :deadline_ms) and not pending.failed? and
          pending.change == change(state, candidate.snapshot) and
+         same_preview?(state, pending.candidate.snapshot, candidate.snapshot) and
          Intervals.unchanged?(
            pending.candidate.snapshot,
            candidate.snapshot,
@@ -110,6 +111,21 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
     else
       {:error, :preparation_conflict}
     end
+  end
+
+  # Unrelated admissions can renumber a proposed interval before adoption.
+  # Compare the permissions, retaining numeric fences on installed policies.
+  defp same_preview?(%{source_cutover?: false, activity_agent_id: nil}, _, _), do: true
+
+  defp same_preview?(state, previous, current) do
+    source = state.identity.participant_id
+    agent = state.activity_agent_id
+
+    Intervals.unchanged?(previous, current, :audio_input, source) and
+      Intervals.unchanged?(previous, current, :audio_output, source) and
+      (is_nil(agent) or
+         MapSet.member?(previous.present_participant_ids, agent) ==
+           MapSet.member?(current.present_participant_ids, agent))
   end
 
   def discard(%{pending_policy: %{token: token}} = state, token) do
@@ -148,6 +164,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
          binding
          | resource: expected,
            status: status,
+           reporting: :required,
+           retired_generation: nil,
+           retired_resource: nil,
            policy_intervals: intervals,
            audio_origin: if(current?, do: binding.audio_origin, else: nil),
            activity_origin: if(current?, do: binding.activity_origin, else: nil)
@@ -194,12 +213,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
          :speech_to_text,
          state.identity.participant_id
        ) and
-         not SpeechToTextDemand.activity_authority_changed?(
-           state.policy,
-           snapshot,
-           state.identity.participant_id,
-           state.activity_agent_id
-         ) do
+         not State.source_authority_changed?(state, state.policy, snapshot) do
       state
     else
       {:ok, state} = discard(state, state.pending_policy.token)
@@ -282,7 +296,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
     if handoff_valid?(pending) do
       _finished = Usage.finish_session(retired, :cancelled)
       release_lease(pending)
-      {:ok, %{adopted | adopted_policy_token: pending.token}}
+
+      {:ok,
+       %{adopted | adopted_policy_token: pending.token, source_cutover?: retired.source_cutover?}}
     else
       _closed = adopted |> Usage.finish_session(:cancelled) |> State.close()
       failed = Usage.finish_session(retired, :failed)
@@ -341,12 +357,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
       state.policy_revision ==
         Snapshot.interval(snapshot, :speech_to_text, state.identity.participant_id) and
         current_demand?(state) == demanded?(state, snapshot) and
-          not SpeechToTextDemand.activity_authority_changed?(
-            state.policy,
-            snapshot,
-            state.identity.participant_id,
-            state.activity_agent_id
-          ) ->
+          not State.source_authority_changed?(state, state.policy, snapshot) ->
         :retain
 
       demanded?(state, snapshot) ->

@@ -53,6 +53,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
     State,
     Startup,
     StartupReadiness,
+    STTAudioAdmission,
     ToolCalls,
     UsageObservations,
     VariableEvents
@@ -423,7 +424,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
       when response_ref == request_id,
       do:
         {:noreply,
-         ParticipantTransfer.Committer.resume(STSSourceCutover.handle_response(message, state))}
+         ParticipantTransfer.MediaRelease.resume(STSSourceCutover.handle_response(message, state))}
 
   def handle_info(
         {[:alias | response_ref], _response} = message,
@@ -433,7 +434,15 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
       do: {:noreply, STSSourceCutover.handle_response(message, state)}
 
   def handle_info({:vxpipe_sts_source_cutover_timeout, token}, state) do
-    {:noreply, STSSourceCutover.timeout(token, state)}
+    {:noreply, ParticipantTransfer.MediaRelease.resume(STSSourceCutover.timeout(token, state))}
+  end
+
+  def handle_info({:vxpipe_stt_policy_bound, capability, identity, retired}, state),
+    do: {:noreply, STSSourceCutover.policy_bound(state, capability, identity, retired)}
+
+  def handle_info({:vxpipe_stt_ingress_policy, ingress, connection_id}, state) do
+    _ = STTAudioAdmission.policy_installed(state, connection_id, ingress)
+    {:noreply, state}
   end
 
   def handle_info(
@@ -441,16 +450,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
          producer_generation},
         state
       ) do
-    if ConnectionLifecycle.current_source_ingress?(state, ingress, identity) do
-      old_generation =
-        if is_reference(producer_generation),
-          do: producer_generation,
-          else: if(is_map(origin), do: Map.get(origin, :allocation_generation))
-
-      {:noreply, STSSourceCutover.hold(state, :policy, old_generation)}
-    else
-      {:noreply, state}
-    end
+    {:noreply,
+     STSSourceCutover.origin_invalidated(state, ingress, identity, origin, producer_generation)}
   end
 
   def handle_info(

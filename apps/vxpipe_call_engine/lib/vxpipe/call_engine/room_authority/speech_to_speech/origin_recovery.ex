@@ -43,21 +43,48 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.OriginRecovery do
          {:ok, %{track: track}} <- STSIngress.input_contract(old_ingress),
          %Snapshot{revision: current_revision} <- Evidence.policy_snapshot(state),
          true <- current_revision >= revision do
-      state
-      |> SpeechToSpeech.hold(:policy)
-      |> SpeechToSpeech.stop()
-      |> Map.put(:speech_to_speech_recovery, %{
-        connection_id: connection_id,
-        connection: connection,
-        track: track
-      })
-      |> defer_recovery_until_source_ready()
+      replace(state, connection_id, connection, track)
     else
       _stale -> state
     end
   end
 
   def handle_activity_origin_changed(%State{} = state, _capability, _revision), do: state
+
+  def replace_interrupted(
+        %{
+          speech_to_speech_capability: %{
+            connection_id: id,
+            connection: connection,
+            ingress: ingress,
+            activity_turn: %{generation: generation, source: id}
+          }
+        } = state,
+        id,
+        generation
+      ) do
+    case STSIngress.input_contract(ingress) do
+      {:ok, %{track: track}} ->
+        state |> STSSourceCutover.hold(:policy, generation) |> replace(id, connection, track)
+
+      _ ->
+        SpeechToSpeech.stop(state)
+    end
+  end
+
+  def replace_interrupted(state, _, _), do: state
+
+  defp replace(state, connection_id, connection, track) do
+    state
+    |> SpeechToSpeech.hold(:policy)
+    |> SpeechToSpeech.stop()
+    |> Map.put(:speech_to_speech_recovery, %{
+      connection_id: connection_id,
+      connection: connection,
+      track: track
+    })
+    |> defer_recovery_until_source_ready()
+  end
 
   def recover(%State{speech_to_speech_recovery: nil} = state), do: state
 

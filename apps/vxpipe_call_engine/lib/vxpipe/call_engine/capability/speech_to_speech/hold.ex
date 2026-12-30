@@ -4,6 +4,34 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Hold do
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{Input, Output, ToolEvents}
   alias Vxpipe.CallEngine.Speech.Session
 
+  def request(capability, requirement, timeout) do
+    message = if requirement == :default, do: :hold, else: {:hold, requirement}
+    GenServer.call(capability, message, timeout)
+  catch
+    :exit, _reason -> {:error, :unavailable}
+  end
+
+  # Validate the association before clearing input, then fence and check
+  # the provider in this same call. A mute cannot prove quiescence.
+  def require(%{owner: owner} = state, caller, _) when owner != caller,
+    do: {:reply, {:error, :unauthorized}, state}
+
+  def require(%{descriptor: %{input_cutover: :close}} = state, _, _), do: close_for_cutover(state)
+
+  def require(
+        %{descriptor: %{hold: :stop, turn_control: mode}, activity_admission: :idle, held?: false} =
+          state,
+        _owner,
+        {:activity_transfer, call}
+      )
+      when mode in ["external", "hybrid"] do
+    if ToolEvents.transfer_ready?(state, call),
+      do: stop_input(state, call),
+      else: {:reply, {:error, :unsafe_hold}, state}
+  end
+
+  def require(state, _, _), do: {:reply, {:error, :unsafe_hold}, state}
+
   def hold(%{descriptor: %{input_cutover: :close}} = state),
     do: close_for_cutover(state)
 
@@ -27,7 +55,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Hold do
     end
   end
 
-  def hold(state) do
+  def hold(state), do: stop_input(state, nil)
+
+  defp stop_input(state, call) do
     state = Input.hold(state)
     state = %{state | origin_lifecycle_revision: make_ref(), input_turns: MapSet.new()}
 
@@ -35,7 +65,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Hold do
       {:ok, state} ->
         {_played, state} = Output.fence_output(state, :hold)
 
-        if Input.input_quiescent?(state) do
+        if Input.input_quiescent?(state, call) do
           {:noreply, state} =
             if state.descriptor.response_start?,
               do: Output.admit_next_pending(state),

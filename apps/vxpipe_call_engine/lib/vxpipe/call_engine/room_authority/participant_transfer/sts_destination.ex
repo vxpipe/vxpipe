@@ -147,6 +147,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.STSDestination do
 
   def activate(state, %{ready?: true} = staged) do
     with {:ok, snapshot} <- current_connection_policy(state, staged),
+         {:ok, state} <- enable_cutover(state, staged),
          :ok <- STSInputHandle.select(staged.input_handle, staged.ingress) do
       Process.demonitor(staged.monitor, [:flush])
 
@@ -179,14 +180,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.STSDestination do
           first_message: staged.first_message
       }
 
-      case Map.fetch!(state.connections, staged.connection_id).speech_to_text do
-        %{ingress: ingress} ->
-          STTAudioAdmission.enable_source_cutover(state, staged.connection_id, ingress)
-
-        nil ->
-          :ok
-      end
-
       _ = STTAudioAdmission.synchronize(state, staged.connection_id)
       {:ok, state}
     end
@@ -195,6 +188,21 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.STSDestination do
   end
 
   def activate(_state, _staged), do: {:error, :destination_media_unavailable}
+
+  defp enable_cutover(state, staged) do
+    case Map.fetch!(state.connections, staged.connection_id).speech_to_text do
+      %{capability: capability, ingress: ingress} ->
+        STTAudioAdmission.enable_source_cutover(
+          %{state | speech_to_speech_runtime: staged.runtime},
+          staged.connection_id,
+          capability,
+          ingress
+        )
+
+      nil ->
+        {:ok, state}
+    end
+  end
 
   defp current_connection_policy(state, staged) do
     with %{pid: pid} = connection when pid == staged.connection <-

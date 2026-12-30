@@ -21,4 +21,14 @@ defmodule Vxpipe.Gateway.Media.HandoffGateLawsTest do
     law(unrelated(), expects: not HandoffGate.retry?(:stale_handoff, 9, 10))
     law(failed_route(), expects: not HandoffGate.retry?(:output_unavailable, 9, 10))
   end
+
+  # Positive integers model exact hold tokens. The transport test separately
+  # checks the attachment, receiver and old and held epochs.
+  laws "a pending source epoch needs an acknowledged hold" do
+    law(owned_hold(), expects: HandoffGate.deferred_open?(1, 1, true))
+    law(no_hold(), expects: not HandoffGate.deferred_open?(nil, nil, true))
+    law(different_hold(), expects: not HandoffGate.deferred_open?(1, 2, true))
+    law(no_receipt(), expects: not HandoffGate.deferred_open?(1, nil, false))
+    law(stale_attachment(), expects: not HandoffGate.deferred_open?(1, 1, false))
+  end
 end
