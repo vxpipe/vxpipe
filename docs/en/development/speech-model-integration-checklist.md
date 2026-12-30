@@ -47,6 +47,13 @@ adapter.
   `bin/livetests run --only live_fish_independent` and
   `bin/livetests run --only live_fish_native`, passing the test file to
   each command. Verify audible frames and completed playout for both.
+  Repeat through [saved WebRTC calls](../../../apps/vxpipe_console/test/integration/conversational_speech_test.exs).
+  Use `bin/livetests run --only TAG apps/vxpipe_console/test/integration/conversational_speech_test.exs`
+  with one tag at a time. Check `live_web_fish_legacy` across a republish,
+  `live_web_fish_draft` in the private Dialer, `live_web_fish_native`
+  without caller STT and `live_web_fish_independent` with it. These tests
+  use a controlled language model and a real Fish connection. The Dialer
+  verifies private messages through authorized inspection only.
 - **Choose the reply owner.** Resolve the inherited speech selection first.
   For a model that needs the participant’s language model, set
   `requires_llm: true` on its public model and `llm_reply?: true` on its
