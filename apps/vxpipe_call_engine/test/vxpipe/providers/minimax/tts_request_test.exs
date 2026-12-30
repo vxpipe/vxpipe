@@ -106,8 +106,10 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequestTest do
     assert %{"event" => "task_continue", "text" => ^text} = frame(wire)
 
     words = [
-      %{word: "Quick", time_begin: 0, time_end: 60},
-      %{word: "brown", time_begin: 80, time_end: 130},
+      %{word: "Qu", time_begin: 0.0, time_end: 30},
+      %{word: "ick", time_begin: 30, time_end: 60.5},
+      %{word: " ", time_begin: 60.5, time_end: 80.75},
+      %{word: "brown", time_begin: 80.75, time_end: 130},
       %{word: "fox", time_begin: 150, time_end: 200}
     ]
 
@@ -146,6 +148,7 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequestTest do
     {:ok, ticket} = Session.fence_output(session, ref)
     assert {:error, :invalid_playback} = Session.cancel(session, ticket, 201)
     assert {:ok, %{request_played_ms: 81} = playback} = Session.cancel(session, ticket, 81)
+    assert {:cut, "Quick", :word} = PlaybackText.cut(timing, text, 1)
     assert {:cut, "Quick", :word} = PlaybackText.cut(timing, text, 80)
 
     assert {:cut, "Quick brown", :word} =

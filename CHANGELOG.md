@@ -10,7 +10,8 @@
   GPT-Live accounts for silence before speech and keeps delayed captions
   with the right reply when their timestamps identify it. Character timing
   from ElevenLabs and Soniox respects punctuation between Arabic and Hindi
-  words. This also applies to Hebrew on Soniox.
+  words. This also applies to Hebrew on Soniox. MiniMax keeps a started word
+  intact even when its subtitles split that word across several timestamps.
 - Run a speech-to-speech agent with Fish Audio Realtime1-Mini, or pair
   Live 3 with your own language model for replies and tools. Both support
   voices from your Fish Audio workspace.

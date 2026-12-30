@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.PlaybackCutoffTest do
   use Lynx.Case
 
   alias Vxpipe.CallEngine.Speech.Duplex.OutputSegmenter
-  alias Vxpipe.CallEngine.Speech.PlaybackText
+  alias Vxpipe.CallEngine.Speech.{PlaybackText, TimingSpans}
   alias Vxpipe.Providers.Deepgram.TTSSession
   @moduletag :laws
 
@@ -13,6 +13,22 @@ defmodule Vxpipe.CallEngine.PlaybackCutoffTest do
     law(exact(), expects: not PlaybackText.started?(100, 100))
     law(inside(), expects: PlaybackText.started?(100, 101))
     law(unknown(), expects: not PlaybackText.started?(0, -1))
+  end
+
+  laws "only the request-relative clock preserves fractional milliseconds" do
+    law(fractional(), expects: TimingSpans.word_time(42.75, :request_relative) === 42.75)
+    law(integral(), expects: TimingSpans.word_time(128, :request_relative) === 128)
+    law(malformed(), expects: TimingSpans.word_time("42", :request_relative) === nil)
+    law(flush(), expects: TimingSpans.word_time(1520, 1500) === 20)
+    law(fractional_flush(), expects: TimingSpans.word_time(1520.75, 1500) === nil)
+  end
+
+  # Scale both clocks to microseconds for this integer model of 42.75 ms.
+  # Runtime tests cover mixed JSON integers and floats, plus token matching.
+  laws "a sub-millisecond onset must precede the credited boundary" do
+    law(before(), expects: not PlaybackText.started?(42_750, 42_000))
+    law(started(), expects: PlaybackText.started?(42_750, 43_000))
+    law(equal(), expects: not PlaybackText.started?(43_000, 43_000))
   end
 
   # Session labels are approximate. These integer fixtures check the clock

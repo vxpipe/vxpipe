@@ -5,6 +5,62 @@ defmodule Vxpipe.CallEngine.Speech.PlaybackTextTest do
   @text "Quick brown fox"
   @words [{"Quick", 0, 200}, {"brown", 300, 500}, {"fox", 600, 800}]
 
+  test "revised cumulative onsets complete only a started word and preserve punctuation" do
+    early = {:cumulative, 0, {:word, [{"Qu", 5, 15}]}}
+    pieces = [{"Qu", 10, 30}, {"ick", 30, 50}, {" ", 55, 60}, {"brown", 60, 90}]
+    revision = {:cumulative, 0, {:word, pieces}}
+    timing = nil |> PlaybackText.add(early) |> PlaybackText.add(revision)
+
+    assert {:cut, "", :word} = PlaybackText.cut(timing, @text, 10)
+    assert {:cut, "Quick", :word} = PlaybackText.cut(timing, @text, 11)
+    assert {:cut, "Quick", :word} = PlaybackText.cut(timing, @text, 60)
+    assert {:cut, "Quick brown", :word} = PlaybackText.cut(timing, @text, 61)
+    assert :no_cut = PlaybackText.cut(timing, "Quick red fox", 11)
+
+    punctuated = PlaybackText.add(nil, {:cumulative, 0, {:word, [{"Qu", 0, 10}]}})
+    assert {:cut, "Quick,", :word} = PlaybackText.cut(punctuated, "Quick, brown", 1)
+    assert {:cut, "Quick", :word} = PlaybackText.cut(punctuated, "Quick red", 1)
+  end
+
+  test "separately timed connectors cannot shorten a started word or start the next word" do
+    for {first, connector, ending} <- [
+          {"don", "’", "t"},
+          {"can", "'", "t"},
+          {"well", "-", "known"}
+        ] do
+      word = first <> connector <> ending
+      spans = [{first, 0, 10}, {connector, 10, 20}, {ending, 20, 30}]
+      timing = PlaybackText.add(nil, {:cumulative, 0, {:word, spans}})
+
+      for ms <- [1, 11, 21] do
+        assert {:cut, ^word, :word} = PlaybackText.cut(timing, word <> " next", ms)
+      end
+    end
+
+    quoted = PlaybackText.add(nil, {:cumulative, 0, {:word, [{"'", 0, 10}]}})
+    assert {:cut, "'", :word} = PlaybackText.cut(quoted, "'next'", 1)
+
+    spaced = PlaybackText.add(nil, {:cumulative, 0, {:word, [{"go -", 0, 10}]}})
+    assert {:cut, "go -", :word} = PlaybackText.cut(spaced, "go - next", 1)
+  end
+
+  test "a started contraction keeps its ending and a timed separator keeps punctuation" do
+    parts = [{"don", 0, 30}, {"’t", 30, 60}]
+    timing = PlaybackText.add(nil, {:cumulative, 0, {:word, parts}})
+    assert {:cut, "don’t", :word} = PlaybackText.cut(timing, "don’t go", 10)
+
+    separated = PlaybackText.add(nil, {:cumulative, 0, {:word, [{"Hello ", 0, 10}]}})
+    assert {:cut, "Hello ?", :word} = PlaybackText.cut(separated, "Hello ? Next", 5)
+  end
+
+  test "cumulative word completion respects scripts and leaves ordinary word evidence alone" do
+    chinese = PlaybackText.add(nil, {:cumulative, 0, {:word, [{"你", 0, 40}]}})
+    assert {:cut, "你", :word} = PlaybackText.cut(chinese, "你好", 1)
+
+    ordinary = PlaybackText.add(nil, {:word, [{"Qu", 0, 40}]})
+    assert {:cut, "Qu", :word} = PlaybackText.cut(ordinary, @text, 1)
+  end
+
   test "the provider's timed word can include attached punctuation" do
     words = PlaybackText.add(nil, {:word, [{"Really?—Yes.", 0, 240}, {"OK", 240, 400}]})
     assert {:cut, "Really?—Yes.", :word} = PlaybackText.cut(words, "Really?—Yes. OK", 20)

@@ -20,6 +20,17 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
       {:ok, state} = frame(state, %{type: "FlushDone", flush_id: 1})
       state = Socket.handle_sent({:generate, "second"}, state)
 
+      # This protocol's absolute flush clock still requires integer milliseconds.
+      {:ok, state} =
+        frame(state, %{
+          type: "WordBoundaries",
+          flush_id: 1,
+          audio_start_ms: 1500,
+          words: [%{word: "Hi", start: 1520.25, end: 1650}]
+        })
+
+      refute_received {:vxpipe_tts_transport, _, {:control, {:timing, _, _}}}
+
       Enum.reduce([2, 1, 1], state, fn id, state ->
         {:ok, next} =
           frame(state, %{

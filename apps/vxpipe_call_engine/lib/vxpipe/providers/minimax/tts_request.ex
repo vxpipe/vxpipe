@@ -1,6 +1,6 @@
 defmodule Vxpipe.Providers.MiniMax.TTSRequest do
   @moduledoc "One supervised request task owns the WebSocket and waits for downstream PCM credit."
-  alias Vxpipe.CallEngine.Speech.SocketConnection
+  alias Vxpipe.CallEngine.Speech.{SocketConnection, TimingSpans}
   alias Vxpipe.Providers.MiniMax.TTS
 
   def timing, do: :word
@@ -153,7 +153,7 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequest do
 
   defp subtitle(%{"subtitle" => %{"text_begin" => id, "timestamped_words" => words}})
        when is_integer(id) and id >= 0 do
-    case Vxpipe.CallEngine.Speech.TimingSpans.words(words, "time_begin", "time_end", 0) do
+    case TimingSpans.words(words, "time_begin", "time_end", :request_relative) do
       nil -> nil
       spans -> {:cumulative, id, spans}
     end
