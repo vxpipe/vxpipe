@@ -216,6 +216,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
     _ = :sys.get_state(ctx.authority)
     ingress = stt.ingress
     assert :sys.get_state(ingress).native_generation == new
+    interval = :sys.get_state(stt.capability).policy_revision
+    :ok = SpeechToText.overloaded(stt.capability, old.session.generation, interval)
+    :ok = SpeechToText.overloaded(stt.capability, new, interval + 1)
+    assert {:ok, %{allocation_generation: ^new}} = SpeechToText.input_binding(stt.capability)
     # This controlled ordering only installed policy on the capability and
     # ingress. Room permissions have not advanced, so assert delivery there.
     observer = self()
@@ -226,7 +230,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
 
   @tag :selected_caller
   @tag :gap_transfer
-  test "rolling back a transfer after an optional gap reopens with a fresh reporter" do
+  test "rolling back a transfer after a reporting gap restores direct audio without retrying the failed reporter" do
     ctx =
       room(true, %{}, :morse, "provider", false, true,
         transcript_policy: :selected,
@@ -241,16 +245,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
     epoch = reopen_after_hold(ctx, connection.pid)
     updated = :sys.get_state(ctx.authority).connections[ctx.command.connection_id]
 
-    assert {:ok, %{allocation_generation: fresh}} =
-             SpeechToText.input_binding(updated.speech_to_text.capability)
-
-    assert is_reference(fresh) and fresh != allocation.generation
-
-    reporter = updated.speech_to_text.capability
-    interval = :sys.get_state(reporter).policy_revision
-    :ok = SpeechToText.overloaded(reporter, allocation.generation, interval)
-    :ok = SpeechToText.overloaded(reporter, fresh, interval + 1)
-    assert {:ok, %{allocation_generation: ^fresh}} = SpeechToText.input_binding(reporter)
+    assert updated.speech_to_text.capability == stt
+    assert {:ok, %{allocation_generation: nil}} = SpeechToText.input_binding(stt)
 
     ctx =
       ctx
@@ -258,10 +254,39 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
       |> Map.put(:source_epoch, epoch)
 
     push_selected_stt(ctx)
-    assert_caller_text(ctx)
+    refute_received {:vxpipe_event, %ParticipantTranscription{final: true}}
     push_sts(ctx)
     assert byte_size(collect_output(ctx.sink, [])) > 0
     refute_received {:vxpipe_connection_unavailable, _}
+  end
+
+  @tag :gap_inactive
+  test "a retired reporter is no longer a gap after the last transcript recipient leaves" do
+    ctx =
+      room(true, %{}, :morse, "provider", :no_transcripts, true,
+        transcript_policy: :selected,
+        media_policy: %{save_transcripts: true, transcript_routes: %{}}
+      )
+
+    state = :sys.get_state(ctx.authority)
+    input = state.connections[ctx.command.connection_id].speech_to_text
+    lose_reporter(:overloaded, ctx, input.capability, :sys.get_state(input.capability).session)
+
+    assert {:ok, %{reporting: :gap, retired_resource: old}} =
+             SpeechToText.input_binding(input.capability)
+
+    privacy = Map.fetch!(state.participant_transfer_runtime.plan.participants, "privacy")
+
+    assert {:ok, _} =
+             MediaPolicyAuthority.admit(state.media_policy_authority, privacy.participant_id)
+
+    assert {:ok, %{resource: resource, allocation_generation: nil} = current} =
+             SpeechToText.input_binding(input.capability)
+
+    refute resource.policy_interval == old.policy_interval
+    refute current.reporting == :gap
+    assert is_nil(current.retired_resource)
+    assert is_nil(current.retired_generation)
   end
 
   defp reopen_after_hold(ctx, fixture) do

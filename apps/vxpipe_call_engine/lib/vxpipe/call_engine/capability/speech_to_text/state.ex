@@ -38,6 +38,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
                 reported_stall: nil,
                 caller_recovery_enabled?: false,
                 reporting_only?: false,
+                retired_reporter: nil,
                 acoustic_epoch: nil,
                 last_activity: nil,
                 diagnostic_source: nil,
@@ -53,6 +54,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
           descriptor: Descriptor.t() | nil,
           activity_agent_id: String.t() | nil,
           reporting_only?: boolean(),
+          retired_reporter: map() | nil,
           identity: map(),
           last_provider_sequence: integer(),
           media_format: map(),
@@ -260,11 +262,27 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
        resource: resource,
        status: status,
        allocation_generation: allocation_generation,
+       reporting: reporting(state, allocation_generation),
+       retired_generation: state.retired_reporter && state.retired_reporter.generation,
+       retired_resource: state.retired_reporter && state.retired_reporter.resource,
        audio_origin: audio_origin(state, status),
        activity_origin: activity_origin(state, status),
        policy_intervals: [state.policy_revision]
      }}
   end
+
+  defp reporting(
+         %{reporting_only?: true, private_allocation: nil, activity_agent_id: nil} = state,
+         generation
+       ) do
+    cond do
+      is_reference(generation) -> :active
+      state.session == nil and state.retired_reporter != nil -> :gap
+      true -> :required
+    end
+  end
+
+  defp reporting(_, _), do: :required
 
   defp allocation_generation(%Allocation{generation: generation} = allocation, :ready) do
     if Allocation.valid?(allocation), do: generation
@@ -308,6 +326,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
       %{
         state
         | usage: nil,
+          retired_reporter: nil,
           diagnostic_tap: nil,
           diagnostic_probe: nil,
           diagnostic_source: nil,
@@ -475,7 +494,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
   end
 
   defp replace_session(state, snapshot) do
-    state = close(state)
+    state = close(%{state | retired_reporter: nil})
 
     if demanded?(state, snapshot) do
       case start_session(state) do
@@ -597,7 +616,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
            start_timeout: max(deadline - System.monotonic_time(:millisecond), 1),
            usage: false
          ) do
-      {:ok, session, :starting} -> {:ok, %{state | session: session}}
+      {:ok, session, :starting} -> {:ok, %{state | session: session, retired_reporter: nil}}
       {:error, _reason} -> {:error, :provider_start_failed}
     end
   end
@@ -622,7 +641,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
            private: state.provider_private,
            usage: false
          ) do
-      {:ok, session, :starting} -> {:ok, %{state | session: session}}
+      {:ok, session, :starting} -> {:ok, %{state | session: session, retired_reporter: nil}}
       {:error, _reason} = error -> error
     end
   end

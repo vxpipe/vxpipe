@@ -126,6 +126,37 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
   end
 
   test "a WebRTC caller speaks to the transferred speech agent through the same microphone" do
+    transferred_microphone(false)
+  end
+
+  @tag :gap_handoff
+  @tag morse: true
+  test "WebRTC transfers the microphone after the optional reporting stream ends" do
+    transferred_microphone(true)
+  end
+
+  @tag :gap_staff
+  @tag morse: true
+  test "a transfer to staff reopens a live replacement recognizer on the caller's microphone" do
+    transferred_microphone(:live, "human-support")
+  end
+
+  @tag :gap_staff
+  @tag morse: true
+  test "a live caller recognizer is replaced and reopens only for the new speech agent" do
+    transferred_microphone(:live)
+  end
+
+  @tag :gap_staff
+  @tag morse: true
+  test "an accepted staff transfer keeps caller audio after the optional reporter stops" do
+    transferred_microphone(true, "human-support")
+  end
+
+  defp transferred_microphone(reporting, destination \\ "billing") do
+    live? = reporting == :live
+    reporter? = reporting != false
+
     duplex = %{
       provider: "morse_code",
       model: "morse-duplex",
@@ -139,7 +170,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
       first_message: %{mode: "wait_for_input"},
       capabilities: %{speech_to_speech: duplex},
       tools: %{},
-      transfers: ["billing"]
+      transfers: [destination]
     }
 
     billing_duplex = put_in(duplex.options.sample_rate, 24_000)
@@ -154,7 +185,10 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
     plan =
       compile_plan(
         extra_participants: %{"reception" => reception, "billing" => billing},
-        caller_speech_to_text?: false
+        morse: reporter?,
+        transfer_notice: "E",
+        transcript_policy: if(reporter?, do: :selected, else: :legacy),
+        caller_speech_to_text?: reporter?
       )
 
     {:ok, room} =
@@ -183,20 +217,98 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
         Map.fetch!(plan.participants, "reception").participant_id
       )
 
+    held =
+      if reporter? do
+        [{authority, _}] =
+          Registry.lookup(CallEngine.RoomRegistry, {plan.tenant_id, plan.room_id})
+
+        [connection] = Map.values(:sys.get_state(authority).connections)
+        stt = connection.speech_to_text.capability
+
+        assert {:ok, %{reporting: :active}} =
+                 CallEngine.Capability.SpeechToText.input_binding(stt)
+
+        unless live? do
+          send(stt, {:vxpipe_speech_closed, :sys.get_state(stt).session, :provider_failed})
+          assert {:ok, %{reporting: :gap}} = CallEngine.Capability.SpeechToText.input_binding(stt)
+        end
+
+        {authority, connection.speech_to_text.ingress}
+      end
+
     monitor = Process.monitor(source)
+
+    arguments =
+      case destination do
+        "human-support" -> %{destination: destination, reason: "E"}
+        "billing" -> %{destination: destination}
+      end
 
     assert :ok =
              CallEngine.Capability.SpeechToSpeech.push_text(
                source,
-               ~s(TOOL transfer {"destination":"billing"})
+               "TOOL transfer " <> JSON.encode!(arguments)
              )
+
+    staff =
+      if destination == "human-support" do
+        await_transfer_progress(client, "preparing")
+
+        staff =
+          plan
+          |> issue_session(room, Map.fetch!(plan.participants, destination).participant_id)
+          |> then(&connect(&1.session_id, "vxpipe"))
+          |> Map.put(:morse_opus, Decoder.Native.create(48_000, 1))
+
+        %{"data" => %{"attempt_id" => attempt}} =
+          await_sideband(staff, "transfer.acceptance_ready", 5_000)
+
+        if live? do
+          {authority, _} = held
+          waiting = :sys.get_state(authority)
+
+          assert waiting.speech_to_speech_runtime.participant_id ==
+                   plan.participants["reception"].participant_id
+
+          assert waiting.source_cutover.phase == :held
+          # The signal can be processed before the replacement is attached.
+          :sys.replace_state(authority, fn state ->
+            %{
+              state
+              | source_cutover: %{state.source_cutover | stt_ready?: false, fresh_stt?: false}
+            }
+          end)
+        end
+
+        assert :ok = send_acceptance(staff, "staff-accept", attempt)
+        await_sideband(staff, "transfer.active", 5_000)
+        staff
+      end
 
     await_transfer_progress(client, "completed", nil, System.monotonic_time(:millisecond) + 5_000)
     assert_receive {:DOWN, ^monitor, :process, ^source, _reason}, 2_000
+
+    if held do
+      {authority, ingress} = held
+      current = :sys.get_state(authority)
+      assert is_nil(current.source_cutover)
+
+      [input] =
+        for {_, %{participant_id: id, speech_to_text: input}} <- current.connections,
+            id == caller.participant_id,
+            do: input
+
+      assert ingress != input.ingress == live?
+      ingress = input.ingress
+      assert %{opening_input_admission: :open, source_epoch: epoch} = :sys.get_state(ingress)
+      assert is_reference(epoch)
+    end
+
     drain_audio(client)
 
+    if staff, do: drain_audio(staff)
     client = send_morse(client, "E")
-    assert :ok = await_tone(client, 700, 3_000)
+    assert :ok = await_tone(staff || client, 700, 3_000)
   end
 
   @tag morse: true
@@ -4574,10 +4686,15 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
              )
 
     assert {:ok, plan} =
-             FlowCompiler.compile(flow, invocation, %{
-               host_tools: %{"test_agent_tool" => CallEngine.TestAgentTool},
-               mcp_integrations: Keyword.get(options, :mcp_integrations)
-             })
+             FlowCompiler.compile(
+               flow,
+               invocation,
+               %{
+                 host_tools: %{"test_agent_tool" => CallEngine.TestAgentTool},
+                 mcp_integrations: Keyword.get(options, :mcp_integrations)
+               },
+               Keyword.take(options, [:transcript_policy])
+             )
 
     plan
   end

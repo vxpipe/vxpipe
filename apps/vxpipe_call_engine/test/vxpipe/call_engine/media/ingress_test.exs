@@ -84,6 +84,42 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     assert {:ok, ^resource, :ready} = Ingress.readiness(ingress)
   end
 
+  @tag :gap_evidence
+  test "a gated replacement stays ready but cannot deliver speech until the room opens its epoch" do
+    {capability, transport} = start_capability()
+    ingress = start_ingress(capability, input_admission: :closed)
+    policy = snapshot(0, ["part-human"], %{}, true)
+    assert :ok = Enforcer.apply(capability, policy, 500)
+    assert :ok = Enforcer.apply(ingress, policy, 500)
+    assert :ok = Ingress.enable_source_cutover(ingress)
+    assert :ok = Ingress.prepare_track(ingress, @track)
+    connect_transport(capability, transport)
+    assert {:ok, [input, provider]} = Ingress.readiness_resources(ingress)
+    assert {:ok, ^input, :ready} = Ingress.readiness(ingress)
+    assert :ok = Ingress.confirm_source_hold(ingress)
+    deadline = System.monotonic_time(:millisecond) + 1_000
+
+    assert {:ok, %{reporting: :required}, :ready} =
+             Ingress.Readiness.input_status(input, provider, deadline)
+
+    for {audio, recognition, limit} <- [
+          {%{input | generation: make_ref()}, provider, deadline},
+          {input, %{provider | generation: make_ref()}, deadline},
+          {input, provider, deadline - 2_000}
+        ] do
+      assert {:error, _} = Ingress.Readiness.input_status(audio, recognition, limit)
+    end
+
+    epoch = make_ref()
+    assert :ok = Ingress.push(ingress, audio_frame(1, <<1>>, source_epoch: epoch))
+    refute_received {:test_stt_audio, _, _}
+    assert :ok = Ingress.open(ingress, epoch)
+    assert {:error, _} = Ingress.confirm_source_hold(ingress)
+    assert :ok = Ingress.push(ingress, audio_frame(2, <<2>>, source_epoch: epoch))
+    assert_receive {:test_stt_audio, ^transport, <<2>>}
+    refute_received {:test_stt_audio, _, <<1>>}
+  end
+
   test "rejects invalid and incompatible preparations without pinning a track" do
     {capability, _transport} = start_capability()
     ingress = start_ingress(capability)

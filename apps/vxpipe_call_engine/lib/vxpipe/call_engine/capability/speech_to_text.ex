@@ -65,11 +65,15 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     :exit, _reason -> {:error, :unavailable}
   end
 
-  def input_binding(capability) do
-    GenServer.call(capability, :input_binding, @call_timeout)
+  def input_binding(capability), do: current_input_binding(capability, @call_timeout)
+
+  def current_input_binding(capability, timeout) when is_integer(timeout) and timeout > 0 do
+    GenServer.call(capability, :input_binding, min(timeout, @call_timeout))
   catch
     :exit, _reason -> {:error, :unavailable}
   end
+
+  def current_input_binding(_capability, _expired), do: {:error, :deadline_elapsed}
 
   def input_binding(capability, resource) do
     GenServer.call(capability, {:input_binding, resource}, @call_timeout)
@@ -602,9 +606,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     # the failed recognizer without redirecting text to the duplex session.
     maybe_report_provider_failure(reason, State.telemetry_provider(state))
     send(state.owner, {:vxpipe_stt_gap, self(), state.identity, state.session.generation})
+    {:ok, resource, _} = State.readiness(state)
+    retired = %{generation: state.session.generation, resource: resource}
     closed = state |> Usage.finish_session(:failed) |> State.close()
     Watch.changed()
-    {:noreply, closed}
+    {:noreply, %{closed | retired_reporter: retired}}
   end
 
   defp stop_unavailable(reason, state) do

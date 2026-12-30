@@ -33,8 +33,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
   @spec synchronize(State.t(), String.t()) :: :ok | {:error, term()}
   def synchronize(%State{} = state, connection_id) do
     case selected_source(state, connection_id) do
-      {:ok, %{speech_to_text: %{capability: capability, ingress: ingress}} = connection, agent} ->
-        bind_current(state, connection_id, connection, capability, ingress, agent)
+      {:ok, %{speech_to_text: %{capability: capability}}, _agent} ->
+        with {:ok, binding} <- SpeechToText.input_binding(capability) do
+          bind_observed(state, connection_id, capability, binding)
+        end
 
       _not_selected ->
         :ok
@@ -72,33 +74,30 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
 
   defp selected_agent(_state, _plan), do: nil
 
-  defp bind_current(state, connection_id, connection, capability, ingress, agent) do
-    expected_identity = %{
-      tenant_id: state.snapshot.tenant_id,
-      room_id: state.snapshot.room_id,
-      incarnation_id: state.snapshot.incarnation_id,
-      participant_id: connection.participant_id,
-      connection_id: connection_id
-    }
-
-    binding =
-      case SpeechToText.input_binding(capability) do
-        {:ok,
-         %{
-           identity: ^expected_identity,
-           allocation_generation: generation,
-           resource: %{policy_interval: interval},
-           audio_origin: origin
-         }} ->
-          {:ok, generation, interval, origin}
-
-        _unready_or_changed ->
-          {:error, :source_origin_unavailable}
-      end
-
-    with {:ok, generation, interval, origin} <- binding,
-         :ok <- Ingress.bind_native_generation(ingress, generation, interval) do
-      bind_origin(ingress, origin, agent)
+  # A release requires positive evidence from the selected connection. A
+  # routine synchronization may legitimately have no selected caller yet.
+  def bind_observed(state, connection_id, capability, binding) do
+    with {:ok, %{speech_to_text: %{capability: ^capability, ingress: ingress}} = connection,
+          agent} <-
+           selected_source(state, connection_id),
+         true <-
+           binding.identity == %{
+             tenant_id: state.snapshot.tenant_id,
+             room_id: state.snapshot.room_id,
+             incarnation_id: state.snapshot.incarnation_id,
+             participant_id: connection.participant_id,
+             connection_id: connection_id
+           },
+         :ok <-
+           Ingress.bind_native_generation(
+             ingress,
+             binding.allocation_generation,
+             binding.resource.policy_interval
+           ) do
+      bind_origin(ingress, binding.audio_origin, agent)
+    else
+      {:error, _} = error -> error
+      _unready_or_changed -> {:error, :source_origin_unavailable}
     end
   end
 

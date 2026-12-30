@@ -5,6 +5,7 @@ defmodule Vxpipe.CallEngine.STTRecoveryTelemetryLawsTest do
   alias Vxpipe.CallEngine.RoomAuthority.{CallerSpeechRecovery, STSSourceCutover}
 
   alias Vxpipe.CallEngine.Media.Ingress.Overflow
+  alias Vxpipe.CallEngine.Readiness.ReportingInput
 
   @moduletag :laws
 
@@ -29,6 +30,17 @@ defmodule Vxpipe.CallEngine.STTRecoveryTelemetryLawsTest do
     law(matched(), expects: Overflow.current?(1, 2, 1, 2))
     law(old_generation(), expects: not Overflow.current?(1, 2, 3, 2))
     law(old_policy(), expects: not Overflow.current?(1, 2, 1, 4))
+  end
+
+  # The room tests cover exact descriptor and connection identity, prepared
+  # replacements, and handoff lease expiry. No failed resource may be waived.
+  laws "only a live optional reporter or its explicit gap can be excluded from a handoff wait" do
+    law(active(), expects: ReportingInput.optional?(:ready, :ready, :active))
+    law(retired(), expects: ReportingInput.optional?(:preparing, :preparing, :gap))
+    law(retired_after_input_check(), expects: ReportingInput.optional?(:preparing, :ready, :gap))
+    law(private_start(), expects: not ReportingInput.optional?(:preparing, :preparing, :required))
+    law(control(), expects: not ReportingInput.optional?(:ready, :ready, :required))
+    law(format_error(), expects: not ReportingInput.optional?(:ready, :failed, :active))
   end
 
   # The worker rechecks exact identities and the room phase owns the budget.

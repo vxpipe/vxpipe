@@ -12,15 +12,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput do
   def retire(connection_id, %State{} = state) do
     case Map.get(state.connections, connection_id) do
       %{speech_to_text: %{capability: capability}} = connection ->
-        old_generation = generation(capability)
-        state = ConnectionLifecycle.release_speech_to_text(connection_id, state)
-        current = Map.fetch!(state.connections, connection_id)
-        start? = selected?(current.participant_id, state)
-        demanded? = demanded?(state, current.participant_id)
+        case SpeechToText.input_binding(capability) do
+          {:ok, %{reporting: :gap}} ->
+            update_cutover(state, nil, false)
 
-        if start?, do: send(connection.pid, {:vxpipe_startup_speech, connection.room_monitor})
-
-        update_cutover(state, old_generation, not (start? and demanded?))
+          binding ->
+            restart(state, connection_id, connection, binding)
+        end
 
       _no_stt ->
         update_cutover(state, nil, true)
@@ -29,13 +27,19 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput do
     :exit, _reason -> update_cutover(state, nil, false)
   end
 
-  defp generation(capability) do
-    case SpeechToText.input_binding(capability) do
-      {:ok, %{allocation_generation: generation}} -> generation
-      _not_ready -> nil
-    end
-  catch
-    :exit, _reason -> nil
+  defp restart(state, connection_id, connection, binding) do
+    old_generation =
+      case binding do
+        {:ok, %{allocation_generation: generation}} -> generation
+        _not_ready -> nil
+      end
+
+    state = ConnectionLifecycle.release_speech_to_text(connection_id, state)
+    current = Map.fetch!(state.connections, connection_id)
+    start? = selected?(current.participant_id, state)
+    demanded? = demanded?(state, current.participant_id)
+    if start?, do: send(connection.pid, {:vxpipe_startup_speech, connection.room_monitor})
+    update_cutover(state, old_generation, not (start? and demanded?))
   end
 
   defp update_cutover(%State{source_cutover: %{}} = state, old_generation, ready?) do

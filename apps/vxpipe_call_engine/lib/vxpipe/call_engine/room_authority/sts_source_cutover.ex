@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.Diagnostics.ProbeCapture
   alias Vxpipe.CallEngine.Media.{Ingress, STSIngress}
-  alias Vxpipe.CallEngine.RoomAuthority.{ConnectionLifecycle, State}
+  alias Vxpipe.CallEngine.RoomAuthority.{ConnectionLifecycle, State, STTAudioAdmission}
   alias Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput
   alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech
 
@@ -129,6 +129,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
       do: resume_held(state),
       else: maybe_arm(state)
   end
+
+  def refresh(%State{source_cutover: %{phase: :held, connection_id: id}} = state, id),
+    do: resume_held(state)
+
+  def refresh(state, _id), do: state
 
   defp resume_held(state) do
     state = bind_observed_source(state)
@@ -521,17 +526,15 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
          } = state
        ) do
     case Map.get(state.connections, connection_id) do
-      %{speech_to_text: %{capability: capability}} ->
-        case SpeechToText.input_binding(capability) do
-          {:ok, %{status: :ready, allocation_generation: generation}}
-          when is_reference(generation) and generation != old_generation ->
-            case NativeInput.bind_audio_origin(connection_id, state) do
-              :ok -> %{state | source_cutover: %{cutover | stt_ready?: true}}
-              _error -> fail(state, :fresh_stt_origin_unavailable)
-            end
-
-          _not_fresh ->
-            state
+      %{speech_to_text: %{capability: capability}, participant_id: participant} ->
+        with {:ok, binding} <- SpeechToText.input_binding(capability),
+             true <- observed?(binding, old_generation, state.speech_to_text_runtime[participant]) do
+          case STTAudioAdmission.bind_observed(state, connection_id, capability, binding) do
+            :ok -> %{state | source_cutover: %{cutover | stt_ready?: true}}
+            _error -> fail(state, :fresh_stt_origin_unavailable)
+          end
+        else
+          _not_fresh -> state
         end
 
       _no_stt ->
@@ -540,6 +543,23 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover do
   catch
     :exit, _reason -> state
   end
+
+  defp observed?(%{status: :ready, allocation_generation: generation}, old_generation, _runtime)
+       when is_reference(generation), do: generation != old_generation
+
+  defp observed?(
+         %{
+           reporting: :gap,
+           allocation_generation: nil,
+           resource: %{policy_interval: interval},
+           retired_resource: %{policy_interval: interval}
+         },
+         _old_generation,
+         %{reporting_only?: true}
+       )
+       when is_integer(interval), do: true
+
+  defp observed?(_binding, _old_generation, _runtime), do: false
 
   defp valid_receipt?(
          %{

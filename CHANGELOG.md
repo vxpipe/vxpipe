@@ -18,7 +18,8 @@
 - Transfers to staff and agents now wait for the caller's microphone to
   reconnect before reporting success.
 - Calls can resume after a transfer to a speech agent that handles turn
-  detection itself, even when the optional caller recognizer is idle.
+  detection itself, even when the optional caller recognizer is idle or
+  has stopped sending transcripts.
 - A question queued during a greeting can no longer reach a replacement
   agent or a new caller connection.
 - When caller recognition restarts during a turn, speech agents that rely

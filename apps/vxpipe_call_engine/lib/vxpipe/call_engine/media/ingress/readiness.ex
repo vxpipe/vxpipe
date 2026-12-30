@@ -19,6 +19,31 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
          do: {:ok, resource, status}
   end
 
+  # Match the whole prepared input, including its track, when a retained
+  # recognizer retires between graph collection and handoff.
+  def input_status(%Resource{instance: ingress} = input, provider, deadline) do
+    with {:ok, binding} <- current_binding(ingress, deadline),
+         {:ok, current} <-
+           SpeechToText.current_input_binding(binding.capability, remaining(deadline)),
+         :ok <- validate_provider(binding, current),
+         true <- current.resource == provider or current.retired_resource == provider,
+         {:ok, ^binding} <- current_binding(ingress, deadline),
+         {:ok, ^input, status, _} <- report(binding, %{current | resource: provider}) do
+      {:ok, current, status}
+    else
+      _changed -> {:error, :unavailable}
+    end
+  end
+
+  defp current_binding(ingress, deadline) do
+    case remaining(deadline) do
+      0 -> {:error, :deadline_elapsed}
+      timeout -> call(ingress, :readiness_binding, timeout)
+    end
+  end
+
+  defp remaining(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
+
   def resources(ingress, provider \\ :current) do
     with {:ok, resource, _status, dependencies} <- observe(ingress, provider),
          do: {:ok, [resource | dependencies]}
@@ -238,8 +263,8 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
 
   defp validate_track(_track), do: {:error, :invalid_track}
 
-  defp call(ingress, message) do
-    GenServer.call(ingress, message, 1_000)
+  defp call(ingress, message, timeout \\ 1_000) do
+    GenServer.call(ingress, message, min(timeout, 1_000))
   catch
     :exit, _reason -> {:error, :unavailable}
   end

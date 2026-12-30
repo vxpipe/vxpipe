@@ -51,7 +51,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.CallerSpeechRecovery do
   defp reporting_gap(state, capability, identity, generation) do
     with {:ok, id, connection} <-
            ConnectionLifecycle.authorized_speech_to_text(capability, identity, state),
-         %{reporting_only?: true} <- state.speech_to_text_runtime[connection.participant_id] do
+         %{reporting_only?: true} <- state.speech_to_text_runtime[connection.participant_id],
+         {:ok, %{reporting: :gap, retired_generation: ^generation}} <-
+           SpeechToText.input_binding(capability) do
       now = System.monotonic_time(:millisecond)
       turn = connection.speech_to_text.turn
 
@@ -68,16 +70,19 @@ defmodule Vxpipe.CallEngine.RoomAuthority.CallerSpeechRecovery do
 
       state = record(state, id, episode, :transcript_unavailable)
 
-      cond do
-        turn && turn.allocation_generation == generation ->
-          Vxpipe.CallEngine.RoomAuthority.InputTurns.discard_audio_turn(state, id)
+      state =
+        cond do
+          turn && turn.allocation_generation == generation ->
+            Vxpipe.CallEngine.RoomAuthority.InputTurns.discard_audio_turn(state, id)
 
-        is_nil(turn) and match?(%{connection_id: ^id}, state.speech_to_speech_capability) ->
-          NativeInput.unavailable(state)
+          is_nil(turn) and match?(%{connection_id: ^id}, state.speech_to_speech_capability) ->
+            NativeInput.unavailable(state)
 
-        true ->
-          state
-      end
+          true ->
+            state
+        end
+
+      STSSourceCutover.refresh(state, id)
     else
       _ -> state
     end

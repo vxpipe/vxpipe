@@ -5,7 +5,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
   alias Vxpipe.CallEngine.Media.{OutputSink, PreparedConnection}
   alias Vxpipe.CallEngine.MediaPolicy.Authority
 
-  alias Vxpipe.CallEngine.Readiness.{Collector, Inventory, Preparation, Probe, RoomInventory}
+  alias Vxpipe.CallEngine.Readiness.{Collector, Inventory, Preparation, Probe}
+  alias Vxpipe.CallEngine.Readiness.{ReportingInput, RoomInventory}
 
   alias Vxpipe.CallEngine.{RoomAuthority, RoomCapabilitySupervisor, Telemetry}
   alias Vxpipe.CallEngine.WaitSounds.Player
@@ -75,6 +76,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
              connection.adapter.recover(connection, scope)
            end),
          {:ok, graph} <- Preparation.run(phase.authority, candidate, remaining(scope)),
+         graph = ReportingInput.for_transfer(graph, request, scope.deadline_ms),
          {:ok, collector} <- collect(graph.resources, binding, scope),
          :ok <- await_ready(collector, scope, [], {phase, :recovering, nil}),
          :ok <- clear(connections),
@@ -411,7 +413,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
 
       case Preparation.run(phase.authority, candidate, remaining(scope)) do
         {:ok, graph} ->
-          {:ok, %{prepared | graph: graph}}
+          {:ok,
+           %{prepared | graph: ReportingInput.for_transfer(graph, request, scope.deadline_ms)}}
 
         {:error, reason} ->
           cond do
@@ -447,7 +450,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanMediaHandoff 
       case Preparation.prepare_candidate(phase.authority, media.candidate, options, held) do
         {:ok, graph} ->
           _ = PreparedConnection.discard_preparations(retained -- graph.preparations)
-          {:ok, Map.put(prepared, :graph, graph)}
+
+          {:ok,
+           Map.put(
+             prepared,
+             :graph,
+             ReportingInput.for_transfer(graph, request, scope.deadline_ms)
+           )}
 
         {:error, reason, partial} ->
           retained = Enum.uniq(retained ++ partial)
