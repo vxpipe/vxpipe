@@ -11,6 +11,7 @@ import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
 import { EditorPageState } from "./editor-page-state";
 import type { EditorResult, EditorSnapshot } from "./editor-state";
 import { EditorTheme } from "./EditorTheme";
+import { reviewDocument, useReviewFixture, type ReviewScenario } from "./reviewFixtures";
 import { FlowDialer } from "./FlowDialer";
 import { dialerExample, useDialerFixture, type DialerScenario, type MicrophoneResponse } from "./dialerFixtures";
 import { FlowEditor } from "./flow-editor";
@@ -25,10 +26,11 @@ function storyWebhooks(dataDestinations: Webhook[]) {
 
 }
 
-type Props = { dialer?: DialerScenario; microphone?: MicrophoneResponse; dataDestinations?: Webhook[]; manyNumbers?: boolean; initialDocument?: EditorSnapshot["document"]; transferExample?: boolean; guardrailsExample?: boolean; guardrailMode?: "llm" | "speech_to_speech"; conversationLanguages?: string[]; theme: "dark" | "light"; scenario: EditorScenario; outcome?: EditorResult; firstOutcome?: EditorResult; pageStatus?: "loading" | "flow-error" | "catalog-error" };
+type Props = { review?: ReviewScenario; dialer?: DialerScenario; microphone?: MicrophoneResponse; dataDestinations?: Webhook[]; manyNumbers?: boolean; initialDocument?: EditorSnapshot["document"]; transferExample?: boolean; guardrailsExample?: boolean; guardrailMode?: "llm" | "speech_to_speech"; conversationLanguages?: string[]; theme: "dark" | "light"; scenario: EditorScenario; outcome?: EditorResult; firstOutcome?: EditorResult; pageStatus?: "loading" | "flow-error" | "catalog-error" };
 // Adapted from Callpipe's flow_editor.stories: whole-page fixtures and real UI actions.
-function FlowEditorStory({ dialer, microphone, dataDestinations, manyNumbers, initialDocument, theme, scenario, outcome, firstOutcome, pageStatus, conversationLanguages, transferExample, guardrailsExample, guardrailMode = "llm" }: Props) {
+function FlowEditorStory({ review, dialer, microphone, dataDestinations, manyNumbers, initialDocument, theme, scenario, outcome, firstOutcome, pageStatus, conversationLanguages, transferExample, guardrailsExample, guardrailMode = "llm" }: Props) {
   const dialerDraft = useMemo(() => dialer ? initialDocument ?? dialerExample(dialer) : undefined, [dialer, initialDocument]);
+  const reviewProps = useReviewFixture(review);
   const dialerProps = useDialerFixture(dialer, dialerDraft?.source, microphone);
   const { leaving, links } = useEditorStoryExit(demoTenant.key, theme);
   const [retried, setRetried] = useState(false);
@@ -72,8 +74,10 @@ function FlowEditorStory({ dialer, microphone, dataDestinations, manyNumbers, in
   if (conversationLanguages) snapshot.document.source.conversation_languages = conversationLanguages;
   const preview = dialer && dialerProps(snapshot.document.source);
   const onEndTest = preview && ["connecting", "active", "ending"].includes(preview.phase) ? preview.onStop : undefined;
-  const editor = <FlowEditor onEndTest={onEndTest} renderWorkspace={dialer ? ({ source, draft, renderEditor }) =>
-      <FlowDialer {...dialerProps(source)} draft={draft} theme={theme} flowName={source.name ?? "New flow"} renderEditor={renderEditor} />
+  const editor = <FlowEditor onEndTest={onEndTest} review={review ? reviewProps : undefined}
+    renderWorkspace={dialer ? ({ source, draft, renderEditor }) =>
+      <FlowDialer {...dialerProps(source)} draft={draft} theme={theme} flowName={source.name ?? "New flow"}
+        {...(review ? { initialMode: "editor" as const } : {})} renderEditor={renderEditor} />
     : undefined} latestRevision={latestRevision} key={scenario} snapshot={snapshot} catalog={modelCatalogFixture} lookups={{ asteriskAccounts: [], phoneNumbers: manyNumbers ? manyStoryPhoneNumbers : storyPhoneNumbers, telephonyServices: scenario === "outgoing" ? [{ key: "office-phone", name: "Office phone", provider: "telnyx" as const }] : [storyTelnyx], credentialNames: { google: ["primary"] }, mcpIntegrations: ["calendar"], toolCatalog: { ...toolCatalogFixture, webhooks } }}
       {...links} onReload={async () => {
         const next = revision + 1;
@@ -242,7 +246,7 @@ export const ShowBackendField: Story = { ...BackendFieldError, play: async (cont
 } };
 export const IssuesList: Story = { args: { scenario: "invalid" }, play: async ({ canvasElement }) => {
   const body = within(canvasElement.ownerDocument.body); await userEvent.click(body.getByRole("button", { name: "2 issues" }));
-  await expect(body.getByRole("dialog", { name: "Flow issues" })).toBeVisible();
+  await expect(body.getByRole("region", { name: "Flow review" })).toBeVisible();
 } };
 
 export const InvalidAgentReplyConfiguration: Story = actionStory({ status: 422, error: {
@@ -392,5 +396,69 @@ export const DialerLeaveCall: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Editor" }));
     await userEvent.click(canvas.getByRole("link", { name: "Back to flows" }));
     await expect(await within(canvasElement.ownerDocument.body).findByRole("alertdialog")).toHaveTextContent("End call and leave");
+  },
+};
+
+function reviewStory(review: ReviewScenario): Story {
+  return {
+    args: { review, theme: "light", dialer: review === "live" ? "active" : "editor", initialDocument: reviewDocument(review) },
+  };
+}
+
+export const ReviewOverview: Story = {
+  ...reviewStory("overview"),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const review = within(await canvas.findByRole("region", { name: "Flow review" }));
+    await expect(review.getByText("Choose a caller ID (Call from) for this transfer.")).toBeVisible();
+    await expect(review.getByText("Recording pauses for everyone")).toBeVisible();
+    await expect(review.getByText(/Billing, Scheduling, and Support need it/)).toBeVisible();
+  },
+};
+export const ReviewFromEditor: Story = reviewStory("editor");
+export const ReviewCostAnalysis: Story = {
+  name: "Review Cost Preview",
+  ...reviewStory("cost"),
+  play: async ({ canvasElement }) => {
+    const review = within(await within(canvasElement).findByRole("region", { name: "Flow review" }));
+    await expect(review.getByText("$0.20–$0.25/min")).toBeVisible();
+    await expect(review.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Scheduling, Support");
+  },
+};
+export const ReviewPartialEstimate: Story = reviewStory("partial");
+export const ReviewOptionalStt: Story = {
+  ...reviewStory("optional"),
+  play: async ({ canvasElement }) => {
+    const review = within(await within(canvasElement).findByRole("region", { name: "Flow review" }));
+    await expect(review.getByRole("tab", { name: "Warnings 0" })).toBeVisible();
+    await expect(review.queryByText("Caller transcription")).toBeNull();
+  },
+};
+export const ReviewMissingStt: Story = {
+  ...reviewStory("missing"),
+  play: async ({ canvasElement }) => {
+    const review = within(await within(canvasElement).findByRole("region", { name: "Flow review" }));
+    await expect(review.getByText(/Speech-to-text model is required for Caller/)).toBeVisible();
+    await expect(review.getByRole("tab", { name: "Warnings 0" })).toBeVisible();
+  },
+};
+export const ReviewChecking: Story = reviewStory("loading");
+export const ReviewUnavailable: Story = reviewStory("failure");
+export const ReviewReadOnly: Story = reviewStory("readonly");
+export const ReviewRecording: Story = reviewStory("recording");
+export const ReviewLive: Story = reviewStory("live");
+export const ReviewRejection: Story = {
+  args: { ...reviewStory("rejection").args, firstOutcome: { status: 422,
+    error: { code: "flow_not_publishable", validationErrors: [
+      { code: "invalid_flow", path: ["participants", "billing", "prompt"], reason: "Explain when Billing should transfer the call." },
+      { code: "invalid_flow", path: ["participants", "billing", "prompt"], reason: "Include how Billing confirms the caller’s identity." },
+      { code: "provider_credential_unavailable", path: ["defaults", "capabilities", "llm"], reason: "The selected service is unavailable." },
+      { code: "unsupported_call_plan", path: ["custom_action"], reason: "Check the unsupported action in the flow source." },
+    ] } } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await saveDraft(within(canvasElement.ownerDocument.body));
+    await userEvent.click(await canvas.findByRole("button", { name: "4 issues" }, { timeout: 5000 }));
+    await expect(await canvas.findByRole("tab", { name: "Errors 4" })).toHaveAttribute("aria-selected", "true");
   },
 };

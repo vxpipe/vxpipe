@@ -198,3 +198,9 @@ test("keeps a creation ID on browser create requests only", async () => {
     headers: expect.not.objectContaining({"x-vxpipe-creation-id": expect.anything()}),
   }));
 });
+
+test("a reopened draft includes recording warnings independently of validation errors", async () => {
+  const warning = { code: "recording_unavailable", path: ["media_policy", "record_audio"], reason: "This installation cannot record." };
+  const api = createEditorApi("tenant", "csrf", vi.fn(() => reply({ flow: { ...stored, validation_warnings: [warning] } })));
+  expect(await api.read("hello", new AbortController().signal)).toMatchObject({ validationWarnings: [warning] });
+});

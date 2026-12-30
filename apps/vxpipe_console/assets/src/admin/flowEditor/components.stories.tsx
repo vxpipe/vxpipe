@@ -13,6 +13,10 @@ import { adminStoryPath } from "../adminStoryRoute";
 import { demoTenant } from "../flowFixtures";
 import { EditorTheme } from "./EditorTheme";
 import { FlowEditorHeader, FlowNameDialog } from "./editor-header";
+import { FlowDialer } from "./FlowDialer";
+import { useDialerFixture } from "./dialerFixtures";
+import { FlowReview } from "./FlowReview";
+import { reviewDocument, useReviewFixture } from "./reviewFixtures";
 import { FlowEditorToolbar } from "./editor-toolbar";
 import "../admin.css";
 
@@ -30,7 +34,6 @@ const header = {
   onEditFlowName: () => {},
   onSaveDraft: () => {},
   onPublish: () => {},
-  onShowIssues: () => {},
 };
 const meta = {
   title: "Vxpipe/Console/Flow Editor/components/Canvas controls",
@@ -39,17 +42,43 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Header: Story = {
-  render: () => <StoryProviders><FlowEditorHeader {...header} dirty issueCount={2} /></StoryProviders>,
+const headerIssues = [
+  { code: "invalid_flow", path: ["name"], reason: "Enter a name." },
+  { code: "invalid_flow", path: [], reason: "Incomplete draft." },
+];
+
+function HeaderExample({ theme, saving = false }: { theme: "light" | "dark"; saving?: boolean }) {
+  const { source } = reviewDocument("editor");
+  const dialer = useDialerFixture("editor", source);
+  const review = useReviewFixture("editor");
+  return <EditorTheme theme={theme}>
+    <FlowDialer {...dialer(source)} flowName={header.flowName} theme={theme}
+      draft={{ editVersion: 1, dirty: true, readOnly: false, busy: saving, save: header.onSaveDraft,
+        resolveBeforeStart: "Resolve the errors in Review before starting a call." }}
+      renderEditor={(actions, reviewActions) => <FlowReview {...review(source, headerIssues)}
+        flowName={header.flowName} revision="Unsaved changes" onShow={() => {}} actions={actions} reviewActions={reviewActions}
+        renderEditor={headerActions => <div className="min-h-full bg-muted p-4">
+          <FlowEditorHeader {...header} layout="settings" dirty saving={saving} allIssues={headerIssues} headerActions={headerActions} />
+        </div>} />} />
+  </EditorTheme>;
+}
+
+export const Header: StoryObj<typeof HeaderExample> = {
+  args: { theme: "light" },
+  argTypes: { theme: { options: ["light", "dark"], control: "select" } },
+  render: args => <HeaderExample {...args} />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole("button", { name: "Edit flow name" })).toBeEnabled();
+    await expect(canvas.getByRole("button", { name: "Review" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Dialer" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "More actions" })).toBeEnabled();
     await expect(canvas.getByText("v2 · Unpublished changes")).toBeVisible();
   },
 };
-export const HeaderSaving: Story = {
-  render: () => <StoryProviders><FlowEditorHeader {...header} saving /></StoryProviders>,
+export const HeaderSaving: StoryObj<typeof HeaderExample> = {
+  ...Header,
+  args: { theme: "light", saving: true },
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByRole("button", { name: "Saving…" })).toBeDisabled();
   },

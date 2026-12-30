@@ -407,3 +407,14 @@ test("dialer inspection flags partial usage and omits the intentional absence of
   click("Incomplete usage");
   expect(screen.getAllByText("Some model or phone usage could not be confirmed.").length).toBeGreaterThan(0);
 });
+
+test("the live dialer names its return screen and keeps call controls on Review", () => {
+  render(<editor.component scenario="default" theme="light" dialer="active" review="live" />);
+  click("Review");
+  click("Mute microphone");
+  click("Dialer");
+  click("Review");
+  expect(screen.getByRole("region", { name: "Flow review" })).toBeVisible();
+  expect(button("Unmute microphone")).toBeEnabled();
+  expect(button("End call")).toBeEnabled();
+});

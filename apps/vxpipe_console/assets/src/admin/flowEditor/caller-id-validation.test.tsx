@@ -290,9 +290,9 @@ test("explicit caller_id is retained on reopen and service dialog", async () => 
 
 test("H4b publish stays enabled for inventory-only findings", async () => {
   const { FlowEditorHeader } = await import("./editor-header");
-  const callbacks = { onEditFlowName: () => {}, onSaveDraft: () => {}, onPublish: () => {}, onShowIssues: () => {} };
+  const callbacks = { onEditFlowName: () => {}, onSaveDraft: () => {}, onPublish: () => {} };
   const inventoryOnly = [{ code: "caller_id_not_in_inventory", path: ["participants", "specialist", "connection", "caller_id"], reason: "notin" }];
-  const { unmount } = render(<FlowEditorHeader backHref="/flows" revision={3} issueCount={1} allIssues={inventoryOnly} {...callbacks} />);
+  const { unmount } = render(<FlowEditorHeader backHref="/flows" revision={3} allIssues={inventoryOnly} {...callbacks} />);
   expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
   unmount();
   cleanup();
@@ -300,7 +300,6 @@ test("H4b publish stays enabled for inventory-only findings", async () => {
     <FlowEditorHeader
       backHref="/flows"
       revision={3}
-      issueCount={2}
       allIssues={[
         ...inventoryOnly,
         { code: "caller_id_required", path: ["participants", "other", "connection", "caller_id"], reason: "req" },

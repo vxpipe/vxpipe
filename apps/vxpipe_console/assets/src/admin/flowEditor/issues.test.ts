@@ -116,3 +116,81 @@ test("an Entry opening draft deduplicates on code, path and reason", () => {
   expect(retainBackendIssue(persisted, doc, doc, client)).toEqual(persisted);
   expect(issueCounts(doc, mergeBackendIssues(client, [persisted]))).toEqual(issueCounts(doc, [persisted]));
 });
+
+test("unknown validation entries use safe copy, and a private reason never leaks through the aggregate", () => {
+  const listed = backendIssues(source, { status: 409, error: {
+    code: "flow_not_publishable", reason: "do not render this", validationErrors: [
+      { code: "future_validation", reason: "sensitive", path: ["hidden"] },
+      { code: "private_flow_material", reason: "sensitive" },
+      { code: "opening_model_conflict", reason: "Check the opening." },
+    ],
+  } });
+  expect(listed).toHaveLength(3);
+  expect(listed[0]?.path).toEqual([]);
+  expect(JSON.stringify(listed)).not.toMatch(/sensitive|do not render|hidden/);
+  expect(listed[2]?.reason).toBe("Check the opening.");
+});
+
+test("server caller details and grouped consumer reasons replace just the matching local rows", () => {
+  const caller = { code: "missing_model_selection", path: ["defaults", "capabilities", "speech_to_text"],
+    reason: "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text." };
+  const full = { ...caller, reason: caller.reason + " Required by intake (LLM)." };
+  const model = (key: string) => ({ code: "missing_model_selection", path: ["defaults", "capabilities", "llm"],
+    reason: key + " requires llm for agent replies." });
+  const grouped = { ...model("a"), reason: model("a").reason + " " + model("b").reason };
+  expect(mergeBackendIssues([caller, model("a"), model("b"), model("c")], [full, grouped])).toEqual([model("c"), full, grouped]);
+  expect(retainBackendIssue(grouped, source, source, [model("a"), model("b")])).toEqual(grouped);
+  expect(retainBackendIssue(grouped, source, source, [model("b")])).toBeUndefined();
+});
+
+test("only equivalent caller ID copy deduplicates at a shared path", () => {
+  const item = { code: "caller_id_required", path: ["participants", "desk", "connection", "caller_id"],
+    reason: "Choose a caller ID for this connection." };
+  const other = { ...item, reason: "A second requirement applies." };
+  const browser = { ...item, reason: "Choose a caller ID (Call from) for this transfer." };
+  expect(mergeBackendIssues([browser], [item, other])).toEqual([item, other]);
+});
+
+test("transfer errors follow effective turn control even when the transfer path is unchanged", () => {
+  const edge = { code: "unsupported_call_plan", path: ["participants", "intake", "transfers", "0"],
+    reason: "speech uses hybrid turn control. Only the initial handler can receive caller activity. Choose a provider-controlled destination." };
+  const doc = structuredClone(source);
+  if (doc.participants.intake.type === "agent") doc.participants.intake.transfers = ["speech"];
+  doc.participants.speech = { type: "agent", prompt: "Help with reception.", model_type: "speech_to_speech" };
+  doc.defaults!.capabilities!.speech_to_speech = { provider: "test", model: "live", options: { turn_control: "hybrid" } };
+  const fixed = structuredClone(doc);
+  fixed.defaults!.capabilities!.speech_to_speech!.options = { turn_control: "provider" };
+  expect(retainBackendIssue(edge, doc, { ...doc, name: "Changed" })).toEqual(edge);
+  expect(retainBackendIssue(edge, doc, fixed)).toBeUndefined();
+  const unrelated = { ...edge, reason: "Another transfer rule." };
+  expect(retainBackendIssue(unrelated, doc, fixed)).toEqual(unrelated);
+});
+
+test("removing the named Data request clears the model's notice error, including a late failure", () => {
+  const doc = structuredClone(source);
+  doc.defaults!.model_type = "speech_to_speech";
+  doc.defaults!.capabilities!.speech_to_speech = { provider: "google", model: "duplex" };
+  const intake = doc.participants.intake;
+  if (intake.type === "agent") intake.tools = { data_request: { type: "platform", tool: "data_request" } };
+  const issue = { code: "unsupported_call_plan", path: ["defaults", "capabilities", "speech_to_speech"],
+    reason: "The data_request tool on intake needs private notices during a call. Choose another speech model or remove the tool." };
+  const fixed = structuredClone(doc);
+  if (fixed.participants.intake.type === "agent") delete fixed.participants.intake.tools!.data_request;
+  expect(retainBackendIssue(issue, doc, { ...doc, name: "Changed" })).toEqual(issue);
+  expect(retainBackendIssue(issue, doc, fixed)).toBeUndefined();
+});
+
+test("caller STT retains the other agent when a model override resolves one requirement", () => {
+  const doc = structuredClone(source);
+  delete doc.defaults!.capabilities!.speech_to_text;
+  doc.defaults!.model_type = "speech_to_speech";
+  doc.defaults!.capabilities!.speech_to_speech = { provider: "test", model: "needs-input" };
+  doc.participants.other = { type: "agent", prompt: "Help the caller." };
+  const reason = "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text.";
+  const first = reason + " Required by intake (no native caller transcript)";
+  const issue = { code: "missing_model_selection", path: ["defaults", "capabilities", "speech_to_text"],
+    reason: first + ", other (no native caller transcript)." };
+  const changed = structuredClone(doc);
+  changed.participants.other.capabilities = { speech_to_speech: { provider: "test", model: "native" } };
+  expect(retainBackendIssue(issue, doc, changed, [])).toEqual({ ...issue, reason: first + "." });
+});

@@ -14,7 +14,7 @@ if (invalid.source.participants.intake?.type === "agent") invalid.source.partici
 invalid.source.limits = { max_duration_ms: -1 };
 const promptResult: ActionResult = { status: 422, error: { code: "invalid_flow", path: ["participants", "intake", "prompt"], reason: "is required" } };
 const toolResult: ActionResult = { status: 422, error: { code: "invalid_flow", path: ["participants", "intake", "tools", "slots", "tool"], reason: "This tool is not available from the integration." } };
-type Props = { theme: "light" | "dark"; initial: SourceDocument; result?: ActionResult; drawer?: boolean; sourceOpen?: boolean; reveal?: boolean };
+type Props = { theme: "light" | "dark"; initial: SourceDocument; result?: ActionResult; review?: boolean; sourceOpen?: boolean; reveal?: boolean };
 
 function ErrorPresentationStory({ theme, initial, result }: Props) {
   return <editor.component theme={theme} scenario="default" initialDocument={initial} firstOutcome={result} />;
@@ -28,9 +28,9 @@ const meta = {
   args: { theme: "dark", initial },
   play: async ({ canvasElement, args }) => {
     const body = within(canvasElement.ownerDocument.body);
-    if (args.drawer) {
+    if (args.review) {
       await userEvent.click(await body.findByRole("button", { name: "2 issues" }));
-      await body.findByRole("dialog", { name: "Flow issues" });
+      await body.findByRole("region", { name: "Flow review" });
     } else if (args.sourceOpen || args.result) {
       await userEvent.click(await body.findByRole("button", { name: "More actions" }));
       await userEvent.click(await body.findByRole("menuitem", { name: args.sourceOpen ? "JSON editor" : "Save as draft" }));
@@ -52,7 +52,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const FieldErrors: Story = { args: { initial: invalid } };
-export const IssuesList: Story = { args: { initial: invalid, drawer: true } };
+export const IssuesList: Story = { args: { initial: invalid, review: true } };
 export const BackendError: Story = { args: { result: promptResult, reveal: true }, play: async context => {
   await meta.play(context);
   const body = within(context.canvasElement.ownerDocument.body);

@@ -17,7 +17,7 @@ export class EditorReadError extends Error {
 }
 const revision = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 const names = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
-function decodeValidationErrors(value: unknown): AuthoringError[] | undefined {
+function decodeValidationEntries(value: unknown): AuthoringError[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const decoded = value.flatMap((item: unknown) => {
     if (!record(item) || typeof item.code !== "string") return [];
@@ -27,7 +27,7 @@ function decodeValidationErrors(value: unknown): AuthoringError[] | undefined {
       ...(typeof item.reason === "string" ? { reason: item.reason } : {}),
     }];
   });
-  return decoded.length ? decoded : undefined;
+  return decoded;
 }
 const availableTool = (value: unknown): value is AvailableTool => record(value) &&
   ["host", "platform", "mcp"].includes(value.type as string) && typeof value.tool === "string" &&
@@ -60,8 +60,9 @@ export function createEditorApi(tenant: string, csrf: string, fetch: EditorFetch
       document.notice = `Viewing revision ${saved.revision}. This saved revision is read-only.`;
     }
     const publication = parseFlowPublication(saved.publication);
-    const validationErrors = decodeValidationErrors(saved.validation_errors);
-    return { document, voiceSummaries: parseInlineVoiceSummaries(saved.voice_summaries),
+    const validationErrors = decodeValidationEntries(saved.validation_errors);
+    const validationWarnings = decodeValidationEntries(saved.validation_warnings);
+    return { document, ...(validationWarnings ? { validationWarnings } : {}), voiceSummaries: parseInlineVoiceSummaries(saved.voice_summaries),
       saved: { flowId: id, revision: saved.revision, publishedRevision: saved.published_revision, ...(publication ? { publication } : {}) },
       ...(validationErrors?.length ? { validationErrors } : {}) };
   }
@@ -92,7 +93,7 @@ export function createEditorApi(tenant: string, csrf: string, fetch: EditorFetch
     const body: unknown = await response.text().then(parseSourceJson).catch(() => undefined);
     if (!response.ok) {
       const value = record(body) ? body.error : undefined;
-      const validationErrors = record(value) ? decodeValidationErrors(value.validation_errors) : undefined;
+      const validationErrors = record(value) ? decodeValidationEntries(value.validation_errors) : undefined;
       const error: AuthoringError | undefined = record(value) && typeof value.code === "string" ? {
         code: value.code,
         ...(names(value.path) ? { path: value.path } : {}),
@@ -104,11 +105,8 @@ export function createEditorApi(tenant: string, csrf: string, fetch: EditorFetch
     const saved = record(body) ? body.flow : undefined;
     if (!record(saved) || typeof saved.flow_id !== "string" || !saved.flow_id || !revision(saved.revision)) throw new Error("Invalid saved revision");
     const publication = parseFlowPublication(saved.publication);
-    const validationWarnings = Array.isArray(saved.validation_warnings)
-      ? saved.validation_warnings.filter((warning: unknown) =>
-          record(warning) && typeof warning.code === "string")
-      : undefined;
-    const validationErrors = decodeValidationErrors(saved.validation_errors);
+    const validationWarnings = decodeValidationEntries(saved.validation_warnings);
+    const validationErrors = decodeValidationEntries(saved.validation_errors);
     let savedSource;
     let questionIdsUnavailable = false;
     let sessionExpired = false;

@@ -24,8 +24,12 @@ export function isInventoryRetryableCode(code: string): boolean {
   return inventoryCodes.has(code);
 }
 
-export function isPublishBlockingIssue(issue: Pick<SourceIssue, "code">): boolean {
-  return !isInventoryRetryableCode(issue.code);
+export function recheckedOnPublish(code: string): boolean {
+  return isInventoryRetryableCode(code) || code === "phone_entry_loop";
+}
+
+export function isPublishBlockingIssue(issue: Pick<SourceIssue, "code" | "unrecognized">): boolean {
+  return !issue.unrecognized && !recheckedOnPublish(issue.code);
 }
 
 export function isSaveBlockingIssue(issue: Pick<SourceIssue, "code">): boolean {

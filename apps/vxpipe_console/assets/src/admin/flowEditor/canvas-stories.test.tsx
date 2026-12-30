@@ -8,8 +8,25 @@ import * as stories from "./components.stories";
 vi.mock("./flow-canvas", () => ({
   FlowCanvas: ({ onSelectNode }: FlowCanvasProps) => <button onClick={() => onSelectNode("intake")}>Select intake</button>,
 }));
-const { CanvasShell, CanvasIssues } = composeStories(stories);
+const { Header, HeaderSaving, CanvasShell, CanvasIssues } = composeStories(stories);
 afterEach(cleanup);
+
+test("the header example includes navigation with errors alongside publishing", () => {
+  render(<Header />);
+  expect(screen.getByRole("button", { name: "Review" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Dialer" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "2 issues" }));
+  expect(screen.getByRole("region", { name: "Flow review" })).toBeVisible();
+});
+
+test("the saving example keeps the workspace controls in the light header", () => {
+  render(<HeaderSaving />);
+  expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Review" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Dialer" })).toBeVisible();
+  expect(document.body).toHaveAttribute("data-admin-editor-theme", "light");
+});
 
 test("canvas shell switches between production call settings and participant controls", () => {
   render(<CanvasShell />);
@@ -24,7 +41,7 @@ test("canvas issue counts lead to the underlying validation problems", () => {
   expect(screen.getByRole("button", { name: "v2 · Unpublished changes" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Call settings" })).toHaveAttribute("aria-description", "1 issue");
   fireEvent.click(screen.getByRole("button", { name: "3 issues" }));
-  expect(screen.getByRole("dialog", { name: "Flow issues" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Flow review" })).toBeVisible();
 });
 
 test.each(["light", "dark"] as const)("theme check exercises the %s editor and its portal", async mode => {
