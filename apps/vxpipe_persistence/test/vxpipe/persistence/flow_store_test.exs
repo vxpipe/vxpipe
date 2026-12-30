@@ -37,6 +37,37 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
     [tenant: tenant, options: options]
   end
 
+  test "an old incomplete live revision cannot republish or change its publication", %{
+    tenant: tenant,
+    options: options
+  } do
+    source = update_in(flow_input(), [:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
+    assert {:ok, draft} = Flows.save(tenant.key, source, options)
+    assert [issue] = draft.validation_errors
+    id = draft.flow_id
+    number = draft.revision
+
+    # Simulate the prior validator having accepted this exact draft.
+    assert :ok = FlowStore.update_validation_errors(Repo, tenant.key, id, number, [])
+
+    assert {:ok, old} =
+             FlowStore.publish_revision(Repo, tenant.key, id, number, DateTime.utc_now())
+
+    assert old.validation_errors == []
+
+    assert {:error, {:flow_not_publishable, [^issue]}} =
+             Flows.publish(tenant.key, id, number, options)
+
+    assert {:ok, live} = FlowStore.fetch_published_revision(Repo, tenant.key, id)
+    assert live.validation_errors == [issue]
+    assert live.source == old.source
+    assert live.source_digest == old.source_digest
+    assert live.compiled_metadata == old.compiled_metadata
+    assert live.publication == old.publication
+    assert live.published_at == old.published_at
+    assert live.routes == old.routes
+  end
+
   test "only the last draft or publication releasing a URL starts its grace period", %{
     tenant: tenant,
     options: options

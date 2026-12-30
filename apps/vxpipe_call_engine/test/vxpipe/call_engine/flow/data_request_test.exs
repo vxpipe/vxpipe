@@ -55,7 +55,15 @@ defmodule Vxpipe.CallEngine.Flow.DataRequestTest do
       |> put_in([:defaults, :capabilities, :speech_to_speech], speech)
 
     assert {:ok, flow} = parse(draft)
-    assert [%{code: :unsupported_call_plan, details: details}] = Flow.model_issues(flow)
+    assert [%{code: :unsupported_call_plan, details: details} = issue] = Flow.model_issues(flow)
+    serialized = Vxpipe.CallEngine.Error.to_public(issue)
+    assert Flow.stored_model_issue?(serialized)
+
+    refute Flow.stored_model_issue?(
+             put_in(serialized, ["details", "path"], ["other", "speech_to_speech"])
+           )
+
+    refute Flow.stored_model_issue?(%{serialized | "message" => "Other issue"})
     assert details["path"] == ["defaults", "capabilities", "speech_to_speech"]
     assert details["reason"] =~ "data_request"
     assert details["reason"] =~ "intake"

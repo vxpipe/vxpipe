@@ -18,6 +18,24 @@ defmodule Vxpipe.CallEngine.Flow.TransferTurnControl do
 
   def valid_plan?(_), do: false
 
+  @activity_error "The transfer destination cannot receive caller activity."
+
+  def stored_model_issue?(%{
+        "code" => "unsupported_call_plan",
+        "message" => @activity_error,
+        "details" => %{"path" => path, "target" => target}
+      })
+      when is_binary(target) do
+    case path do
+      ["incoming_call", "phone_handler", "fallback"] -> true
+      ["participants", _, "transfers", _] -> true
+      ["participants", _, "keypad_actions", _, _, "participant"] -> true
+      _ -> false
+    end
+  end
+
+  def stored_model_issue?(_), do: false
+
   def issues(flow) do
     # Caller activity is bound to the initial receiver for the life of the call.
     restricted =
@@ -42,7 +60,7 @@ defmodule Vxpipe.CallEngine.Flow.TransferTurnControl do
 
       Error.new(
         :unsupported_call_plan,
-        "The transfer destination cannot receive caller activity.",
+        @activity_error,
         details: %{"path" => path, "target" => target, "reason" => reason}
       )
     end

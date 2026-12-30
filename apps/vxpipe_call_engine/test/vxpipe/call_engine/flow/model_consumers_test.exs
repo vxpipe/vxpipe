@@ -600,7 +600,8 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
     assert %{required_by: [{"agent", :external}, {"agent", :input_stt}]} =
              CapabilityRequirements.transcripts(flow)
 
-    assert [%{details: %{"purpose" => "caller_recognition"}}] = Flow.model_issues(flow)
+    assert [%{details: %{"purpose" => "caller_recognition"}} = issue] = Flow.model_issues(flow)
+    assert Flow.stored_model_issue?(Vxpipe.CallEngine.Error.to_public(issue))
 
     autonomous = put_in(base, [:defaults, :capabilities, :speech_to_speech, :options], %{})
     assert {:ok, missing} = Flow.new(autonomous, resource_id: "flow", revision: 1)
@@ -638,7 +639,10 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
       assert requirements.required_by ==
                if(id == "test-audio-only", do: [{"agent", :input_stt}], else: [])
 
-      assert [%{details: %{"reason" => reason}}] = Flow.model_issues(flow)
+      assert [%{details: %{"reason" => reason}} = issue] = Flow.model_issues(flow)
+      serialized = Vxpipe.CallEngine.Error.to_public(issue)
+      assert Flow.stored_model_issue?(serialized)
+      refute Flow.stored_model_issue?(%{serialized | "message" => "Other issue"})
       assert reason =~ "agent speech recognition"
 
       assert {:error,

@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- Publishing a saved Flow rechecks its required models. A draft saved before a
+  recognizer became mandatory stays unpublished until you select one.
 - Morse speech agents using external or hybrid turn detection can transfer
   callers between turns and resume the conversation if the destination
   is unavailable.

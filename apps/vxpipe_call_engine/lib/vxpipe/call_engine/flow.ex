@@ -98,6 +98,13 @@ defmodule Vxpipe.CallEngine.Flow do
       TransferTurnControl.issues(flow) ++ Vxpipe.CallEngine.Flow.DataRequest.model_issues(flow)
   end
 
+  @doc "Whether model_issues/1 owns this stored diagnostic and can recompute it."
+  def stored_model_issue?(issue) do
+    CapabilityRequirements.stored_model_issue?(issue) or
+      TransferTurnControl.stored_model_issue?(issue) or
+      Vxpipe.CallEngine.Flow.DataRequest.stored_model_issue?(issue)
+  end
+
   @doc false
   def source_fields, do: @fields -- [:entry_caller, :entry_receiver]
 

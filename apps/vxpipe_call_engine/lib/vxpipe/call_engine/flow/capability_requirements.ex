@@ -270,13 +270,38 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     }
   end
 
+  @missing_purposes [:agent_reply, :guardrails, :caller_recognition, :staff_briefing, :opening]
+  @saved_purposes Enum.map(@missing_purposes, &Atom.to_string/1)
+  @missing_model "A required model is missing."
+  @blocked_output "This model requires agent speech recognition, which is not yet available."
+
+  def stored_model_issue?(%{
+        "code" => "missing_model_selection",
+        "message" => @missing_model,
+        "details" => %{"purpose" => purpose, "path" => [_ | _]}
+      }),
+      do: purpose in @saved_purposes
+
+  def stored_model_issue?(%{
+        "code" => "unsupported_call_plan",
+        "message" => @blocked_output,
+        "details" => %{
+          "purpose" => "agent_transcription",
+          "consumer" => key,
+          "path" => ["participants", key, "capabilities", "speech_to_text"]
+        }
+      })
+      when is_binary(key), do: true
+
+  def stored_model_issue?(_), do: false
+
   def missing_models(flow, requirements \\ nil) do
     requirements = requirements || transcripts(flow)
 
     issues =
       for %{status: :required, selection: nil, purpose: purpose} = use <-
             consumers(flow, requirements),
-          purpose in [:agent_reply, :guardrails, :caller_recognition, :staff_briefing, :opening] do
+          purpose in @missing_purposes do
         {path, reason} =
           case purpose do
             :staff_briefing ->
@@ -298,7 +323,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
                "Choose an Entry voice or set Call settings → Models → Text-to-Speech for the spoken opening."}
           end
 
-        Vxpipe.CallEngine.Error.new(:missing_model_selection, "A required model is missing.",
+        Vxpipe.CallEngine.Error.new(:missing_model_selection, @missing_model,
           details: missing_details(use, path, reason, requirements)
         )
       end
@@ -334,7 +359,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     for {key, :agent_stt} <- Enum.sort(outputs) do
       Vxpipe.CallEngine.Error.new(
         :unsupported_call_plan,
-        "This model requires agent speech recognition, which is not yet available.",
+        @blocked_output,
         details: %{
           "path" => ["participants", key, "capabilities", "speech_to_text"],
           "consumer" => key,

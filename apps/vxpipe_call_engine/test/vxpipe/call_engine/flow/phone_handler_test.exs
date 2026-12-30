@@ -129,8 +129,17 @@ defmodule Vxpipe.CallEngine.Flow.PhoneHandlerTest do
 
     assert {:ok, flow} = parse(put_in(source(), [:participants, "second"], agent))
 
-    assert [%{details: %{"path" => ["incoming_call", "phone_handler", "fallback"]}}] =
+    assert [%{details: %{"path" => ["incoming_call", "phone_handler", "fallback"]}} = issue] =
              Flow.TransferTurnControl.issues(flow)
+
+    serialized = Vxpipe.CallEngine.Error.to_public(issue)
+    assert Flow.stored_model_issue?(serialized)
+
+    refute Flow.stored_model_issue?(
+             put_in(serialized, ["details", "path"], ["other", "speech_to_speech"])
+           )
+
+    refute Flow.stored_model_issue?(%{serialized | "message" => "Other issue"})
   end
 
   test "ordinary transfers to a phone handler still require a briefing" do
