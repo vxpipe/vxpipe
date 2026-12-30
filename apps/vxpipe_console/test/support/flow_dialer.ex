@@ -201,6 +201,12 @@ defmodule Vxpipe.Console.Test.FlowDialer do
   end
 
   def connect(client, channel, answer) do
+    join_caller(client, channel, answer)
+    assert_receive {:ex_webrtc, ^client, {:data, ^channel, payload}}, 8_000
+    assert %{"id" => "setup-ready", "type" => "bot-ready"} = JSON.decode!(payload)
+  end
+
+  def join_caller(client, channel, answer) do
     :ok = PeerConnection.set_remote_description(client, answer)
     assert_receive {:ex_webrtc, ^client, {:data_channel_state_change, ^channel, :open}}, 5_000
 
@@ -215,9 +221,6 @@ defmodule Vxpipe.Console.Test.FlowDialer do
           data: %{version: "2.1.0"}
         })
       )
-
-    assert_receive {:ex_webrtc, ^client, {:data, ^channel, payload}}, 8_000
-    assert %{"id" => "setup-ready", "type" => "bot-ready"} = JSON.decode!(payload)
   end
 
   def track(run) do

@@ -42,13 +42,26 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
 
   @spec reserve(GenServer.server(), String.t(), pid(), pos_integer(), ConfiguredService.t() | nil) ::
           {:ok, String.t()} | {:error, atom()}
-  def reserve(server, ingress_key, leg, ttl_ms, service)
+  def reserve(server, ingress_key, leg, ttl_ms, service),
+    do: reserve(server, ingress_key, leg, ttl_ms, service, nil)
+
+  @type lifetime :: {pid(), DateTime.t()} | nil
+  @spec reserve(
+          GenServer.server(),
+          String.t(),
+          pid(),
+          pos_integer(),
+          ConfiguredService.t() | nil,
+          lifetime()
+        ) ::
+          {:ok, String.t()} | {:error, atom()}
+  def reserve(server, ingress_key, leg, ttl_ms, service, lifetime)
       when is_binary(ingress_key) and byte_size(ingress_key) > 0 and is_pid(leg) and
              is_integer(ttl_ms) and ttl_ms > 0 do
-    GenServer.call(server, {:reserve, ingress_key, leg, ttl_ms, service})
+    GenServer.call(server, {:reserve, ingress_key, leg, ttl_ms, service, lifetime})
   end
 
-  def reserve(_server, _ingress_key, _leg, _ttl_ms, _service),
+  def reserve(_server, _ingress_key, _leg, _ttl_ms, _service, _lifetime),
     do: {:error, :invalid_media_reservation}
 
   @spec bind(GenServer.server(), MediaBinding.t()) :: :ok | {:error, atom()}
@@ -113,10 +126,11 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
     end
   end
 
-  def handle_call({:reserve, ingress_key, leg, ttl_ms, service}, _from, state) do
-    with {:ok, authentication} <- authentication_service(service),
+  def handle_call({:reserve, ingress_key, leg, ttl_ms, service, lifetime}, _from, state) do
+    with {:ok, ttl} <- bounded_ttl(ttl_ms, lifetime),
+         {:ok, authentication} <- authentication_service(service),
          true <- is_nil(authentication) or authentication.identity.ingress_key == ingress_key do
-      reserve_leg(ingress_key, leg, ttl_ms, authentication, state)
+      reserve_leg(ingress_key, leg, ttl, authentication, lifetime, state)
     else
       _invalid -> {:reply, {:error, :invalid_media_reservation}, state}
     end
@@ -137,7 +151,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
     result =
       with {:ok, %{service: %ConfiguredService{} = service} = entry} <-
              Map.fetch(state.entries, token),
-           true <- entry.ingress_key == ingress_key and entry.expires_at > state.clock.() do
+           true <- entry.ingress_key == ingress_key and available?(entry, state.clock.()) do
         {:ok, service}
       else
         _unavailable -> {:error, :invalid_media_token}
@@ -163,10 +177,34 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
 
   def handle_info({:DOWN, monitor, :process, _pid, _reason}, state) do
     case Map.fetch(state.monitors, monitor) do
-      {:ok, token} -> {:noreply, drop_entry(state, token, demonitor?: false)}
+      {:ok, token} -> {:noreply, drop_entry(state, token)}
       :error -> {:noreply, state}
     end
   end
+
+  # A private carrier owner can outlive the room to settle a late dial or
+  # hangup. Its media admission must never survive that room or its deadline.
+  defp bounded_ttl(ttl, nil), do: {:ok, ttl}
+
+  defp bounded_ttl(ttl, {room, %DateTime{} = cutoff})
+       when is_pid(room) and node(room) == node() do
+    remaining = DateTime.diff(cutoff, DateTime.utc_now(), :millisecond)
+    if usable?(remaining > 0, Process.alive?(room)), do: {:ok, min(ttl, remaining)}, else: :error
+  end
+
+  defp bounded_ttl(_, _), do: :error
+
+  defp available?(%{lifetime: nil} = entry, now), do: entry.expires_at > now
+
+  defp available?(%{lifetime: {room, cutoff}} = entry, now),
+    do:
+      usable?(
+        entry.expires_at > now and DateTime.before?(DateTime.utc_now(), cutoff),
+        Process.alive?(room)
+      )
+
+  @doc false
+  def usable?(within_deadline, room_present), do: within_deadline and room_present
 
   defp issue_binding(binding, ttl_ms, service, state) do
     now = state.clock.()
@@ -182,7 +220,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
         state = drop_expired_leg_entry(state, binding.leg, now)
 
         {token, state} =
-          put_entry(state, binding.ingress_key, binding.leg, binding, service, ttl_ms, now)
+          put_entry(state, binding.ingress_key, binding.leg, binding, service, ttl_ms, now, nil)
 
         {:reply, {:ok, token}, state}
     end
@@ -191,8 +229,8 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
   defp existing_entry(binding, service, now, state) do
     with {:ok, token} <- Map.fetch(state.tokens_by_leg, binding.leg),
          {:ok, entry} <- Map.fetch(state.entries, token),
-         true <- entry.expires_at > now do
-      if entry.binding == binding and entry.service == service,
+         true <- available?(entry, now) do
+      if entry.binding == binding and entry.service == service and is_nil(entry.lifetime),
         do: {:ok, token},
         else: {:error, :leg_already_bound}
     else
@@ -200,10 +238,10 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
     end
   end
 
-  defp reserve_leg(ingress_key, leg, ttl_ms, service, state) do
+  defp reserve_leg(ingress_key, leg, ttl_ms, service, lifetime, state) do
     now = state.clock.()
 
-    case existing_reservation(ingress_key, leg, service, now, state) do
+    case existing_reservation(ingress_key, leg, service, lifetime, now, state) do
       {:ok, token} ->
         {:reply, {:ok, token}, state}
 
@@ -212,26 +250,28 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
 
       :new ->
         state = drop_expired_leg_entry(state, leg, now)
-        {token, state} = put_entry(state, ingress_key, leg, nil, service, ttl_ms, now)
+        {token, state} = put_entry(state, ingress_key, leg, nil, service, ttl_ms, now, lifetime)
         {:reply, {:ok, token}, state}
     end
   end
 
-  defp existing_reservation(ingress_key, leg, service, now, state) do
+  defp existing_reservation(ingress_key, leg, service, lifetime, now, state) do
     with {:ok, token} <- Map.fetch(state.tokens_by_leg, leg),
          {:ok, entry} <- Map.fetch(state.entries, token),
-         true <- entry.expires_at > now do
-      if entry.ingress_key == ingress_key and is_nil(entry.binding) and entry.service == service,
-        do: {:ok, token},
-        else: {:error, :leg_already_bound}
+         true <- available?(entry, now) do
+      if entry.ingress_key == ingress_key and is_nil(entry.binding) and entry.service == service and
+           entry.lifetime == lifetime,
+         do: {:ok, token},
+         else: {:error, :leg_already_bound}
     else
       _missing_or_expired -> :new
     end
   end
 
-  defp put_entry(state, ingress_key, leg, binding, service, ttl_ms, now) do
+  defp put_entry(state, ingress_key, leg, binding, service, ttl_ms, now, lifetime) do
     token = Base.url_encode64(:crypto.strong_rand_bytes(@token_bytes), padding: false)
-    monitor = Process.monitor(leg)
+    owners = if lifetime, do: [leg, elem(lifetime, 0)], else: [leg]
+    monitors = Enum.map(owners, &Process.monitor/1)
     timer = Process.send_after(self(), {:expire, token}, ttl_ms)
 
     entry = %{
@@ -240,7 +280,8 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
       ingress_key: ingress_key,
       leg: leg,
       expires_at: now + ttl_ms,
-      monitor: monitor,
+      monitors: monitors,
+      lifetime: lifetime,
       timer: timer,
       waiter: nil
     }
@@ -248,7 +289,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
     state = %{
       state
       | entries: Map.put(state.entries, token, entry),
-        monitors: Map.put(state.monitors, monitor, token),
+        monitors: Enum.reduce(monitors, state.monitors, &Map.put(&2, &1, token)),
         tokens_by_leg: Map.put(state.tokens_by_leg, leg, token)
     }
 
@@ -269,7 +310,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
     with {:ok, token} <- Map.fetch(state.tokens_by_leg, binding.leg),
          {:ok, entry} <- Map.fetch(state.entries, token) do
       cond do
-        entry.expires_at <= state.clock.() ->
+        not available?(entry, state.clock.()) ->
           {:reply, {:error, :media_admission_not_found}, drop_entry(state, token)}
 
         entry.ingress_key != binding.ingress_key or entry.leg != binding.leg or
@@ -304,7 +345,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
   defp drop_expired_leg_entry(state, leg, now) do
     with {:ok, token} <- Map.fetch(state.tokens_by_leg, leg),
          {:ok, entry} <- Map.fetch(state.entries, token),
-         true <- entry.expires_at <= now do
+         false <- available?(entry, now) do
       drop_entry(state, token)
     else
       _not_expired -> state
@@ -316,7 +357,7 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
       entry.service != expected_service ->
         {:reply, {:error, :invalid_media_token}, state}
 
-      entry.expires_at <= state.clock.() ->
+      not available?(entry, state.clock.()) ->
         {:reply, {:error, :invalid_media_token}, drop_entry(state, token)}
 
       entry.ingress_key != ingress_key ->
@@ -372,14 +413,12 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmission do
           GenServer.reply(entry.waiter, {:error, :invalid_media_token})
         end
 
-        if Keyword.get(options, :demonitor?, true) do
-          Process.demonitor(entry.monitor, [:flush])
-        end
+        Enum.each(entry.monitors, &Process.demonitor(&1, [:flush]))
 
         %{
           state
           | entries: entries,
-            monitors: Map.delete(state.monitors, entry.monitor),
+            monitors: Map.drop(state.monitors, entry.monitors),
             tokens_by_leg: Map.delete(state.tokens_by_leg, entry.leg)
         }
     end

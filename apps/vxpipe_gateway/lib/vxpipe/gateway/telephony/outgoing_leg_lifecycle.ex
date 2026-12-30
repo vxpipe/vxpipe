@@ -21,7 +21,10 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegLifecycle do
   def cancel(state, reason) do
     Vxpipe.Gateway.Dialer.Staff.cancel(state)
 
-    if is_nil(state.cleanup) and is_nil(state.cancel_reason) and is_nil(state.carrier_control_id) do
+    # A private call has a separate hard stop. Keep its unresolved carrier
+    # handle until then even if the single-use media token has expired.
+    if is_nil(state.cleanup) and is_nil(state.dialer) and is_nil(state.cancel_reason) and
+         is_nil(state.carrier_control_id) do
       Process.send_after(self(), :retire_unknown, state.service.media_token_ttl_ms)
     end
 
@@ -29,6 +32,11 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegLifecycle do
     state = %{state | cancel_reason: state.cancel_reason || reason, pending_media: nil}
     request_end(state)
   end
+
+  # An answer handles its own late cancellation. Starting an end command
+  # here too would misclassify that first command as a previous attempt.
+  @doc false
+  def cancel_on_adoption?(kind), do: kind != :ended and kind != :answered
 
   def adopted(%{cancel_reason: nil} = state), do: state
   def adopted(state), do: request_end(state)

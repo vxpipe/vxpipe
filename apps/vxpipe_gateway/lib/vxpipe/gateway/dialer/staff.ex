@@ -58,6 +58,12 @@ defmodule Vxpipe.Gateway.Dialer.Staff do
 
   def expired?(_), do: false
 
+  @doc false
+  def keep_for_hangup?(private, reason), do: private and reason == :media_admission_not_found
+
+  def media_lifetime(nil), do: nil
+  def media_lifetime(%{owner: owner, expires_at: deadline}), do: {owner, deadline}
+
   def submission(%{dialer: nil}), do: nil
 
   def submission(state) do

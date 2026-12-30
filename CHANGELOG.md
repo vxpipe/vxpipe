@@ -54,6 +54,8 @@
 
 ### Fixed
 
+- When a late answer first identifies a cancelled phone call, Vxpipe sends
+  one hangup request and preserves retries for unconfirmed hangups.
 - Retry a flow’s first save after a lost response without creating a duplicate
   flow. The editor keeps newer edits and saves them against the recovered draft.
 - A caller can interrupt a pending lookup without ending the call if the

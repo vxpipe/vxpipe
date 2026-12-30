@@ -159,7 +159,8 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
            state.service,
            state.media_admission,
            self(),
-           state.usage
+           state.usage,
+           Staff.media_lifetime(state.dialer)
          ) do
       {:ok, dial, usage} ->
         state = %{state | usage: usage, media_reserved?: state.service.transport == :web}
@@ -534,7 +535,10 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
   defp notice({:retry_carrier_end, token}, state),
     do: state |> OutgoingLegLifecycle.retry_end(token) |> continue()
 
-  defp notice(:retire_unknown, state), do: continue(%{state | retire_unknown?: true})
+  defp notice(:retire_unknown, %{dialer: nil} = state),
+    do: continue(%{state | retire_unknown?: true})
+
+  defp notice(:retire_unknown, state), do: {:noreply, state}
   defp notice(:retire, state), do: continue(%{state | retire?: true})
 
   defp notice(message, state) do
@@ -648,7 +652,10 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
         carrier_control_id: binding.provider_call_control_id
     }
 
-    state = if event.kind == :ended, do: state, else: OutgoingLegLifecycle.adopted(state)
+    state =
+      if OutgoingLegLifecycle.cancel_on_adoption?(event.kind),
+        do: OutgoingLegLifecycle.adopted(state),
+        else: state
 
     case handle_lifecycle_event(event, binding, state) do
       {:reply, result, state} ->
@@ -791,8 +798,15 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLeg do
         :ok
 
       {:error, reason} ->
-        Enum.each(keys, &Registry.unregister(Vxpipe.Gateway.Telephony.LegRegistry, &1))
-        {:error, reason}
+        # A verified late callback may be the only source of the control
+        # ID. Retain the identity for cancellation without admitting media.
+        if Staff.keep_for_hangup?(not is_nil(state.dialer), reason) do
+          send(self(), :abandon)
+          :ok
+        else
+          Enum.each(keys, &Registry.unregister(Vxpipe.Gateway.Telephony.LegRegistry, &1))
+          {:error, reason}
+        end
     end
   end
 

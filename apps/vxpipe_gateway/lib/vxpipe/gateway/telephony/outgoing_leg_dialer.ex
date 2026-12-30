@@ -6,6 +6,7 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegDialer do
   alias Vxpipe.Gateway.Telephony.{
     ConfiguredService,
     LegUsage,
+    MediaAdmission,
     ProviderEndpoint
   }
 
@@ -23,13 +24,14 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegDialer do
           ConfiguredService.t(),
           GenServer.server(),
           pid(),
-          LegUsage.t() | nil
+          LegUsage.t() | nil,
+          MediaAdmission.lifetime()
         ) :: {:ok, Dial.t(), LegUsage.t() | nil} | {:error, term(), LegUsage.t() | nil}
-  def prepare(leg_id, request, service, media_admission, leg, usage)
+  def prepare(leg_id, request, service, media_admission, leg, usage, lifetime \\ nil)
       when is_binary(leg_id) and is_pid(leg) do
     dial = dial_request(leg_id, request, service)
 
-    case ProviderEndpoint.prepare_dial(service, dial, media_admission, leg) do
+    case ProviderEndpoint.prepare_dial(service, dial, media_admission, leg, lifetime) do
       {:ok, prepared} -> {:ok, prepared, usage}
       {:error, reason} -> {:error, reason, usage}
     end

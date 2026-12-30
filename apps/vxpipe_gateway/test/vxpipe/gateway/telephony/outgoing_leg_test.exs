@@ -935,28 +935,39 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegTest do
     end
   end
 
-  test "a late identity after abandoned unknown submission is cancelled without another dial",
-       context do
-    request = %{request() | purpose: :initial, room_owner: self(), attempt_id: make_ref()}
+  for kind <- [:outgoing, :answered] do
+    @tag :dialer_staff
+    test "a late #{kind} event after an unknown dial cancels the abandoned leg once",
+         context do
+      request = %{request() | purpose: :initial, room_owner: self(), attempt_id: make_ref()}
 
-    assert {:ok, leg} =
-             LegSupervisor.start_outgoing(
-               LegSupervisor,
-               context.leg_id,
-               request,
-               service(self(), api_key: "unknown:#{:erlang.pid_to_list(self())}"),
-               context.media_admission
-             )
+      assert {:ok, leg} =
+               LegSupervisor.start_outgoing(
+                 LegSupervisor,
+                 context.leg_id,
+                 request,
+                 service(self(), api_key: "unknown:#{:erlang.pid_to_list(self())}"),
+                 context.media_admission
+               )
 
-    assert {:ok, :unknown} = OutgoingLeg.await(leg, 1_000)
-    assert :ok = OutgoingLeg.disconnect(leg, 1_000)
-    monitor = Process.monitor(leg)
-    assert :ok = OutgoingLeg.dispatch(leg, outgoing_event(context.leg_id), 1_000)
-    assert_receive {:test_telephony_end_leg, %EndLeg{reason: :call_cancelled}}, 1_000
-    assert :ok = OutgoingLeg.dispatch(leg, ended_event(:hangup), 1_000)
-    assert_receive {:DOWN, ^monitor, :process, ^leg, :normal}, 1_000
-    assert_receive {:test_telephony_dial, _}
-    refute_receive {:test_telephony_dial, _}, 20
+      assert {:ok, :unknown} = OutgoingLeg.await(leg, 1_000)
+      assert :ok = OutgoingLeg.disconnect(leg, 1_000)
+      monitor = Process.monitor(leg)
+
+      assert :ok =
+               OutgoingLeg.dispatch(
+                 leg,
+                 %{outgoing_event(context.leg_id) | kind: unquote(kind)},
+                 1_000
+               )
+
+      assert_receive {:test_telephony_end_leg, %EndLeg{reason: :call_cancelled}}, 1_000
+      refute_receive {:test_telephony_end_leg, _}, 250
+      assert :ok = OutgoingLeg.dispatch(leg, ended_event(:hangup), 1_000)
+      assert_receive {:DOWN, ^monitor, :process, ^leg, :normal}, 1_000
+      assert_receive {:test_telephony_dial, _}
+      refute_receive {:test_telephony_dial, _}, 20
+    end
   end
 
   test "submits one dial and binds accepted provider identity to the exact leg", context do
@@ -1779,6 +1790,78 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegTest do
              OutgoingLegConnector.connect(Keyword.delete(opts, :dialer), request(), 1_000)
   end
 
+  for phase <- [:starting, :unknown, :retiring] do
+    @phase phase
+    @tag :dialer_staff
+    test "a verified callback after private room loss still cancels the dial in phase #{phase}",
+         c do
+      room = start_supervised!({Task, fn -> receive do: (:stop -> :ok) end})
+      room_ref = Process.monitor(room)
+      {opts, request, _} = private_leg(c, :ok)
+      mode = if @phase == :starting, do: "blocked", else: "unknown"
+      carrier = service(self(), api_key: "#{mode}:#{:erlang.pid_to_list(self())}")
+
+      {:ok, leg} =
+        LegSupervisor.start_outgoing(
+          LegSupervisor,
+          c.leg_id,
+          %{request | room_owner: room},
+          carrier,
+          c.media_admission,
+          dialer: opts[:dialer]
+        )
+
+      ref = Process.monitor(leg)
+      assert_receive {:test_telephony_dial, dial}, 1_000
+
+      worker =
+        if @phase == :starting do
+          assert_receive {:test_telephony_dial_pending, worker}, 1_000
+          worker
+        else
+          assert {:ok, :unknown} = OutgoingLeg.await(leg, 1_000)
+          nil
+        end
+
+      if @phase == :retiring do
+        :ok = OutgoingLeg.disconnect(leg, 1_000)
+      end
+
+      assert :ok = :sys.suspend(leg)
+
+      result =
+        try do
+          if @phase == :retiring, do: send(leg, :retire_unknown)
+          event = outgoing_event(c.leg_id)
+          event = if @phase == :starting, do: event, else: %{event | kind: :answered}
+          pending = :gen_server.send_request(leg, {:event, event})
+          send(room, :stop)
+          assert_receive {:DOWN, ^room_ref, :process, ^room, :normal}
+          pending
+        after
+          :sys.resume(leg)
+        end
+
+      response = :gen_server.wait_response(result, 1_000)
+      if worker, do: send(worker, :release_test_telephony_dial_unknown)
+      assert response == {:reply, :ok}
+
+      assert_receive {:test_telephony_end_leg,
+                      %EndLeg{leg: %{provider_call_control_id: "outbound-call-control"}}},
+                     1_000
+
+      refute_receive {:test_telephony_end_leg, _}, 250
+
+      assert {:error, :invalid_media_token} =
+               consume_media(c.media_admission, dial.media_url, carrier)
+
+      assert :ok = OutgoingLeg.dispatch(leg, ended_event(:hangup), 1_000)
+      assert_receive {:DOWN, ^ref, :process, ^leg, :normal}, 1_000
+      refute_received {:test_telephony_dial, _}
+      refute_received {:test_telephony_end_leg, _}
+    end
+  end
+
   test "a bound carrier acceptance reaching the mailbox at cutoff still gets one last hangup",
        c do
     {opts, request, clock} = private_leg(c, :ok)
@@ -1862,7 +1945,9 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegTest do
                c.leg_id,
                request,
                service,
-               c.media_admission, dialer: opts[:dialer])
+               c.media_admission,
+               dialer: opts[:dialer]
+             )
 
     assert :ok = OutgoingLeg.await(leg, 1_000)
     assert :ok = OutgoingLeg.disconnect(leg, 1_000)

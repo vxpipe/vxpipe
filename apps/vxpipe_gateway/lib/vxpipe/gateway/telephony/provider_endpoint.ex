@@ -14,10 +14,11 @@ defmodule Vxpipe.Gateway.Telephony.ProviderEndpoint do
     end
   end
 
-  def prepare_dial(%{transport: :direct}, dial, _admission, _leg), do: {:ok, dial}
+  def prepare_dial(service, dial, admission, leg, lifetime \\ nil)
+  def prepare_dial(%{transport: :direct}, dial, _admission, _leg, _lifetime), do: {:ok, dial}
 
-  def prepare_dial(service, dial, admission, leg) do
-    with {:ok, token} <- reserve(admission, service, leg) do
+  def prepare_dial(service, dial, admission, leg, lifetime) do
+    with {:ok, token} <- reserve(admission, service, leg, lifetime) do
       {:ok,
        %{
          dial
@@ -27,13 +28,14 @@ defmodule Vxpipe.Gateway.Telephony.ProviderEndpoint do
     end
   end
 
-  defp reserve(media_admission, service, leg) do
+  defp reserve(media_admission, service, leg, lifetime) do
     MediaAdmission.reserve(
       media_admission,
       service.identity.ingress_key,
       leg,
       service.media_token_ttl_ms,
-      service
+      service,
+      lifetime
     )
   catch
     :exit, _reason -> {:error, :media_admission_unavailable}

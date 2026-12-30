@@ -98,6 +98,55 @@ defmodule Vxpipe.Gateway.Telephony.MediaAdmissionTest do
              MediaAdmission.consume(context.server, "ingress-primary", token)
   end
 
+  test "the exact dialer room owns a pending staff upgrade even if the leg outlives it", c do
+    room = start_supervised!({Task, fn -> receive do: (:stop -> :ok) end}, id: :room)
+    ref = Process.monitor(room)
+    lifetime = {room, DateTime.add(DateTime.utc_now(), 60)}
+
+    assert {:ok, token} =
+             MediaAdmission.reserve(c.server, "ingress-primary", c.leg, 60_000, nil, lifetime)
+
+    assert {:error, :leg_already_bound} =
+             MediaAdmission.reserve(c.server, "ingress-primary", c.leg, 60_000)
+
+    consumer =
+      Task.Supervisor.async_nolink(c.task_supervisor, fn ->
+        MediaAdmission.consume(c.server, "ingress-primary", token)
+      end)
+
+    assert Task.yield(consumer, 50) == nil
+    send(room, :stop)
+    assert_receive {:DOWN, ^ref, :process, ^room, :normal}
+    assert {:ok, {:error, :invalid_media_token}} = Task.yield(consumer, 1_000)
+    assert {:error, :media_admission_not_found} = MediaAdmission.bind(c.server, c.binding)
+
+    assert {:error, :invalid_media_reservation} =
+             MediaAdmission.reserve(c.server, "ingress-primary", c.leg, 60_000, nil, lifetime)
+  end
+
+  test "a private staff reservation expires at the earlier room cutoff", c do
+    lifetime = {self(), DateTime.add(DateTime.utc_now(), 10)}
+
+    assert {:ok, token} =
+             MediaAdmission.reserve(c.server, "ingress-primary", c.leg, 60_000, nil, lifetime)
+
+    assert :ok = MediaAdmission.bind(c.server, c.binding)
+    :atomics.put(c.clock, 1, 20_000)
+
+    assert {:error, :invalid_media_token} =
+             MediaAdmission.consume(c.server, "ingress-primary", token)
+
+    assert {:error, :invalid_media_reservation} =
+             MediaAdmission.reserve(
+               c.server,
+               "ingress-primary",
+               c.leg,
+               60_000,
+               nil,
+               {self(), DateTime.utc_now()}
+             )
+  end
+
   test "keeps a reserved token pending after a mismatched bind", context do
     assert {:ok, token} =
              MediaAdmission.reserve(context.server, "ingress-primary", context.leg, 60_000)
