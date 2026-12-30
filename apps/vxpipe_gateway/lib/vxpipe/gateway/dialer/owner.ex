@@ -362,17 +362,25 @@ defmodule Vxpipe.Gateway.Dialer.Owner do
   defp lost_reason(:session, :awaiting_offer), do: :connection_timeout
   defp lost_reason(_, _), do: :disconnected
 
-  defp room_reason(_, {:shutdown, :maximum_duration_reached}), do: :limit
-  defp room_reason(_, {:shutdown, :startup_readiness_timeout}), do: :connection_timeout
   # Losing the final attached caller cancels startup. The room monitor can
   # arrive before negotiate/2 returns or before the transport goes down.
   defp room_reason(media, {:shutdown, {:startup_failure, :caller_disconnected}}),
     do: lost_reason(:peer, media)
 
   defp room_reason(_, {:shutdown, {:startup_failure, _}}), do: :failed
-  defp room_reason(_, {:shutdown, _}), do: :remote_ended
+  defp room_reason(_, {:shutdown, reason}), do: shutdown_reason(reason)
   defp room_reason(_, :normal), do: :remote_ended
   defp room_reason(_, _), do: :failed
+
+  @doc false
+  def shutdown_reason(reason) do
+    case reason do
+      :no_key_pressed -> :no_key_pressed
+      :maximum_duration_reached -> :limit
+      :startup_readiness_timeout -> :connection_timeout
+      _ -> :remote_ended
+    end
+  end
 
   defp stopping(%{media: media} = state, _) when media in [:stopping, :ended], do: state
 

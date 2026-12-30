@@ -24,7 +24,26 @@ defmodule Vxpipe.Gateway.DialerOwnerLawsTest do
     law(valid(), expects: Callback.callback_target?(:active, :flow_editor_dialer, true))
     law(misrouted(), expects: not Callback.callback_target?(:active, :flow_editor_dialer, false))
     law(public(), expects: not Callback.callback_target?(:active, :ordinary, true))
-    law(stopping(), expects: not Callback.callback_target?(:stopping, :flow_editor_dialer, true))
-    law(ended(), expects: not Callback.callback_target?(:ended, :flow_editor_dialer, true))
+
+    law(stopping_callback(),
+      expects: not Callback.callback_target?(:stopping, :flow_editor_dialer, true)
+    )
+
+    law(ended_callback(),
+      expects: not Callback.callback_target?(:ended, :flow_editor_dialer, true)
+    )
+  end
+
+  # The room monitor has confirmed termination. Preserve the supported
+  # shutdown reasons without exposing arbitrary provider details.
+  laws "a menu timeout is distinct from transport failure and duration limits" do
+    law(entry(), expects: Dialer.Owner.shutdown_reason(:no_key_pressed) == :no_key_pressed)
+    law(duration(), expects: Dialer.Owner.shutdown_reason(:maximum_duration_reached) == :limit)
+
+    law(media(),
+      expects: Dialer.Owner.shutdown_reason(:startup_readiness_timeout) == :connection_timeout
+    )
+
+    law(other(), expects: Dialer.Owner.shutdown_reason(:other_reason) == :remote_ended)
   end
 end

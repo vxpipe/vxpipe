@@ -429,3 +429,15 @@ test("an opening and a short Entry menu each get their current binding before bo
   f.session.leave();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test("Entry ending after no input keeps the menu timeout in Call Details", async () => {
+  const f = setup();
+  f.start();
+  await turn(10);
+  f.api.status.mockResolvedValue({...f.stopped, mediaConfirmed: true, reason: "no_key_pressed"});
+  await turn(1200);
+  expect(f.state().phase).toBe("ended");
+  expect(f.state().error).toBeUndefined();
+  expect(f.state().inspection?.controller.details.getSnapshot().call.terminalReason).toBe("no_key_pressed");
+  f.session.leave();
+});

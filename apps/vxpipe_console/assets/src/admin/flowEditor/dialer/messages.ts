@@ -19,6 +19,7 @@ export function message(reason: string | null, connected: boolean) {
   switch (reason) {
     case "cancelled":
     case "hangup":
+    case "no_key_pressed":
     case "remote_ended":
     case null: return undefined;
     case "unsupported": return "Use a secure browser connection with microphone and WebRTC support.";

@@ -30,6 +30,7 @@ defmodule Vxpipe.Calls.Dialer.Run do
     :media_failed,
     :disconnected,
     :remote_ended,
+    :no_key_pressed,
     :limit,
     :revoked,
     :abandoned,
