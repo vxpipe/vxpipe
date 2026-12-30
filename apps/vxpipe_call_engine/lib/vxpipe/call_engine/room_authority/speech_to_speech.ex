@@ -21,7 +21,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
   }
 
   alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.{
-    ActivityControl,
     Allocation,
     AgentTranscript,
     CallerTurns,
@@ -29,7 +28,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
     OriginRecovery,
     ToolStartup,
     ToolEvents,
-    Tools
+    Tools,
+    TransferHold
   }
 
   import Evidence,
@@ -462,29 +462,16 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
   @spec hold(State.t()) :: State.t()
   def hold(%State{} = state), do: hold(state, :transfer)
 
-  def hold(%State{speech_to_speech_capability: nil} = state, reason),
-    do: STSSourceCutover.hold(state, reason)
-
   def hold(%State{} = state, reason) when reason in [:transfer, :policy] do
+    fresh? = is_nil(state.source_cutover)
     state = STSSourceCutover.hold(state, reason)
-    capability = state.speech_to_speech_capability.pid
-    hold_result = Capability.hold(capability)
 
-    cond do
-      ActivityControl.mode(state) in ["external", "hybrid"] ->
-        stop(state)
-
-      reason == :transfer and hold_result == :ok ->
-        retire_caller_epoch(state)
-
-      true ->
-        state |> Tools.cancel_pending() |> retire_caller_epoch()
+    case TransferHold.take(state, reason, fresh?) do
+      :absent -> state
+      :stop -> stop(state)
+      :retire_input -> retire_caller_epoch(state)
+      :cancel_tools -> state |> Tools.cancel_pending() |> retire_caller_epoch()
     end
-  catch
-    :exit, _reason ->
-      if ActivityControl.mode(state) in ["external", "hybrid"],
-        do: stop(state),
-        else: state |> Tools.cancel_pending() |> retire_caller_epoch()
   end
 
   @spec release(State.t()) :: State.t()

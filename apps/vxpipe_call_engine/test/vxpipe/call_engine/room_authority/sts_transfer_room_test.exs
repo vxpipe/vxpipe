@@ -723,14 +723,15 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     assert List.last(request.messages).content =~ "HI"
   end
 
-  defp plain_destination do
+  defp plain_destination(mode \\ nil) do
     morse_room(
       %{
         llm: %{provider: "fixture", model: "test:scripted"},
         text_to_speech: %{provider: "morse_code", model: "morse"}
       },
       source_control?: true,
-      transcript_policy: :selected
+      transcript_policy: :selected,
+      turn_control: mode
     )
   end
 
@@ -754,7 +755,11 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
 
   @tag :retiring_routing
   test "an ordinary agent hears the caller while a transfer tool still awaits acknowledgement" do
-    ctx = plain_destination()
+    verify_retiring_speech(nil)
+  end
+
+  defp verify_retiring_speech(mode) do
+    ctx = plain_destination(mode)
     source = ctx.capability
     monitor = Process.monitor(source)
     bridge = CallEngine.Capability.SpeechToSpeech.Tree.tool_completions(source)
@@ -792,10 +797,346 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     refute Map.has_key?(:sys.get_state(ctx.authority).pending_agent_teardowns, source)
   end
 
+  for mode <- ["external", "hybrid"] do
+    @tag :activity_transfer
+    test "#{mode} caller control does not delay the new agent while the old tool settles" do
+      verify_retiring_speech(unquote(mode))
+    end
+
+    @tag :activity_transfer
+    test "#{mode} caller input survives a recording change after a transfer" do
+      after_speech_transfer(:retired, unquote(mode))
+    end
+
+    @tag :activity_transfer
+    @tag :tool_rollback
+    test "#{mode} rollback settles the initiating tool once and reopens the same speech actor" do
+      verify_activity_rollback(unquote(mode))
+    end
+
+    for outcome <- [:rollback, :duplex] do
+      @tag :activity_transfer
+      test "#{mode} transfer to #{outcome} retires old activity evidence" do
+        verify_activity_handoff(unquote(mode), unquote(outcome))
+      end
+    end
+  end
+
+  @tag :activity_transfer
+  @tag :activity_boundary
+  test "a caller keypad request can hand off an idle external source" do
+    ctx = plain_destination("external")
+
+    assert {:ok, :started} =
+             CallEngine.keypad_input(
+               @tenant,
+               ctx.plan.room_id,
+               ctx.opened.incarnation_id,
+               ctx.caller.participant_id,
+               "6",
+               %{source: :media_stream, event_id: "external:1"}
+             )
+
+    assert_receive {:test_sts_source_hold, peer, hold}, 1_000
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 4_000
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+
+    assert_receive {:vxpipe_transfer_progress, _, %{phase: :completed, destination: "billing"}},
+                   3_000
+
+    send_caller_word(ctx, arm.active_epoch)
+    assert_receive {:test_agent_runtime_stream, _, request}, 2_000
+    assert List.last(request.messages).content =~ "HI"
+  end
+
+  for fault <- [:unregistered_tool, :open_turn, :dirty, :overlap, :rejected] do
+    @tag :activity_transfer
+    @tag :activity_boundary
+    @tag capture_log: true
+    test "a hybrid caller cannot be released after #{fault} during transfer" do
+      verify_unsafe_activity_transfer(unquote(fault))
+    end
+  end
+
+  defp verify_unsafe_activity_transfer(fault) do
+    ctx = plain_destination("hybrid")
+    actor = Process.monitor(ctx.capability)
+    room = Process.monitor(ctx.authority)
+
+    if fault == :dirty do
+      # Real audio reached the decoder, but no recognizer endpoint has
+      # closed this turn. A later text command cannot prove it idle.
+      speak_to_destination(ctx, ctx.agent.participant_id)
+      assert :sys.get_state(ctx.provider).input_dirty?
+    end
+
+    authority = ctx.authority
+    capability = ctx.capability
+    :erlang.trace(authority, true, [:send])
+    task = unsafe_transfer(ctx, fault)
+    assert_receive {:test_sts_source_hold, peer, hold}, 1_000
+
+    assert_receive {:vxpipe_transfer_progress, attempt,
+                    %{destination: "billing", phase: :preparing}},
+                   1_000
+
+    if fault == :overlap do
+      :sys.replace_state(ctx.authority, &RoomAuthority.SpeechToSpeech.hold(&1, :policy))
+    end
+
+    if fault == :rejected do
+      :ok = TestTransferConnection.complete_source_hold(peer, {:error, :stale_attachment})
+    else
+      acknowledge_hold(peer, hold)
+    end
+
+    assert_receive {:DOWN, ^actor, :process, _, _}, 2_000
+    assert {:error, :unavailable} = Task.await(task, 4_000)
+    assert_receive {:DOWN, ^room, :process, _, :handoff_recovery_failed}, 3_000
+    refute_received {:test_sts_source_arm, ^peer, _}
+
+    assert_receive {:vxpipe_transfer_progress, ^attempt,
+                    %{destination: "billing", phase: :failed}},
+                   1_000
+
+    refute_received {:vxpipe_transfer_progress, ^attempt, %{phase: :completed}}
+
+    await_transfer_trace(authority)
+    if fault == :open_turn, do: refute_activity_hold(authority, capability)
+
+    if fault in [:unregistered_tool, :open_turn, :overlap] do
+      assert_received {:trace, ^authority, :send, {:"$gen_call", _, :hold}, ^capability}
+    end
+
+    refute_received {:trace, ^authority, :send, {:"$gen_call", _, :hold}, ^capability}
+  end
+
+  defp unsafe_transfer(ctx, :open_turn) do
+    connection =
+      Map.fetch!(:sys.get_state(ctx.authority).connections, ctx.command.connection_id)
+
+    stt = connection.speech_to_text.capability
+    assert {:ok, binding} = CallEngine.Capability.SpeechToText.input_binding(stt)
+
+    onset = %{
+      activity_signal(binding.activity_origin)
+      | text: "HI",
+        provider_turn_index: 0,
+        policy_revision: binding.resource.policy_interval
+    }
+
+    send(ctx.authority, {:vxpipe_stt_signal, stt, binding.identity, onset})
+    turn = :sys.get_state(ctx.authority).speech_to_speech_capability.activity_turn
+    assert turn.turn_ref == onset.turn_ref
+
+    # An unsolicited engine transfer fails before taking the microphone.
+    assert {:error, :rejected} = Task.await(transfer(ctx))
+    state = :sys.get_state(ctx.authority)
+    assert state.speech_to_speech_capability.activity_turn.turn_ref == onset.turn_ref
+    assert is_nil(state.pending_participant_transfer)
+    assert is_nil(state.source_cutover)
+    authority = ctx.authority
+    capability = ctx.capability
+    await_transfer_trace(authority)
+    refute_received {:test_sts_source_hold, _, _}
+    refute_received {:trace, ^authority, :send, {:"$gen_call", _, :hold}, ^capability}
+    refute_activity_hold(authority, capability)
+
+    # An explicitly requested transfer still cannot preserve an open turn.
+    transfer(ctx, :caller)
+  end
+
+  defp unsafe_transfer(ctx, :unregistered_tool), do: transfer(ctx, :sts)
+  defp unsafe_transfer(ctx, _fault), do: transfer(ctx)
+
+  defp await_transfer_trace(authority) do
+    delivered = :erlang.trace_delivered(authority)
+    assert_receive {:trace_delivered, ^authority, ^delivered}
+  end
+
+  defp refute_activity_hold(authority, capability) do
+    refute_received {:trace, ^authority, :send,
+                     {:"$gen_call", _, {:hold, {:activity_transfer, _}}}, ^capability}
+  end
+
+  defp verify_activity_rollback(mode) do
+    ctx =
+      morse_room(
+        %{
+          llm: %{provider: "fixture", model: "test:unavailable"},
+          text_to_speech: %{provider: "morse_code", model: "morse"}
+        },
+        source_control?: true,
+        transcript_policy: :selected,
+        turn_control: mode,
+        media_policy: %{save_transcripts: true}
+      )
+
+    epoch = :sys.get_state(ctx.authority).speech_to_speech_capability.input_epoch
+
+    assert :ok =
+             CallEngine.Capability.SpeechToSpeech.push_text(
+               ctx.capability,
+               ~s(TOOL transfer {"destination":"billing"})
+             )
+
+    assert_receive {:vxpipe_event,
+                    %CallEngine.Event.ToolCallStarted{name: "transfer", tool_call_id: call}},
+                   2_000
+
+    assert_receive {:test_sts_source_hold, peer, hold}, 1_000
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 4_000
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert_receive {:vxpipe_event, %CallEngine.Event.ToolCallFailed{tool_call_id: ^call}}, 3_000
+    current = :sys.get_state(ctx.authority)
+    assert current.speech_to_speech_capability.pid == ctx.capability
+    assert is_reference(current.speech_to_speech_capability.input_epoch)
+    refute current.speech_to_speech_capability.input_epoch == epoch
+    assert Session.provider(:sys.get_state(ctx.capability).session) == ctx.provider
+    assert :sys.get_state(ctx.provider).pending_tools == %{}
+    agent = current.speech_to_speech_capability.participant_id
+    speak_to_destination(ctx, agent)
+    send_caller_word(ctx, arm.active_epoch)
+    caller = ctx.caller.participant_id
+
+    assert_receive {:vxpipe_event,
+                    %CallEngine.Event.ParticipantTranscription{
+                      participant_id: ^caller,
+                      final: true,
+                      text: "HI"
+                    }},
+                   2_000
+
+    assert_receive {:vxpipe_event, %CallEngine.Event.AgentSpeechStarted{participant_id: ^agent}},
+                   3_000
+
+    assert_receive {:test_audio_output, _,
+                    %{audio_scope: :conversation, output_generation: generation}},
+                   2_000
+
+    assert generation > 0
+
+    refute_received {:vxpipe_event, %CallEngine.Event.ToolCallFailed{tool_call_id: ^call}}
+    refute_received {:vxpipe_event, %CallEngine.Event.ToolCallCompleted{tool_call_id: ^call}}
+  end
+
+  defp verify_activity_handoff(mode, outcome) do
+    alias CallEngine.Capability.SpeechToText
+    alias CallEngine.RoomAuthority.SpeechToSpeech.ActivityControl
+
+    destination =
+      case outcome do
+        :rollback ->
+          %{
+            llm: %{provider: "fixture", model: "test:unavailable"},
+            text_to_speech: %{provider: "morse_code", model: "morse"}
+          }
+
+        :duplex ->
+          %{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}}
+      end
+
+    ctx =
+      morse_room(destination,
+        caller_stt?: true,
+        source_control?: true,
+        transcript_policy: :selected,
+        turn_control: mode,
+        media_policy: %{save_transcripts: true}
+      )
+
+    id = ctx.command.connection_id
+    before = :sys.get_state(ctx.authority)
+    speech = before.connections[id].speech_to_text
+    assert {:ok, %{activity_origin: origin}} = SpeechToText.input_binding(speech.capability)
+    prior = activity_signal(origin)
+    epoch = before.speech_to_speech_capability.input_epoch
+    task = transfer(ctx)
+    assert_receive {:test_sts_source_hold, peer, hold}, 1_000
+    held = :sys.get_state(ctx.authority)
+    assert %{pid: actor, input_epoch: nil} = held.speech_to_speech_capability
+    assert actor == ctx.capability
+    assert ActivityControl.start(held, id, prior) == held
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 4_000
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+
+    case outcome do
+      :rollback ->
+        assert {:error, :unavailable} = Task.await(task, 4_000)
+
+      :duplex ->
+        assert {:ok, %{"destination" => "billing"}} = Task.await(task, 4_000)
+        complete_agent_transfer(ctx)
+    end
+
+    current = :sys.get_state(ctx.authority)
+    active = current.speech_to_speech_capability
+    assert is_reference(active.input_epoch)
+    refute active.input_epoch == epoch
+    input = current.connections[id].speech_to_text
+    assert {:ok, binding} = SpeechToText.input_binding(input.capability)
+    assert is_reference(binding.allocation_generation)
+    refute binding.allocation_generation == prior.allocation_generation
+    assert ActivityControl.start(current, id, prior) == current
+
+    if outcome == :rollback do
+      assert active.pid == ctx.capability
+      fresh = activity_signal(binding.activity_origin)
+      started = ActivityControl.start(current, id, fresh)
+
+      assert started.speech_to_speech_capability.activity_turn.generation ==
+               fresh.allocation_generation
+
+      late = %{prior | turn_ref: fresh.turn_ref, kind: :turn_ended}
+      assert ActivityControl.finish(started, id, late) == started
+      finished = ActivityControl.finish(started, id, %{fresh | kind: :turn_ended})
+      assert is_nil(finished.speech_to_speech_capability.activity_turn)
+    else
+      assert active.participant_id == ctx.destination.participant_id
+      assert is_nil(binding.activity_origin)
+    end
+
+    agent = current.speech_to_speech_capability.participant_id
+    speak_to_destination(ctx, agent)
+    send_caller_word(ctx, arm.active_epoch)
+    caller = ctx.caller.participant_id
+
+    assert_receive {:vxpipe_event,
+                    %CallEngine.Event.ParticipantTranscription{
+                      participant_id: ^caller,
+                      final: true,
+                      text: "HI"
+                    }},
+                   2_000
+
+    assert_receive {:vxpipe_event, %CallEngine.Event.AgentSpeechStarted{participant_id: ^agent}},
+                   3_000
+
+    assert_receive {:test_audio_output, _,
+                    %{audio_scope: :conversation, output_generation: generation}},
+                   2_000
+
+    assert generation > 0
+  end
+
+  defp activity_signal(origin) do
+    %CallEngine.Provider.SpeechToText.Signal{
+      kind: :turn_started,
+      provider_sequence: 1,
+      allocation_generation: origin.allocation_generation,
+      turn_ref: make_ref(),
+      audio_input_interval: origin.audio_input_interval,
+      audio_output_interval: origin.audio_output_interval
+    }
+  end
+
   for timing <- [:retired, :awaiting_completion] do
     @tag :after_speech_transfer
     test "a recording change preserves ordinary calls with speech source #{timing}" do
-      after_speech_transfer(unquote(timing))
+      after_speech_transfer(unquote(timing), nil)
     end
   end
 
@@ -1224,9 +1565,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     assert List.last(request.messages).content =~ "HI"
   end
 
-  defp after_speech_transfer(timing) do
+  defp after_speech_transfer(timing, mode) do
     ctx =
       verify_required_recognizer(true,
+        turn_control: mode,
         privacy_participant?: true,
         media_policy: %{record_audio: true}
       )
@@ -1278,6 +1620,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
 
   defp send_caller_word(ctx, epoch) do
     attachment = TestTransferConnection.attachment(ctx.command)
+
+    # A frame stamped in the same millisecond as release is pre-cutover.
+    released_at = System.monotonic_time(:millisecond)
+    timer = :erlang.start_timer(1, self(), :sample_caller)
+    assert_receive {:timeout, ^timer, :sample_caller}, 1_000
+    assert System.monotonic_time(:millisecond) > released_at
+
     assert {:ok, config} = CallEngine.Provider.MorseCode.Config.new()
     assert {:ok, pcm} = CallEngine.Provider.MorseCode.Encoder.encode(config, "HI")
 
@@ -1839,7 +2188,12 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
   end
 
   defp transfer(context, origin \\ nil) do
-    prefix = if Map.has_key?(context, :to_key), do: "onward-transfer", else: "sts-transfer"
+    prefix =
+      cond do
+        origin == :caller -> "caller-transfer"
+        Map.has_key?(context, :to_key) -> "onward-transfer"
+        true -> "sts-transfer"
+      end
 
     request = %Request{
       request_origin: origin,

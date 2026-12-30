@@ -15,7 +15,12 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
 
   def morse_room(destination_capabilities, options \\ []) do
     configure_provider()
-    speech = %{provider: "morse_code", model: "morse-duplex", options: %{}}
+
+    speech =
+      case Keyword.get(options, :turn_control) do
+        nil -> %{provider: "morse_code", model: "morse-duplex", options: %{}}
+        mode -> %{provider: "morse_code", model: "morse", options: %{turn_control: mode}}
+      end
 
     caller_models =
       if Keyword.get(options, :caller_stt?, false) or
@@ -186,7 +191,13 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
 
   defp configure_provider do
     settings = Application.fetch_env!(:vxpipe_call_engine, CallEngine.Application)
-    speech = [providers: %{DuplexSTSSession => [enabled: true]}]
+
+    speech = [
+      providers: %{
+        DuplexSTSSession => [enabled: true],
+        Vxpipe.Providers.MorseCode.STSSession => [enabled: true]
+      }
+    ]
 
     Application.put_env(
       :vxpipe_call_engine,

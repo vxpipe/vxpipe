@@ -4,6 +4,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.Media.Ingress
   alias Vxpipe.CallEngine.RoomAuthority.State
+  alias Vxpipe.CallEngine.SpeechToTextActivitySource
 
   @spec enable_source_cutover(State.t(), String.t(), pid(), pid()) ::
           {:ok, State.t()} | {:error, term()}
@@ -78,7 +79,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
          true <-
            is_binary(agent) or Map.get(connection, :controlled_stt?, false) or
              match?(%{reporting_only?: true}, Map.get(state.speech_to_text_runtime, source)) do
-      {:ok, connection, agent}
+      # The ingress was created for the entry controller. Its raw audio
+      # origin can outlive that agent, but never grants turn authority.
+      {:ok, connection, SpeechToTextActivitySource.controller_agent_id(plan, source)}
     else
       _not_selected -> :error
     end

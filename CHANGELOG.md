@@ -15,6 +15,9 @@
 
 ### Fixed
 
+- Morse speech agents using external or hybrid turn detection can transfer
+  callers between turns and resume the conversation if the destination
+  is unavailable.
 - Transfers no longer fail when caller recognition finishes connecting during
   the microphone check.
 - A new agent can hear the caller while the previous speech agent finishes
