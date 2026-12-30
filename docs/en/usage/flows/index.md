@@ -87,9 +87,11 @@ even during a test call.
   needs it. Warnings are for information only. They won’t prevent you from
   saving or publishing this flow.
 - **Cost Preview** lists models by capability and shows who uses each one.
-  A shared model appears once per capability. When rates are unavailable,
-  you can still review the list. No price estimate is shown for an unpriced
-  conversation.
+  A shared model appears once per capability. **Unknown** marks a missing
+  price or model name. If a saved model is no longer listed, its provider and
+  ID stay visible. A price of $0.00 means the published rate is zero.
+  Missing prices do not affect saving, testing or publishing. A missing
+  required model still appears in Errors.
 
 ## Test an incoming draft
 

@@ -425,7 +425,40 @@ export const ReviewCostAnalysis: Story = {
     await expect(review.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Scheduling, Support");
   },
 };
-export const ReviewPartialEstimate: Story = reviewStory("partial");
+export const ReviewPartialEstimate: Story = {
+  ...reviewStory("partial"),
+  play: async ({ canvasElement }) => {
+    const table = within(await within(canvasElement).findByRole("table", { name: "Model pricing" }));
+    await expect(table.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Unknown");
+    await expect(table.getByRole("row", { name: /Jev/ })).toHaveTextContent("$0.042 in · Unknown out / 1M tokens");
+    await expect(within(canvasElement).getByText("Estimate unavailable")).toBeVisible();
+    await expect(table.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("$2.00 in");
+  },
+};
+export const ReviewUnknownModel: Story = {
+  ...reviewStory("unknown"),
+  play: async ({ canvasElement }) => {
+    const row = await within(canvasElement).findByRole("row", { name: /retired\/scheduler-v1/ });
+    await expect(row).toHaveTextContent("Scheduling");
+    await expect(within(row).getByRole("cell", { name: "Unknown" })).toBeVisible();
+  },
+};
+export const ReviewSpeechPricesUnavailable: Story = {
+  ...reviewStory("noSpeechPrices"),
+  play: async ({ canvasElement }) => {
+    const table = within(await within(canvasElement).findByRole("table", { name: "Model pricing" }));
+    await expect(table.getByRole("row", { name: /Flux General English/ })).toHaveTextContent("Unknown");
+    await expect(table.getByRole("row", { name: /Jev/ })).toHaveTextContent("$0.042 in");
+  },
+};
+export const ReviewFreeModels: Story = {
+  ...reviewStory("free"),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    await expect(await page.findByText("$0.00/min")).toBeVisible();
+    await expect(page.getAllByText("$0.00 / min")).toHaveLength(2);
+  },
+};
 export const ReviewOptionalStt: Story = {
   ...reviewStory("optional"),
   play: async ({ canvasElement }) => {

@@ -42,7 +42,8 @@ test("the bounds come from whole agents even when the cheapest voice uses the mo
   const { source } = reviewDocument("cost");
   const changes = structuredClone(pricing);
   changes.providers.deepgram.models.flux.text_to_speech.per_thousand_characters = 0.60;
-  expect(modelPrices(source, catalog, changes).range).toBe("$0.22–$0.33/min");
+  // Billing uses $0.30 of voice, $0.01 of STT, $0.01 of LLM and a fraction of a cent for Decisions.
+  expect(modelPrices(source, catalog, changes).range).toBe("$0.22–$0.32/min");
 });
 
 test("speech turn control or a required caller stream needs STT even on a speech-only flow", () => {
@@ -102,5 +103,45 @@ test("the active caller selection wins, with no second charge for an inherited r
   const estimate = modelPrices(source, catalog, pricing);
   expect(estimate.groups.flatMap(group => group.models).filter(row => row.kind === "speech_to_text"))
     .toMatchObject([{ provider: "morse_code" }]);
+  expect(estimate.range).toBeUndefined();
+});
+
+test("prices two illustrative Decisions checks by input and output tokens for the agent using them", () => {
+  const { source } = reviewDocument("cost");
+  const withDecision = (rates: Record<string, number>) => modelPrices(source, catalog, {
+    ...pricing, providers: { ...pricing.providers, jev: { models: { "jev-1.14.0": { decisions: rates } } } },
+  });
+  const result = withDecision({ input_per_million_tokens: 1000, output_per_million_tokens: 5000 });
+  // Billing uses $0.195 of speech and LLM plus $0.24 of input and $0.12 of output.
+  expect(result.range).toBe("$0.22–$0.56/min");
+  expect(result.explanation).toContain("higher when Billing");
+  const missing = withDecision({ input_per_million_tokens: 0.042 });
+  expect(missing.range).toBeUndefined();
+  expect(missing.groups.flatMap(group => group.models).find(row => row.kind === "decisions")?.rate)
+    .toBe("$0.042 in · Unknown out / 1M tokens");
+  expect(withDecision({ per_request: 1 }).range).toBeUndefined();
+});
+
+test("a tiny positive price is never displayed as a free rate", () => {
+  const { source } = reviewDocument("optional");
+  const rates = structuredClone(pricing);
+  rates.providers.deepgram.models["flux-general-en"].speech_to_text.per_minute = 0.00001;
+  rates.providers.fish_audio.models["realtime-1-mini"].speech_to_speech.per_minute = 0;
+  const result = modelPrices(source, catalog, rates);
+  expect(result.groups.flatMap(group => group.models).find(row => row.kind === "speech_to_text")?.rate)
+    .toBe("$0.00001 / min");
+  expect(result.range).toBe("<$0.01/min");
+});
+
+test("speech prices may use audio tokens or several units without a minute assumption", () => {
+  const { source } = reviewDocument("optional");
+  const rates = { per_minute: 0.02, audio_input_per_million_tokens: 3, audio_output_per_million_tokens: 12 };
+  const provider = { models: { "realtime-1-mini": { speech_to_speech: rates } } };
+  const estimate = modelPrices(source, catalog, { ...pricing, providers: { ...pricing.providers, fish_audio: provider } });
+  const speech = estimate.groups.flatMap(group => group.models).find(row => row.kind === "speech_to_speech");
+  expect(speech?.rate).toContain("$0.02 / min");
+  expect(speech?.rate).toContain("$3.00 audio in");
+  expect(speech?.rate).toContain("$12.00 audio out / 1M tokens");
+  expect(estimate.explanation).toBe("We don’t have enough pricing or usage details to estimate a minute.");
   expect(estimate.range).toBeUndefined();
 });

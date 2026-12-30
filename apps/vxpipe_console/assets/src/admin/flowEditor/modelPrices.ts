@@ -1,4 +1,5 @@
 import type { CatalogCapability, ModelCatalog } from "../modelCatalog";
+import { minuteAmount, modelRate, type Rates } from "./modelRate";
 import { agentModelMode } from "./agent-models";
 import { needsBriefing } from "./briefing-required";
 import { effectiveParticipantName } from "./participant-names";
@@ -7,7 +8,6 @@ import type { CostPreview, PriceRow } from "./ReviewCost";
 import type { CapabilitySelection, FlowSource } from "./types";
 
 // Prices are optional. The model inventory comes from the current flow.
-type Rates = Record<string, number>;
 type Provider = { models: Record<string, Partial<Record<CatalogCapability, Rates>>> };
 export type PriceCatalog = {
   schema_version: number;
@@ -23,25 +23,6 @@ const groups: Record<CatalogCapability, string> = {
   speech_to_speech: "Speech-to-speech", decisions: "Decisions",
 };
 
-const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
-
-function exampleRate(kind: CatalogCapability, rates?: Rates) {
-  if (!rates || !Object.values(rates).every(n => Number.isFinite(n) && n >= 0)) return;
-  const units = Object.keys(rates).length;
-  if (units === 1) {
-    if (rates.per_minute != null) return { text: usd(rates.per_minute) + " / min", minute: kind === "speech_to_text" || kind === "speech_to_speech" ? rates.per_minute : undefined };
-    if (rates.per_thousand_characters != null) return {
-      text: usd(rates.per_thousand_characters) + " / 1K characters", minute: kind === "text_to_speech" ? rates.per_thousand_characters * 0.5 : undefined,
-    };
-    if (rates.per_request != null) return { text: usd(rates.per_request) + " / request", minute: kind === "decisions" ? rates.per_request * 2 : undefined };
-  }
-  if (units !== 2) return;
-  const { input_per_million_tokens: input, output_per_million_tokens: output } = rates;
-  if (input != null && output != null) return {
-    text: usd(input) + " in · " + usd(output) + " out / 1M tokens", minute: kind === "llm" ? (4000 * input + 250 * output) / 1e6 : undefined,
-  };
-}
-
 export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?: PriceCatalog): CostPreview {
   const providers = pricing?.currency === "USD" && pricing.schema_version === 1 ? pricing.providers : undefined;
   const rows = new Map<string, PriceRow>();
@@ -53,12 +34,13 @@ export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?:
     const { provider = "", model = "" } = selection ?? {};
     const id = JSON.stringify([kind, provider, model]);
     const rates = providers?.[provider]?.models?.[model]?.[kind];
-    const rate = exampleRate(kind, rates);
+    const rate = modelRate(kind, rates);
     if (conversational && rate?.minute === undefined) incomplete = true;
     const models = catalog[kind]?.[provider];
+    const label = Array.isArray(models) && models.find(item => item.id === model)?.name;
     const row = rows.get(id) ?? {
       id, kind, provider: Object.hasOwn(names, provider) ? names[provider] : provider,
-      model: (Array.isArray(models) && models.find(item => item.id === model)?.name) || (model || "Model required"),
+      model: label || "Unknown", savedId: !label && model ? model : undefined,
       agents: [] as string[], rate: rate?.text,
     };
     row.agents.push(agent);
@@ -67,7 +49,7 @@ export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?:
   }
 
   // Each end represents one complete agent configuration plus the same caller stream.
-  const caller = recognizer ? addModel("speech_to_text", recognizer, "Entire call") : 0;
+  const caller = recognizer || requirement === "Required" ? addModel("speech_to_text", recognizer, "Entire call") : 0;
   const totals: { name: string; minute: number }[] = [];
   for (const { key, name } of agents) {
     const participant = source.participants[key];
@@ -110,12 +92,11 @@ export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?:
   }
   totals.sort((a, b) => a.minute - b.minute);
   const low = totals[0], high = totals.at(-1);
-  const amount = (cost: number) => cost > 0 && cost < 0.005 ? "<$0.01" : usd(Math.round(cost * 100) / 100);
   let range: string | undefined;
-  let explanation = !providers ? "Model prices are not available yet." : "A model or rate is missing. Available prices are listed below.";
+  let explanation = !providers ? "Model prices are not available yet." : "We don’t have enough pricing or usage details to estimate a minute.";
   if (!incomplete && low && high) {
-    const same = amount(low.minute) === amount(high.minute);
-    range = (same ? amount(low.minute) : amount(low.minute) + "–" + amount(high.minute)) + "/min";
+    const same = minuteAmount(low.minute) === minuteAmount(high.minute);
+    range = (same ? minuteAmount(low.minute) : minuteAmount(low.minute) + "–" + minuteAmount(high.minute)) + "/min";
     explanation = same ? "Estimated for one minute of conversation." :
       "Lower when " + low.name + " speaks most, higher when " + high.name + " does.";
   }

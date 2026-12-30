@@ -32,7 +32,7 @@ function exampleWarnings(source: FlowSource): ReviewFinding[] {
 export function useReviewFixture(scenario: ReviewScenario | undefined) {
   const [retried, setRetried] = useState(false);
   return (source: FlowSource, issues: SourceIssue[]) =>
-    exampleReview(scenario, source, issues, previewCost(source, scenario === "partial"), retried, () => setRetried(true));
+    exampleReview(scenario, source, issues, previewCost(source, scenario), retried, () => setRetried(true));
 }
 
 function exampleReview(scenario: ReviewScenario | undefined, source: FlowSource, issues: SourceIssue[],
@@ -43,7 +43,7 @@ function exampleReview(scenario: ReviewScenario | undefined, source: FlowSource,
   return {
     ...report, cost, warnings,
     summary: reviewSummary(issues, warnings),
-    initialTab: scenario === "cost" || scenario === "partial" ? "cost" : "all",
+    initialTab: ["cost", "partial", "unknown", "free", "noSpeechPrices"].includes(scenario ?? "") ? "cost" : "all",
     initialOpen: !["editor", "live", "rejection"].includes(scenario ?? ""),
     status: scenario === "loading" ? "loading" : scenario === "failure" && !retried ? "unavailable" : "ready",
     onRetry,
