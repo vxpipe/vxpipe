@@ -50,6 +50,100 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     assert_receive {:vxpipe_stt_audio, ^ingress, _, %{payload: <<8>>}, _}
   end
 
+  for change <- [
+        :initial,
+        :unrelated,
+        :replacement,
+        :epoch,
+        :explicit,
+        :activity,
+        :policy,
+        :interval,
+        :uncontrolled,
+        :pending_policy
+      ] do
+    @tag :readiness_binding
+    test "readiness verifies the recognizer when #{change} binding arrives during inspection" do
+      verify_concurrent_binding(unquote(change))
+    end
+  end
+
+  defp verify_concurrent_binding(change) do
+    agent = if change == :activity, do: "part-agent"
+    {capability, transport} = start_capability([], agent)
+    ingress = start_ingress(capability, input_admission: :closed, activity_agent_id: agent)
+    policy = snapshot(0, ["part-human", "part-agent"], %{}, true)
+    changed = %{policy | revision: 1, effective: %{policy.effective | record_audio: false}}
+    assert {:ok, audio_revision} = Snapshot.prepare(changed, policy)
+    provider_policy = if change == :interval, do: audio_revision, else: policy
+    assert :ok = Enforcer.apply(capability, provider_policy, 500)
+    assert :ok = Enforcer.apply(ingress, policy, 500)
+    unless change == :uncontrolled, do: :ok = Ingress.enable_source_cutover(ingress)
+    if change == :pending_policy, do: :ok = Ingress.close(ingress)
+    assert :ok = Ingress.prepare_track(ingress, @track)
+    connect_transport(capability, transport)
+    assert {:ok, binding} = SpeechToText.input_binding(capability)
+    generation = binding.allocation_generation
+    assert is_reference(generation)
+
+    if change == :replacement,
+      do: :ok = Ingress.bind_native_generation(ingress, make_ref(), binding.source_intervals)
+
+    assert {:ok, resources} = Ingress.readiness_resources(ingress)
+
+    if change == :explicit,
+      do: assert({:ok, ^resources} = Ingress.readiness_resources(ingress, binding.resource))
+
+    supervisor = start_supervised!({Task.Supervisor, []})
+    :ok = :sys.suspend(capability)
+    :erlang.trace(ingress, true, [:send])
+
+    task =
+      try do
+        task =
+          Task.Supervisor.async(supervisor, fn ->
+            case change do
+              :explicit -> Ingress.readiness_resources(ingress, binding.resource)
+              :initial -> Ingress.readiness(ingress)
+              _other -> Ingress.readiness_resources(ingress)
+            end
+          end)
+
+        assert_receive {:trace, ^ingress, :send, {_, {:ok, %{native_generation: _}}}, _}, 1_000
+        change_during_read(ingress, change, generation, audio_revision)
+        task
+      after
+        :erlang.trace(ingress, false, [:send])
+        :sys.resume(capability)
+      end
+
+    if change == :initial do
+      [input, _provider] = resources
+      assert {:ok, ^input, :ready} = Task.await(task)
+      assert {:ok, ^resources} = Ingress.readiness_resources(ingress)
+    else
+      assert {:error, :unavailable} = Task.await(task)
+    end
+  end
+
+  defp change_during_read(ingress, :pending_policy, _generation, audio_revision) do
+    assert :ok = Enforcer.apply(ingress, audio_revision, 500)
+  end
+
+  defp change_during_read(ingress, change, generation, audio_revision) do
+    next = if change == :unrelated, do: make_ref(), else: generation
+
+    assert :ok =
+             Ingress.bind_native_generation(ingress, next, %{
+               speech_to_text: 0,
+               input: 0,
+               output: 0
+             })
+
+    if change == :epoch, do: :ok = Ingress.open(ingress, make_ref())
+    if change == :policy, do: :ok = Enforcer.apply(ingress, audio_revision, 500)
+  end
+
   test "prepares the STT handoff before microphone release without replaying held audio" do
     {capability, transport} = start_capability()
     ingress = start_ingress(capability, input_admission: :closed)

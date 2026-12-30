@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
 
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.Media.Ingress.AudioOrigin
-  alias Vxpipe.CallEngine.MediaPolicy.Snapshot
+  alias Vxpipe.CallEngine.MediaPolicy.{Snapshot, SpeechToTextDemand}
   alias Vxpipe.CallEngine.Readiness.Resource
 
   def media_format(ingress) do
@@ -114,6 +114,10 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
       activity_agent_id: state.activity_agent_id,
       audio_origin: state.audio_origin,
       native_generation: state.native_generation,
+      controlled_intervals:
+        if(state.source_cutover?,
+          do: SpeechToTextDemand.source_intervals(state.policy, state.identity.participant_id)
+        ),
       source_epoch: state.source_epoch,
       source_cutover_pending?: state.source_cutover_pending?,
       prepared_track: state.prepared_track,
@@ -137,15 +141,36 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
     with {:ok, binding} <- call(ingress, :readiness_binding),
          {:ok, provider} <- input_binding(binding, selection),
          :ok <- validate_interval(binding, provider, selection),
-         {:ok, ^binding} <- call(ingress, :readiness_binding) do
-      case validate_provider(binding, provider) do
-        :ok -> report(prepare_binding(binding, provider), provider)
-        {:error, _reason} -> {:ok, binding.resource, :failed, []}
+         {:ok, current} <- call(ingress, :readiness_binding),
+         true <- stable?(binding, current, provider, selection) do
+      case validate_provider(current, provider) do
+        :ok -> report(prepare_binding(current, provider), provider)
+        {:error, _reason} -> {:ok, current.resource, :failed, []}
       end
     else
       _unavailable_or_changed -> {:error, :unavailable}
     end
   end
+
+  defp stable?(same, same, _provider, _selection), do: true
+
+  # Connection can finish while readiness is reading the provider. Only
+  # accept installation of that very generation on the unchanged input.
+  defp stable?(
+         %{activity_agent_id: nil, controlled_intervals: intervals} = prior,
+         %{native_generation: generation} = current,
+         %{status: :ready, allocation_generation: expected, source_intervals: intervals},
+         :current
+       )
+       when is_reference(generation) and is_map(intervals) do
+    installing?(prior.native_generation, generation, expected) and
+      current == %{prior | native_generation: generation}
+  end
+
+  defp stable?(_, _, _, _), do: false
+
+  @doc false
+  def installing?(prior, current, expected), do: is_nil(prior) and current == expected
 
   defp input_binding(binding, :current), do: SpeechToText.input_binding(binding.capability)
 

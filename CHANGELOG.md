@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- A transfer can recover when caller recognition finishes connecting during
+  the microphone check.
 - A new agent can hear the caller while the previous speech agent finishes
   its transfer. Calls stay connected when the previous agent shuts down.
 - Callers can keep speaking to a speech agent when recording permissions
