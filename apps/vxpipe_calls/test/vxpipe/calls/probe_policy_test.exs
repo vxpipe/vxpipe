@@ -34,6 +34,44 @@ defmodule Vxpipe.Calls.ProbePolicyTest do
     [options: options, profile: profile, actor: principal, route: route.key, flow: flow]
   end
 
+  test "a SIP reservation never follows a route outside the approved account", c do
+    account = "ba8bf3c6-824b-42ca-86c7-b89d6be83624"
+    profile = Map.merge(c.profile, %{"participant" => account, "sip_extension" => "1001"})
+
+    for mismatch <- [
+          %{tenant_key: "another-tenant"},
+          %{service: "another-service"},
+          %{number: "another-account"}
+        ] do
+      options = Keyword.put(c.options, :flow_repository, {__MODULE__, {c.flow, mismatch}})
+      assert {:error, :probe_denied} = Calls.ProbeReservation.preview(c.actor, profile, options)
+      assert_received :route_resolved
+      refute_received :followed_route
+    end
+  end
+
+  def resolve_telephony_route({flow, mismatch}, {:tenant, tenant}, service, number) do
+    send(self(), :route_resolved)
+
+    route = %Calls.TelephonyRoute{
+      tenant_key: tenant,
+      service: service,
+      number: number,
+      flow_id: flow.flow_id,
+      flow_revision: flow.revision,
+      flow_publication_version: flow.publication.version,
+      participant_ref: "caller",
+      published_at: flow.published_at
+    }
+
+    {:ok, struct!(route, mismatch)}
+  end
+
+  def fetch_published_revision(_context, _tenant, _flow_id) do
+    send(self(), :followed_route)
+    {:error, :flow_not_published}
+  end
+
   test "only an approved pinned plan can be stored, capped, without further joins", c do
     options = Keyword.put(c.options, :diagnostic_profile, Map.put(c.profile, "revision", 2))
     assert {:error, :probe_denied} = Calls.prepare_call(c.actor, c.route, %{}, options)

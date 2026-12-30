@@ -4,6 +4,55 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
   alias Vxpipe.CallEngine.{CallInvocation, Flow, FlowCompiler}
   alias Vxpipe.CallEngine.Flow.CapabilityRequirements
 
+  test "legacy uses Fish input only on agents with delegated replies, including an override" do
+    source =
+      flow_source()
+      |> put_in([:defaults, :model_type], "speech_to_speech")
+      |> put_in([:participants, "agent", :transfers], ["specialist"])
+      |> put_in([:participants, "specialist"], %{
+        type: "agent",
+        prompt: "Help.",
+        capabilities: %{
+          speech_to_speech: %{
+            provider: "fish_audio",
+            model: "live-3",
+            options: %{voice: "1c8ce946e6c847e6a3b32a88cce2a1e4"}
+          }
+        }
+      })
+
+    assert {:ok, flow} = Flow.new(source, resource_id: "flow", revision: 1)
+    assert {:ok, sources, false} = CapabilityRequirements.transcript_choices(flow)
+    assert sources.entry_caller == "caller"
+    assert sources.caller == :human_stt
+    assert sources.outputs == %{"agent" => :sts, "specialist" => :sts}
+
+    native = update_in(source, [:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
+    assert {:ok, flow} = Flow.new(native, resource_id: "flow", revision: 2)
+    assert {:ok, %{caller: :sts}, true} = CapabilityRequirements.transcript_choices(flow)
+  end
+
+  test "a configured recognizer cannot mask an unresolved or unsupported speech model" do
+    for selection <- [nil, %{provider: "google", model: "test-input-only"}] do
+      source = flow_source() |> put_in([:defaults, :model_type], "speech_to_speech")
+      capabilities = source.defaults.capabilities
+
+      fields =
+        if selection,
+          do: Map.put(capabilities, :speech_to_speech, selection),
+          else: Map.delete(capabilities, :speech_to_speech)
+
+      assert {:ok, flow} =
+               Flow.new(put_in(source, [:defaults, :capabilities], fields),
+                 resource_id: "flow",
+                 revision: 1
+               )
+
+      assert {:error, :invalid_transcript_sources} =
+               CapabilityRequirements.transcript_choices(flow)
+    end
+  end
+
   test "inherited and explicit agent types resolve only the active response path" do
     for mode <- [nil, "llm", "speech_to_speech"] do
       source = flow_source()
@@ -600,7 +649,8 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
     assert %{required_by: [{"agent", :external}, {"agent", :input_stt}]} =
              CapabilityRequirements.transcripts(flow)
 
-    assert [%{details: %{"purpose" => "caller_recognition"}}] = Flow.model_issues(flow)
+    assert [%{details: %{"purpose" => "caller_recognition"}} = issue] = Flow.model_issues(flow)
+    assert Flow.stored_model_issue?(Vxpipe.CallEngine.Error.to_public(issue))
 
     autonomous = put_in(base, [:defaults, :capabilities, :speech_to_speech, :options], %{})
     assert {:ok, missing} = Flow.new(autonomous, resource_id: "flow", revision: 1)
@@ -638,7 +688,10 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
       assert requirements.required_by ==
                if(id == "test-audio-only", do: [{"agent", :input_stt}], else: [])
 
-      assert [%{details: %{"reason" => reason}}] = Flow.model_issues(flow)
+      assert [%{details: %{"reason" => reason}} = issue] = Flow.model_issues(flow)
+      serialized = Vxpipe.CallEngine.Error.to_public(issue)
+      assert Flow.stored_model_issue?(serialized)
+      refute Flow.stored_model_issue?(%{serialized | "message" => "Other issue"})
       assert reason =~ "agent speech recognition"
 
       assert {:error,

@@ -15,6 +15,7 @@ defmodule Vxpipe.Calls.Flows do
     FlowCredentials,
     FlowGuardrailIds,
     FlowKeySequence,
+    FlowPublicationIssues,
     FlowRevision,
     FlowVoiceRequirements,
     FlowVoiceSummaries,
@@ -122,12 +123,11 @@ defmodule Vxpipe.Calls.Flows do
            Repositories.call(repository, :fetch_revision, [tenant_key, flow_id, revision]),
          {:ok, flow} <- Flow.new(stored.source, resource_id: flow_id, revision: revision),
          {:ok, current, references} <- FlowCallerIds.check(flow, tenant_key, options) do
-      errors =
-        Enum.reject(stored.validation_errors, &FlowCallerIds.stored_issue?/1) ++
-          Enum.map(current, &Error.to_public/1)
+      errors = FlowPublicationIssues.refresh(flow, stored.validation_errors, current)
 
-      if errors != [] and errors == stored.validation_errors and references == %{} do
-        {:error, {:flow_not_publishable, errors}}
+      if errors != [] and references == %{} do
+        with :ok <- refresh_errors(repository, stored, references, errors),
+             do: {:error, {:flow_not_publishable, errors}}
       else
         publish_checked(repository, flow, stored, errors, references, options)
       end
@@ -149,7 +149,7 @@ defmodule Vxpipe.Calls.Flows do
            FlowCredentials.with_active(flow, stored.tenant_key, lock_options, fn ->
              identity = [stored.tenant_key, stored.flow_id, stored.revision]
 
-             with :ok <- refresh_errors(repository, identity, references, errors) do
+             with :ok <- refresh_errors(repository, stored, references, errors) do
                if errors == [],
                  do: Repositories.call(repository, :publish_revision, identity ++ [now(options)]),
                  else: {:ok, {:blocked, errors}}
@@ -162,10 +162,17 @@ defmodule Vxpipe.Calls.Flows do
     end
   end
 
-  defp refresh_errors(_repository, _identity, refs, _errors) when map_size(refs) == 0, do: :ok
+  defp refresh_errors(_repository, %{validation_errors: errors}, refs, errors)
+       when map_size(refs) == 0, do: :ok
 
-  defp refresh_errors(repository, identity, _refs, errors),
-    do: Repositories.call(repository, :update_validation_errors, identity ++ [errors])
+  defp refresh_errors(repository, stored, _references, errors) do
+    Repositories.call(repository, :update_validation_errors, [
+      stored.tenant_key,
+      stored.flow_id,
+      stored.revision,
+      errors
+    ])
+  end
 
   @spec resolve_route(String.t(), String.t(), keyword()) ::
           {:ok, ParticipantRoute.t()} | {:error, term()}
@@ -185,9 +192,13 @@ defmodule Vxpipe.Calls.Flows do
     with :ok <- telephony_scope(scope),
          true <- is_binary(service) and byte_size(service) > 0,
          true <- is_binary(number) and byte_size(number) > 0,
-         {:ok, repository} <- Repositories.fetch(options, :flow_repository) do
-      Repositories.call(repository, :resolve_telephony_route, [scope, service, number])
+         {:ok, repository} <- Repositories.fetch(options, :flow_repository),
+         {:tenant, tenant} = scope,
+         {:ok, %{tenant_key: ^tenant, service: ^service, number: ^number} = route} <-
+           Repositories.call(repository, :resolve_telephony_route, [scope, service, number]) do
+      {:ok, route}
     else
+      {:ok, _mismatch} -> {:error, :route_unavailable}
       false -> {:error, :invalid_telephony_route}
       {:error, _reason} = error -> error
     end
@@ -516,7 +527,7 @@ defmodule Vxpipe.Calls.Flows do
   end
 
   defp validate_draft(flow, tenant_key, options) do
-    errors = Enum.map(Flow.model_issues(flow), &Error.to_public/1)
+    errors = FlowPublicationIssues.model_errors(flow)
 
     with {:ok, duration} <-
            validate_support(

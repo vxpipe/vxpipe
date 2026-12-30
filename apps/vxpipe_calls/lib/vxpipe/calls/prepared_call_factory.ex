@@ -8,14 +8,27 @@ defmodule Vxpipe.Calls.PreparedCallFactory do
     FlowCallerIds,
     FlowCredentials,
     FlowRevision,
+    FlowPublication,
+    PublishedFlow,
     PreparedCall,
     PublicId
   }
 
+  @doc "Prepare against the exact published event. Its version is outside the encoded plan."
+  def build_published(%FlowRevision{} = revision, variables, transport, options) do
+    with {:ok, policy} <- PublishedFlow.policy(revision),
+         do: prepare(revision, variables, transport, options, policy, revision.publication)
+  end
+
+  @doc "Build an unpublished call, including isolated previews, with the current draft rules."
   @spec build(FlowRevision.t(), map(), :web | :telephony, keyword()) ::
           {:ok, PreparedCall.t()} | {:error, term()}
   def build(%FlowRevision{} = revision, initial_variables, transport, options)
       when is_map(initial_variables) and transport in [:web, :telephony] and is_list(options) do
+    prepare(revision, initial_variables, transport, options, FlowPublication.current(), nil)
+  end
+
+  defp prepare(revision, initial_variables, transport, options, policy, publication) do
     with {:ok, flow} <-
            Flow.new(revision.source,
              resource_id: revision.flow_id,
@@ -24,18 +37,26 @@ defmodule Vxpipe.Calls.PreparedCallFactory do
          {:ok, flow} <- outgoing_destination(flow, Keyword.get(options, :outgoing_to)),
          :ok <- FlowCredentials.check(flow, revision.tenant_key, options),
          {:ok, references} <- FlowCallerIds.prepare(flow, revision.tenant_key, options),
-         {:ok, plan} <- compile(flow, revision, initial_variables, transport, options),
+         {:ok, plan} <- compile(flow, revision, initial_variables, transport, options, policy),
+         :ok <- verify_publication(publication, plan),
          {:ok, plan} <- Vxpipe.Calls.DataRequestPolicy.pin(flow, revision, plan, options),
          :ok <- FlowCallerIds.verify_plan(plan, references),
          {:ok, plan} <- FlowCredentials.pin(flow, plan, options),
          {:ok, plan} <- Vxpipe.CallEngine.prepare_call_audio(plan, options) do
       plan = Vxpipe.Calls.ProbePolicy.pin(plan, options)
-      {:ok, prepared_call(plan, revision.routes, initial_variables, options)}
+      call = prepared_call(plan, revision.routes, initial_variables, options)
+      {:ok, %{call | flow_publication_version: publication && publication.version}}
     end
   end
 
+  defp verify_publication(nil, _plan), do: :ok
+  defp verify_publication(event, plan), do: PublishedFlow.verify(event, plan)
+
   @doc "Compiles locally for a saved revision, without provider inventory or audio requests."
-  def compile(flow, revision, initial_variables, transport, options) do
+  def compile(flow, revision, initial_variables, transport, options),
+    do: compile(flow, revision, initial_variables, transport, options, FlowPublication.current())
+
+  defp compile(flow, revision, initial_variables, transport, options, policy) do
     with {:ok, invocation} <- invocation(revision, initial_variables, transport, options) do
       CallPlanCompiler.compile(
         flow,
@@ -44,7 +65,8 @@ defmodule Vxpipe.Calls.PreparedCallFactory do
           options,
           :agent_protocol,
           Map.get(revision.compiled_metadata, "agent_protocol")
-        )
+        ),
+        policy
       )
     end
   end

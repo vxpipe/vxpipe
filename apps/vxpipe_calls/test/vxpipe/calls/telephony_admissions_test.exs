@@ -35,10 +35,97 @@ defmodule Vxpipe.Calls.TelephonyAdmissionsTest do
 
     assert {:ok, draft} = Calls.save_flow(tenant.key, flow_input(), options)
 
-    assert {:ok, _published} =
+    assert {:ok, published} =
              Calls.publish_flow(tenant.key, draft.flow_id, 1, options)
 
-    %{tenant: tenant, options: options}
+    %{tenant: tenant, options: options, published: published}
+  end
+
+  test "a carrier retry survives republication between route and revision reads", c do
+    event = incoming_event()
+    scope = {:tenant, c.tenant.key}
+    id = c.published.flow_id
+    {TestMemoryRepository, repo} = c.options[:flow_repository]
+
+    claim = fn incoming, options ->
+      Calls.claim_incoming_telephony(scope, "primary-phone", incoming, options)
+    end
+
+    assert {:ok, first} = claim.(event, c.options)
+    assert first.call.flow_publication_version == 1
+    [stale] = c.published.telephony_routes
+    source = put_in(flow_input(), [:participants, "assistant", :prompt], "Next version.")
+
+    assert {:ok, _} = Calls.save_flow(c.tenant.key, source, Keyword.put(c.options, :flow_id, id))
+    assert {:ok, _} = Calls.publish_flow(c.tenant.key, id, 2, c.options)
+    assert {:ok, latest} = Calls.publish_flow(c.tenant.key, id, 1, c.options)
+    [current] = latest.telephony_routes
+    assert current.flow_publication_version == 3
+
+    retry = fn incoming, second, extra ->
+      reads = :counters.new(1, [])
+
+      resolve = fn ->
+        :counters.add(reads, 1, 1)
+        if :counters.get(reads, 1) == 1, do: stale, else: second
+      end
+
+      options = Keyword.put(c.options, :flow_repository, {__MODULE__, {repo, resolve}})
+      result = claim.(incoming, Keyword.merge(options, extra))
+      {result, :counters.get(reads, 1)}
+    end
+
+    assert {{:duplicate, ^first}, 2} = retry.(event, current, [])
+
+    assert {{:duplicate, ^first}, 2} =
+             retry.(%{event | provider_event_id: "new-delivery"}, current, [])
+
+    assert {{:error, :telephony_leg_conflict}, 2} =
+             retry.(%{event | provider_call_session_id: "other-session"}, current, [])
+
+    assert {{:error, :flow_publication_changed}, 2} = retry.(event, stale, [])
+
+    for extra <- [[diagnostic_profile: %{}], [expected_flow_publication_version: 1]] do
+      assert {{:error, :flow_publication_changed}, 1} = retry.(event, current, extra)
+    end
+
+    for other <- [
+          %{current | tenant_key: "another-tenant"},
+          %{current | service: "another-service"},
+          %{current | number: "+15550009999"}
+        ] do
+      assert {{:error, :route_unavailable}, 2} = retry.(event, other, [])
+    end
+
+    assert Agent.get(repo, &(map_size(&1.calls) == 1))
+  end
+
+  def resolve_telephony_route({_repo, resolve}, _scope, _service, _number), do: {:ok, resolve.()}
+
+  def fetch_published_revision({repo, _resolve}, tenant, flow_id),
+    do: TestMemoryRepository.fetch_published_revision(repo, tenant, flow_id)
+
+  test "a superseded phone route cannot claim the event or the leg", context do
+    %{tenant: tenant, options: options, published: published} = context
+    source = put_in(flow_input(), [:participants, "assistant", :prompt], "Next version.")
+    id = published.flow_id
+    assert {:ok, next} = Calls.save_flow(tenant.key, source, Keyword.put(options, :flow_id, id))
+
+    racing =
+      Keyword.put(options, :call_id_generator, fn ->
+        assert {:ok, _} = Calls.publish_flow(tenant.key, id, next.revision, options)
+        Vxpipe.Calls.PublicId.uuid()
+      end)
+
+    event = incoming_event()
+    scope = {:tenant, tenant.key}
+
+    assert {:error, :flow_publication_changed} =
+             Calls.claim_incoming_telephony(scope, "primary-phone", event, racing)
+
+    assert {:ok, claim} = Calls.claim_incoming_telephony(scope, "primary-phone", event, options)
+    assert claim.call.flow_revision == next.revision
+    assert claim.call.flow_publication_version == 2
   end
 
   test "atomically claims one incoming provider leg for the pinned published flow",

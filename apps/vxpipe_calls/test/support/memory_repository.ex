@@ -1,7 +1,7 @@
 defmodule Vxpipe.Calls.TestMemoryRepository do
   use Agent
 
-  alias Vxpipe.Calls.TelephonyAdmissionClaim
+  alias Vxpipe.Calls.{FlowPublication, TelephonyAdmissionClaim, TestMemoryFlowPublications}
 
   def start_link(_options) do
     Agent.start_link(fn ->
@@ -10,7 +10,7 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
         keys: %{},
         flows: %{},
         next_flow_id: 1,
-        published_specs: %{},
+        publications: %{},
         routes: %{},
         telephony_routes: [],
         voice_summaries: %{},
@@ -172,32 +172,24 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
             kept_keys
           )
 
-        {{:ok, %{revision | routes: routes}},
-         %{
-           state
-           | flows: flows,
-             voice_summaries: summaries,
-             routes: Map.merge(state.routes, route_records),
-             telephony_routes: state.telephony_routes ++ revision.telephony_routes
-         }}
+        next = %{
+          state
+          | flows: flows,
+            voice_summaries: summaries,
+            routes: Map.merge(state.routes, route_records),
+            telephony_routes: state.telephony_routes ++ revision.telephony_routes
+        }
+
+        {TestMemoryFlowPublications.fetch(next, key, revision.revision), next}
       end
     end)
   end
 
   def fetch_revision(agent, tenant_key, flow_id, revision_number) do
-    Agent.get(agent, fn state ->
-      with {:ok, revisions} <- Map.fetch(state.flows, {tenant_key, flow_id}),
-           {:ok, revision} <- Map.fetch(revisions, revision_number) do
-        routes = routes_for(state, tenant_key, flow_id, revision_number)
-
-        telephony_routes =
-          telephony_routes_for(state, tenant_key, flow_id, revision_number)
-
-        {:ok, %{revision | routes: routes, telephony_routes: telephony_routes}}
-      else
-        :error -> {:error, :not_found}
-      end
-    end)
+    Agent.get(
+      agent,
+      &TestMemoryFlowPublications.fetch(&1, {tenant_key, flow_id}, revision_number)
+    )
   end
 
   def fetch_voice_summaries(agent, tenant_key, flow_id),
@@ -214,22 +206,7 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
       )
 
   def fetch_published_revision(agent, tenant_key, flow_id) do
-    selected =
-      Agent.get(agent, fn state ->
-        case Map.fetch(state.flows, {tenant_key, flow_id}) do
-          :error ->
-            {:error, :not_found}
-
-          {:ok, _revisions} ->
-            case Map.fetch(state.published_specs, {tenant_key, flow_id}) do
-              {:ok, revision} -> {:ok, revision}
-              :error -> {:error, :flow_not_published}
-            end
-        end
-      end)
-
-    with {:ok, revision} <- selected,
-         do: fetch_revision(agent, tenant_key, flow_id, revision)
+    Agent.get(agent, &TestMemoryFlowPublications.published(&1, {tenant_key, flow_id}))
   end
 
   def fetch_call_by_key(agent, tenant, key), do: fetch_outgoing_by_key(agent, tenant, key)
@@ -310,6 +287,9 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
           existing ->
             {{:error, :idempotency_conflict}, state}
 
+          not TestMemoryFlowPublications.current?(state, call) ->
+            {{:error, :flow_publication_changed}, state}
+
           Map.has_key?(state.calls, {call.tenant_key, call.id}) ->
             {{:error, :call_id_conflict}, state}
 
@@ -333,85 +313,24 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
     end)
   end
 
-  def publish_revision(agent, tenant_key, flow_id, revision_number, published_at) do
-    Agent.get_and_update(agent, fn state ->
-      with {:ok, revisions} <- Map.fetch(state.flows, {tenant_key, flow_id}),
-           {:ok, revision} <- Map.fetch(revisions, revision_number) do
-        routes =
-          Map.new(state.routes, fn {route_key, route} ->
-            same_flow? =
-              route.tenant_key == tenant_key and route.flow_id == flow_id
-
-            route =
-              cond do
-                same_flow? and route.flow_revision == revision_number ->
-                  %{route | published_at: published_at}
-
-                same_flow? ->
-                  %{route | published_at: nil}
-
-                true ->
-                  route
-              end
-
-            {route_key, route}
-          end)
-
-        telephony_routes =
-          Enum.map(state.telephony_routes, fn route ->
-            same_flow? =
-              route.tenant_key == tenant_key and route.flow_id == flow_id
-
-            cond do
-              same_flow? and route.flow_revision == revision_number ->
-                %{route | published_at: published_at}
-
-              same_flow? ->
-                %{route | published_at: nil}
-
-              true ->
-                route
-            end
-          end)
-
-        published = %{revision | published_at: revision.published_at || published_at}
-
-        flows =
-          Map.put(
-            state.flows,
-            {tenant_key, flow_id},
-            Map.put(revisions, revision_number, published)
-          )
-
-        result_routes =
-          routes_for(%{state | routes: routes}, tenant_key, flow_id, revision_number)
-
-        result_telephony_routes =
-          telephony_routes_for(
-            %{state | telephony_routes: telephony_routes},
-            tenant_key,
-            flow_id,
-            revision_number
-          )
-
-        {{:ok,
-          %{
-            published
-            | routes: result_routes,
-              telephony_routes: result_telephony_routes
-          }},
-         %{
-           state
-           | flows: flows,
-             published_specs:
-               Map.put(state.published_specs, {tenant_key, flow_id}, revision_number),
-             routes: routes,
-             telephony_routes: telephony_routes
-         }}
-      else
-        :error -> {{:error, :not_found}, state}
-      end
-    end)
+  def publish_revision(
+        agent,
+        tenant_key,
+        flow_id,
+        revision_number,
+        published_at,
+        writer \\ FlowPublication.current()
+      ) do
+    Agent.get_and_update(
+      agent,
+      &TestMemoryFlowPublications.publish(
+        &1,
+        {tenant_key, flow_id},
+        revision_number,
+        published_at,
+        writer
+      )
+    )
   end
 
   def resolve_route(agent, tenant_key, route_key) do
@@ -445,6 +364,9 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
   def insert_prepared_call(agent, call, token) do
     Agent.get_and_update(agent, fn state ->
       cond do
+        not TestMemoryFlowPublications.current?(state, call) ->
+          {{:error, :flow_publication_changed}, state}
+
         Map.has_key?(state.calls, {call.tenant_key, call.id}) ->
           {{:error, :call_id_conflict}, state}
 
@@ -474,38 +396,45 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
   end
 
   defp claim_telephony(agent, claim, authorize) do
-    Agent.get_and_update(agent, fn state ->
-      event_key =
-        {claim.call.tenant_key, claim.service_id, claim.provider, claim.provider_event_id}
+    event_key = {claim.call.tenant_key, claim.service_id, claim.provider, claim.provider_event_id}
 
-      leg_key =
-        {claim.call.tenant_key, claim.service_id, claim.provider, claim.provider_call_leg_id}
+    leg_key =
+      {claim.call.tenant_key, claim.service_id, claim.provider, claim.provider_call_leg_id}
 
-      case {
-        Map.fetch(state.telephony_event_claims, event_key),
-        Map.fetch(state.telephony_leg_claims, leg_key)
-      } do
-        {{:ok, existing}, _leg} ->
-          if TelephonyAdmissionClaim.same_leg?(existing, claim) do
-            {{:duplicate, current_claim(state, existing)}, state}
-          else
-            {{:error, :telephony_leg_conflict}, state}
-          end
+    existing = &existing_claim(&1, event_key, leg_key, claim)
 
-        {:error, {:ok, existing}} ->
-          if TelephonyAdmissionClaim.same_leg?(existing, claim) do
-            {{:duplicate, current_claim(state, existing)}, state}
-          else
-            {{:error, :telephony_leg_conflict}, state}
-          end
+    with :none <- Agent.get(agent, existing),
+         {:ok, :authorized} <- authorize.() do
+      Agent.get_and_update(agent, fn state ->
+        case existing.(state) do
+          :none -> claim_if_current(state, event_key, leg_key, claim)
+          previous -> {previous, state}
+        end
+      end)
+    end
+  end
 
-        {:error, :error} ->
-          case authorize.() do
-            {:ok, :authorized} -> insert_incoming_claim(state, event_key, leg_key, claim)
-            {:error, _reason} = error -> {error, state}
-          end
-      end
-    end)
+  defp existing_claim(state, event_key, leg_key, claim) do
+    existing =
+      Map.get(state.telephony_event_claims, event_key) ||
+        Map.get(state.telephony_leg_claims, leg_key)
+
+    cond do
+      is_nil(existing) ->
+        :none
+
+      TelephonyAdmissionClaim.same_leg?(existing, claim) ->
+        {:duplicate, current_claim(state, existing)}
+
+      true ->
+        {:error, :telephony_leg_conflict}
+    end
+  end
+
+  defp claim_if_current(state, event_key, leg_key, claim) do
+    if TestMemoryFlowPublications.current?(state, claim.call),
+      do: insert_incoming_claim(state, event_key, leg_key, claim),
+      else: {{:error, :flow_publication_changed}, state}
   end
 
   def mark_incoming_telephony_started(agent, claim, incarnation_id, started_at) do
@@ -660,25 +589,6 @@ defmodule Vxpipe.Calls.TestMemoryRepository do
         {:error, _reason} = error -> {error, state}
       end
     end)
-  end
-
-  defp routes_for(state, tenant_key, flow_id, revision_number) do
-    state.routes
-    |> Map.values()
-    |> Enum.filter(fn route ->
-      route.tenant_key == tenant_key and route.flow_id == flow_id and
-        route.flow_revision == revision_number
-    end)
-    |> Enum.sort_by(& &1.participant_ref)
-  end
-
-  defp telephony_routes_for(state, tenant_key, flow_id, revision_number) do
-    state.telephony_routes
-    |> Enum.filter(fn route ->
-      route.tenant_key == tenant_key and route.flow_id == flow_id and
-        route.flow_revision == revision_number
-    end)
-    |> Enum.sort_by(& &1.participant_ref)
   end
 
   defp match_scope?(route, {:tenant, tenant_key}), do: route.tenant_key == tenant_key

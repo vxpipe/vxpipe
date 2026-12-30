@@ -6,15 +6,43 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
   alias Vxpipe.CallEngine.Speech.ResponsePath
 
   def transcripts(%Flow{} = flow) do
-    agents =
-      for {key, %{kind: :agent} = agent} <- flow.participants do
-        {speech, _path} =
-          response_binding(agent.capabilities, flow.default_capabilities, :speech_to_speech, key)
+    TranscriptRequirements.resolve(
+      transcript_agents(flow),
+      flow.default_capabilities.speech_to_text
+    )
+  end
 
-        {key, model_type(agent, flow), speech}
-      end
+  @doc "Return the selected sources and whether every agent already uses them under legacy rules."
+  def transcript_choices(%Flow{} = flow) do
+    agents = transcript_agents(flow)
 
-    TranscriptRequirements.resolve(agents, flow.default_capabilities.speech_to_text)
+    requirements =
+      TranscriptRequirements.resolve(agents, flow.default_capabilities.speech_to_text)
+
+    if TranscriptRequirements.supported?(requirements) do
+      sources =
+        Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources.new(flow.entry_caller, requirements)
+
+      {:ok, sources, Enum.all?(agents, &same_caller?(&1, requirements.caller))}
+    else
+      {:error, :invalid_transcript_sources}
+    end
+  end
+
+  defp same_caller?({_key, :llm, _}, _caller), do: true
+
+  defp same_caller?({_key, :speech_to_speech, speech}, caller) do
+    reply = :speech_to_speech |> ResponsePath.resolve(speech) |> ResponsePath.reply_source()
+    ResponsePath.caller_source(reply, caller == :human_stt) == caller
+  end
+
+  defp transcript_agents(flow) do
+    for {key, %{kind: :agent} = agent} <- flow.participants do
+      {speech, _path} =
+        response_binding(agent.capabilities, flow.default_capabilities, :speech_to_speech, key)
+
+      {key, model_type(agent, flow), speech}
+    end
   end
 
   def consumers(%Flow{} = flow, requirements \\ nil) do
@@ -270,13 +298,38 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     }
   end
 
+  @missing_purposes [:agent_reply, :guardrails, :caller_recognition, :staff_briefing, :opening]
+  @saved_purposes Enum.map(@missing_purposes, &Atom.to_string/1)
+  @missing_model "A required model is missing."
+  @blocked_output "This model requires agent speech recognition, which is not yet available."
+
+  def stored_model_issue?(%{
+        "code" => "missing_model_selection",
+        "message" => @missing_model,
+        "details" => %{"purpose" => purpose, "path" => [_ | _]}
+      }),
+      do: purpose in @saved_purposes
+
+  def stored_model_issue?(%{
+        "code" => "unsupported_call_plan",
+        "message" => @blocked_output,
+        "details" => %{
+          "purpose" => "agent_transcription",
+          "consumer" => key,
+          "path" => ["participants", key, "capabilities", "speech_to_text"]
+        }
+      })
+      when is_binary(key), do: true
+
+  def stored_model_issue?(_), do: false
+
   def missing_models(flow, requirements \\ nil) do
     requirements = requirements || transcripts(flow)
 
     issues =
       for %{status: :required, selection: nil, purpose: purpose} = use <-
             consumers(flow, requirements),
-          purpose in [:agent_reply, :guardrails, :caller_recognition, :staff_briefing, :opening] do
+          purpose in @missing_purposes do
         {path, reason} =
           case purpose do
             :staff_briefing ->
@@ -298,7 +351,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
                "Choose an Entry voice or set Call settings → Models → Text-to-Speech for the spoken opening."}
           end
 
-        Vxpipe.CallEngine.Error.new(:missing_model_selection, "A required model is missing.",
+        Vxpipe.CallEngine.Error.new(:missing_model_selection, @missing_model,
           details: missing_details(use, path, reason, requirements)
         )
       end
@@ -334,7 +387,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     for {key, :agent_stt} <- Enum.sort(outputs) do
       Vxpipe.CallEngine.Error.new(
         :unsupported_call_plan,
-        "This model requires agent speech recognition, which is not yet available.",
+        @blocked_output,
         details: %{
           "path" => ["participants", key, "capabilities", "speech_to_text"],
           "consumer" => key,

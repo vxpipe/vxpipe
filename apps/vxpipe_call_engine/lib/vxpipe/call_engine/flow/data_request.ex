@@ -32,6 +32,22 @@ defmodule Vxpipe.CallEngine.Flow.DataRequest do
           success_field: %{section: String.t(), variable: String.t()}
         }
 
+  @notice_error "The speech model cannot receive private notices."
+
+  def stored_model_issue?(%{
+        "code" => "unsupported_call_plan",
+        "message" => @notice_error,
+        "details" => %{"path" => path}
+      }) do
+    case path do
+      ["defaults", "capabilities", "speech_to_speech"] -> true
+      ["participants", key, "capabilities", "speech_to_speech"] when is_binary(key) -> true
+      _ -> false
+    end
+  end
+
+  def stored_model_issue?(_), do: false
+
   def model_issues(flow) do
     for {key, %{kind: :agent, tools: %{"data_request" => %{settings: %__MODULE__{}}}} = agent} <-
           Enum.sort(flow.participants),
@@ -43,7 +59,7 @@ defmodule Vxpipe.CallEngine.Flow.DataRequest do
 
       Vxpipe.CallEngine.Error.new(
         :unsupported_call_plan,
-        "The speech model cannot receive private notices.",
+        @notice_error,
         details: %{"path" => path, "reason" => reason}
       )
     end

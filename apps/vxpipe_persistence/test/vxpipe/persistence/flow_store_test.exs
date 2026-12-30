@@ -37,6 +37,174 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
     [tenant: tenant, options: options]
   end
 
+  test "publication preview, list and write agree for identical web and phone revisions",
+       %{tenant: tenant, options: options} do
+    alias Vxpipe.Persistence.{AdminStore, FlowPublications}
+
+    for input <- [flow_input(), phone_flow_input()] do
+      assert {:ok, draft} = Flows.save(tenant.key, input, options)
+      id = draft.flow_id
+      key = String.to_integer(id)
+
+      # A historical source previously validated by the hosted provider.
+      row = Repo.get_by!(FlowRevision, flow_id: key, revision: draft.revision)
+      source = live_three_source(row.source)
+      row = Repo.update!(Ecto.Changeset.change(row, source: source))
+      now = DateTime.utc_now()
+
+      publish = fn policy, second ->
+        FlowStore.publish_revision(
+          Repo,
+          tenant.key,
+          id,
+          draft.revision,
+          DateTime.add(now, second),
+          policy
+        )
+      end
+
+      assert {:ok, legacy} = publish.(:legacy, 0)
+      assert legacy.publication.version == 1
+      assert is_nil(legacy.publication.transcript_policy)
+      assert is_nil(legacy.publication.transcript_sources)
+
+      for {policy, expected} <- [legacy: false, selected: true] do
+        assert FlowPublications.read(Repo, key, policy).unpublished_changes == expected
+        assert {:ok, {_, rows, _}} = AdminStore.list_flows(Repo, tenant.key, 25, 0, policy)
+        assert Enum.find(rows, &(&1.id == id)).unpublished_changes == expected
+      end
+
+      assert {:ok, pinned} = publish.(:selected, 1)
+      assert pinned.publication.version == 2
+      assert pinned.publication.revision == legacy.revision
+      assert pinned.publication.transcript_policy == "selected"
+
+      assert pinned.publication.transcript_sources == %{
+               "entry_caller" => "caller",
+               "caller" => "human_stt",
+               "outputs" => %{"assistant" => "sts"}
+             }
+
+      assert Enum.map(pinned.publication.history, & &1.version) == [2, 1]
+      assert pinned.source == legacy.source
+      assert Repo.get!(FlowRevision, row.id) == row
+      refute pinned.publication.unpublished_changes
+
+      for policy <- [:selected, :legacy] do
+        assert {:ok, ^pinned} = publish.(policy, 2)
+        refute FlowPublications.read(Repo, key, policy).unpublished_changes
+        assert {:ok, {_, rows, _}} = AdminStore.list_flows(Repo, tenant.key, 25, 0, policy)
+        refute Enum.find(rows, &(&1.id == id)).unpublished_changes
+      end
+
+      for route <- pinned.routes ++ pinned.telephony_routes do
+        assert route.published_at == DateTime.add(now, 1)
+      end
+
+      assert {:ok, next} =
+               Flows.save(
+                 tenant.key,
+                 Map.put(input, :name, "Draft"),
+                 Keyword.put(options, :flow_id, id)
+               )
+
+      assert {:error, :publication_downgrade} =
+               FlowStore.publish_revision(
+                 Repo,
+                 tenant.key,
+                 id,
+                 next.revision,
+                 DateTime.add(now, 3),
+                 :legacy
+               )
+
+      assert {:ok, current} = FlowStore.fetch_published_revision(Repo, tenant.key, id)
+      assert current.publication.version == 2
+      assert current.publication.unpublished_changes
+      assert current.routes == pinned.routes
+      assert current.telephony_routes == pinned.telephony_routes
+    end
+  end
+
+  test "a missing or mismatched current event cannot be treated as an older legacy event", %{
+    tenant: tenant,
+    options: options
+  } do
+    assert {:ok, draft} = Flows.save(tenant.key, flow_input(), options)
+    id = draft.flow_id
+    key = String.to_integer(id)
+
+    assert {:ok, _} =
+             FlowStore.publish_revision(Repo, tenant.key, id, 1, DateTime.utc_now(), :legacy)
+
+    assert {:ok, _} =
+             Flows.save(
+               tenant.key,
+               Map.put(flow_input(), :name, "Second"),
+               Keyword.put(options, :flow_id, id)
+             )
+
+    assert {:ok, _} =
+             FlowStore.publish_revision(Repo, tenant.key, id, 2, DateTime.utc_now(), :legacy)
+
+    first = Repo.get_by!(FlowRevision, flow_id: key, revision: 1)
+
+    for sql <- [
+          "UPDATE flow_publications SET flow_revision_id = $2 WHERE flow_id = $1 AND version = 2",
+          "DELETE FROM flow_publications WHERE flow_id = $1 AND version = 2 AND flow_revision_id = $2"
+        ] do
+      assert %{num_rows: 1} = Repo.query!(sql, [key, first.id])
+
+      for writer <- [:legacy, :selected] do
+        assert {:error, :invalid_publication} =
+                 FlowStore.publish_revision(Repo, tenant.key, id, 2, DateTime.utc_now(), writer)
+      end
+
+      assert Vxpipe.Persistence.FlowPublications.read(Repo, key).unpublished_changes
+    end
+  end
+
+  defp live_three_source(source) do
+    source
+    |> put_in(["defaults", "model_type"], "speech_to_speech")
+    |> put_in(["defaults", "capabilities", "speech_to_speech"], %{
+      "provider" => "fish_audio",
+      "model" => "live-3",
+      "options" => %{"voice" => "1c8ce946e6c847e6a3b32a88cce2a1e4"}
+    })
+  end
+
+  test "an old incomplete live revision cannot republish or change its publication", %{
+    tenant: tenant,
+    options: options
+  } do
+    source = update_in(flow_input(), [:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
+    assert {:ok, draft} = Flows.save(tenant.key, source, options)
+    assert [issue] = draft.validation_errors
+    id = draft.flow_id
+    number = draft.revision
+
+    # Simulate the prior validator having accepted this exact draft.
+    assert :ok = FlowStore.update_validation_errors(Repo, tenant.key, id, number, [])
+
+    assert {:ok, old} =
+             FlowStore.publish_revision(Repo, tenant.key, id, number, DateTime.utc_now())
+
+    assert old.validation_errors == []
+
+    assert {:error, {:flow_not_publishable, [^issue]}} =
+             Flows.publish(tenant.key, id, number, options)
+
+    assert {:ok, live} = FlowStore.fetch_published_revision(Repo, tenant.key, id)
+    assert live.validation_errors == [issue]
+    assert live.source == old.source
+    assert live.source_digest == old.source_digest
+    assert live.compiled_metadata == old.compiled_metadata
+    assert live.publication == old.publication
+    assert live.published_at == old.published_at
+    assert live.routes == old.routes
+  end
+
   test "only the last draft or publication releasing a URL starts its grace period", %{
     tenant: tenant,
     options: options

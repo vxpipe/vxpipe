@@ -1,7 +1,7 @@
 defmodule Vxpipe.Calls.ProbeReservation do
   @moduledoc "Checks a private PBX route without creating or dialing a call."
   alias Vxpipe.CallEngine.Telephony.AsteriskAccount
-  alias Vxpipe.Calls.{Flows, PreparedCallFactory, ProbePolicy}
+  alias Vxpipe.Calls.{Flows, PreparedCallFactory, ProbePolicy, PublishedFlow}
 
   def preview(actor, profile, options) do
     tenant = actor.tenant_key
@@ -10,22 +10,21 @@ defmodule Vxpipe.Calls.ProbeReservation do
     with true <- AsteriskAccount.valid_id?(id),
          true <- AsteriskAccount.extension?(profile["sip_extension"]),
          true <- registered_extension?(profile, tenant, id, options),
-         {:ok, route} <-
-           Flows.resolve_telephony_route(
-             {:tenant, tenant},
-             AsteriskAccount.service(id),
-             id,
-             options
-           ),
+         {:ok, route} <- resolve_route(tenant, id, options),
          true <-
            route.flow_id == profile["flow_id"] and route.flow_revision == profile["revision"],
-         {:ok, revision} <- Flows.fetch(tenant, route.flow_id, route.flow_revision, options),
-         {:ok, call} <- PreparedCallFactory.build(revision, %{}, :telephony, options),
-         :ok <- ProbePolicy.check(actor, id, call.plan, profile) do
+         {:ok, revision} <- PublishedFlow.for_route(route, options),
+         {:ok, call} <- PreparedCallFactory.build_published(revision, %{}, :telephony, options),
+         :ok <- ProbePolicy.check(actor, id, call.plan, profile),
+         {:ok, ^route} <- resolve_route(tenant, id, options) do
       {:ok, call}
     else
       _ -> {:error, :probe_denied}
     end
+  end
+
+  defp resolve_route(tenant, id, options) do
+    Flows.resolve_telephony_route({:tenant, tenant}, AsteriskAccount.service(id), id, options)
   end
 
   defp registered_extension?(

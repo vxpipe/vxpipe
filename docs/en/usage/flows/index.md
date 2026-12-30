@@ -41,10 +41,15 @@ They are allocated by the server and are not editable slugs or UUIDs. Flow names
 display labels and need not be unique. Every lookup remains tenant-scoped.
 
 Saving updates the working draft without changing the published version number.
-**Publish** creates the next version for changed content and updates its incoming
-routes. Publishing unchanged content keeps the live version and routes. A
-prepared/running call remains pinned to its original immutable source revision.
-Saving or publishing never dials a phone number.
+**Publish** checks the saved revision against the current model requirements.
+For example, an older draft might need a caller recognizer after you add a
+transfer to an agent that requires one. If a model is missing, choose it and
+save the draft again. The current live version keeps serving calls.
+
+Publishing a change creates the next version and updates its incoming routes.
+Repeating the same publication keeps the version, date and routes. Calls that
+are already prepared or running keep their original version. Saving or
+publishing never dials a phone number.
 
 The editor and list show **v6 Published** or **v6 · Unpublished changes**, and
 **Draft** before the first publication. Unsaved browser edits are marked separately.

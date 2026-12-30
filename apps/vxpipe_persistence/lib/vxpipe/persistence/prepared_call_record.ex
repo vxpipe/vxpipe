@@ -11,6 +11,7 @@ defmodule Vxpipe.Persistence.PreparedCallRecord do
       public_id: call.id,
       tenant_id: tenant.id,
       flow_revision_id: revision.id,
+      flow_publication_version: call.flow_publication_version,
       participant_routes: call.participant_routes,
       entry_caller: call.entry_caller,
       entry_receiver: call.entry_receiver,
@@ -39,6 +40,7 @@ defmodule Vxpipe.Persistence.PreparedCallRecord do
       incarnation_id: call.incarnation_id,
       terminal_reason: call.terminal_reason
     })
+    |> Ecto.Changeset.validate_required([:flow_publication_version])
     |> validate_replay(call.plan)
   end
 
@@ -59,13 +61,15 @@ defmodule Vxpipe.Persistence.PreparedCallRecord do
   @spec load(Call.t(), {struct(), struct(), struct()}) ::
           {:ok, PreparedCall.t()} | {:error, term()}
   def load(call, {tenant, flow, revision}) do
-    with {:ok, plan} <- ResolvedPlanCodec.decode(call.resolved_plan) do
+    with {:ok, plan} <- ResolvedPlanCodec.decode(call.resolved_plan),
+         :ok <- stored_version(call.flow_publication_version, plan) do
       {:ok,
        %PreparedCall{
          id: call.public_id,
          tenant_key: tenant.key,
          flow_id: Integer.to_string(flow.id),
          flow_revision: revision.revision,
+         flow_publication_version: call.flow_publication_version,
          schema_version: revision.schema_version,
          participant_routes: call.participant_routes,
          entry_caller: call.entry_caller,
@@ -100,4 +104,8 @@ defmodule Vxpipe.Persistence.PreparedCallRecord do
        }}
     end
   end
+
+  defp stored_version(nil, %{transcript_policy: nil, transcript_sources: nil}), do: :ok
+  defp stored_version(version, _) when is_integer(version) and version > 0, do: :ok
+  defp stored_version(_, _), do: {:error, :invalid_stored_call_plan}
 end

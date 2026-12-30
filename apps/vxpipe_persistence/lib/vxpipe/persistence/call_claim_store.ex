@@ -4,9 +4,8 @@ defmodule Vxpipe.Persistence.CallClaimStore do
   import Ecto.Query
   alias Ecto.Multi
   alias Vxpipe.Calls.PreparedCall
-  alias Vxpipe.Persistence.{FlowId, PreparedCallRecord}
+  alias Vxpipe.Persistence.{PreparedCallRecord, PublicationAdmission}
   alias Vxpipe.Persistence.Schema.Call
-  alias Vxpipe.Persistence.Schema.FlowRevision, as: StoredRevision
 
   def fetch_by_key(repo, tenant_key, key) when is_binary(key) do
     query =
@@ -35,16 +34,29 @@ defmodule Vxpipe.Persistence.CallClaimStore do
   defp insert(repo, call, authorize) do
     multi =
       Multi.new()
-      |> Multi.run(:selection, fn repo, _changes -> selection(repo, call) end)
+      |> Multi.run(:selection, fn repo, _changes ->
+        PublicationAdmission.select_revision(repo, call)
+      end)
       |> Multi.run(:credentials, fn _repo, _changes -> authorize.() end)
+      |> Multi.run(:publication, fn repo, %{selection: selection} ->
+        PublicationAdmission.confirm(repo, selection, call)
+      end)
       |> Multi.insert(:call, fn %{selection: {tenant, _flow, revision}} ->
         PreparedCallRecord.changeset(call, tenant, revision)
       end)
 
     case repo.transaction(multi) do
-      {:ok, %{call: stored, selection: selection}} -> PreparedCallRecord.load(stored, selection)
-      {:error, :call, changeset, _changes} -> insertion_error(repo, call, changeset)
-      {:error, _operation, reason, _changes} -> {:error, reason}
+      {:ok, %{call: stored, selection: selection}} ->
+        PreparedCallRecord.load(stored, selection)
+
+      {:error, :publication, :flow_publication_changed, _changes} ->
+        existing_after_conflict(repo, call, :flow_publication_changed)
+
+      {:error, :call, changeset, _changes} ->
+        insertion_error(repo, call, changeset)
+
+      {:error, _operation, reason, _changes} ->
+        {:error, reason}
     end
   end
 
@@ -60,24 +72,6 @@ defmodule Vxpipe.Persistence.CallClaimStore do
 
   defp admissible?(_call), do: false
 
-  defp selection(repo, call) do
-    query =
-      from(revision in StoredRevision,
-        join: flow in assoc(revision, :flow),
-        join: tenant in assoc(flow, :tenant),
-        where:
-          tenant.key == ^call.tenant_key and
-            flow.id == ^FlowId.database_id(call.flow_id) and
-            revision.revision == ^call.flow_revision,
-        select: {tenant, flow, revision}
-      )
-
-    case repo.one(query) do
-      nil -> {:error, :flow_revision_not_found}
-      selection -> {:ok, selection}
-    end
-  end
-
   defp insertion_error(repo, call, changeset) do
     idempotency_conflict? =
       Enum.any?(changeset.errors, fn
@@ -86,20 +80,26 @@ defmodule Vxpipe.Persistence.CallClaimStore do
       end)
 
     if idempotency_conflict? do
-      case fetch_by_key(repo, call.tenant_key, call.idempotency_key) do
-        {:ok, %{idempotency_digest: digest} = existing} when digest == call.idempotency_digest ->
-          {:duplicate, existing}
-
-        {:ok, _existing} ->
-          {:error, :idempotency_conflict}
-
-        {:error, _reason} ->
-          {:error, :call_insert_failed}
-      end
+      existing_after_conflict(repo, call, :call_insert_failed)
     else
       if Enum.any?(changeset.errors, fn {_field, {_message, metadata}} ->
            Keyword.get(metadata, :constraint) == :unique
          end), do: {:error, :call_id_conflict}, else: {:error, :call_insert_failed}
+    end
+  end
+
+  defp existing_after_conflict(_repo, %{idempotency_key: nil}, fallback), do: {:error, fallback}
+
+  defp existing_after_conflict(repo, call, fallback) do
+    case fetch_by_key(repo, call.tenant_key, call.idempotency_key) do
+      {:ok, %{idempotency_digest: digest} = existing} when digest == call.idempotency_digest ->
+        {:duplicate, existing}
+
+      {:ok, _existing} ->
+        {:error, :idempotency_conflict}
+
+      {:error, _reason} ->
+        {:error, fallback}
     end
   end
 end

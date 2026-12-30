@@ -9,6 +9,7 @@ defmodule Vxpipe.Calls.Admissions do
     JoinToken,
     PreparedCall,
     PreparedCallFactory,
+    PublishedFlow,
     ProbePolicy,
     Principal,
     PublicId,
@@ -29,18 +30,10 @@ defmodule Vxpipe.Calls.Admissions do
          {:ok, flow_repository} <-
            Repositories.fetch(options, :flow_repository),
          {:ok, call_repository} <- Repositories.fetch(options, :call_repository),
-         {:ok, route} <-
-           Repositories.call(flow_repository, :resolve_route, [
-             principal.tenant_key,
-             participant_key
-           ]),
-         {:ok, revision} <-
-           Repositories.call(flow_repository, :fetch_revision, [
-             principal.tenant_key,
-             route.flow_id,
-             route.flow_revision
-           ]),
-         {:ok, call} <- PreparedCallFactory.build(revision, initial_variables, :web, options),
+         {:ok, route} <- web_route(flow_repository, principal.tenant_key, participant_key),
+         {:ok, revision} <- PublishedFlow.for_route(route, options),
+         {:ok, call} <-
+           PreparedCallFactory.build_published(revision, initial_variables, :web, options),
          :ok <- entry_caller(route.participant_ref, call.entry_caller),
          :ok <- ProbePolicy.validate(principal, participant_key, call, options),
          {:ok, token_pair} <-
@@ -55,6 +48,14 @@ defmodule Vxpipe.Calls.Admissions do
 
   def prepare(%Principal{}, _participant_key, _initial_variables, _options),
     do: {:error, :invalid_call_preparation}
+
+  defp web_route(repository, tenant, key) do
+    case Repositories.call(repository, :resolve_route, [tenant, key]) do
+      {:ok, %{tenant_key: ^tenant, key: ^key}} = match -> match
+      {:ok, _mismatch} -> {:error, :route_unavailable}
+      error -> error
+    end
+  end
 
   @spec fetch(String.t(), String.t(), keyword()) :: {:ok, PreparedCall.t()} | {:error, term()}
   def fetch(tenant_key, call_id, options \\ [])

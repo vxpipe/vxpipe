@@ -4,6 +4,117 @@ defmodule Vxpipe.Calls.FlowsTest do
   alias Vxpipe.Calls.{Administration, FlowAuthoring, Flows, InstallationOperator}
   alias Vxpipe.Calls.TestMemoryRepository
 
+  test "publication rechecks a saved Flow that predates a caller recognition requirement", %{
+    tenant: tenant,
+    options: options
+  } do
+    {TestMemoryRepository, repository} = options[:flow_repository]
+    input = update_in(flow_input(), [:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
+    assert {:ok, draft} = Flows.save(tenant.key, input, options)
+
+    assert [
+             %{
+               "code" => "missing_model_selection",
+               "details" => %{"purpose" => "caller_recognition"}
+             } = missing
+           ] = draft.validation_errors
+
+    assert :ok =
+             TestMemoryRepository.update_validation_errors(
+               repository,
+               tenant.key,
+               draft.flow_id,
+               draft.revision,
+               []
+             )
+
+    assert {:error, {:flow_not_publishable, [^missing]}} =
+             Flows.publish(tenant.key, draft.flow_id, draft.revision, options)
+
+    assert {:ok, same} = Flows.fetch(tenant.key, draft.flow_id, draft.revision, options)
+    assert same.source == draft.source
+    assert same.source_digest == draft.source_digest
+    assert same.validation_errors == [missing]
+    assert is_nil(same.published_at)
+
+    assert {:error, :flow_not_published} =
+             TestMemoryRepository.fetch_published_revision(repository, tenant.key, draft.flow_id)
+  end
+
+  @previous_issue %{
+    "code" => "missing_model_selection",
+    "message" => "A required model is missing.",
+    "details" => %{
+      "path" => ["defaults", "capabilities", "speech_to_text"],
+      "purpose" => "caller_recognition"
+    }
+  }
+
+  test "a stale model blocker must be cleared in storage before the draft goes live", %{
+    tenant: tenant,
+    options: options
+  } do
+    assert {:ok, draft} = Flows.save(tenant.key, flow_input(), options)
+    stored = %{draft | validation_errors: [@previous_issue]}
+    failing = Keyword.put(options, :flow_repository, {__MODULE__, stored})
+
+    assert {:error, :validation_update_failed} =
+             Flows.publish(tenant.key, draft.flow_id, draft.revision, failing)
+  end
+
+  def fetch_revision(stored, _, _, _), do: {:ok, stored}
+  def update_validation_errors(_, _, _, _, []), do: {:error, :validation_update_failed}
+
+  def publish_revision(_, _, _, _, _),
+    do: flunk("published without persisting the new validation result")
+
+  test "a stale model issue alone can clear, while an unrelated issue must still block publication",
+       %{
+         tenant: tenant,
+         options: options
+       } do
+    {TestMemoryRepository, repo} = options[:flow_repository]
+    assert {:ok, draft} = Flows.save(tenant.key, flow_input(), options)
+
+    stale = @previous_issue
+    unknown = %{stale | "message" => "Another kind of selection is required."}
+
+    unrelated = %{
+      "code" => "unsupported_call_plan",
+      "message" => "An unrelated draft condition.",
+      "details" => %{"path" => ["incoming_call"]}
+    }
+
+    assert :ok =
+             TestMemoryRepository.update_validation_errors(
+               repo,
+               tenant.key,
+               draft.flow_id,
+               draft.revision,
+               [stale, unknown, unrelated]
+             )
+
+    assert {:error, {:flow_not_publishable, [^unknown, ^unrelated]}} =
+             Flows.publish(tenant.key, draft.flow_id, draft.revision, options)
+
+    assert {:ok, blocked} = Flows.fetch(tenant.key, draft.flow_id, draft.revision, options)
+    assert blocked.validation_errors == [unknown, unrelated]
+
+    assert :ok =
+             TestMemoryRepository.update_validation_errors(
+               repo,
+               tenant.key,
+               draft.flow_id,
+               draft.revision,
+               [stale]
+             )
+
+    assert {:ok, live} = Flows.publish(tenant.key, draft.flow_id, draft.revision, options)
+    assert live.validation_errors == []
+    assert live.source == draft.source
+    assert live.revision == draft.revision
+  end
+
   test "save and fetch expose a single llm field and leave user data alone", %{
     tenant: tenant,
     options: options

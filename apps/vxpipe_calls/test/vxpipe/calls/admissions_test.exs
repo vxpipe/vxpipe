@@ -63,6 +63,43 @@ defmodule Vxpipe.Calls.AdmissionsTest do
     ]
   end
 
+  test "a mismatched repository route cannot redirect the authorized web request", c do
+    for route <- [
+          %{c.caller_route | tenant_key: "another-tenant"},
+          %{c.caller_route | key: "another-participant"}
+        ] do
+      options = Keyword.put(c.options, :flow_repository, {__MODULE__, route})
+      assert {:error, :route_unavailable} = prepare(%{c | options: options})
+    end
+
+    refute_received :followed_route
+    assert Agent.get(c.repository, &(map_size(&1.calls) == 0 and map_size(&1.tokens) == 0))
+  end
+
+  def resolve_route(route, _tenant, _key), do: {:ok, route}
+
+  def fetch_published_revision(_route, _tenant, _flow) do
+    send(self(), :followed_route)
+    {:error, :flow_not_published}
+  end
+
+  test "a web admission overtaken during compilation stores neither call nor join token", c do
+    id = c.caller_route.flow_id
+    source = put_in(flow_input(), [:participants, "assistant", :prompt], "Next version.")
+
+    assert {:ok, draft} =
+             Calls.save_flow(c.tenant.key, source, Keyword.put(c.options, :flow_id, id))
+
+    options =
+      Keyword.put(c.options, :call_id_generator, fn ->
+        assert {:ok, _} = Calls.publish_flow(c.tenant.key, id, draft.revision, c.options)
+        @call_id
+      end)
+
+    assert {:error, :flow_publication_changed} = prepare(%{c | options: options})
+    assert Agent.get(c.repository, &(map_size(&1.calls) == 0 and map_size(&1.tokens) == 0))
+  end
+
   test "prepares a pinned call and first single-use token without starting runtime work",
        context do
     initial_variables = %{"order" => %{"id" => "ORD-1042"}}
@@ -298,6 +335,7 @@ defmodule Vxpipe.Calls.AdmissionsTest do
              )
 
     assert claim.call.flow_revision == 1
+    assert claim.call.flow_publication_version == 1
     assert claim.call.plan.flow_revision == 1
     assert claim.call.plan.participants["assistant"].prompt == "Help the caller."
   end

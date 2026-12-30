@@ -22,7 +22,11 @@ defmodule Vxpipe.Calls.CallPlanCompiler do
              | :call_duration_settings_unavailable
              | :registries_unavailable
              | :mcp_catalog_unavailable}
-  def compile(flow, invocation, options) when is_list(options) do
+  def compile(flow, invocation, options) when is_list(options),
+    do: compile(flow, invocation, options, Vxpipe.Calls.FlowPublication.current())
+
+  @doc "Use only the policy read from a trusted publication or chosen for a draft."
+  def compile(flow, invocation, options, policy) when policy in [:legacy, :selected] do
     with {:ok, registries} <- registries(options),
          {:ok, duration_options} <-
            CallDurationSettings.compiler_options(invocation.tenant_id, options),
@@ -32,7 +36,8 @@ defmodule Vxpipe.Calls.CallPlanCompiler do
              flow,
              invocation,
              registries,
-             engine_options ++ duration_options ++ Keyword.take(options, [:draft_validation])
+             [transcript_policy: policy] ++
+               engine_options ++ duration_options ++ Keyword.take(options, [:draft_validation])
            ) do
       with {:ok, plan} <-
              Vxpipe.CallEngine.AgentProtocol.pin(plan, Keyword.get(options, :agent_protocol)),

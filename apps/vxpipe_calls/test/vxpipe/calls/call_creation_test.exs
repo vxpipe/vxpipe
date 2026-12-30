@@ -43,6 +43,71 @@ defmodule Vxpipe.Calls.CallCreationTest do
     }
   end
 
+  test "an overtaken publication read recovers an authorized winner by key and digest", c do
+    id = c.published.flow_id
+
+    request = fn key, variables, winner ->
+      options = Keyword.put(c.options, :flow_repository, {__MODULE__, {:overtaken, winner}})
+      Calls.claim_call(c.actor, c.tenant, id, variables, nil, key, options)
+    end
+
+    insert = fn key ->
+      assert {:ok, winner} = Calls.claim_call(c.actor, c.tenant, id, %{}, nil, key, c.options)
+      send(self(), {:winner, winner})
+    end
+
+    assert {:duplicate, duplicate} = request.("retry", %{}, fn -> insert.("retry") end)
+    assert_received {:winner, ^duplicate}
+
+    assert {:error, :idempotency_conflict} =
+             request.("conflict", %{"other" => "value"}, fn -> insert.("conflict") end)
+
+    assert {:error, :flow_publication_changed} = request.("missing", %{}, fn -> :ok end)
+    assert {:error, :flow_publication_changed} = request.(nil, %{}, fn -> :ok end)
+  end
+
+  test "a new publication cannot be paired with another revision's executable plan", c do
+    id = c.published.flow_id
+
+    assert {:ok, original} =
+             Vxpipe.Calls.PreparedCallFactory.build_published(c.published, %{}, :web, c.options)
+
+    changed = put_in(source(), [:participants, "assistant", :prompt], "Next version.")
+    current = publish(c.tenant, changed, Keyword.put(c.options, :flow_id, id))
+
+    swapped = %{
+      original
+      | flow_revision: current.revision,
+        flow_publication_version: current.publication.version
+    }
+
+    assert {:error, :flow_publication_changed} =
+             TestMemoryRepository.claim_call(c.repository, swapped, fn -> {:ok, :authorized} end)
+
+    assert :error = Calls.fetch_call(c.tenant, original.id, c.options)
+  end
+
+  test "an overtaken web claim leaves the idempotency key available for the new version", c do
+    id = c.published.flow_id
+    changed = put_in(source(), [:participants, "assistant", :prompt], "Next version.")
+    assert {:ok, next} = Calls.save_flow(c.tenant, changed, Keyword.put(c.options, :flow_id, id))
+
+    racing =
+      Keyword.put(c.options, :call_id_generator, fn ->
+        assert {:ok, _} = Calls.publish_flow(c.tenant, id, next.revision, c.options)
+        Vxpipe.Calls.PublicId.uuid()
+      end)
+
+    claim = fn opts ->
+      Calls.claim_call(c.actor, c.tenant, id, %{}, nil, "publication-race", opts)
+    end
+
+    assert {:error, :flow_publication_changed} = claim.(racing)
+    assert {:ok, saved} = claim.(c.options)
+    assert saved.flow_revision == next.revision
+    assert saved.flow_publication_version == 2
+  end
+
   test "web spec claims pin nested variables without issuing a token or starting the call", c do
     variables = %{"order" => %{"id" => "ORDER-1", "nested" => %{"count" => 2}}}
 
@@ -98,10 +163,11 @@ defmodule Vxpipe.Calls.CallCreationTest do
   end
 
   test "an internal expected publication rejects a changed revision before claiming a call", c do
-    updated =
-      publish(c.tenant, source(), Keyword.put(c.options, :flow_id, c.published.flow_id))
+    changed = put_in(source(), [:participants, "assistant", :prompt], "Next version.")
+    updated = publish(c.tenant, changed, Keyword.put(c.options, :flow_id, c.published.flow_id))
 
     assert updated.revision == 2
+    assert updated.publication.revision == 2
 
     options =
       Keyword.merge(c.options,
@@ -285,7 +351,11 @@ defmodule Vxpipe.Calls.CallCreationTest do
         {__MODULE__,
          {c.repository,
           fn ->
-            Calls.publish_flow(c.tenant, newer.flow_id, newer.revision, c.options)
+            assert {:ok, unchanged} =
+                     Calls.publish_flow(c.tenant, newer.flow_id, newer.revision, c.options)
+
+            assert unchanged.publication.version == c.published.publication.version
+            assert unchanged.publication.revision == 1
           end}}
       )
 
@@ -293,6 +363,12 @@ defmodule Vxpipe.Calls.CallCreationTest do
              Calls.claim_call(c.actor, c.tenant, c.published.flow_id, %{}, nil, nil, options)
 
     assert call.flow_revision == 1
+
+    changed = put_in(source(), [:participants, "assistant", :prompt], "Next version.")
+    latest = publish(c.tenant, changed, Keyword.put(c.options, :flow_id, newer.flow_id))
+    assert latest.publication.version == c.published.publication.version + 1
+    assert latest.publication.revision == 3
+
     assert {:ok, token} = Calls.issue_call_join_token(c.actor, c.tenant, call.id, nil, c.options)
     assert call.participant_routes[token.participant_key] == call.entry_caller
     assert token.participant_key in Enum.map(c.published.routes, & &1.key)
@@ -442,6 +518,11 @@ defmodule Vxpipe.Calls.CallCreationTest do
              Calls.issue_call_join_token(c.actor, c.tenant, call.id, key, options)
 
     refute_received :token_stored
+  end
+
+  def fetch_published_revision({:overtaken, winner}, _tenant, _id) do
+    winner.()
+    {:error, :flow_publication_changed}
   end
 
   def fetch_published_revision({repository, after_read}, tenant, id) do
