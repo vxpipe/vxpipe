@@ -129,6 +129,45 @@ defmodule Vxpipe.Persistence.FlowSaveTaskTest do
       assert_receive {:mix_shell, :info, [shown]}
       assert JSON.decode!(shown)["flow_definition"] == definition
     end
+
+    selected =
+      put_in(
+        live,
+        ["defaults", "capabilities", "speech_to_text"],
+        source()["defaults"]["capabilities"]["speech_to_text"]
+      )
+
+    File.write!(path, JSON.encode!(selected))
+    Save.run(args ++ ["--file", path])
+    assert_receive {:mix_shell, :info, [saved]}
+    assert %{"flow_id" => id, "validation_errors" => []} = JSON.decode!(saved)
+
+    assert {:ok, _old} =
+             FlowStore.publish_revision(
+               Repo,
+               tenant,
+               id,
+               1,
+               ~U[2026-01-01 00:00:00.000000Z],
+               :legacy
+             )
+
+    read = args ++ ["--flow-id", id, "--revision", "1"]
+    Mix.Tasks.Vxpipe.Flow.Publish.run(read)
+    assert_receive {:mix_shell, :info, [published]}
+    assert JSON.decode!(published)["published"]
+
+    assert {:ok,
+            %{publication: %{version: 2, transcript_sources: %{"caller" => "human_stt"}}} =
+              adopted} =
+             FlowStore.fetch_published_revision(Repo, tenant, id)
+
+    Mix.Tasks.Vxpipe.Flow.Publish.run(read)
+    assert_receive {:mix_shell, :info, [^published]}
+    assert {:ok, ^adopted} = FlowStore.fetch_published_revision(Repo, tenant, id)
+    Mix.Tasks.Vxpipe.Flow.Show.run(read)
+    assert_receive {:mix_shell, :info, [shown]}
+    assert JSON.decode!(shown)["flow_definition"] == selected
   end
 
   defp source do

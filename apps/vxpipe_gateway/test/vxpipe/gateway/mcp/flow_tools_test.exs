@@ -893,6 +893,81 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
            } = rejected["structuredContent"]["error"]
   end
 
+  for first <- [:http, :mcp] do
+    test "#{first} adopts a changed caller source once and repeat publication agrees across HTTP and MCP",
+         ctx do
+      base = "/api/tenants/#{ctx.tenant.key}/flows"
+      http = authoring_http(ctx)
+      session = initialize(ctx.endpoint)
+      {TestMemoryRepository, repo} = ctx.calls_options[:flow_repository]
+
+      flow =
+        source()
+        |> put_in(["defaults", "model_type"], "speech_to_speech")
+        |> put_in(["defaults", "capabilities", "speech_to_speech"], %{
+          "provider" => "fish_audio",
+          "model" => "live-3"
+        })
+        |> update_in(["defaults", "capabilities"], &Map.delete(&1, "text_to_speech"))
+
+      saved = http.(:post, base, %{"flow_definition" => flow})
+      assert saved.status == 201
+
+      assert %{"flow_id" => id, "revision" => 1, "validation_errors" => []} =
+               JSON.decode!(saved.resp_body)["flow"]
+
+      assert {:ok, _} =
+               TestMemoryRepository.publish_revision(
+                 repo,
+                 ctx.tenant.key,
+                 id,
+                 1,
+                 ~U[2026-01-01 00:00:00.000000Z],
+                 :legacy
+               )
+
+      publish = fn
+        :http ->
+          response = http.(:post, base <> "/" <> id <> "/revisions/1/publish", %{})
+          assert response.status == 200
+          assert %{"publication" => %{"version" => 2}} = JSON.decode!(response.resp_body)["flow"]
+
+        :mcp ->
+          assert %{"isError" => false, "structuredContent" => %{"published_revision" => 1}} =
+                   invoke(ctx.endpoint, session, 2, "publish_flow_revision", %{
+                     tenant_key: ctx.tenant.key,
+                     flow_id: id,
+                     revision: 1
+                   })
+                   |> result()
+      end
+
+      publish.(unquote(first))
+
+      assert {:ok,
+              %{publication: %{version: 2, transcript_sources: %{"caller" => "human_stt"}}} =
+                adopted} =
+               TestMemoryRepository.fetch_published_revision(repo, ctx.tenant.key, id)
+
+      publish.(if unquote(first) == :http, do: :mcp, else: :http)
+
+      assert {:ok, ^adopted} =
+               TestMemoryRepository.fetch_published_revision(repo, ctx.tenant.key, id)
+
+      assert %{
+               "structuredContent" => %{
+                 "publication" => %{"version" => 2, "unpublished_changes" => false},
+                 "flow_definition" => ^flow
+               }
+             } =
+               invoke(ctx.endpoint, session, 3, "get_flow", %{
+                 tenant_key: ctx.tenant.key,
+                 flow_id: id
+               })
+               |> result()
+    end
+  end
+
   test "HTTP and MCP save and return both model issues and reject a malformed inactive voice",
        ctx do
     source =
@@ -904,32 +979,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
 
     base = "/api/tenants/#{ctx.tenant.key}/flows"
 
-    browser_actor = %{
-      ctx.actor
-      | credential_kind: :browser_session,
-        session_public_id: "33333333-3333-4333-8333-333333333333",
-        oauth_grant_public_id: nil,
-        delegation: nil
-    }
-
-    opts = [
-      enabled: true,
-      browser_auth: {__MODULE__, {:browser, browser_actor}},
-      calls_options: ctx.calls_options
-    ]
-
-    opts =
-      Vxpipe.Gateway.HTTP.Endpoint.init(
-        flow_reads: opts,
-        flow_authoring:
-          Keyword.put(opts, :backend, {Vxpipe.Gateway.FlowAuthoring, ctx.calls_options})
-      )
-
-    http = fn method, path, body ->
-      conn(method, path, JSON.encode!(body))
-      |> put_req_header("content-type", "application/json")
-      |> Vxpipe.Gateway.HTTP.Endpoint.call(opts)
-    end
+    http = authoring_http(ctx)
 
     saved = http.(:post, base, %{"flow_definition" => source})
     assert saved.status == 201
@@ -1083,6 +1133,21 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
 
   def with_active(_owner, _tenant, _requirements, operation), do: operation.()
 
+  def resolve(_, tenant, "fish_audio", "default") do
+    {:ok,
+     %Calls.ResolvedProviderCredential{
+       credential: %Calls.ProviderCredential{
+         id: "credential-1",
+         tenant_key: tenant,
+         owner: {:tenant, tenant},
+         provider: "fish_audio",
+         name: "default",
+         auth_kind: "api_key"
+       },
+       payload: %{"api_key" => "private-sentinel"}
+     }}
+  end
+
   def resolve(_, tenant, "morse_code_api", "speech") do
     {:ok,
      %Calls.ResolvedProviderCredential{
@@ -1140,6 +1205,35 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
   end
 
   def list(_owner, _tenant), do: {:ok, []}
+
+  defp authoring_http(ctx) do
+    browser_actor = %{
+      ctx.actor
+      | credential_kind: :browser_session,
+        session_public_id: "33333333-3333-4333-8333-333333333333",
+        oauth_grant_public_id: nil,
+        delegation: nil
+    }
+
+    opts = [
+      enabled: true,
+      browser_auth: {__MODULE__, {:browser, browser_actor}},
+      calls_options: ctx.calls_options
+    ]
+
+    opts =
+      Vxpipe.Gateway.HTTP.Endpoint.init(
+        flow_reads: opts,
+        flow_authoring:
+          Keyword.put(opts, :backend, {Vxpipe.Gateway.FlowAuthoring, ctx.calls_options})
+      )
+
+    fn method, path, body ->
+      conn(method, path, JSON.encode!(body))
+      |> put_req_header("content-type", "application/json")
+      |> Vxpipe.Gateway.HTTP.Endpoint.call(opts)
+    end
+  end
 
   defp source,
     do: %{
