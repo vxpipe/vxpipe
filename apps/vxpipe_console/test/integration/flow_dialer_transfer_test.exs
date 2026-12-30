@@ -3,6 +3,7 @@ defmodule Vxpipe.Console.Integration.FlowDialerTransferTest do
   import Vxpipe.Console.Test.FlowDialer
   import Vxpipe.Console.Test.FlowDialerBrowser
   import Vxpipe.Console.Test.FlowDialerPhone
+  alias Vxpipe.CallEngine
   alias Vxpipe.CallEngine.TestTextToSpeechTransport, as: Voice
   alias Vxpipe.Console.FlowDialerJSON
   alias Vxpipe.Gateway.{Dialer, TelnyxFixture, TestTelephonySocket}
@@ -20,21 +21,8 @@ defmodule Vxpipe.Console.Integration.FlowDialerTransferTest do
   end
 
   test "only the staff phone can accept the private briefing and reconcile key six", ctx do
-    %{run: run, client: client, channel: channel, request: request, dial: dial, leg: leg} =
-      ring(ctx)
-
-    assert :ok = OutgoingLeg.dispatch(leg, event(:answered), 2_000)
-    socket = open_phone(ctx, run, dial)
-
-    assert_receive {:test_tts_control, voice, speak}, 4_000
-    assert %{"type" => "Speak", "text" => text} = JSON.decode!(speak)
-    assert text =~ @notice
-    assert text =~ "Please press 1"
-    assert_receive {:test_tts_control, ^voice, flush}, 2_000
-    assert %{"type" => "Flush"} = JSON.decode!(flush)
-
-    assert {:ok, %{attachment: %{admission: :transfer_preparation}}} =
-             MediaSupervisor.snapshot(dial.leg_id)
+    {%{run: run, client: client, channel: channel, request: request, dial: dial}, socket, voice} =
+      begin_briefing(ctx)
 
     send_digit(socket, 50)
     refute_bridged(ctx, run, request, dial)
@@ -136,17 +124,38 @@ defmodule Vxpipe.Console.Integration.FlowDialerTransferTest do
   test "a busy destination fails the transfer once and preserves the caller menu", ctx do
     %{run: run, request: request, leg: leg} = ring(ctx)
     assert :ok = OutgoingLeg.dispatch(leg, event(:ended, end_reason: :busy), 2_000)
-    assert %{status: :failed} = result = settled(ctx, run.id, request)
-    assert {:ok, ^result} = Dialer.press(ctx.scope, run.id, request, ctx.options)
+    assert_caller_recovers(ctx, run, request)
+  end
 
-    {:ok, %{media: :connected, activation_id: active}} =
-      Dialer.status(ctx.scope, run.id, ctx.options)
+  test "staff hanging up during the private notice returns control to the caller menu", ctx do
+    {%{run: run, request: request, leg: leg, dial: dial}, _socket, _voice} = begin_briefing(ctx)
+    assert {:ok, %{connection: staff}} = MediaSupervisor.snapshot(dial.leg_id)
+    ref = Process.monitor(staff)
+    assert :ok = OutgoingLeg.dispatch(leg, event(:ended, end_reason: :hangup), 2_000)
+    assert_receive {:DOWN, ^ref, :process, ^staff, _}, 3_000
+    assert_caller_recovers(ctx, run, request)
+  end
 
-    assert {:ok, %{status: :applied}} =
-             Dialer.press(ctx.scope, run.id, press(run, active, 3, "1"), ctx.options)
+  test "losing staff media leaves the caller connected until the accepted phone hangs up", ctx do
+    {%{run: run, request: request, dial: dial, leg: leg}, socket, voice} = begin_briefing(ctx)
+    complete_notice(voice)
+    await_ready(dial)
+    send_digit(socket, 100)
+    assert %{status: :applied} = settled(ctx, run.id, request)
 
-    {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
-    await(ctx, run.id, :ended)
+    assert {:ok, %{connection: staff, attachment: %{admission: :main}}} =
+             MediaSupervisor.snapshot(dial.leg_id)
+
+    ref = Process.monitor(staff)
+    :ok = GenServer.stop(socket)
+    assert_receive {:DOWN, ^ref, :process, ^staff, _}, 3_000
+    assert {:ok, room_ref} = CallEngine.monitor_room(ctx.tenant, run.room_id, run.incarnation_id)
+    assert {:ok, _} = Dialer.renew(ctx.scope, run.id, ctx.options)
+    assert {:ok, %{media: :connected}} = Dialer.status(ctx.scope, run.id, ctx.options)
+    assert :ok = OutgoingLeg.dispatch(leg, event(:ended, end_reason: :hangup), 2_000)
+    assert_receive {:DOWN, ^room_ref, :process, _, {:shutdown, :remote_hangup}}, 3_000
+    assert %{run: %{reason: :remote_ended}} = await(ctx, run.id, :ended)
+    assert_private(ctx, run)
     refute_received {:test_telephony_dial, _}
   end
 
@@ -233,6 +242,36 @@ defmodule Vxpipe.Console.Integration.FlowDialerTransferTest do
 
     assert Repo.get!(DialerTransfer, dial.leg_id).run_id == run.run_id
     Map.merge(call, %{request: request, dial: dial, leg: leg, pressed_at: pressed_at})
+  end
+
+  defp begin_briefing(ctx) do
+    %{run: run, request: request, dial: dial, leg: leg} = call = ring(ctx)
+    assert :ok = OutgoingLeg.dispatch(leg, event(:answered), 2_000)
+    socket = open_phone(ctx, run, dial)
+    assert_receive {:test_tts_control, voice, speak}, 4_000
+    assert %{"type" => "Speak", "text" => text} = JSON.decode!(speak)
+    assert text =~ @notice
+    assert text =~ "Please press 1"
+    assert_receive {:test_tts_control, ^voice, flush}, 2_000
+    assert %{"type" => "Flush"} = JSON.decode!(flush)
+    refute_bridged(ctx, run, request, dial)
+    {call, socket, voice}
+  end
+
+  defp assert_caller_recovers(ctx, run, request) do
+    assert %{status: :failed} = result = settled(ctx, run.id, request)
+    assert {:ok, ^result} = Dialer.press(ctx.scope, run.id, request, ctx.options)
+
+    assert {:ok, %{media: :connected, activation_id: active}} =
+             Dialer.status(ctx.scope, run.id, ctx.options)
+
+    assert {:ok, %{status: :applied}} =
+             Dialer.press(ctx.scope, run.id, press(run, active, 3, "1"), ctx.options)
+
+    assert_private(ctx, run)
+    assert {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
+    await(ctx, run.id, :ended)
+    refute_received {:test_telephony_dial, _}
   end
 
   defp assert_private(ctx, run) do
