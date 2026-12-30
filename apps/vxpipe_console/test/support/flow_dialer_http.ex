@@ -8,22 +8,9 @@ defmodule Vxpipe.Console.Test.FlowDialerHTTP do
   @endpoint Vxpipe.Console.Endpoint
 
   def mounted(ctx) do
+    use_identity()
     mount = @endpoint.config(:gateway_mount)
-    dependencies = Application.get_env(:vxpipe_identity, :dependencies)
-
-    on_exit(fn ->
-      Phoenix.Config.put(@endpoint, :gateway_mount, mount)
-
-      if dependencies,
-        do: Application.put_env(:vxpipe_identity, :dependencies, dependencies),
-        else: Application.delete_env(:vxpipe_identity, :dependencies)
-    end)
-
-    Application.put_env(:vxpipe_identity, :dependencies, %{
-      users: IdentityUserStore,
-      roles: IdentityRoleStore,
-      sessions: IdentitySessionStore
-    })
+    on_exit(fn -> Phoenix.Config.put(@endpoint, :gateway_mount, mount) end)
 
     Phoenix.Config.put(
       @endpoint,
@@ -34,6 +21,22 @@ defmodule Vxpipe.Console.Test.FlowDialerHTTP do
     )
 
     ctx
+  end
+
+  def use_identity do
+    dependencies = Application.get_env(:vxpipe_identity, :dependencies)
+
+    on_exit(fn ->
+      if dependencies,
+        do: Application.put_env(:vxpipe_identity, :dependencies, dependencies),
+        else: Application.delete_env(:vxpipe_identity, :dependencies)
+    end)
+
+    Application.put_env(:vxpipe_identity, :dependencies, %{
+      users: IdentityUserStore,
+      roles: IdentityRoleStore,
+      sessions: IdentitySessionStore
+    })
   end
 
   def endpoint(ctx, operation),
