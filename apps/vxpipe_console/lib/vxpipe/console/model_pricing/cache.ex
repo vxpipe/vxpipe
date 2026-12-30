@@ -7,7 +7,8 @@ defmodule Vxpipe.Console.ModelPricing.Cache do
 
   alias Vxpipe.Console.ModelPricing.Feed
 
-  @interval :timer.hours(1)
+  @lifetime :timer.hours(24)
+  @retry :timer.hours(1)
 
   def child_spec(options) do
     %{id: Keyword.fetch!(options, :name), start: {__MODULE__, :start_link, [options]}}
@@ -35,6 +36,9 @@ defmodule Vxpipe.Console.ModelPricing.Cache do
       table: :ets.new(name, [:named_table, :protected, read_concurrency: true]),
       source: Keyword.fetch!(options, :source),
       fetch: Keyword.get(options, :fetch, &Feed.fetch/2),
+      now: Keyword.get(options, :now, &DateTime.utc_now/0),
+      checked_at: nil,
+      timer: nil,
       etag: nil
     }
 
@@ -44,22 +48,38 @@ defmodule Vxpipe.Console.ModelPricing.Cache do
 
   @impl true
   def handle_info(:refresh, state) do
-    etag =
-      case fetch(state) do
-        {:ok, prices, tag} ->
-          :ets.insert(state.table, {:prices, prices})
-          tag
+    if state.timer, do: Process.cancel_timer(state.timer)
 
-        :not_modified when is_binary(state.etag) ->
-          state.etag
+    case remaining(state) do
+      delay when delay > 0 -> schedule(state, delay)
+      _ -> refresh(state)
+    end
+  end
 
-        _ ->
-          :ets.delete(state.table, :prices)
-          nil
-      end
+  defp remaining(%{checked_at: nil}), do: 0
 
-    Process.send_after(self(), :refresh, @interval)
-    {:noreply, %{state | etag: etag}, :hibernate}
+  defp remaining(state) do
+    @lifetime - max(DateTime.diff(state.now.(), state.checked_at, :millisecond), 0)
+  end
+
+  defp refresh(state) do
+    case fetch(state) do
+      {:ok, prices, tag} ->
+        :ets.insert(state.table, {:prices, prices})
+        schedule(%{state | etag: tag, checked_at: state.now.()}, @lifetime)
+
+      :not_modified when is_binary(state.etag) ->
+        schedule(%{state | checked_at: state.now.()}, @lifetime)
+
+      _ ->
+        :ets.delete(state.table, :prices)
+        schedule(%{state | etag: nil, checked_at: nil}, @retry)
+    end
+  end
+
+  defp schedule(state, delay) do
+    timer = Process.send_after(self(), :refresh, delay)
+    {:noreply, %{state | timer: timer}, :hibernate}
   end
 
   defp fetch(state) do

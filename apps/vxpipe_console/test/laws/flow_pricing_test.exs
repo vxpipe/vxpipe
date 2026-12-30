@@ -38,6 +38,16 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(clear(v), expects: not fresh(:unavailable, v))
   end
 
+  # Age in whole milliseconds since the last accepted 200 or 304.
+  def due?(available, age), do: not available or age >= 86_400_000
+
+  laws "a valid response excludes another request for a full day" do
+    law(cold(), expects: due?(false, 0))
+    law(first_hour(), expects: not due?(true, 3_600_000))
+    law(before_day(), expects: not due?(true, 86_399_999))
+    law(day(), expects: due?(true, 86_400_000))
+  end
+
   # For one speech-to-speech agent, hold any shared caller rate fixed.
   def speech_minute(voice, needs_llm, llm), do: voice and (not needs_llm or llm)
 

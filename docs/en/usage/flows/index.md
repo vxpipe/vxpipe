@@ -102,8 +102,8 @@ even during a test call.
 
 Console checks [models.dev](https://models.dev/experimental/v2.0/api.json?type=chat,decision)
 for language and Decisions rates and the [Vxpipe directory](https://directory.vxpipe.com/v1/pricing.json)
-for speech rates. It refreshes each source hourly. The editor loads the latest
-available prices when you open a flow. Editing the flow recalculates the preview
+for speech rates. Console caches each source for at least 24 hours. The editor
+loads the latest cached prices when you open a flow. Edits recalculate the preview
 locally. Prices stay out of saved drafts, and neither source receives your flow.
 
 The low and high estimates assume the least or most expensive agent handles
