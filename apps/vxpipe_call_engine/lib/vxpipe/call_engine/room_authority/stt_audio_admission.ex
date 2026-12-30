@@ -50,6 +50,21 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
     end
   end
 
+  def controlled_source(state, id) do
+    case selected_source(state, id) do
+      {:ok,
+       %{
+         controlled_stt?: true,
+         source_control?: true,
+         speech_to_text: %{capability: _, ingress: _}
+       } = connection, _agent} ->
+        {:ok, connection}
+
+      _ ->
+        :error
+    end
+  end
+
   defp selected_source(
          %State{participant_transfer_runtime: %{plan: plan}} = state,
          connection_id

@@ -38,9 +38,21 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.NativeInput do
     current = Map.fetch!(state.connections, connection_id)
     start? = selected?(current.participant_id, state)
     demanded? = demanded?(state, current.participant_id)
-    if start?, do: send(connection.pid, {:vxpipe_startup_speech, connection.room_monitor})
-    update_cutover(state, old_generation, not (start? and demanded?))
+    wait? = wait_for_input?(start?, demanded?, is_map(state.source_cutover.retained_input))
+    state = update_cutover(state, old_generation, not wait?)
+
+    if start? do
+      send(connection.pid, {:vxpipe_startup_speech, connection.room_monitor})
+      put_in(state.source_cutover.stt_replacement, :requested)
+    else
+      state
+    end
   end
+
+  # An undemanded recognizer needs no provider session, but the retained
+  # microphone still has to attach before the transfer can verify it.
+  @doc false
+  def wait_for_input?(selected?, demanded?, retained?), do: selected? and (demanded? or retained?)
 
   defp update_cutover(%State{source_cutover: %{}} = state, old_generation, ready?) do
     update_in(state.source_cutover, fn cutover ->

@@ -584,6 +584,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ConnectionLifecycle do
         speech_to_text_monitors: speech_to_text_monitors
     }
 
+    state = STSSourceCutover.recognizer_bound(state, command.connection_id, capability, ingress)
     :ok = Vxpipe.CallEngine.RoomAuthority.DataInput.rebind(state)
     _ = STTAudioAdmission.synchronize(state, command.connection_id)
 

@@ -19,8 +19,8 @@
   the microphone check.
 - A new agent can hear the caller while the previous speech agent finishes
   its transfer. Calls stay connected when the previous agent shuts down.
-- Callers can keep speaking to a speech agent when recording permissions
-  change or the last transcript recipient leaves.
+- Callers can keep speaking when recording permissions change or the last
+  transcript recipient leaves, including after a transfer from a speech agent.
 - Transfers to staff and agents now wait for the caller's microphone to
   reconnect before reporting success.
 - Calls can resume after a transfer to a speech agent that handles turn

@@ -280,12 +280,32 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
           end)
         end
 
-        assert :ok = send_acceptance(staff, "staff-accept", attempt)
-        await_sideband(staff, "transfer.active", 5_000)
+        CallEngine.TestMorseTransferRoom.with_delayed_tool_receipt(source, fn ->
+          assert :ok = send_acceptance(staff, "staff-accept", attempt)
+          await_sideband(staff, "transfer.active", 5_000)
+
+          await_transfer_progress(
+            client,
+            "completed",
+            nil,
+            System.monotonic_time(:millisecond) + 5_000
+          )
+
+          refute_received {:DOWN, ^monitor, :process, ^source, _reason}
+        end)
+
         staff
+      else
+        await_transfer_progress(
+          client,
+          "completed",
+          nil,
+          System.monotonic_time(:millisecond) + 5_000
+        )
+
+        nil
       end
 
-    await_transfer_progress(client, "completed", nil, System.monotonic_time(:millisecond) + 5_000)
     assert_receive {:DOWN, ^monitor, :process, ^source, _reason}, 2_000
 
     if held do
@@ -302,6 +322,24 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
       ingress = input.ingress
       assert %{opening_input_admission: :open, source_epoch: epoch} = :sys.get_state(ingress)
       assert is_reference(epoch)
+
+      if live? and not is_nil(staff) do
+        restriction = Map.fetch!(plan.participants, "observer")
+        policy = current.media_policy_authority
+
+        assert {:ok, restricted} =
+                 CallEngine.MediaPolicy.Authority.admit(policy, restriction.participant_id)
+
+        refute restricted.effective.save_transcripts
+
+        fresh =
+          await_microphone_epoch(ingress, epoch, System.monotonic_time(:millisecond) + 3_000)
+
+        assert {:ok, _} =
+                 CallEngine.MediaPolicy.Authority.leave(policy, restriction.participant_id)
+
+        await_microphone_epoch(ingress, fresh, System.monotonic_time(:millisecond) + 3_000)
+      end
     end
 
     drain_audio(client)
@@ -309,6 +347,22 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
     if staff, do: drain_audio(staff)
     client = send_morse(client, "E")
     assert :ok = await_tone(staff || client, 700, 3_000)
+  end
+
+  defp await_microphone_epoch(ingress, previous, deadline) do
+    case :sys.get_state(ingress) do
+      %{opening_input_admission: :open, source_epoch: epoch}
+      when is_reference(epoch) and epoch != previous ->
+        epoch
+
+      _waiting ->
+        assert System.monotonic_time(:millisecond) < deadline, "microphone did not rearm"
+
+        receive do
+        after
+          10 -> await_microphone_epoch(ingress, previous, deadline)
+        end
+    end
   end
 
   @tag morse: true

@@ -65,7 +65,7 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
           type: "human",
           connection: %{service: "web", mode: "receive", admission: "start_call"},
           capabilities: %{},
-          while_present: %{record_audio: false}
+          while_present: Keyword.get(options, :privacy_policy, %{record_audio: false})
         })
       else
         source
@@ -170,6 +170,18 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
       capability: capability,
       provider: Session.provider(:sys.get_state(capability).session)
     }
+  end
+
+  # Hold the outbound tool receipt without delaying handoff signaling.
+  def with_delayed_tool_receipt(source, fun) do
+    bridge = CallEngine.Capability.SpeechToSpeech.Tree.tool_completions(source)
+    :ok = :sys.suspend(bridge)
+
+    try do
+      fun.()
+    after
+      :sys.resume(bridge)
+    end
   end
 
   defp configure_provider do

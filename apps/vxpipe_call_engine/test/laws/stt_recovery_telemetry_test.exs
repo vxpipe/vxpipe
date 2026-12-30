@@ -4,6 +4,7 @@ defmodule Vxpipe.CallEngine.STTRecoveryTelemetryLawsTest do
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.RoomAuthority.{CallerSpeechRecovery, STSSourceCutover}
 
+  alias Vxpipe.CallEngine.RoomAuthority.STSSourceCutover.{NativeInput, RetainedInput}
   alias Vxpipe.CallEngine.Media.Ingress.Overflow
   alias Vxpipe.CallEngine.Readiness.ReportingInput
 
@@ -68,5 +69,23 @@ defmodule Vxpipe.CallEngine.STTRecoveryTelemetryLawsTest do
     )
 
     law(current(), expects: STSSourceCutover.after_hold(true, true, true) == :arm)
+  end
+
+  # These checks model the wait before a requested recognizer attaches.
+  # No recognition demand still requires the retained physical input.
+  laws "a retained microphone waits for its replacement even without transcription" do
+    law(retained(), expects: NativeInput.wait_for_input?(true, false, true))
+    law(required(), expects: NativeInput.wait_for_input?(true, true, false))
+    law(undemanded(), expects: not NativeInput.wait_for_input?(true, false, false))
+    law(unselected(), expects: not NativeInput.wait_for_input?(false, true, true))
+  end
+
+  # Availability is only the first gate. The room must then verify the
+  # controlled connection, attachment, recognizer and active recipient.
+  laws "only a settled transfer may reuse the caller without the speech agent" do
+    law(retiring(), expects: RetainedInput.available?(true, true, true))
+    law(recovering(), expects: not RetainedInput.available?(true, false, true))
+    law(in_entry(), expects: not RetainedInput.available?(true, true, false))
+    law(still_active(), expects: not RetainedInput.available?(false, true, true))
   end
 end

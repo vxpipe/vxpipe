@@ -792,6 +792,490 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     refute Map.has_key?(:sys.get_state(ctx.authority).pending_agent_teardowns, source)
   end
 
+  for timing <- [:retired, :awaiting_completion] do
+    @tag :after_speech_transfer
+    test "a recording change preserves ordinary calls with speech source #{timing}" do
+      after_speech_transfer(unquote(timing))
+    end
+  end
+
+  for change <- [:attachment, :connection, :capability, :activation, :before_arm, :restart] do
+    @tag :after_speech_transfer
+    test "a retained microphone stays closed after a change of #{change}" do
+      reject_replaced_microphone(unquote(change))
+    end
+  end
+
+  defp reject_replaced_microphone(change) do
+    ctx =
+      verify_required_recognizer(true,
+        privacy_participant?: true,
+        media_policy: %{record_audio: true}
+      )
+
+    complete_agent_transfer(ctx)
+    state = :sys.get_state(ctx.authority)
+    privacy = Map.fetch!(ctx.plan.participants, "privacy")
+    id = ctx.command.connection_id
+    connection = state.connections[id]
+    peer = connection.pid
+
+    assert {:ok, _} =
+             CallEngine.MediaPolicy.Authority.admit(
+               state.media_policy_authority,
+               privacy.participant_id
+             )
+
+    assert_receive {:test_sts_source_hold, ^peer, hold}, 1_000
+
+    if change == :before_arm do
+      :sys.replace_state(ctx.authority, &put_in(&1.connections[id].room_monitor, make_ref()))
+      acknowledge_hold(peer, hold)
+      assert %{phase: :failed} = :sys.get_state(ctx.authority).source_cutover
+      refute_received {:test_sts_source_arm, ^peer, _}
+    else
+      acknowledge_hold(peer, hold)
+      assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+      test_pid = self()
+
+      :sys.replace_state(ctx.authority, fn current ->
+        case change do
+          :attachment ->
+            put_in(current.connections[id].room_monitor, make_ref())
+
+          :connection ->
+            put_in(current.connections[id].pid, test_pid)
+
+          :capability ->
+            put_in(current.connections[id].speech_to_text.capability, test_pid)
+
+          :activation ->
+            put_in(current.text_capability.activation_id, "replacement")
+
+          :restart ->
+            current = put_in(current.connections[id].room_monitor, make_ref())
+            put_in(current.source_cutover.restart_policy?, true)
+        end
+      end)
+
+      :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+      assert %{phase: :failed} = :sys.get_state(ctx.authority).source_cutover
+      refute_received {:test_sts_source_hold, ^peer, _}
+    end
+
+    assert :ok = CallEngine.Media.Ingress.confirm_source_hold(connection.speech_to_text.ingress)
+  end
+
+  for phase <- [:holding, :arming, :idle, :retiring, :rollback, :revised] do
+    @tag :onward_transfer
+    test "an onward transfer verifies the same controlled caller during #{phase}" do
+      verify_onward_transfer(unquote(phase))
+    end
+  end
+
+  for owner <- [:speech, :text] do
+    @tag :retry_while_held
+    test "a second failed transfer from #{owner} waits for the original recognizer replacement" do
+      retry_while_held(unquote(owner))
+    end
+  end
+
+  @tag :rollback_policy
+  test "a recording change during rollback keeps the replacement recognizer" do
+    ctx = retry_source(:text)
+    id = ctx.command.connection_id
+    task = transfer(ctx)
+    assert_receive {:test_sts_source_hold, peer, hold}, 1_000
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, original}, 3_000
+    assert {:error, :unavailable} = Task.await(task, 4_000)
+    rolled_back = :sys.get_state(ctx.authority)
+    assert is_nil(rolled_back.pending_participant_transfer)
+    replacement = rolled_back.connections[id].speech_to_text
+
+    assert {:ok, _} =
+             CallEngine.MediaPolicy.Authority.admit(
+               rolled_back.media_policy_authority,
+               ctx.plan.participants["privacy"].participant_id
+             )
+
+    assert :sys.get_state(ctx.authority).source_cutover.restart_policy?
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, original.active_epoch})
+    assert_receive {:test_sts_source_hold, ^peer, renewed}, 1_000
+    acknowledge_hold(peer, renewed)
+    assert_receive {:test_sts_source_arm, ^peer, refreshed}, 2_000
+    refute refreshed.active_epoch == original.active_epoch
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, refreshed.active_epoch})
+    latest = :sys.get_state(ctx.authority)
+    assert is_nil(latest.source_cutover)
+    assert latest.connections[id].speech_to_text.capability == replacement.capability
+    assert latest.connections[id].speech_to_text.ingress == replacement.ingress
+    assert :sys.get_state(replacement.ingress).source_epoch == refreshed.active_epoch
+    send_caller_word(ctx, refreshed.active_epoch)
+    assert_receive {:test_agent_runtime_stream, _, request}, 2_000
+    assert List.last(request.messages).content =~ "HI"
+  end
+
+  @tag :rollback_policy
+  test "an onward transfer waits for the microphone attachment without requesting recognition" do
+    ctx = retry_source(:silent)
+    id = ctx.command.connection_id
+    privacy = Map.fetch!(ctx.plan.participants, "privacy")
+    attach_privacy_monitor(ctx, privacy)
+    original = :sys.get_state(ctx.authority).connections[id]
+    reopen_caller(ctx, original.pid, original.speech_to_text.ingress)
+
+    assert {:ok, %{demanded?: false, allocation_generation: nil}} =
+             CallEngine.Capability.SpeechToText.input_binding(original.speech_to_text.capability)
+
+    task = transfer(ctx)
+    assert_receive {:test_sts_source_hold, peer, hold}, 1_000
+
+    assert_receive {:vxpipe_transfer_progress, _, %{destination: "support", phase: :recovering}},
+                   2_000
+
+    :ok = :sys.suspend(ctx.authority)
+
+    try do
+      acknowledge_hold(peer, hold)
+      :ok = :sys.suspend(peer)
+    after
+      :ok = :sys.resume(ctx.authority)
+    end
+
+    try do
+      held = :sys.get_state(ctx.authority)
+      assert held.source_cutover.phase == :held
+      assert is_nil(held.connections[id].speech_to_text)
+      refute_received {:test_sts_source_arm, ^peer, _}
+
+      assert {:ok, %{source_hold: :pending}} =
+               RoomAuthority.readiness_binding(ctx.authority, 1_000)
+    after
+      :ok = :sys.resume(peer)
+    end
+
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 3_000
+    assert {:error, :unavailable} = Task.await(task, 4_000)
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    latest = :sys.get_state(ctx.authority)
+    assert is_nil(latest.source_cutover)
+    refute_received {:test_sts_source_arm, ^peer, _}
+    replacement = latest.connections[id].speech_to_text
+    refute replacement.capability == original.speech_to_text.capability
+    assert :sys.get_state(replacement.ingress).source_epoch == arm.active_epoch
+
+    assert {:ok, %{demanded?: false, allocation_generation: nil}} =
+             CallEngine.Capability.SpeechToText.input_binding(replacement.capability)
+  end
+
+  defp retry_while_held(owner) do
+    ctx = retry_source(owner)
+    id = ctx.command.connection_id
+    before = :sys.get_state(ctx.authority)
+    peer = before.connections[id].pid
+    initial = before.connections[id].speech_to_text
+
+    :ok = GenServer.call(peer, :defer_readiness)
+    task = transfer(ctx)
+    assert_receive {:test_sts_source_hold, ^peer, hold}, 1_000
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_transfer_readiness_waiting, ^peer}, 3_000
+    installing = :sys.get_state(ctx.authority)
+    replacement = installing.connections[id].speech_to_text
+    refute replacement.capability == initial.capability
+
+    deadline = installing.pending_participant_transfer.handoff.deadline_ms
+    generation = await_replacement(replacement.capability, deadline)
+
+    # Deliver a policy invalidation while the release graph is still being
+    # verified. Its current generation must not be used to arm the source.
+    :sys.replace_state(ctx.authority, fn state ->
+      ^replacement = state.connections[id].speech_to_text
+      RoomAuthority.STSSourceCutover.hold(state, :policy, generation)
+    end)
+
+    :ok = GenServer.call(peer, :complete_readiness)
+    assert {:error, :unavailable} = Task.await(task, 4_000)
+    held = :sys.get_state(ctx.authority)
+
+    assert %{phase: :held, old_stt_generation: ^generation, stt_ready?: false} =
+             held.source_cutover
+
+    next = transfer(ctx)
+    assert {:error, :unavailable} = Task.await(next, 4_000)
+    retry = :sys.get_state(ctx.authority)
+
+    assert %{phase: :held, old_stt_generation: ^generation, stt_ready?: false} =
+             retry.source_cutover
+
+    refute_received {:test_sts_source_hold, ^peer, _}
+    refute_received {:test_sts_source_arm, ^peer, _}
+
+    assert retry.connections[id].speech_to_text.capability == replacement.capability
+
+    assert {:ok, _} =
+             CallEngine.MediaPolicy.Authority.admit(
+               retry.media_policy_authority,
+               ctx.plan.participants["privacy"].participant_id
+             )
+
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    current = :sys.get_state(ctx.authority)
+    assert is_nil(current.source_cutover)
+    replacement = current.connections[id].speech_to_text
+    refute replacement.capability == initial.capability
+    assert :sys.get_state(replacement.ingress).source_epoch == arm.active_epoch
+    send_caller_word(ctx, arm.active_epoch)
+
+    assert_receive {:vxpipe_event,
+                    %CallEngine.Event.ParticipantTranscription{final: true, text: "HI"}},
+                   2_000
+  end
+
+  defp await_replacement(capability, deadline) do
+    assert System.monotonic_time(:millisecond) < deadline,
+           "the replacement recognizer never connected"
+
+    case CallEngine.Capability.SpeechToText.input_binding(capability) do
+      {:ok, %{status: :ready, allocation_generation: generation}} when is_reference(generation) ->
+        generation
+
+      {:ok, %{status: :preparing}} ->
+        receive do
+        after
+          5 -> await_replacement(capability, deadline)
+        end
+    end
+  end
+
+  defp retry_source(:speech) do
+    morse_room(
+      %{
+        llm: %{provider: "fixture", model: "test:unavailable"},
+        text_to_speech: %{provider: "morse_code", model: "morse"}
+      },
+      source_control?: true,
+      transcript_policy: :selected,
+      privacy_participant?: true,
+      media_policy: %{record_audio: true}
+    )
+  end
+
+  defp retry_source(mode) when mode in [:text, :silent] do
+    restriction =
+      if mode == :silent,
+        do: %{record_audio: false, save_transcripts: false, transcript_routes: %{}},
+        else: %{record_audio: false}
+
+    ctx =
+      verify_required_recognizer(true,
+        onward?: true,
+        rollback?: true,
+        privacy_participant?: true,
+        privacy_policy: restriction,
+        media_policy: %{record_audio: true}
+      )
+
+    complete_agent_transfer(ctx)
+    {agent, activation, owner} = RoomAuthority.active_participant(:sys.get_state(ctx.authority))
+
+    %{
+      ctx
+      | agent: %{agent | activation_id: activation},
+        capability: owner,
+        destination: Map.fetch!(ctx.plan.participants, "support")
+    }
+    |> Map.merge(%{from_key: "billing", to_key: "support"})
+  end
+
+  defp attach_privacy_monitor(ctx, privacy) do
+    assert {:ok, join} =
+             CallEngine.Command.JoinParticipant.new(
+               tenant_id: ctx.plan.tenant_id,
+               actor_id: ctx.plan.actor_id,
+               room_id: ctx.plan.room_id,
+               participant_id: privacy.participant_id,
+               role: :monitor,
+               deadline: DateTime.add(DateTime.utc_now(), 5, :second)
+             )
+
+    assert {:ok, _} = CallEngine.join_participant(join)
+
+    command = %{
+      ctx.command
+      | participant_id: privacy.participant_id,
+        connection_id: "observer",
+        deadline: DateTime.add(DateTime.utc_now(), 5, :second)
+    }
+
+    sink = start_supervised!({TestAudioOutputSink, observer: self()}, id: :privacy_sink)
+    assert {:ok, _} = TestTransferConnection.attach(command, sink)
+  end
+
+  defp verify_onward_transfer(phase) do
+    ctx =
+      verify_required_recognizer(true,
+        privacy_participant?: true,
+        onward?: true,
+        rollback?: phase == :rollback,
+        media_policy: %{record_audio: true}
+      )
+
+    if phase != :retiring, do: complete_agent_transfer(ctx)
+    state = :sys.get_state(ctx.authority)
+    if phase != :retiring, do: assert(is_nil(state.speech_to_speech_runtime))
+    id = ctx.command.connection_id
+    peer = state.connections[id].pid
+    privacy = Map.fetch!(ctx.plan.participants, "privacy")
+    {source, activation, owner} = RoomAuthority.active_participant(state)
+    assert source.participant_id == ctx.destination.participant_id
+
+    prior =
+      if phase != :idle do
+        if phase == :revised do
+          assert {:ok, _} =
+                   CallEngine.MediaPolicy.Authority.admit(
+                     state.media_policy_authority,
+                     privacy.participant_id
+                   )
+        else
+          attach_privacy_monitor(ctx, privacy)
+        end
+
+        assert_receive {:test_sts_source_hold, ^peer, hold}, 1_000
+
+        if phase in [:arming, :revised] do
+          acknowledge_hold(peer, hold)
+          assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+          arm
+        else
+          hold
+        end
+      end
+
+    task =
+      transfer(
+        %{
+          ctx
+          | agent: %{source | activation_id: activation},
+            capability: owner,
+            destination: Map.fetch!(ctx.plan.participants, "support")
+        }
+        |> Map.merge(%{from_key: "billing", to_key: "support"})
+      )
+
+    assert_receive {:vxpipe_transfer_progress, _, %{destination: "support", phase: :preparing}},
+                   2_000
+
+    if phase == :revised do
+      assert {:ok, _} =
+               CallEngine.MediaPolicy.Authority.leave(
+                 state.media_policy_authority,
+                 privacy.participant_id
+               )
+
+      assert :sys.get_state(ctx.authority).source_cutover.restart_policy?
+    end
+
+    if phase in [:arming, :revised],
+      do: :ok = TestTransferConnection.complete_source_arm(peer, {:ok, prior.active_epoch})
+
+    hold =
+      if phase in [:holding, :retiring, :rollback] do
+        prior
+      else
+        assert_receive {:test_sts_source_hold, ^peer, next}, 2_000
+        next
+      end
+
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 3_000
+    refute_received {:vxpipe_transfer_progress, _, %{destination: "support", phase: :completed}}
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+
+    expected =
+      if phase == :rollback do
+        assert {:error, :unavailable} = Task.await(task, 4_000)
+        source.participant_id
+      else
+        assert {:ok, %{"destination" => "support"}} = Task.await(task, 4_000)
+        ctx.plan.participants["support"].participant_id
+      end
+
+    current = :sys.get_state(ctx.authority)
+    assert current.text_capability.participant_id == expected
+
+    if phase == :rollback do
+      assert {^source, ^activation, ^owner} = RoomAuthority.active_participant(current)
+    end
+
+    refute CallEngine.MediaPolicy.Authority.snapshot(current.media_policy_authority).effective.record_audio
+    if phase == :retiring, do: assert_retained_tool(ctx, current)
+
+    assert is_nil(current.source_cutover)
+
+    assert :sys.get_state(current.connections[id].speech_to_text.ingress).source_epoch ==
+             arm.active_epoch
+
+    send_caller_word(ctx, arm.active_epoch)
+    assert_receive {:test_agent_runtime_stream, _, request}, 2000
+    assert List.last(request.messages).content =~ "HI"
+  end
+
+  defp after_speech_transfer(timing) do
+    ctx =
+      verify_required_recognizer(true,
+        privacy_participant?: true,
+        media_policy: %{record_audio: true}
+      )
+
+    if timing == :retired, do: complete_agent_transfer(ctx)
+    state = :sys.get_state(ctx.authority)
+
+    if timing == :retired do
+      assert is_nil(state.speech_to_speech_runtime)
+    else
+      assert_retained_tool(ctx, state)
+    end
+
+    privacy = Map.fetch!(ctx.plan.participants, "privacy")
+    input = state.connections[ctx.command.connection_id].speech_to_text
+    initial = :sys.get_state(input.ingress).source_epoch
+    assert is_reference(initial)
+
+    assert {:ok, next} =
+             CallEngine.MediaPolicy.Authority.admit(
+               state.media_policy_authority,
+               privacy.participant_id
+             )
+
+    refute next.effective.record_audio
+    peer = state.connections[ctx.command.connection_id].pid
+    epoch = reopen_caller(ctx, peer, input.ingress)
+    refute epoch == initial
+
+    if timing == :awaiting_completion do
+      held = :sys.get_state(ctx.authority)
+      assert_retained_tool(ctx, held)
+      complete_agent_transfer(ctx)
+      assert is_nil(:sys.get_state(ctx.authority).speech_to_speech_runtime)
+    end
+
+    assert {:ok, _} =
+             CallEngine.MediaPolicy.Authority.leave(
+               state.media_policy_authority,
+               privacy.participant_id
+             )
+
+    active = reopen_caller(ctx, peer, input.ingress)
+    refute active == epoch
+    send_caller_word(ctx, active)
+    assert_receive {:test_agent_runtime_stream, _, request}, 2000
+    assert List.last(request.messages).content =~ "HI"
+  end
+
   defp send_caller_word(ctx, epoch) do
     attachment = TestTransferConnection.attachment(ctx.command)
     assert {:ok, config} = CallEngine.Provider.MorseCode.Config.new()
@@ -828,15 +1312,25 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     )
   end
 
-  defp verify_required_recognizer(observed?) do
+  defp reopen_caller(ctx, peer, ingress) do
+    assert_receive {:test_sts_source_hold, ^peer, hold}, 1_000
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert is_nil(:sys.get_state(ctx.authority).source_cutover)
+    assert :sys.get_state(ingress).opening_input_admission == :open
+    assert :sys.get_state(ingress).source_epoch == arm.active_epoch
+    arm.active_epoch
+  end
+
+  defp verify_required_recognizer(observed?, options \\ []) do
     ctx =
       morse_room(
         %{
           llm: %{provider: "fixture", model: "test:scripted"},
           text_to_speech: %{provider: "morse_code", model: "morse"}
         },
-        source_control?: true,
-        transcript_policy: :selected
+        [source_control?: true, transcript_policy: :selected] ++ options
       )
 
     initial = :sys.get_state(ctx.authority).connections[ctx.command.connection_id].speech_to_text
@@ -876,6 +1370,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
              CallEngine.Capability.SpeechToText.input_binding(current.capability)
 
     assert latest.text_capability.participant_id == ctx.destination.participant_id
+    ctx
   end
 
   for fault <- [:new_generation, :arm_rejected, :deadline] do
