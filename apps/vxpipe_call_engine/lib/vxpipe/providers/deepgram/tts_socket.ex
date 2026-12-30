@@ -7,6 +7,8 @@ defmodule Vxpipe.Providers.Deepgram.TTSSocket do
 
   @default_keepalive_interval 30_000
 
+  def accepts?(session), do: session == Vxpipe.Providers.Deepgram.TTSSession
+
   def start_link(options) do
     owner = Keyword.fetch!(options, :owner)
     transport_options = Keyword.fetch!(options, :transport_options)

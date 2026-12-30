@@ -492,7 +492,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSCallTest do
           first_message: %{mode: "wait_for_input"},
           tools: %{},
           transfers: [],
-          capabilities: %{speech_to_speech: %{provider: "morse", model: "morse", options: %{}}}
+          capabilities: %{
+            speech_to_speech: %{provider: "morse_code", model: "morse", options: %{}}
+          }
         }
       }
     }

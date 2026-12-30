@@ -12,10 +12,10 @@ defmodule Vxpipe.Persistence.FlowPublications do
         """
         CASE WHEN ? IS NULL THEN 'true'::jsonb
              WHEN ? = ? THEN 'false'::jsonb
-             WHEN jsonb_path_exists(?, '$.defaults.capabilities.model_inference')
-               OR jsonb_path_exists(?, '$.participants.*.capabilities.model_inference')
-               OR jsonb_path_exists(?, '$.defaults.capabilities.model_inference')
-               OR jsonb_path_exists(?, '$.participants.*.capabilities.model_inference')
+             WHEN jsonb_path_exists(?, '$.defaults.capabilities \\? (exists(@.model_inference) || @.*.provider == "morse")')
+               OR jsonb_path_exists(?, '$.participants.*.capabilities \\? (exists(@.model_inference) || @.*.provider == "morse")')
+               OR jsonb_path_exists(?, '$.defaults.capabilities \\? (exists(@.model_inference) || @.*.provider == "morse")')
+               OR jsonb_path_exists(?, '$.participants.*.capabilities \\? (exists(@.model_inference) || @.*.provider == "morse")')
              THEN jsonb_build_array(?, ?)
              ELSE 'true'::jsonb END
         """,

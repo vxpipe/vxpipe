@@ -19,6 +19,7 @@ defmodule Vxpipe.CallEngine.AgentRuntime.CoordinatorTest do
 
   alias Vxpipe.CallEngine.Command.{ContinueAgent, SendText}
   alias Vxpipe.CallEngine.ResolvedCallPlan.ToolBinding
+  alias Vxpipe.CallEngine.RoomAuthority.TurnState
   alias Vxpipe.CallEngine.TestAgentRuntimeModelProvider
   alias Vxpipe.CallEngine.TestSubmittedHostTool
   alias Vxpipe.CallEngine.Usage.{Observation, ProviderContext}
@@ -1081,6 +1082,119 @@ defmodule Vxpipe.CallEngine.AgentRuntime.CoordinatorTest do
     assert_receive {:vxpipe_capability_text_complete, ^coordinator, ^replacement}
   end
 
+  @tag :interrupt_settlement
+  test "the exact room turn gets one interruption signal and one cancellation observation" do
+    runtime = start_runtime(history_mode: :host_settled, provider: :req_llm)
+    coordinator = runtime.coordinator
+    attach_telemetry_events(coordinator, [@model_request_stop_event, @provider_failure_event])
+    prior = command("prior", "Stop this request")
+    key = TurnState.key(prior)
+    assert :ok = Coordinator.respond(coordinator, prior)
+    assert_receive {:test_agent_runtime_stream, _, _}
+    assert {:ok, [^prior]} = Coordinator.interrupt(coordinator, [{"older", "turn", "id"}, key])
+
+    assert_received {:telemetry_event, @model_request_stop_event, _, %{outcome: :cancelled}}
+    refute_received {:telemetry_event, @model_request_stop_event, _, _}
+    refute_received {:telemetry_event, @provider_failure_event, _, _}
+    assert_received {:vxpipe_capability_failed, ^coordinator, ^prior, :room_interrupted}
+    refute_received {:vxpipe_capability_failed, _, ^prior, _}
+
+    assert :ok = Coordinator.settle_output(coordinator, prior, nil)
+    next = command("next", "What time is it?")
+    assert :ok = Coordinator.respond(coordinator, next)
+    assert_receive {:test_agent_runtime_stream, provider, _}
+    assert {:ok, response} = ModelResponse.new(text: TestDialogue.speaker("One o'clock."))
+    send(provider, {:test_agent_runtime_response, {:ok, response}})
+    assert_receive {:vxpipe_capability_text_complete, ^coordinator, ^next}, 1_000
+    assert :ok = Coordinator.settle_output(coordinator, next, "One o'clock.")
+  end
+
+  for scope <- [:connection_id, :correlation_id, :id, :unlisted, :generated] do
+    @tag :interrupt_settlement
+    @tag interruption_scope: scope
+    test "an interruption outside room settlement still notifies the owner for #{scope}", %{
+      interruption_scope: scope
+    } do
+      mode = if scope == :generated, do: :generated, else: :host_settled
+      %{coordinator: coordinator} = start_runtime(history_mode: mode)
+      prior = command("prior", "Stop this request")
+
+      keys =
+        case scope do
+          :unlisted -> []
+          :generated -> [TurnState.key(prior)]
+          field -> [TurnState.key(Map.replace!(prior, field, "other"))]
+        end
+
+      assert :ok = Coordinator.respond(coordinator, prior)
+      assert_receive {:test_agent_runtime_stream, _, _}
+      assert {:ok, [^prior]} = Coordinator.interrupt(coordinator, keys)
+      assert_received {:vxpipe_capability_failed, ^coordinator, ^prior, :interrupted}
+      refute_received {:vxpipe_capability_failed, _, ^prior, _}
+    end
+  end
+
+  @tag :interrupt_settlement
+  @tag :capture_log
+  test "a failed discard still notifies the room about its tracked command" do
+    %{coordinator: coordinator} = start_runtime(history_mode: :host_settled)
+    prior = command("failed-discard", "Stop this request")
+    key = TurnState.key(prior)
+    assert :ok = Coordinator.respond(coordinator, prior)
+    assert_receive {:test_agent_runtime_stream, _, _}
+    assert_failed_discard(coordinator, [key])
+    assert_received {:vxpipe_capability_failed, ^coordinator, ^prior, :room_interrupted}
+  end
+
+  @tag :interrupt_settlement
+  test "a deferred hold and an active caller keep separate settlement owners" do
+    runtime = guarded_overlap_runtime(2, :host_settled)
+    coordinator = runtime.coordinator
+    current = command("active", "Start checking")
+    held = command("waiting", "Any news?")
+    assert :ok = Coordinator.respond(coordinator, current)
+    assert_receive {:test_agent_runtime_stream, _, _}
+    assert {:accepted, :blocking} = submit_invocation(runtime, :blocking, "hold-interrupt")
+    assert_receive {:submitted_host_tool_started, _, "hold-interrupt"}
+    assert :ok = Coordinator.respond(coordinator, held)
+    key = TurnState.key(held)
+    assert {:ok, [^held, ^current]} = Coordinator.interrupt(coordinator, [key])
+    assert_received {:vxpipe_capability_failed, ^coordinator, ^current, :interrupted}
+    assert_received {:vxpipe_capability_failed, ^coordinator, ^held, :room_interrupted}
+    refute_received {:vxpipe_capability_failed, _, _, _}
+    assert :ok = Coordinator.settle_output(coordinator, current, nil)
+  end
+
+  for {listed, session} <- [{true, :available}, {false, :available}, {true, :missing}] do
+    @tag :interrupt_settlement
+    @tag room_settles: listed, session: session, capture_log: session == :missing
+    test "a pending greeting signals the right owner (listed #{listed}, session #{session})",
+         ctx do
+      %{coordinator: coordinator} = guarded_overlap_runtime(2, :host_settled)
+      prior = command("welcome", "Introduce yourself")
+      keys = if ctx.room_settles, do: [TurnState.key(prior)], else: []
+      assert :ok = Coordinator.fixed_greeting(coordinator, prior, "Welcome.")
+      assert_receive {:after_turn_check, _, "Welcome."}, 1_000
+
+      if ctx.session == :missing do
+        assert_failed_discard(coordinator, keys)
+      else
+        assert {:ok, [^prior]} = Coordinator.interrupt(coordinator, keys)
+      end
+
+      reason = if ctx.room_settles, do: :room_interrupted, else: :interrupted
+      assert_received {:vxpipe_capability_failed, ^coordinator, ^prior, ^reason}
+      refute_received {:vxpipe_capability_failed, _, ^prior, _}
+    end
+  end
+
+  defp assert_failed_discard(coordinator, keys) do
+    monitor = Process.monitor(coordinator)
+    :sys.replace_state(coordinator, &%{&1 | session: {:global, {:missing_session, make_ref()}}})
+    assert {:error, :unavailable} = Coordinator.interrupt(coordinator, keys)
+    assert_receive {:DOWN, ^monitor, :process, ^coordinator, :interruption_failed}, 1_000
+  end
+
   test "reports caller interruption as cancelled without a provider failure" do
     runtime = start_runtime(provider: :req_llm)
 
@@ -1278,7 +1392,7 @@ defmodule Vxpipe.CallEngine.AgentRuntime.CoordinatorTest do
     assert {:ok, []} = InvocationRegistry.snapshot(runtime.registry)
   end
 
-  defp guarded_overlap_runtime(maximum_pending_requests \\ 2) do
+  defp guarded_overlap_runtime(maximum_pending_requests \\ 2, history_mode \\ :generated) do
     owner = self()
 
     {:ok, policy} =
@@ -1321,6 +1435,7 @@ defmodule Vxpipe.CallEngine.AgentRuntime.CoordinatorTest do
 
     start_runtime(
       guardrails: checker,
+      history_mode: history_mode,
       round_admission: admission,
       completion_target: self(),
       maximum_pending_requests: maximum_pending_requests

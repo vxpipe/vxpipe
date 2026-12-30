@@ -58,6 +58,38 @@ defmodule Vxpipe.CallEngine.Speech.STTOfferingsTest do
     end
   end
 
+  for host <- [Vxpipe.CallEngine.Speech.CompatibleSTT, Vxpipe.CallEngine.Speech.SegmentSTT] do
+    test "#{inspect(host)} does not advertise an English hint it rejects" do
+      host = unquote(host)
+      assert {:ok, [english | _]} = host.offerings()
+      assert english.variant == :english
+      assert STTOffering.selection_languages(english, host) == nil
+
+      assert {:error, _} =
+               STTOffering.selection_options(
+                 english,
+                 %{"encoding" => "linear16", "sample_rate" => 16_000},
+                 ["en"],
+                 false
+               )
+    end
+  end
+
+  test "a second stream host checks reconstructed options" do
+    alias Vxpipe.CallEngine.Speech.RecognitionFixture
+    assert {:ok, [offer]} = resolve([@english])
+    selection = RecognitionFixture.selection("fixture_flux", @english.id)
+    assert {:ok, _} = STTOffering.selection_options(offer, selection, [])
+
+    for changed <- [
+          %{selection | vad: true},
+          %{selection | vad: "invalid"},
+          %{selection | provider_options: %{"protocol" => "other"}}
+        ] do
+      assert {:error, _} = STTOffering.selection_options(offer, changed, [])
+    end
+  end
+
   test "a restricted offering shares the decoder without admitting unsupported controls or public Flows" do
     assert {:ok, catalog} = resolve([@english])
     assert [%{id: "deepgram/flux", default: true}] = STTOfferings.models(catalog)

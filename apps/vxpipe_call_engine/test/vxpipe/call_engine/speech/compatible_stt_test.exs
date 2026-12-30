@@ -17,6 +17,20 @@ defmodule Vxpipe.CallEngine.Speech.CompatibleSTTTest do
 
   @credentials %{"account" => "demo1", "token" => "synthetic-token"}
 
+  test "a host with no saved aliases accepts only its exact ID before authentication" do
+    for changed <- [
+          %{selection() | model: "flux"},
+          %{selection() | vad: true},
+          %{selection() | provider_options: %{"protocol" => "other"}}
+        ] do
+      assert {:error, _} = RecognitionFixture.resolve(CompatibleSTT, changed, @credentials)
+      refute_received {:tenant_credential_resolved, _, _, _}
+    end
+
+    assert {:ok, _, _} = RecognitionFixture.resolve(CompatibleSTT, selection(), @credentials)
+    assert_received {:tenant_credential_resolved, "demo", "fixture_flux", "default"}
+  end
+
   test "only the test-scoped catalog admits the compatible selection" do
     refute match?({:ok, _}, STTOfferings.installed("fixture_flux"))
     direct = %{selection() | provider: "deepgram", model: "flux-general-en"}

@@ -5,23 +5,33 @@ defmodule Vxpipe.CallEngine.Speech.STTBinding do
   Recovery retains the credential snapshot. Session.start supplies a fresh generation.
   """
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
-  alias Vxpipe.CallEngine.Speech.{STTOffering, STTOfferings}
+  alias Vxpipe.CallEngine.Speech.{Offerings, STTOffering, STTOfferings}
   alias Vxpipe.CallEngine.{CredentialSource, ProviderCredential, SpeechRuntimeOptions}
 
   @derive {Inspect, only: [:adapter]}
   @enforce_keys [:adapter, :tenant, :credential, :offer, :config]
   defstruct @enforce_keys
 
+  # Native sessions can also declare offerings. Only a stream adapter
+  # implements this binding and its normalized event protocol.
+  def stream?(adapter) do
+    Code.ensure_loaded?(adapter) and function_exported?(adapter, :offerings, 0) and
+      match?({:ok, [%STTOffering{} | _]}, adapter.offerings())
+  end
+
   # The caller supplies the adapter from the fixed registry. Offline conformance
   # tests supply their own adapter at this boundary, never through a Flow.
   def resolve(adapter, %CapabilitySelection{kind: :speech_to_text} = selection, tenant, options) do
-    {id, hints} = adapter.selection(selection.model, CapabilitySelection.languages(selection))
-
-    with true <- selection.provider_options == %{},
-         {:ok, offers} <- adapter.offerings(),
+    with {:ok, offers} <- adapter.offerings(),
+         {id, hints} <-
+           Offerings.recognition_id(
+             adapter,
+             selection.model,
+             CapabilitySelection.languages(selection)
+           ),
          {:ok, offer} <- STTOfferings.fetch(offers, :stt, selection.provider, id),
          {:ok, public} <-
-           STTOffering.selection_options(offer, selection.options, hints, selection.vad),
+           STTOffering.selection_options(offer, selection, hints),
          {:ok, settings} <-
            SpeechRuntimeOptions.resolve(
              Keyword.get(options, :speech_to_text),

@@ -1,10 +1,10 @@
 defmodule Vxpipe.CallEngine.Integration.InworldTextToSpeechTest do
   use ExUnit.Case, async: false
 
+  alias Vxpipe.CallEngine.LiveTTSProfile
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
   alias Vxpipe.Providers.Inworld.{TTS, TTSSession}
   alias Vxpipe.CallEngine.LiveContextTTSSocket
-  alias Vxpipe.Providers.LiveModels
 
   @moduletag :live_providers
   @moduletag :live_inworld
@@ -12,12 +12,9 @@ defmodule Vxpipe.CallEngine.Integration.InworldTextToSpeechTest do
   @moduletag timeout: 60_000
 
   test "successive phrases reuse one live socket with credited PCM" do
-    {:ok, config} =
-      TTS.new(
-        api_key: System.fetch_env!("INWORLD_API_KEY"),
-        model: LiveModels.speech("inworld", :tts),
-        voice: LiveModels.speech("inworld", :tts_voice),
-        sample_rate: 24_000
+    {config, options, descriptor} =
+      LiveTTSProfile.prepare(:inworld, TTS, TTSSession,
+        api_key: System.fetch_env!("INWORLD_API_KEY")
       )
 
     tree = start_supervised!({CapabilityTree, owner: self()})
@@ -25,11 +22,7 @@ defmodule Vxpipe.CallEngine.Integration.InworldTextToSpeechTest do
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
                provider: TTSSession,
-               options: [
-                 model: config.model,
-                 voice: config.voice,
-                 sample_rate: config.sample_rate
-               ],
+               options: options,
                private: [
                  config: config,
                  wire_module: LiveContextTTSSocket,
@@ -45,13 +38,7 @@ defmodule Vxpipe.CallEngine.Integration.InworldTextToSpeechTest do
     assert_receive {:live_tts_socket, wire}, 1_000
     monitor = Process.monitor(wire)
 
-    assert {:ok, descriptor} = TTSSession.configure(model: config.model, voice: config.voice)
-
-    assert descriptor.usage_identity == %{
-             provider: :inworld,
-             model: config.model,
-             provenance: :locally_measured
-           }
+    assert {:ok, ^descriptor} = Session.describe(session)
 
     Vxpipe.CallEngine.LiveTTSCancellation.check(session)
 

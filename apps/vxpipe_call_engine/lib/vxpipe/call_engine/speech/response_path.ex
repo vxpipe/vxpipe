@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.Speech.ResponsePath do
   @moduledoc "Resolves the reply owner from the installed speech descriptor after inheritance."
 
-  alias Vxpipe.Providers.Registry
+  alias Vxpipe.CallEngine.Speech.Offerings
 
   @type t :: :llm_tts | :native_speech | :speech_with_llm
   @spec resolve(atom(), term()) :: t()
@@ -15,11 +15,9 @@ defmodule Vxpipe.CallEngine.Speech.ResponsePath do
   def resolve(:speech_to_speech, _incomplete), do: :native_speech
 
   defp lookup(provider, id) do
-    with true <- is_binary(provider) and is_binary(id),
-         {:ok, adapter} <- Registry.resolve_capability(provider, :sts) do
-      adapter.models() |> Enum.find(&(&1.id == id)) |> from_descriptor()
-    else
-      _unsupported -> :native_speech
+    case Offerings.public_model(:sts, provider, id) do
+      {:ok, model} -> from_descriptor(model)
+      _ -> :native_speech
     end
   end
 

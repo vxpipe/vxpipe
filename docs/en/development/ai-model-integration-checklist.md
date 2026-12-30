@@ -38,6 +38,12 @@ ownership, directory validation and publication.
 
 ## Shared speech checks
 
+- **Resolve the exact offering.** Follow the [speech model examples](providers-and-integrations.md#speech-model-offerings).
+  Run each public ID through discovery, saved Flow validation and startup.
+  Switch between sibling variants in both orders. Verify the selected
+  protocol, upstream ID and usage on each call. Check that a restriction
+  on one host leaves the original host and sibling models unchanged.
+
 - **Descriptors and catalogs.** Declare validated model and option descriptors
   with one recommended model per capability. Fetch documented catalogs
   with bounded pagination and refresh. Use scoped snapshots for remote

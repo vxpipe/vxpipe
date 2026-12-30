@@ -13,6 +13,11 @@ Apply the [shared setup checks](ai-model-integration-checklist.md) and the
   automatic detection, supported hints, hint limits and unsupported
   selections for the model in the supported region.
   [Model language policies](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/model_languages.ex)
+- **Declare recognition rules.** For a native recognizer, bind each model
+  variant to its provider protocol as in the [Scribe example](providers-and-integrations.md#speech-model-offerings).
+  Keep hint limits, endpointing and supported controls specific to the
+  selected variant. Test unsupported explicit settings independently of
+  call-wide language preferences.
 - **Bound ingress.** `push_audio/2` returns `:ok` when the bounded slot
   accepts the chunk. On `{:error, :busy}` the chunk was never accepted,
   earlier work remains valid, and the caller decides whether to retry.
@@ -122,4 +127,4 @@ turn contracts. With local VAD, reuse the shared turn settlement logic.
 | AssemblyAI, Sarvam and Inworld | Local VAD selects manual turn detection. Only that mode advertises per-turn finalization. AssemblyAI flushes buffered audio before `ForceEndpoint`. Sarvam sends `speech_end` and Inworld sends `endTurn` when audio has arrived since the boundary. [AssemblyAI](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/assemblyai/stt_session.ex), [Sarvam](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/sarvam/stt_socket.ex), [Inworld](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/inworld/stt_socket.ex) |
 | Fish Audio | Per-turn finalization sends `finalize`. A `draft` updates the transcript and a `committed` event ends the provider turn. Finishing the stream sends `audio_done`. Terminal proof requires `session_done` with no open turn followed by a normal or no-status peer close. [Commands](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/fish_audio/stt_socket.ex), [turn events](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/fish_audio/stt_turns.ex), [terminal proof](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/fish_audio/stt_session.ex) |
 | Cartesia Ink and Soniox | Both support finite input and leave per-turn finalization disabled. Local VAD uses the bounded wait for unsettled text. Soniox's final `<end>` marker closes an open provider turn with the committed text. [Ink descriptor](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/cartesia/stt_session.ex), [Soniox descriptor](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/soniox/stt_session.ex), [marker handling](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/soniox/stt_turns.ex) |
-| Morse Code API | Vxpipe requests a VAD commit after 840 ms of PCM silence, longer than the 420 ms word gap. A nonempty committed segment ends the provider turn. Inactivity leaves a draft provisional. Local VAD uses the bounded wait for unsettled text. [Wire profile](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/morse_code_api/stt.ex), [turn handling](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/morse_code_api/stt_session.ex) |
+| Morse Code API | Vxpipe requests a VAD commit after 840 ms of PCM silence, longer than the 420 ms word gap. A nonempty committed segment ends the provider turn. Inactivity leaves a draft provisional. Local VAD uses the bounded wait for unsettled text. [Wire profile](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/morse_code/remote/stt.ex), [turn handling](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/morse_code/remote/stt_session.ex) |

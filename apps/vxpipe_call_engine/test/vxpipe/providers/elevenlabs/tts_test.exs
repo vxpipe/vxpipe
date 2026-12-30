@@ -105,7 +105,7 @@ defmodule Vxpipe.Providers.ElevenLabs.TTSTest do
   test "frames one context per utterance with correlated completion" do
     assert {:ok, config} = TTS.new(api_key: "synthetic", voice: @voice)
     assert {:ok, context} = TTS.new_context_id()
-    assert is_binary(context) and byte_size(context) > 0
+    assert byte_size(context) > 0
 
     assert [init, body, flush, close] = TTS.open_utterance(config, context, "Hello")
     assert JSON.decode!(init) == %{"text" => " ", "context_id" => context}

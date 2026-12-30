@@ -9,8 +9,8 @@ snapshot.document.source.defaults = {
   model_type: "llm",
   capabilities: {
     llm: { provider: "google", model: "gemini-2.5-flash" },
-    text_to_speech: { provider: "morse", model: "morse" },
-    speech_to_text: { provider: "morse", model: "morse" },
+    text_to_speech: { provider: "morse_code", model: "morse" },
+    speech_to_text: { provider: "morse_code", model: "morse" },
   },
 };
 function deferred() {
@@ -145,8 +145,8 @@ test("a spoken Entry opening with speech-to-speech defaults and a call voice sav
     model_type: "speech_to_speech",
     capabilities: {
       speech_to_speech: { provider: "google", model: "voice" },
-      text_to_speech: { provider: "morse", model: "morse" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      text_to_speech: { provider: "morse_code", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     },
   };
   conflict.document.source.participants.__entry__ = { type: "entry", opening: { type: "text", text: "Welcome" } };

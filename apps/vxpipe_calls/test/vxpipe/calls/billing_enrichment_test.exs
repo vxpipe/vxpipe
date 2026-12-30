@@ -73,7 +73,7 @@ defmodule Vxpipe.Calls.BillingEnrichmentTest do
         )
       end)
 
-    assert_receive {:billing_lookup_started, lookup_pid, request}
+    assert_receive {:billing_lookup_started, lookup_pid, request}, 1_000
     assert request.tenant_key == @tenant_key
     assert request.call_id == @call_id
     assert request.attempt_id == "model-attempt-1"

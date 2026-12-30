@@ -681,9 +681,9 @@ defmodule Vxpipe.Gateway.Telephony.MediaSessionTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "google:test-model"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       call_variables: %{sections: %{}},
@@ -713,11 +713,11 @@ defmodule Vxpipe.Gateway.Telephony.MediaSessionTest do
         flow_input
         |> put_in([:defaults, :model_type], "speech_to_speech")
         |> put_in([:defaults, :capabilities], %{
-          speech_to_speech: %{provider: "morse", model: "morse"}
+          speech_to_speech: %{provider: "morse_code", model: "morse"}
         })
         |> put_in(
           [:participants, "assistant", :capabilities],
-          %{speech_to_speech: %{provider: "morse", model: "morse", options: %{}}}
+          %{speech_to_speech: %{provider: "morse_code", model: "morse", options: %{}}}
         )
       else
         flow_input

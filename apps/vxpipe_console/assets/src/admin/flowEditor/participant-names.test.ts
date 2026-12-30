@@ -12,8 +12,8 @@ function source(participants: FlowSource["participants"], sequence?: number): Fl
     schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
       llm: { provider: "fixture", model: "test" },
-      text_to_speech: { provider: "morse", model: "morse" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      text_to_speech: { provider: "morse_code", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     } },
     incoming_call: { caller: "p1", handled_by: "p2" },
     ...(sequence === undefined ? {} : { participant_key_sequence: sequence }),

@@ -13,41 +13,40 @@ defmodule Vxpipe.Providers.Google.STS do
   """
 
   @endpoint "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-  @model "gemini-3.8-live"
   @maximum_message_bytes 262_144
   @maximum_audio_bytes 32_000
   @maximum_output_chunk_bytes 131_072
   @maximum_text_bytes 65_536
-  @voice_pattern ~r/\A[A-Za-z][A-Za-z0-9_-]*\z/
-  @turn_controls ["provider", "external"]
 
   @enforce_keys [:api_key, :model, :voice, :turn_control]
   @derive {Inspect, only: [:model, :voice, :turn_control]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, language: nil, system_prompt: "", tools: []]
+  defstruct @enforce_keys ++
+              [:speech_ref, endpoint: @endpoint, language: nil, system_prompt: "", tools: []]
 
-  alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
+  alias Vxpipe.CallEngine.Speech.{ModelLanguages, Offering, TwoWay}
+  alias Vxpipe.Providers.Google.{Speech, STSSession, Voices}
 
-  def extended_voices?(model), do: model in ~w(gemini-live-1 gemini-4-live gemini-live-duplex-1)
+  def offerings, do: Speech.offerings(__MODULE__)
+  def models, do: Offering.models(__MODULE__)
 
-  def preset?(id) when is_binary(id) do
-    byte_size(id) in 1..64 and Regex.match?(@voice_pattern, id) and
-      not String.starts_with?(id, ["voice_", "voicekey_"])
-  end
+  def speech_protocol,
+    do:
+      TwoWay.protocol(STSSession, %{
+        named: Vxpipe.CallEngine.VoiceCatalog.NamedVoices,
+        extended: Voices
+      })
 
-  def preset?(_), do: false
+  def public_settings(offer, public),
+    do:
+      Map.merge(public, %{
+        input_sample_rate: offer.rules.input_rate,
+        output_sample_rate: offer.rules.output_rate
+      })
 
-  @doc false
-  def recommended?(id), do: id == "gemini-live-1"
-
-  def models do
-    for {id, label} <- [
-          {"gemini-live-1", "Gemini Live 1"},
-          {"gemini-4-live", "Gemini 4 Live"},
-          {@model, "Gemini 3.8 Live"}
-        ] do
-      Model.new(id, label, recommended?(id), Model.free_voice("Kore"))
-    end
-  end
+  def settings(config),
+    do:
+      ModelLanguages.option(config.language) ++
+        [model: config.model, voice: config.voice, turn_control: config.turn_control]
 
   def new(options) when is_list(options) do
     with true <- Keyword.keyword?(options),
@@ -72,8 +71,12 @@ defmodule Vxpipe.Providers.Google.STS do
 
   def new(_options), do: {:error, :invalid_configuration}
 
+  def activate(config, activation, tools),
+    do: %{config | system_prompt: activation.system_prompt, tools: tools}
+
   def validate(%__MODULE__{endpoint: @endpoint} = config) do
-    options = config |> Map.from_struct() |> Map.delete(:endpoint) |> Map.to_list()
+    config = %{config | speech_ref: nil}
+    options = config |> Map.from_struct() |> Map.drop([:endpoint, :speech_ref]) |> Map.to_list()
 
     case new(options) do
       {:ok, ^config} -> :ok
@@ -83,51 +86,8 @@ defmodule Vxpipe.Providers.Google.STS do
 
   def validate(_config), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with {:ok, options} <-
-           Keyword.validate(options,
-             model: @model,
-             language: nil,
-             voice: "Kore",
-             turn_control: "provider"
-           ),
-         model <- Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         voice when is_binary(voice) <- Keyword.fetch!(options, :voice),
-         true <- preset?(voice),
-         language = Keyword.get(options, :language),
-         true <- is_nil(language) or ModelLanguages.valid?(:sts, "google", model, [language]),
-         turn_control when is_binary(turn_control) <- Keyword.fetch!(options, :turn_control),
-         true <- turn_control in @turn_controls do
-      {:ok,
-       ModelLanguages.put(
-         %{
-           model: model,
-           voice: voice,
-           turn_control: turn_control,
-           input_sample_rate: 16_000,
-           output_sample_rate: 24_000
-         },
-         :language,
-         language
-       )}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
-
-  def public_options(_options), do: {:error, :invalid_configuration}
-
-  @doc "Raw mono linear16 format accepted and produced at the given rate."
-  def pcm_format(sample_rate) when is_integer(sample_rate) and sample_rate > 0 do
-    %{
-      encoding: :linear16,
-      container: :raw,
-      sample_rate: sample_rate,
-      channels: 1,
-      byte_order: :little,
-      signed?: true
-    }
+  def public_options(options) do
+    with {:ok, offer} <- Speech.offering(__MODULE__, options), do: TwoWay.validate(offer, options)
   end
 
   def connection_options(%__MODULE__{} = config),
@@ -136,7 +96,7 @@ defmodule Vxpipe.Providers.Google.STS do
   def setup(%__MODULE__{} = config) do
     %{
       "setup" => %{
-        "model" => "models/" <> config.model,
+        "model" => "models/" <> Offering.upstream(__MODULE__, config.model),
         "generationConfig" => %{
           "responseModalities" => ["AUDIO"],
           "speechConfig" =>

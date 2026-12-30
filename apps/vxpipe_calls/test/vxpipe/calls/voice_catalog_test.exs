@@ -20,6 +20,154 @@ defmodule Vxpipe.Calls.VoiceCatalogTest do
     credential_name: "speech"
   }
 
+  test "tone-only and hidden local models cannot request a voice or tenant credential" do
+    for {kind, model} <- [{"text_to_speech", "morse"}, {"speech_to_speech", "morse-duplex"}] do
+      scope = %{provider: "morse_code", capability: kind, model: model}
+
+      assert {:error, :invalid_voice_scope} =
+               VoiceCatalog.request(actor(), @tenant, scope, :list, %{}, options(:crash))
+
+      refute_received {:resolved, _, _, _}
+    end
+  end
+
+  @flash "eleven_flash_v2_5"
+  @multi "eleven_multilingual_v2"
+  @key "voices:cred:credential-1"
+  @scope_key {@tenant, "credential-1", 1}
+
+  for {allowed, blocked} <- [{@flash, @multi}, {@multi, @flash}] do
+    @tag allowed: allowed, blocked: blocked
+    test "professional voices tuned only for #{allowed} keep that eligibility across cache states",
+         ctx do
+      plug = voice_plug(ctx.allowed, ctx.blocked)
+
+      assert {:ok, [%{models: [model]}] = rows} =
+               Vxpipe.CallEngine.VoiceCatalog.Snapshot.fetch(
+                 "elevenlabs",
+                 %{"api_key" => "private-test-key"},
+                 plug: plug
+               )
+
+      assert model == ctx.allowed
+      assert_received {:voice_http, "/v2/voices"}
+
+      for state <- [:miss, :fresh, :stale],
+          {model, capability, allowed?} <- [
+            {ctx.allowed, "text_to_speech", true},
+            {ctx.blocked, "text_to_speech", false},
+            {"eleven_realtime_v1_mini", "speech_to_speech", true},
+            {"eleven_realtime_v1_max", "speech_to_speech", true}
+          ] do
+        scope = %{@scope | provider: "elevenlabs", model: model, capability: capability}
+        opts = voice_options(plug, state, rows)
+
+        assert {:ok, %{voices: voices}} =
+                 VoiceCatalog.request(actor(), @tenant, scope, :list, %{}, opts)
+
+        assert {:ok, found} =
+                 VoiceCatalog.request(actor(), @tenant, scope, {:get, "studio"}, %{}, opts)
+
+        assert Enum.map(voices, & &1.id) == if(allowed?, do: ["studio"], else: [])
+        assert found == List.first(voices)
+        refute Enum.any?(voices, &Map.has_key?(&1, :models))
+        assert_reads(state)
+      end
+    end
+  end
+
+  test "Realtime built-in voices keep their name on a miss, fresh snapshot and stale snapshot" do
+    rows = [%{id: "brian", name: "Account voice", attributes: []}]
+    plug = fn _ -> flunk("built-in voice lookup reached the network") end
+
+    for id <- ~w(eleven_realtime_v1_mini eleven_realtime_v1_max),
+        state <- [:miss, :fresh, :stale] do
+      scope = %{@scope | provider: "elevenlabs", model: id, capability: "speech_to_speech"}
+      opts = voice_options(plug, state, rows)
+
+      assert {:ok, %{id: "brian", name: "Brian"}} =
+               VoiceCatalog.request(actor(), @tenant, scope, {:get, "brian"}, %{}, opts)
+
+      assert_received {:catalog_read, @key, @scope_key}
+    end
+  end
+
+  test "a rotated ElevenLabs credential misses the old voice snapshot and cannot cross tenants" do
+    scope = %{@scope | provider: "elevenlabs", model: @flash}
+    plug = voice_plug(@multi, @flash)
+    opts = voice_options(plug, :fresh, [%{id: "studio", name: "Old", attributes: []}], 2)
+    assert {:error, :forbidden} = VoiceCatalog.request(actor(), @other, scope, :list, %{}, opts)
+    refute_received {:catalog_read, _, _}
+    assert {:ok, nil} = VoiceCatalog.request(actor(), @tenant, scope, {:get, "studio"}, %{}, opts)
+    assert_received {:catalog_read, @key, {@tenant, "credential-1", 2}}
+    assert_received {:voice_http, "/v1/voices/studio"}
+    assert_received {:enqueued, @key}
+  end
+
+  defp voice_plug(allowed, blocked) do
+    owner = self()
+
+    voice = %{
+      voice_id: "studio",
+      name: "Studio",
+      category: "professional",
+      fine_tuning: %{state: %{allowed => "fine_tuned", blocked => "queued"}}
+    }
+
+    fn conn ->
+      assert Plug.Conn.get_req_header(conn, "xi-api-key") == ["private-test-key"]
+      send(owner, {:voice_http, conn.request_path})
+
+      case conn.request_path do
+        "/v2/voices" -> Req.Test.json(conn, %{has_more: false, voices: [voice]})
+        "/v1/voices/studio" -> Req.Test.json(conn, voice)
+      end
+    end
+  end
+
+  defp voice_options(plug, state, rows, version \\ 1) do
+    resolved = credential(@tenant)
+    auth = %{resolved.credential | provider: "elevenlabs", version: version}
+
+    Keyword.merge(options(%{resolved | credential: auth}),
+      provider_catalog_repository: {__MODULE__, {self(), state, rows}},
+      voice_catalog_scheduler: __MODULE__,
+      plug: plug
+    )
+  end
+
+  def fetch({owner, state, rows}, key, 1, identity) do
+    send(owner, {:catalog_read, key, identity})
+
+    if state == :miss or {key, identity} != {@key, @scope_key} do
+      :miss
+    else
+      age = if state == :stale, do: 90_000, else: 0
+      {:ok, %{value: Jason.encode!(rows), checked_at: DateTime.add(DateTime.utc_now(), -age)}}
+    end
+  end
+
+  def enqueue(key) do
+    send(self(), {:enqueued, key})
+    :ok
+  end
+
+  defp assert_reads(state) do
+    for _ <- 1..2 do
+      assert_received {:catalog_read, @key, @scope_key}
+      if state != :fresh, do: assert_received({:enqueued, @key})
+    end
+
+    refute_received {:enqueued, _}
+
+    if state == :miss do
+      assert_received {:voice_http, "/v2/voices"}
+      assert_received {:voice_http, "/v1/voices/studio"}
+    end
+
+    refute_received {:voice_http, _}
+  end
+
   test "MiniMax voice lookups reauthorize the effective named account after reconnect" do
     scope = %{@scope | provider: "minimax", model: "speech-2.8-turbo"}
 

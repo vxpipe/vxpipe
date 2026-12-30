@@ -251,9 +251,9 @@ defmodule Vxpipe.Persistence.Integration.ProviderCredentialTransactionTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "google", model: "gemini-3.5-flash-lite"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{

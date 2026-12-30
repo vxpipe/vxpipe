@@ -2,19 +2,18 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
   @moduledoc false
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
-  alias Vxpipe.CallEngine.Diagnostics.CaptureHandoff
+  @behaviour Vxpipe.CallEngine.Speech.DiagnosticSubscription
 
   alias Vxpipe.CallEngine.Speech.{
     Silero.Detector,
     Channel,
-    Descriptor,
     Event,
     SessionTree,
     Silero,
     STTProvider
   }
 
-  alias Vxpipe.Providers.ElevenLabs.{Scribe, ScribeInput, ScribeSocket, ScribeTurn}
+  alias Vxpipe.Providers.ElevenLabs.{Scribe, ScribeInput, ScribeSocket, ScribeTurn, STTProtocol}
   @maximum_buffer_bytes 96_000
   @maximum_turns 4
   @timeout_ms 15_000
@@ -60,48 +59,20 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
   @impl true
   defdelegate models(), to: Vxpipe.Providers.ElevenLabs.Scribe
 
+  defdelegate offerings(), to: Scribe
+  def wire_contract, do: [start_link: 1, send_audio: 2, commit: 1]
+
   @impl true
-  def configure(options) when is_list(options) do
-    if Keyword.keyword?(options) and Keyword.get(options, :commit_strategy, :manual) == :vad do
-      Vxpipe.Providers.ElevenLabs.ContinuousSTT.configure(options)
-    else
-      configure_manual(options)
-    end
-  end
+  defdelegate configure(options), to: Scribe
 
-  def configure(_options), do: {:error, :invalid_configuration}
+  @impl true
+  def diagnostic_subscription?(descriptor), do: continuous?(descriptor)
 
-  defp configure_manual(options) do
-    with {:ok, public} <- Scribe.public_options(options),
-         :manual <- public.commit_strategy do
-      Descriptor.new(
-        kind: :stt,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          sample_rate: 16_000,
-          channels: 1,
-          byte_order: :little,
-          signed?: true
-        },
-        usage_identity: %{
-          provider: :elevenlabs,
-          model: public.model,
-          provenance: :locally_measured
-        },
-        readiness: :provider_acknowledged,
-        endpointing: :local_gap,
-        speech_start?: true
-      )
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
-  end
+  defp continuous?(descriptor), do: descriptor.settings.commit_strategy == :vad
 
   @impl true
   def start_link(options) do
-    if Keyword.fetch!(options, :descriptor).settings.commit_strategy == :vad,
+    if continuous?(Keyword.fetch!(options, :descriptor)),
       do: Vxpipe.Providers.ElevenLabs.ContinuousSTT.start_link(options),
       else: STTProvider.start_link(__MODULE__, options)
   end
@@ -131,21 +102,7 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
 
     with %Scribe{commit_strategy: :manual} <- config,
          {:ok, descriptor} <-
-           configure(
-             Map.to_list(
-               Map.take(
-                 config,
-                 [
-                   :model,
-                   :encoding,
-                   :sample_rate,
-                   :language_code,
-                   :secondary_languages,
-                   :commit_strategy
-                 ]
-               )
-             )
-           ),
+           configure(Scribe.settings(config)),
          true <- descriptor == Keyword.fetch!(options, :descriptor),
          :ok <- Channel.bind(channel) do
       {:ok,
@@ -237,21 +194,6 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
   end
 
   @impl true
-  def handle_info(
-        {:diagnostic_profile, generation, canonical, %CaptureHandoff{} = handoff, channel},
-        state
-      )
-      when generation == state.allocation.generation and channel == state.channel do
-    if state.ready? and CaptureHandoff.current?(handoff),
-      do:
-        CaptureHandoff.offer(
-          handoff,
-          {:provider_profile, canonical, generation, :unsupported}
-        )
-
-    {:noreply, state}
-  end
-
   def handle_info({ref, {:ok, detector}}, %{model_task: %Task{ref: ref}} = state) do
     Process.demonitor(ref, [:flush])
     activate(%{state | model_task: nil, model_ready?: true, runtime: detector})
@@ -390,11 +332,7 @@ defmodule Vxpipe.Providers.ElevenLabs.STTSession do
     result =
       if state.ready?,
         do: :ok,
-        else:
-          Event.emit(state.channel, :ready,
-            readiness: :provider_acknowledged,
-            provider_request_id: request
-          )
+        else: Event.emit(state.channel, :ready, STTProtocol.ready_fields(request))
 
     case result do
       result when result in [:ok, :discarded] ->

@@ -286,7 +286,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSDuplexCallTest do
   end
 
   defp room(tools \\ %{}, privacy? \\ false) do
-    speech = %{provider: "morse", model: "morse-duplex", options: Map.new(@morse)}
+    speech = %{provider: "morse_code", model: "morse-duplex", options: Map.new(@morse)}
 
     participants = %{
       "caller" => %{

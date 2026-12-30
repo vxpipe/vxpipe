@@ -3,36 +3,17 @@ defmodule Vxpipe.Providers.Zenmux.TTSSession do
   @behaviour Vxpipe.CallEngine.Speech.TTSProvider
   @behaviour Vxpipe.CallEngine.Speech.RequestTTSProvider
 
-  alias Vxpipe.CallEngine.Speech.{Descriptor, RequestTTSSession}
-  alias Vxpipe.Providers.Zenmux.{TTS, TTSRequest}
+  alias Vxpipe.CallEngine.Speech.{RequestTTSProvider, RequestTTSSession, Synthesis}
+  alias Vxpipe.Providers.Zenmux.TTS
+
+  defdelegate offerings(), to: TTS
 
   @impl true
   defdelegate models(), to: Vxpipe.Providers.Zenmux.TTS
 
   @impl true
   def configure(options) do
-    with {:ok, public} <- TTS.public_options(options) do
-      Descriptor.new(
-        kind: :tts,
-        settings: public,
-        format: %{
-          encoding: :linear16,
-          container: :raw,
-          channels: 1,
-          byte_order: :little,
-          signed?: true,
-          sample_rate: public.sample_rate
-        },
-        usage_identity: %{
-          provider: :zenmux,
-          model: public.model,
-          provenance: :locally_measured
-        },
-        readiness: :initialized,
-        endpointing: :none,
-        cache_identity: :crypto.hash(:sha256, :erlang.term_to_binary({:zenmux_tts, 1, public}))
-      )
-    end
+    with {:ok, offer} <- TTS.offering(options), do: Synthesis.configure(offer, options)
   end
 
   @impl true
@@ -48,11 +29,5 @@ defmodule Vxpipe.Providers.Zenmux.TTSSession do
   defdelegate validate_text(text), to: TTS
 
   @impl true
-  def request_configuration(%TTS{} = config) do
-    with {:ok, descriptor} <- configure(TTS.settings(config)) do
-      {:ok, descriptor, TTSRequest}
-    end
-  end
-
-  def request_configuration(_config), do: {:error, :invalid_configuration}
+  def request_configuration(config), do: RequestTTSProvider.configuration(__MODULE__, config)
 end

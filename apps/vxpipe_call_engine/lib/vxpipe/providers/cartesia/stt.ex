@@ -11,16 +11,44 @@ defmodule Vxpipe.Providers.Cartesia.STT do
   }
   @enforce_keys [:api_key, :model, :encoding, :sample_rate]
   @derive {Inspect, only: [:model, :encoding, :sample_rate]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, languages: []]
+  defstruct @enforce_keys ++ [speech_ref: nil, endpoint: @endpoint, languages: []]
 
-  alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
+  alias Vxpipe.CallEngine.Speech.{Models, Offering, Recognition}
+  alias Vxpipe.Providers.Cartesia
 
-  def models do
-    [
-      Model.new("ink-2", "Ink 2", true),
-      Model.new("ink-preview", "Ink Preview", false)
-    ]
-  end
+  @default "ink-2"
+  @preview "ink-preview"
+
+  def offerings,
+    do:
+      Offering.direct(:stt, :cartesia, __MODULE__, [
+        Offering.entry(@default, Models.Ink, :v2, true),
+        Offering.entry(@preview, Models.Ink, :preview, false)
+      ])
+
+  def speech_protocol,
+    do: %{
+      capability: :stt,
+      session: Cartesia.STTSession,
+      auth: :api_key,
+      input: Recognition,
+      transport: {:wire, Cartesia.STTSocket},
+      controls: [:finite_input, :eager_end, :resume],
+      max_hints: 6,
+      vad: true,
+      boundary:
+        {:direct, :cartesia, __MODULE__,
+         [
+           {@default, @default, Models.Ink, :v2},
+           {@preview, @preview, Models.Ink, :preview}
+         ]},
+      provenance: :locally_measured,
+      readiness: :provider_acknowledged,
+      endpointing: :provider_semantic
+    }
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @default)
 
   def new(options) when is_list(options) do
     with true <- Keyword.keyword?(options),
@@ -35,39 +63,21 @@ defmodule Vxpipe.Providers.Cartesia.STT do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- length(options) == length(Enum.uniq(Keyword.keys(options))),
-         {:ok, options} <-
-           Keyword.validate(options,
-             model: "ink-2",
-             encoding: :linear16,
-             sample_rate: 16_000,
-             languages: []
-           ),
-         model <- Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         codes <- Keyword.fetch!(options, :languages),
-         true <- ModelLanguages.valid?(:stt, "cartesia", model, codes),
-         :linear16 <- Keyword.fetch!(options, :encoding),
-         16_000 <- Keyword.fetch!(options, :sample_rate) do
-      {:ok, %{model: model, encoding: :linear16, sample_rate: 16_000, languages: codes}}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Recognition.validate(offer, options)
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
-
-  def settings_options(config) do
+  def settings(config) do
     base = [model: config.model, encoding: config.encoding, sample_rate: config.sample_rate]
     if config.languages == [], do: base, else: Keyword.put(base, :languages, config.languages)
   end
 
   def connection_options(%__MODULE__{} = config) do
+    {:ok, offer} = offering(model: config.model)
+
     query =
       URI.encode_query(
-        [model: config.model, encoding: "pcm_s16le", sample_rate: config.sample_rate] ++
+        [model: offer.upstream, encoding: "pcm_s16le", sample_rate: config.sample_rate] ++
           Enum.map(config.languages, &{:language_hint, &1})
       )
 

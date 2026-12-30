@@ -104,7 +104,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
   end
 
   test "current incoming and outgoing entry humans inherit call settings while other humans retain overrides" do
-    speech = %{provider: "morse", model: "morse"}
+    speech = %{provider: "morse_code", model: "morse"}
 
     incoming =
       current_input()
@@ -252,7 +252,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
 
   test "E3 entry allows only text_to_speech capability" do
     base = flow_input()
-    tts = %{provider: "morse", model: "morse"}
+    tts = %{provider: "morse_code", model: "morse"}
 
     ok_entry = %{type: "entry", capabilities: %{text_to_speech: tts}}
 
@@ -262,7 +262,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
                revision: 7
              )
 
-    assert flow.participants["__entry__"].capabilities.text_to_speech.provider == "morse"
+    assert flow.participants["__entry__"].capabilities.text_to_speech.provider == "morse_code"
 
     bad_entry = %{
       type: "entry",
@@ -278,7 +278,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
 
   test "E4-E5 text opening resolves entry voice with authored path; file and none plan no voice" do
     base = flow_input()
-    tts = %{provider: "morse", model: "morse"}
+    tts = %{provider: "morse_code", model: "morse"}
 
     inherited =
       base
@@ -293,7 +293,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
     entry = plan.participants["__entry__"]
     assert entry.opening.type == :text
     assert entry.opening.text == "Hi"
-    assert entry.capabilities.text_to_speech.provider == "morse"
+    assert entry.capabilities.text_to_speech.provider == "morse_code"
     assert entry.opening_voice_path == ["defaults", "capabilities", "text_to_speech"]
     refute Map.has_key?(entry.opening, :text_to_speech)
     assert CapabilityRequirements.credentials(flow) == []
@@ -321,7 +321,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
 
     assert selection.credential_name == "entry-voice"
 
-    override_tts = %{provider: "morse", model: "morse"}
+    override_tts = %{provider: "morse_code", model: "morse"}
 
     overridden =
       base
@@ -335,7 +335,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
     assert {:ok, oflow} = Flow.new(overridden, resource_id: "support", revision: 7)
     assert {:ok, oplan} = FlowCompiler.compile(oflow, invocation(), registries())
     oentry = oplan.participants["__entry__"]
-    assert oentry.capabilities.text_to_speech.provider == "morse"
+    assert oentry.capabilities.text_to_speech.provider == "morse_code"
 
     assert oentry.opening_voice_path == [
              "participants",
@@ -354,7 +354,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
       })
 
     assert {:ok, fflow} = Flow.new(file_input, resource_id: "support", revision: 7)
-    assert fflow.participants["__entry__"].capabilities.text_to_speech.provider == "morse"
+    assert fflow.participants["__entry__"].capabilities.text_to_speech.provider == "morse_code"
     assert {:ok, fplan} = FlowCompiler.compile(fflow, invocation(), registries())
     fentry = fplan.participants["__entry__"]
     assert fentry.opening.type == :file_url
@@ -376,7 +376,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
     base =
       flow_input()
       |> put_in([:defaults, :capabilities], %{
-        speech_to_text: %{provider: "morse", model: "morse"},
+        speech_to_text: %{provider: "morse_code", model: "morse"},
         llm: %{provider: "fixture", model: "test"}
       })
       |> put_in([:participants, "reception"], flow_input().participants["caller"])
@@ -400,7 +400,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
   end
 
   test "E8 STS defaults do not veto a spoken entry opening" do
-    speech = %{provider: "morse", model: "morse"}
+    speech = %{provider: "morse_code", model: "morse"}
 
     source =
       flow_input()
@@ -413,7 +413,7 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
 
     assert {:ok, flow} = Flow.new(source, resource_id: "support", revision: 7)
     assert {:ok, plan} = FlowCompiler.compile(flow, invocation(), registries())
-    assert plan.participants["__entry__"].capabilities.text_to_speech.provider == "morse"
+    assert plan.participants["__entry__"].capabilities.text_to_speech.provider == "morse_code"
   end
 
   defp current_input do
@@ -431,9 +431,9 @@ defmodule Vxpipe.CallEngine.Flow.OpeningAudioCompilerTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "test"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       call_variables: %{sections: %{}},

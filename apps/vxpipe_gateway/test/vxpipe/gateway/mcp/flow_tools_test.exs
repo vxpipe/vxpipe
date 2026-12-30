@@ -293,7 +293,9 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
     assert hangup["type"] == "platform"
 
     model =
-      call.("list_provider_models", %{provider: "morse", capability: "text_to_speech"})["items"]
+      call.("list_provider_models", %{provider: "morse_code", capability: "text_to_speech"})[
+        "items"
+      ]
       |> hd()
 
     source =
@@ -711,7 +713,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
     models =
       invoke(ctx.endpoint, session, 4, "list_provider_models", %{
         tenant_key: ctx.tenant.key,
-        provider: "morse",
+        provider: "morse_code",
         capability: "text_to_speech"
       })
       |> result()
@@ -722,7 +724,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
     out_of_range =
       invoke(ctx.endpoint, session, 5, "list_provider_models", %{
         tenant_key: ctx.tenant.key,
-        provider: "morse",
+        provider: "morse_code",
         capability: "text_to_speech",
         page: 99
       })
@@ -829,7 +831,11 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
     for {name, arguments} <- [
           {"list_services", %{tenant_key: ctx.tenant.key, capability: "output_speech_to_text"}},
           {"list_provider_models",
-           %{tenant_key: ctx.tenant.key, provider: "morse", capability: "output_speech_to_text"}}
+           %{
+             tenant_key: ctx.tenant.key,
+             provider: "morse_code",
+             capability: "output_speech_to_text"
+           }}
         ] do
       response = invoke(ctx.endpoint, session, 2, name, arguments)
       assert %{"error" => %{"code" => -32_602}} = JSON.decode!(response.resp_body)
@@ -841,7 +847,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
 
     source =
       put_in(source(), ["defaults", "capabilities", "output_speech_to_text"], %{
-        "provider" => "morse",
+        "provider" => "morse_code",
         "model" => "morse"
       })
 
@@ -943,7 +949,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
       source
       |> put_in(["defaults", "model_type"], "speech_to_speech")
       |> put_in(["defaults", "capabilities", "speech_to_speech"], %{
-        "provider" => "morse",
+        "provider" => "morse_code",
         "model" => "morse"
       })
       |> put_in(["defaults", "capabilities", "text_to_speech"], %{
@@ -1114,9 +1120,9 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
       "defaults" => %{
         "model_type" => "llm",
         "capabilities" => %{
-          "speech_to_text" => %{"provider" => "morse", "model" => "morse"},
+          "speech_to_text" => %{"provider" => "morse_code", "model" => "morse"},
           "llm" => %{"provider" => "fixture", "model" => "test"},
-          "text_to_speech" => %{"provider" => "morse", "model" => "morse"}
+          "text_to_speech" => %{"provider" => "morse_code", "model" => "morse"}
         }
       },
       "incoming_call" => %{"caller" => "caller", "handled_by" => "assistant"},

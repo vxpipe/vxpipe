@@ -54,9 +54,39 @@ defmodule Vxpipe.Providers.Deepgram.STTSessionTest do
     refute_receive {:test_stt_control, ^wire, _control}, 100
   end
 
-  defp start_session do
+  for model <- ["flux-general-en", "flux-general-multi"],
+      {encoding, rate} <- [linear16: 16_000, opus: 48_000] do
+    test "#{model} #{encoding} admits audio and preserves one turn through eager, resume and forced end" do
+      options = [model: unquote(model), encoding: unquote(encoding), sample_rate: unquote(rate)]
+      {session, wire} = start_session(options)
+      assert {:ok, descriptor} = Session.describe(session)
+      assert descriptor.usage_identity.model == unquote(model)
+      assert descriptor.format.encoding == unquote(encoding)
+      assert descriptor.format.sample_rate == unquote(rate)
+      assert :ok = Session.push_audio(session, <<1, 0>>)
+      assert_receive {:test_stt_audio, ^wire, <<1, 0>>}
+
+      Wire.deliver(wire, turn_info("StartOfTurn", 1, "hello"))
+      turn = event(session, :speech_started).turn_ref
+      assert event(session, :transcript).turn_ref == turn
+      Wire.deliver(wire, turn_info("EagerEndOfTurn", 2, "hello"))
+      assert event(session, :eager_turn_ended).turn_ref == turn
+      Wire.deliver(wire, turn_info("TurnResumed", 3, "hello again"))
+      assert event(session, :turn_resumed).turn_ref == turn
+
+      assert :ok = Session.input_activity(session, :ended)
+      assert_receive {:test_stt_control, ^wire, control}
+      assert JSON.decode!(control) == %{"type" => "ForceEndTurn"}
+      Wire.deliver(wire, turn_info("EndOfTurn", 4, "hello again", "manual"))
+      assert %Event{turn_ref: ^turn, text: "hello again"} = event(session, :turn_ended)
+      assert :ok = Session.close(session)
+    end
+  end
+
+  defp start_session(
+         options \\ [model: "flux-general-en", encoding: :linear16, sample_rate: 16_000]
+       ) do
     tree = start_supervised!({CapabilityTree, owner: self()})
-    options = [model: "flux-general-en", encoding: :linear16, sample_rate: 16_000]
     assert {:ok, config} = Flux.new([api_key: "synthetic-key"] ++ options)
 
     assert {:ok, session, :starting} =
@@ -70,7 +100,11 @@ defmodule Vxpipe.Providers.Deepgram.STTSessionTest do
                ]
              )
 
-    assert_receive {:test_stt_transport_started, wire, _connection}
+    assert_receive {:test_stt_transport_started, wire, connection}
+    query = connection.url |> URI.parse() |> Map.fetch!(:query) |> URI.decode_query()
+    assert query["model"] == options[:model]
+    assert query["sample_rate"] == to_string(options[:sample_rate])
+    assert query["encoding"] == to_string(options[:encoding])
     _ = event(session, :ready)
     {session, wire}
   end

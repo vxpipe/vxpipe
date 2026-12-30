@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Opening do
   @moduledoc "Once-only admission of an engine-owned STS opening."
 
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.ResponseOrigins
+  alias Vxpipe.CallEngine.Speech.TwoWay
 
   def start(opening, caller, state) do
     cond do
@@ -42,10 +43,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Opening do
     }
   end
 
-  # Google releases a completed fixed-opening waveform even if its transcription
+  # Some sessions can settle a completed fixed opening even if its transcription
   # is absent. This permits playback settlement, never an invented public text.
   def audio_only?(%{
-        provider: Vxpipe.Providers.Google.STSSession,
+        provider: session,
         fixed_opening?: true,
         opening_turn: turn,
         active_output: %{
@@ -55,7 +56,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Opening do
           fragments: []
         }
       }),
-      do: true
+      do: TwoWay.audio_only_opening?(session)
 
   def audio_only?(_state), do: false
 

@@ -1,37 +1,31 @@
 defmodule Vxpipe.Providers.Google.Duplex do
   @moduledoc "Private Gemini Live Duplex session configuration."
-  alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages, Opening}
-  alias Vxpipe.Providers.Google.{STS, STSAgentConfig}
+  alias Vxpipe.CallEngine.Speech.{Offering, Opening, TwoWay}
+  alias Vxpipe.Providers.Google.{DuplexSession, Speech, STSAgentConfig, Voices}
 
-  @model "gemini-live-duplex-1"
   @url "wss://generativelanguage.googleapis.com/v1beta/interactions/live"
   @derive {Inspect, only: [:model, :language, :voice]}
-  @enforce_keys [:headers, :voice, :language, :tools, :system_prompt, :opening]
-  defstruct @enforce_keys ++ [url: @url, model: @model]
+  @enforce_keys [:headers, :model, :voice, :language, :tools, :system_prompt, :opening]
+  defstruct @enforce_keys ++ [:speech_ref, url: @url]
 
   @doc false
   def reattach?(requested, clean), do: requested and clean
 
-  def models, do: [Model.new(@model, "Gemini Live Duplex 1", false, Model.free_voice("Fola"))]
+  def offerings, do: Speech.offerings(__MODULE__)
+  def models, do: Offering.models(__MODULE__)
+  def speech_protocol, do: TwoWay.protocol(DuplexSession, %{extended: Voices})
+  def public_settings(_offer, public), do: public
+
+  def settings(config),
+    do: [
+      model: config.model,
+      voice: config.voice,
+      language: config.language,
+      turn_control: "provider"
+    ]
 
   def public_options(options) do
-    with true <- Keyword.keyword?(options),
-         true <- length(Keyword.keys(options)) == length(Enum.uniq(Keyword.keys(options))),
-         {:ok, opts} <-
-           Keyword.validate(options,
-             model: @model,
-             voice: "Fola",
-             language: "en-US",
-             turn_control: "provider"
-           ),
-         @model <- opts[:model],
-         "provider" <- opts[:turn_control],
-         true <- STS.preset?(opts[:voice]),
-         true <- ModelLanguages.valid?(:sts, "google", @model, [opts[:language]]) do
-      {:ok, Map.new(opts)}
-    else
-      _ -> {:error, :invalid_configuration}
-    end
+    with {:ok, offer} <- Speech.offering(__MODULE__, options), do: TwoWay.validate(offer, options)
   end
 
   def new(options) do
@@ -49,6 +43,7 @@ defmodule Vxpipe.Providers.Google.Duplex do
       {:ok,
        %__MODULE__{
          headers: [{"x-goog-api-key", key}],
+         model: fields.model,
          voice: fields.voice,
          language: fields.language,
          tools: tools,
@@ -60,9 +55,20 @@ defmodule Vxpipe.Providers.Google.Duplex do
     end
   end
 
+  def activate(config, activation, tools),
+    do: %{
+      config
+      | system_prompt: activation.system_prompt,
+        tools: tools,
+        opening: activation.opening
+    }
+
   def validate(%__MODULE__{headers: [{"x-goog-api-key", key}]} = config) do
+    config = %{config | speech_ref: nil}
+
     case new(
            api_key: key,
+           model: config.model,
            voice: config.voice,
            language: config.language,
            system_prompt: config.system_prompt,

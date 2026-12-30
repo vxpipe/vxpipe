@@ -9,8 +9,8 @@ function document() {
   return parseSource(JSON.stringify({schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
       llm: { provider: "fixture", model: "test" },
-      text_to_speech: { provider: "morse", model: "morse" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      text_to_speech: { provider: "morse_code", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     } },
     incoming_call: {caller: "caller", handled_by: "assistant"}, participants: {
     caller: {type: "human", connection: {service: "web", mode: "receive", admission: "start_call"}},
@@ -135,8 +135,8 @@ test("a name edit preserves recovery and keyed policies with no rename map", () 
     schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
       llm: { provider: "fixture", model: "test" },
-      text_to_speech: { provider: "morse", model: "morse" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      text_to_speech: { provider: "morse_code", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     } },
     incoming_call: { caller: "caller", handled_by: "assistant" },
     transfer_policy: { attempt_timeout_ms: 10000, recovery_destination: "assistant" },

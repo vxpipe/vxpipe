@@ -18,7 +18,7 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
   end
 
   test "aligned fragments publish only the part whose audio played" do
-    context = start_output()
+    context = start_output(output_timing: :local_word)
     assert :ok = aligned_transcript(context, "HELLO", 0, 20)
     assert :ok = aligned_transcript(context, " WORLD", 20, 40, true)
     finish_generation(context)
@@ -32,7 +32,7 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
   end
 
   test "an aligned fence reports only the played prefix" do
-    context = start_output()
+    context = start_output(output_timing: :local_word)
     assert :ok = aligned_transcript(context, "HELLO", 0, 20)
     assert :ok = aligned_transcript(context, " WORLD", 20, 40, true)
     assert :ok = TestAudioOutputSink.playback_progress(context.sink, 20, 40)
@@ -45,8 +45,19 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
                     {:aligned_prefix, "HELLO", _interval}, _}
   end
 
+  test "untimed output cannot gain a prefix by sending the same aligned fragments" do
+    context = start_output(output_timing: :untimed_control)
+    assert :ok = aligned_transcript(context, "HELLO", 0, 20)
+    assert :ok = aligned_transcript(context, " WORLD", 20, 40, true)
+    assert :ok = TestAudioOutputSink.playback_progress(context.sink, 20, 40)
+    assert {:ok, 20} = SpeechToSpeech.interrupt(context.capability)
+    capability = context.capability
+    turn = context.turn
+    assert_receive {:vxpipe_sts_interrupted, ^capability, "agent", ^turn, 20, :no_prefix, _}
+  end
+
   test "an aligned fence before playback publishes no prefix" do
-    context = start_output()
+    context = start_output(output_timing: :local_word)
     assert :ok = aligned_transcript(context, "HELLO", 0, 20, true)
     assert {:ok, 0} = SpeechToSpeech.interrupt(context.capability)
 
@@ -56,7 +67,7 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
   end
 
   test "a foreign aligned final cannot finalize the admitted output" do
-    context = start_output()
+    context = start_output(output_timing: :local_word)
     foreign = %{context | output: make_ref()}
     assert :ok = aligned_transcript(foreign, "FOREIGN", 0, 20, true)
     finish_generation(context)
@@ -67,7 +78,7 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
   end
 
   test "aligned transcript fragments have a bounded count" do
-    context = start_output()
+    context = start_output(output_timing: :local_word)
     capability = context.capability
     monitor = Process.monitor(capability)
 
@@ -156,6 +167,53 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
     assert_receive {:DOWN, ^monitor, :process, ^capability, :output_transcript_timeout}, 1_000
     refute_received {:vxpipe_sts_agent_transcript, _, _, _, _, _, _, _}
     refute_received {:vxpipe_sts_turn_completed, _, _, _, _}
+  end
+
+  test "a provider interruption under the Duplex policy fences the pending burst once" do
+    assert {:ok, duplex} = Vxpipe.Providers.Google.DuplexSession.configure([])
+
+    context =
+      start_output(
+        settlement: duplex.output_settlement,
+        output_timing: duplex.output_timing,
+        barge_in: duplex.barge_in,
+        output_shape: duplex.output_shape
+      )
+
+    capability = context.capability
+    sink = context.sink
+    turn = context.turn
+    assert :sys.get_state(capability).descriptor.barge_in == :provider
+    assert :ok = aligned_transcript(context, "Hello", 0, 20, false)
+    assert :ok = TestAudioOutputSink.playback_progress(sink, 10, 20)
+    assert :ok = GenServer.call(context.provider, {:emit, :interrupted, [turn_ref: turn]})
+    assert_receive {:test_audio_output_interrupt, ^sink, credit, 10}, 1_000
+
+    assert_receive {:vxpipe_sts_interrupted, ^capability, "agent", ^turn, 10, :no_prefix, _},
+                   1_000
+
+    send(capability, {:vxpipe_audio_playback, sink, credit, {:completed, 20}})
+    assert :sys.get_state(capability).active_output == nil
+    refute_received {:vxpipe_sts_turn_completed, ^capability, _, _, _}
+    refute_received {:vxpipe_sts_agent_transcript, ^capability, _, _, _, _, _, _}
+    refute_received {:vxpipe_sts_interrupted, ^capability, _, _, _, _, _}
+  end
+
+  test "Duplex still needs transcript end when it receives the turn-based completion sequence" do
+    assert {:ok, duplex} = Vxpipe.Providers.Google.DuplexSession.configure([])
+
+    context =
+      start_output(settlement: duplex.output_settlement, output_timing: duplex.output_timing)
+
+    assert :ok = transcript(context, "AT BOUNDARY")
+    finish_generation(context)
+    finish_playback(context)
+    capability = context.capability
+    assert :sys.get_state(capability).active_output.provider_turn == context.turn
+    refute_received {:vxpipe_sts_turn_completed, ^capability, _, _, _}
+    refute_received {:vxpipe_sts_agent_transcript, ^capability, _, _, _, _, _, _}
+    assert :ok = transcript(context, "AT TRANSCRIPT END", true)
+    assert_transcript(context, "AT TRANSCRIPT END")
   end
 
   test "generation-boundary text freezes at generation completion" do
@@ -269,7 +327,8 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
          human_id: "caller",
          provider:
            {SpeechSTSContractProvider,
-            [output_settlement: Keyword.get(options, :settlement, :transcript_end)]},
+            [output_settlement: Keyword.get(options, :settlement, :transcript_end)] ++
+              Keyword.take(options, [:output_timing, :barge_in, :output_shape])},
          provider_private: private,
          output_transcript_timeout_ms: Keyword.get(options, :timeout, 5_000),
          sink: sink,

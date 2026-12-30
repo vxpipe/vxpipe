@@ -58,7 +58,7 @@ defmodule Vxpipe.CallEngine.OutgoingCallRoomTest do
           first_message: @opening,
           capabilities: %{
             speech_to_speech: %{
-              provider: "morse",
+              provider: "morse_code",
               model: @opening_model,
               options: %{unit_duration_ms: 20}
             }
@@ -639,8 +639,8 @@ defmodule Vxpipe.CallEngine.OutgoingCallRoomTest do
     handler_defaults =
       if handler_model_type == "llm",
         do: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          speech_to_text: %{provider: "morse_code", model: "morse"},
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         },
         else: %{}
 

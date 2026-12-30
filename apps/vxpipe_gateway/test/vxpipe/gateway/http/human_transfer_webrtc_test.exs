@@ -127,7 +127,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
 
   test "a WebRTC caller speaks to the transferred speech agent through the same microphone" do
     duplex = %{
-      provider: "morse",
+      provider: "morse_code",
       model: "morse-duplex",
       options: Map.new(Keyword.put(@morse_options, :sample_rate, 16_000))
     }
@@ -4419,7 +4419,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
         nil ->
           # Routing probes are audible to peers but below the recognizer's Morse threshold.
           %{
-            provider: "morse",
+            provider: "morse_code",
             model: "morse",
             options: %{amplitude: 8_000, detection_threshold: 6_000}
           }
@@ -4589,7 +4589,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
       settings =
         if kind == :speech_to_text, do: Map.put(settings, :sample_rate, 16_000), else: settings
 
-      %{provider: "morse", model: "morse", options: settings}
+      %{provider: "morse_code", model: "morse", options: settings}
     else
       case kind do
         :speech_to_text ->

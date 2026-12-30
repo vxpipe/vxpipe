@@ -5,10 +5,10 @@ defmodule Vxpipe.CallEngine.ModelCatalogTest do
 
   @providers %{
     "speech_to_text" =>
-      ~w(assemblyai cartesia deepgram elevenlabs fish_audio google inworld mistral morse morse_code_api sarvam soniox),
+      ~w(assemblyai cartesia deepgram elevenlabs fish_audio google inworld mistral morse_code morse_code_api sarvam soniox),
     "text_to_speech" =>
-      ~w(assemblyai cartesia deepgram elevenlabs fish_audio google inworld minimax mistral morse morse_code_api rime sarvam soniox zenmux),
-    "speech_to_speech" => ~w(elevenlabs fish_audio google morse openai),
+      ~w(assemblyai cartesia deepgram elevenlabs fish_audio google inworld minimax mistral morse_code morse_code_api rime sarvam soniox zenmux),
+    "speech_to_speech" => ~w(elevenlabs fish_audio google morse_code openai),
     "llm" => ~w(deepseek fireworks google mistral openai openrouter zenmux)
   }
 
@@ -70,6 +70,12 @@ defmodule Vxpipe.CallEngine.ModelCatalogTest do
     script = """
     Code.compiler_options(no_warn_undefined: :all)
     Code.require_file(#{inspect(source)})
+    alias Vxpipe.CallEngine.ModelCatalog
+    {:error, :unsupported_provider} = ModelCatalog.models("unknown", "speech_to_text")
+    {:error, :unsupported_provider_capability} = ModelCatalog.models("deepgram", "speech_to_speech")
+    {:error, :provider_implementation_unavailable} = ModelCatalog.models("morse_code", "speech_to_text")
+    true = ModelCatalog.credential_required?("morse_code", "speech_to_text")
+    true = ModelCatalog.credential_required?("morse_code", "speech_to_text", "morse")
     for capability <- #{inspect(Map.keys(@providers))} do
       {:ok, []} = Vxpipe.CallEngine.ModelCatalog.providers(capability)
     end

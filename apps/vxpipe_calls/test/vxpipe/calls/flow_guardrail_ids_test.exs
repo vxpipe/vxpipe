@@ -270,7 +270,7 @@ defmodule Vxpipe.Calls.FlowGuardrailIdsTest do
     assert draft.validation_errors == []
 
     capabilities = get_in(draft.source, ["defaults", "capabilities"])
-    assert get_in(capabilities, ["text_to_speech", "provider"]) == "morse"
+    assert get_in(capabilities, ["text_to_speech", "provider"]) == "morse_code"
     assert get_in(capabilities, ["decisions", "provider"]) == "fixture"
   end
 
@@ -636,8 +636,8 @@ defmodule Vxpipe.Calls.FlowGuardrailIdsTest do
         model_type: "llm",
         capabilities: %{
           llm: %{provider: "fixture", model: "test"},
-          text_to_speech: %{provider: "morse", model: "morse"},
-          speech_to_text: %{provider: "morse", model: "morse"},
+          text_to_speech: %{provider: "morse_code", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           decisions: %{provider: "fixture", model: "fixture"}
         }
       },

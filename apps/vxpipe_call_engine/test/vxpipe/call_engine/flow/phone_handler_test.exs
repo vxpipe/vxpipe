@@ -120,7 +120,7 @@ defmodule Vxpipe.CallEngine.Flow.PhoneHandlerTest do
       model_type: "speech_to_speech",
       capabilities: %{
         speech_to_speech: %{
-          provider: "morse",
+          provider: "morse_code",
           model: "morse",
           options: %{turn_control: "external"}
         }

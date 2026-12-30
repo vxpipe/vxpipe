@@ -1,10 +1,8 @@
 defmodule Vxpipe.CallEngine.VoiceCatalog do
   @moduledoc "On-demand authoring catalogs. Callers must resolve and authorize credentials first."
   alias Vxpipe.CallEngine.ModelCatalog
+  alias Vxpipe.CallEngine.Speech.{Offering, Offerings, TwoWay}
   alias Vxpipe.CallEngine.VoiceCatalog.Query
-  alias Vxpipe.Providers.ElevenLabs.Voices
-
-  @preview_adapters [Vxpipe.Providers.Inworld.Voices, Vxpipe.Providers.Sarvam.Voices]
 
   def validate(scope, operation) do
     with {:ok, _, adapter} <- resolve(scope) do
@@ -21,10 +19,10 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
        %{
          providerName: ModelCatalog.provider_name(scope.provider),
          modelName: model.name,
-         search: adapter != Vxpipe.Providers.Soniox.Voices,
+         search: searchable?(adapter),
          filters: filters(adapter, scope)
        }
-       |> Map.merge(if(adapter in @preview_adapters, do: %{preview: true}, else: %{}))}
+       |> Map.merge(if(preview?(adapter), do: %{preview: true}, else: %{}))}
     end
   end
 
@@ -63,8 +61,22 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
     end
   end
 
+  @doc "Read an authorized snapshot, preserving the selected catalog's built-in voices."
+  def cached_get(scope, id, voices) do
+    with {:ok, _, adapter} <- resolve(scope) do
+      preset = if Offering.implements?(adapter, preset: 2), do: adapter.preset(scope, id)
+      {:ok, preset || Enum.find(voices, &(&1.id == id))}
+    end
+  end
+
+  defp searchable?(adapter),
+    do: not Offering.implements?(adapter, searchable?: 0) or adapter.searchable?()
+
+  defp preview?(adapter), do: Offering.implements?(adapter, preview: 4)
+
   def preview(scope, id, payload, options) do
-    with {:ok, _, adapter} when adapter in @preview_adapters <- resolve(scope),
+    with {:ok, _, adapter} <- resolve(scope),
+         true <- preview?(adapter),
          true <- Query.valid_id?(id) do
       adapter.preview(scope, id, payload, options)
     else
@@ -77,9 +89,9 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
               capability in ["text_to_speech", "speech_to_speech"] do
     kind = if capability == "speech_to_speech", do: :sts, else: :tts
 
-    with {:ok, speech} <- Vxpipe.Providers.Registry.resolve_capability(provider, kind),
-         %{} = model <- Enum.find(speech.models(), &(&1.id == id)),
-         {:ok, adapter} <- adapter(provider, capability, model) do
+    with {:ok, offer} <- Offerings.resolve(kind, provider, id),
+         model = Offerings.public_model(offer),
+         adapter when adapter != :none <- adapter(offer) do
       {:ok, model, adapter}
     else
       _ -> {:error, :invalid_voice_scope}
@@ -87,53 +99,38 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
   end
 
   defp resolve(_), do: {:error, :invalid_voice_scope}
-  defp adapter(_, _, %{voices: %{type: :list}}), do: {:ok, :finite}
-  defp adapter("elevenlabs", _, _), do: {:ok, Voices}
-  defp adapter("assemblyai", "text_to_speech", _), do: {:ok, Vxpipe.Providers.AssemblyAI.Voices}
 
-  defp adapter("mistral", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Mistral.Voices}
+  @doc false
+  def adapter(%Offering{capability: :sts} = offer), do: TwoWay.voice_catalog(offer)
 
-  defp adapter("minimax", "text_to_speech", _), do: {:ok, Vxpipe.Providers.MiniMax.Voices}
-  defp adapter("cartesia", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Cartesia.Voices}
-  defp adapter("soniox", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Soniox.Voices}
-  defp adapter("inworld", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Inworld.Voices}
-  defp adapter("sarvam", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Sarvam.Voices}
+  def adapter(%Offering{capability: :tts} = offer),
+    do: offer.protocol.speech_protocol().voice_catalog
 
-  defp adapter("fish_audio", capability, _)
-       when capability in ["text_to_speech", "speech_to_speech"],
-       do: {:ok, Vxpipe.Providers.FishAudio.Voices}
-
-  defp adapter("rime", "text_to_speech", _), do: {:ok, Vxpipe.Providers.Rime.Voices}
-
-  defp adapter("google", "speech_to_speech", %{id: model}) do
-    if Vxpipe.Providers.Google.STS.extended_voices?(model),
-      do: {:ok, Vxpipe.Providers.Google.Voices},
-      else: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
+  defp valid_id?(adapter, id) do
+    if Offering.implements?(adapter, valid_id?: 1),
+      do: adapter.valid_id?(id),
+      else: Query.valid_id?(id)
   end
 
-  defp adapter(provider, _, _) when provider in ["google", "zenmux", "openai", "deepgram"],
-    do: {:ok, Vxpipe.CallEngine.VoiceCatalog.NamedVoices}
-
-  defp adapter(_, _, _), do: {:error, :invalid_voice_scope}
-
-  defp valid_id?(Vxpipe.Providers.MiniMax.Voices, id),
-    do: Vxpipe.Providers.MiniMax.TTS.valid_voice?(id)
-
-  defp valid_id?(_, id), do: Query.valid_id?(id)
   defp filters(:finite, _scope), do: []
-  defp filters(adapter, scope), do: Enum.map(adapter.filters(), &language_filter(&1, scope))
 
-  defp language_codes(%{provider: "google"}, values), do: values
+  defp filters(adapter, scope),
+    do: Enum.map(adapter.filters(), &language_filter(&1, scope, adapter))
 
-  defp language_codes(_, values),
-    do: values |> Enum.map(&(&1 |> String.split("-", parts: 2) |> hd())) |> Enum.uniq()
+  defp language_codes(adapter, values) do
+    if Offering.implements?(adapter, language_codes: 1) do
+      adapter.language_codes(values)
+    else
+      values |> Enum.map(&(&1 |> String.split("-", parts: 2) |> hd())) |> Enum.uniq()
+    end
+  end
 
-  defp language_filter(%{type: "language"} = filter, scope) do
+  defp language_filter(%{type: "language"} = filter, scope, adapter) do
     kind = if scope.capability == "speech_to_speech", do: :sts, else: :tts
 
     case Vxpipe.CallEngine.Speech.CatalogLanguages.descriptor(kind, scope.provider, scope.model) do
       %{values: [_ | _] = values} ->
-        codes = language_codes(scope, values)
+        codes = language_codes(adapter, values)
         Map.put(filter, :options, Enum.map(codes, &%{value: &1, label: &1}))
 
       _ ->
@@ -141,5 +138,5 @@ defmodule Vxpipe.CallEngine.VoiceCatalog do
     end
   end
 
-  defp language_filter(filter, _scope), do: filter
+  defp language_filter(filter, _scope, _adapter), do: filter
 end

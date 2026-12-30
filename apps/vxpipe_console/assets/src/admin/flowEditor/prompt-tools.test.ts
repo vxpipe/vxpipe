@@ -8,8 +8,8 @@ function baseSource(): FlowSource {
     schema_version: "20261128.01",
     defaults: { model_type: "llm", capabilities: {
       llm: { provider: "fixture", model: "test" },
-      text_to_speech: { provider: "morse", model: "morse" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      text_to_speech: { provider: "morse_code", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     } },
     participants: {
       caller: { type: "human", connection: { service: "web", mode: "receive", admission: "start_call" } },
@@ -137,14 +137,14 @@ test("platform idle exclusion follows the explicit effective type with harmless 
   delete agent.capabilities;
   source.defaults = { model_type: "speech_to_speech", capabilities: {
     speech_to_speech: { provider: "test", model: "test" },
-    speech_to_text: { provider: "morse", model: "morse" },
+    speech_to_text: { provider: "morse_code", model: "morse" },
   } };
   expect(promptToolOptions(source, "intake", catalog).some((o) => o.ref === "pause")).toBe(false);
 
   source.defaults = { model_type: "llm", capabilities: {
     llm: { provider: "fixture", model: "test" },
-    text_to_speech: { provider: "morse", model: "morse" },
-    speech_to_text: { provider: "morse", model: "morse" },
+    text_to_speech: { provider: "morse_code", model: "morse" },
+    speech_to_text: { provider: "morse_code", model: "morse" },
     speech_to_speech: { provider: "test", model: "test" },
   } };
   expect(promptToolOptions(source, "intake", catalog).some((o) => o.ref === "pause")).toBe(true);

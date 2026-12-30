@@ -28,15 +28,23 @@ defmodule Vxpipe.Providers.LiveModels do
     "inworld" => %{stt: "inworld/inworld-stt-1", tts: "inworld-tts-2", tts_voice: "Ashley"},
     "sarvam" => %{stt: "saaras:v4", tts: "bulbul:v4-flash", tts_voice: "simran_en_customer"},
     "minimax" => %{tts: "speech-2.8-turbo", tts_voice: "English_expressive_narrator"},
+    "mistral" => %{tts: "voxtral-mini-tts-3-0", tts_voice: "voice_447"},
+    "soniox" => %{tts: "tts-rt-v2", tts_voice: "Adrian"},
     "fish_audio" => %{
       sts: "realtime-1-mini",
       stt: "transcribe-stream-1",
       tts: "s2.1-pro",
       tts_voice: "9a9cf47702da476aa4629e2506d4a857"
     },
-    "google" => %{sts: "gemini-live-1"},
+    "google" => %{
+      stt: "gemini-3.5-transcribe-live",
+      tts: "gemini-3.1-flash-tts-preview",
+      tts_voice: "Puck",
+      sts: "gemini-live-1"
+    },
     "elevenlabs" => %{
       stt: "scribe_v2_realtime",
+      stt_v3: "scribe_v3_live",
       sts_backend: "gemini-3.5-flash-lite",
       sts_tts: "eleven_v4_turbo",
       tts: "eleven_flash_v2_5",

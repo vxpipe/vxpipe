@@ -7,7 +7,7 @@ defmodule Vxpipe.Calls.TelephonyPlanEncoding do
 
   def encode(plan) do
     plan
-    |> map_references(&wire_reference/1, :llm, :model_inference)
+    |> map_references(&wire_reference/1, &wire_capabilities/1)
     |> map_requests(&wire_settings/1)
     |> omit_empty_requests()
     |> omit_ordinary_call()
@@ -18,7 +18,7 @@ defmodule Vxpipe.Calls.TelephonyPlanEncoding do
   def upgrade(plan),
     do:
       plan
-      |> map_references(&upgrade_reference/1, :model_inference, :llm)
+      |> map_references(&upgrade_reference/1, &upgrade_capabilities/1)
       |> Map.put_new(:data_requests, %{})
       |> map_requests(&Map.put_new(&1, :retry_mode, :agent))
       |> Map.put_new(:diagnostic, false)
@@ -58,20 +58,46 @@ defmodule Vxpipe.Calls.TelephonyPlanEncoding do
   def legacy_retry?(_), do: false
 
   # Historical digest migrations encode a partial plan with no participant bindings.
-  defp map_references(%{participants: nil} = plan, _operation, _from, _to), do: plan
+  defp map_references(%{participants: nil} = plan, _operation, _capabilities), do: plan
 
-  defp map_references(plan, operation, from, to) do
+  defp map_references(plan, operation, capabilities) do
     participants =
       Map.new(plan.participants, fn {id, participant} ->
         {id,
          participant
          |> convert(:connection, operation)
          |> convert(:telephony_service, operation)
-         |> convert(:capabilities, &model_field(&1, from, to))}
+         |> convert(:capabilities, capabilities)}
       end)
 
     %{plan | participants: participants}
   end
+
+  defp wire_capabilities(fields) do
+    fields
+    |> model_field(:llm, :model_inference)
+    |> speech_providers(&CapabilitySelection.stored_provider/2)
+  end
+
+  defp upgrade_capabilities(fields) do
+    fields
+    |> model_field(:model_inference, :llm)
+    |> speech_providers(&CapabilitySelection.current_provider/2)
+  end
+
+  defp speech_providers(%Capabilities{} = fields, operation) do
+    Enum.reduce([:speech_to_text, :text_to_speech, :speech_to_speech], fields, fn kind, acc ->
+      case Map.get(acc, kind) do
+        %CapabilitySelection{kind: ^kind, provider: id} = selection ->
+          Map.put(acc, kind, %{selection | provider: operation.(kind, id)})
+
+        _ ->
+          acc
+      end
+    end)
+  end
+
+  defp speech_providers(fields, _operation), do: fields
 
   defp model_field(%Capabilities{} = fields, from, to)
        when is_map_key(fields, from) and not is_map_key(fields, to) do

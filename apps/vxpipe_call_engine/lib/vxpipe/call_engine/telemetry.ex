@@ -8,20 +8,9 @@ defmodule Vxpipe.CallEngine.Telemetry do
   excluded.
   """
 
-  alias Vxpipe.Providers.Deepgram.Flux
-
-  alias Vxpipe.Providers.Deepgram.TTSSession,
-    as: DeepgramTextToSpeech
-
-  alias Vxpipe.Providers.Deepgram.STTSession, as: FluxSession
-  alias Vxpipe.Providers.Rime.TTSSession, as: RimeTextToSpeech
-  alias Vxpipe.Providers.AssemblyAI.TTSSession, as: AssemblyAITextToSpeech
-  alias Vxpipe.Providers.Cartesia.TTSSession, as: CartesiaTextToSpeech
-  alias Vxpipe.Providers.Google.TTSSession, as: GoogleTextToSpeech
-  alias Vxpipe.Providers.Zenmux.TTSSession, as: ZenmuxTextToSpeech
-  alias Vxpipe.Providers.Google.STTSession, as: GoogleSpeechToText
-  alias Vxpipe.CallEngine.Provider.MorseCodeSTT.Session, as: MorseSTTSession
-  alias Vxpipe.CallEngine.Provider.MorseCodeTTS.Session, as: MorseCodeTTS
+  # Event input is never invoked or converted into an atom. Resolve trusted
+  # declarations once so emitting an observation only performs a map lookup.
+  @speech_labels Vxpipe.Providers.Registry.speech_labels()
 
   @model_first_token_event [:vxpipe, :call_engine, :model, :first_token]
   @model_request_stop_event [:vxpipe, :call_engine, :model, :request, :stop]
@@ -89,7 +78,9 @@ defmodule Vxpipe.CallEngine.Telemetry do
   @doc "Emits TTS time to the first decoded provider audio frame."
   @spec tts_first_audio(integer(), term()) :: :ok
   def tts_first_audio(started_at, provider) do
-    execute_duration(@tts_first_audio_event, started_at, %{provider: provider(provider)})
+    execute_duration(@tts_first_audio_event, started_at, %{
+      provider: speech_provider(:tts, provider)
+    })
   end
 
   @doc "Emits one terminal opening-audio outcome without call or content identity."
@@ -237,48 +228,16 @@ defmodule Vxpipe.CallEngine.Telemetry do
 
   defp provider(:req_llm), do: :req_llm
   defp provider(:local_fixture), do: :local_fixture
-  defp provider(Flux), do: :deepgram
-  defp provider(FluxSession), do: :deepgram
-  defp provider(DeepgramTextToSpeech), do: :deepgram
-  defp provider(Vxpipe.Providers.MiniMax.TTSSession), do: :minimax
-  defp provider(RimeTextToSpeech), do: :rime
-  defp provider(Vxpipe.Providers.Soniox.TTSSession), do: :soniox
-  defp provider(Vxpipe.Providers.Soniox.STTSession), do: :soniox
-  defp provider(Vxpipe.Providers.Inworld.STTSession), do: :inworld
-  defp provider(Vxpipe.Providers.Inworld.TTSSession), do: :inworld
-  defp provider(Vxpipe.Providers.Sarvam.STTSession), do: :sarvam
-  defp provider(Vxpipe.Providers.Sarvam.TTSSession), do: :sarvam
-  defp provider(AssemblyAITextToSpeech), do: :assemblyai
-  defp provider(Vxpipe.Providers.FishAudio.LiveSession), do: :fish_audio
-  defp provider(Vxpipe.Providers.FishAudio.RealtimeSession), do: :fish_audio
-  defp provider(Vxpipe.Providers.ElevenLabs.RealtimeSession), do: :elevenlabs
-  defp provider(Vxpipe.Providers.Google.STSSession), do: :google
-  defp provider(Vxpipe.Providers.Google.DuplexSession), do: :google
-  defp provider(Vxpipe.Providers.OpenAI.GPTLiveSession), do: :openai
-  defp provider(Vxpipe.Providers.FishAudio.TTSSession), do: :fish_audio
-  defp provider(Vxpipe.Providers.FishAudio.STTSession), do: :fish_audio
-  defp provider(CartesiaTextToSpeech), do: :cartesia
-  defp provider(Vxpipe.Providers.AssemblyAI.STTSession), do: :assemblyai
-
-  defp provider(Vxpipe.Providers.Mistral.TTSSession), do: :mistral
-  defp provider(Vxpipe.Providers.Mistral.STTSession), do: :mistral
-  defp provider(Vxpipe.Providers.Cartesia.STTSession), do: :cartesia
-  defp provider(Vxpipe.Providers.ElevenLabs.STTSession), do: :elevenlabs
-  defp provider(Vxpipe.Providers.ElevenLabs.TTSSession), do: :elevenlabs
-  defp provider(Vxpipe.Providers.MorseCodeApi.TTSSession), do: :morse_code_api
-  defp provider(Vxpipe.Providers.MorseCodeApi.STTSession), do: :morse_code_api
-  defp provider(ZenmuxTextToSpeech), do: :zenmux
-  defp provider(GoogleTextToSpeech), do: :google
-  defp provider(GoogleSpeechToText), do: :google
-  defp provider(MorseSTTSession), do: :morse
-  defp provider(MorseCodeTTS), do: :morse
   defp provider(_other), do: :other
 
   for {adapter, label} <- @stt_labels do
     defp failure_provider(:stt, unquote(adapter)), do: unquote(label)
   end
 
-  defp failure_provider(_, module), do: provider(module)
+  defp failure_provider(:model, module), do: provider(module)
+  defp failure_provider(kind, module), do: speech_provider(kind, module)
+
+  defp speech_provider(kind, module), do: Map.get(@speech_labels, {kind, module}, :other)
 
   defp model_outcome(:ok), do: :ok
 

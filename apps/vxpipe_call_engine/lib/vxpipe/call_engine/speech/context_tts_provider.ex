@@ -35,4 +35,70 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSProvider do
               | {:error, atom()}
   @optional_callbacks decode_frame: 1
   @callback validate_audio(binary()) :: {:audio, binary()} | {:error, atom()}
+
+  alias Vxpipe.CallEngine.Speech.{ContextTTSSocket, NativeBinding, Offering}
+
+  @invalid {:error, :invalid_configuration}
+
+  def stream(protocol, timing, options \\ []) do
+    %{
+      protocol: protocol,
+      transport: {:context, Keyword.get(options, :socket, ContextTTSSocket)},
+      completion: :context_end,
+      timing: timing,
+      readiness: Keyword.get(options, :readiness, :initialized),
+      interruption: Keyword.get(options, :interruption, :cancel)
+    }
+  end
+
+  def protocol?(%{session: session, auth: auth, transport: {:context, socket}} = profile) do
+    Offering.session?(session, __MODULE__) and Offering.implements?(session, stream: 0) and
+      Map.take(profile, [:protocol, :transport, :completion, :timing, :readiness, :interruption]) ==
+        session.stream() and
+      auth in [:api_key, :regional, :optional_region, :origin] and
+      profile.readiness in [:initialized, :provider_acknowledged] and
+      stream?(profile.completion, profile.timing, profile.interruption) and wire?(session, socket)
+  end
+
+  def protocol?(_), do: false
+
+  @doc false
+  def stream?(completion, timing, interruption),
+    do:
+      completion == :context_end and
+        timing in [:word, :character, :untimed_socket, :untimed_control] and
+        interruption in [:cancel, :replace_socket, :drain_context]
+
+  def wire?(session, wire),
+    do:
+      Offering.implements?(wire, accepts?: 1, start_link: 1, send_control: 2, close: 2) and
+        wire.accepts?(session) == true
+
+  @doc false
+  def socket({:context, declared}, :error), do: declared
+  def socket({:context, _}, {:ok, override}), do: override
+  def socket(_, _), do: nil
+
+  def transport(%Offering{session: session} = offer, options),
+    do: transport(session, offer.protocol.speech_protocol().transport, options)
+
+  def transport(session, declared, options) do
+    with {:ok, settings} <- Keyword.validate(options, [:wire_module, wire_options: []]),
+         wire = socket(declared, Keyword.fetch(settings, :wire_module)),
+         true <- wire?(session, wire),
+         true <- Keyword.keyword?(settings[:wire_options]) do
+      {:ok, [wire_module: wire, wire_options: settings[:wire_options]]}
+    else
+      _ -> @invalid
+    end
+  end
+
+  def configuration(session, config) do
+    with {:ok, offer, settings} <- NativeBinding.public(:tts, session, config),
+         {:context, _} <- offer.protocol.speech_protocol().transport do
+      session.configure(settings)
+    else
+      _ -> @invalid
+    end
+  end
 end

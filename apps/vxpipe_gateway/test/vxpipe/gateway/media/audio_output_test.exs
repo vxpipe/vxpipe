@@ -431,14 +431,15 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     {output, _connection} =
       start_output(playback_control: %{socket_owner: self(), stream_id: "stream"})
 
-    assert_receive {:test_audio_output_pipeline_started, pipeline_id, _, ^output}
+    assert_receive {:test_audio_output_pipeline_started, pipeline_id, _, ^output}, 1_000
     send(output, {:vxpipe_audio_output_pipeline_ready, pipeline_id})
     monitor = Process.monitor(output)
     request = :gen_server.send_request(output, :vxpipe_audio_output_drain)
-    assert_receive {:vxpipe_playback_command, "stream", :drain, ^output, mark}
+    assert_receive {:vxpipe_playback_command, "stream", :drain, ^output, mark}, 1_000
     send(output, {:playback_ack_timeout, mark})
     assert {:reply, {:error, :playback_unavailable}} = :gen_server.wait_response(request, 1_000)
-    assert_receive {:DOWN, ^monitor, :process, ^output, :audio_output_unavailable}
+    assert_receive {:vxpipe_connection_unavailable, {:audio_output, :playback_unavailable}}, 1_000
+    assert_receive {:DOWN, ^monitor, :process, ^output, :audio_output_unavailable}, 1_000
   end
 
   test "the arbiter keeps conversation closed until the remote drain is acknowledged" do

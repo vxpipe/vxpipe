@@ -1,8 +1,10 @@
 defmodule Vxpipe.Providers.AssemblyAI.TTSSocket do
   @moduledoc false
   @behaviour Vxpipe.CallEngine.Speech.Socket
-  alias Vxpipe.CallEngine.Speech.Socket
+  alias Vxpipe.CallEngine.Speech.{NativeBinding, Socket}
   alias Vxpipe.Providers.AssemblyAI.TTSSession
+
+  def accepts?(provider), do: provider == TTSSession
 
   def start_link(options),
     do:
@@ -11,24 +13,26 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocket do
         __MODULE__,
         initial_state(
           Keyword.fetch!(options, :owner),
-          Keyword.fetch!(options, :connection).sample_rate
+          Keyword.fetch!(options, :connection)
         )
       )
 
-  def initial_state(owner, sample_rate),
-    do: %{
-      owner: owner,
-      sample_rate: sample_rate,
-      boundaries?: false,
-      completed: nil,
-      ready?: false,
-      shutdown_payload: nil,
-      context: nil,
-      cancelling?: false,
-      flush: nil,
-      last: -1,
-      controls: []
-    }
+  def initial_state(owner, %{sample_rate: sample_rate, model: model})
+      when is_binary(model) and model != "",
+      do: %{
+        owner: owner,
+        model: model,
+        sample_rate: sample_rate,
+        boundaries?: false,
+        completed: nil,
+        ready?: false,
+        shutdown_payload: nil,
+        context: nil,
+        cancelling?: false,
+        flush: nil,
+        last: -1,
+        controls: []
+      }
 
   def send_control(socket, {:generate, context, payload}),
     do: Socket.send_frame(socket, {:text, payload}, {:generate, context})
@@ -72,22 +76,16 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocket do
            "type" => "Begin",
            "configuration" =>
              %{
-               "model" => "assemblyai-tts-1",
+               "model" => model,
                "sample_rate" => rate,
                "encoding" => "pcm_s16le"
              } = config
          },
-         %{ready?: false, sample_rate: rate} = state
+         %{ready?: false} = state
        ) do
-    control(
-      %{
-        state
-        | ready?: true,
-          boundaries?: config["word_boundaries"] == true,
-          shutdown_payload: ~s({"type":"Terminate"})
-      },
-      :ready
-    )
+    if NativeBinding.bound?({state.model, state.sample_rate}, {model, rate}),
+      do: ready(state, config),
+      else: failed(state)
   end
 
   defp received(%{"type" => "Cancelled"}, %{cancelling?: true} = state), do: terminal(state)
@@ -156,6 +154,19 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocket do
   def handle_disconnect(_, state), do: failed(state)
   @impl true
   def handle_peer_close(_, state), do: failed(state)
+
+  defp ready(state, config) do
+    control(
+      %{
+        state
+        | ready?: true,
+          boundaries?: config["word_boundaries"] == true,
+          shutdown_payload: ~s({"type":"Terminate"})
+      },
+      :ready
+    )
+  end
+
   defp failed(state), do: control(state, {:error, :provider_failure})
 
   defp control(state, event) do

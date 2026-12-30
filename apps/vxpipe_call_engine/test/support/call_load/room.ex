@@ -20,7 +20,7 @@ defmodule Vxpipe.CallEngine.CallLoad.Room do
   @track %{track_id: "load-mic", codec: :linear16, sample_rate: 16_000, channels: 1}
 
   def plan(mode) do
-    speech = %{provider: "morse", model: "morse", options: %{unit_duration_ms: 20}}
+    speech = %{provider: "morse_code", model: "morse", options: %{unit_duration_ms: 20}}
     duplex = %{speech | model: "morse-duplex"}
 
     agent =

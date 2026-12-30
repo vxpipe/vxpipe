@@ -8,6 +8,7 @@ defmodule Vxpipe.CallEngine.Speech.SessionTree do
     Channel,
     Descriptor,
     Input,
+    NativeBinding,
     ScopeControl
   }
 
@@ -84,6 +85,7 @@ defmodule Vxpipe.CallEngine.Speech.SessionTree do
   def start_provider(allocation, provider, descriptor) do
     with {:ok, private} <- ScopeControl.claim(allocation),
          true <- Allocation.valid?(allocation),
+         true <- NativeBinding.authorized?(provider, descriptor, private),
          {:ok, pid} when is_pid(pid) <-
            provider.start_link(
              allocation: allocation,

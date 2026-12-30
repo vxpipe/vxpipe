@@ -285,7 +285,7 @@ function responseFixture(state: "running" | "ended") {
           state: "listening",
           description: null,
           connection: { kind: "webrtc" },
-          capabilities: [{ name: "STT", provider: "morse", model: "morse" }],
+          capabilities: [{ name: "STT", provider: "morse_code", model: "morse" }],
           system_prompt: null,
           transfer_policies: [],
           tools: [],

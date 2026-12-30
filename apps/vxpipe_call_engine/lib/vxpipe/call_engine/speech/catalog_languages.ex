@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.Speech.CatalogLanguages do
   @moduledoc "Intersects provider metadata with each adapter's supported request values for authoring."
   alias Vxpipe.AgentRuntime.{ModelCatalog, ProviderCatalogRepository}
-  alias Vxpipe.CallEngine.Speech.ModelLanguages
+  alias Vxpipe.CallEngine.Speech.{LanguageFeed, ModelLanguages}
 
   def descriptor(
         kind,
@@ -14,8 +14,7 @@ defmodule Vxpipe.CallEngine.Speech.CatalogLanguages do
   end
 
   def source(kind, provider, repo \\ ModelCatalog.repository(), scheduler \\ scheduler()) do
-    if not is_nil(repo) and provider in ~w(deepgram elevenlabs soniox) and
-         kind in [:tts, :sts, :stt] do
+    if not is_nil(repo) and LanguageFeed.supported?(provider, kind) do
       case ProviderCatalogRepository.fetch(repo, "languages:" <> provider, 1) do
         {:ok, row} ->
           if scheduler && DateTime.diff(DateTime.utc_now(), row.checked_at) >= 86_400,

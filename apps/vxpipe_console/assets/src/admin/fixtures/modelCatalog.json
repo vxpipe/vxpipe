@@ -191,7 +191,7 @@
         }
       }
     ],
-    "morse": [
+    "morse_code": [
       {
         "default": true,
         "id": "morse",
@@ -366,7 +366,7 @@
         "voices": null
       }
     ],
-    "morse": [
+    "morse_code": [
       {
         "default": true,
         "id": "morse",
@@ -714,7 +714,7 @@
         }
       }
     ],
-    "morse": [
+    "morse_code": [
       {
         "default": true,
         "id": "morse",

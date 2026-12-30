@@ -2,7 +2,7 @@ defmodule Vxpipe.Providers.Rime.TTSSessionTest do
   use ExUnit.Case, async: true
   @moduletag :capture_log
 
-  alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
+  alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, PlaybackText, Session}
   alias Vxpipe.CallEngine.TestTextToSpeechTransport
   alias Vxpipe.Providers.Rime.{TTS, TTSSession}
 
@@ -49,6 +49,54 @@ defmodule Vxpipe.Providers.Rime.TTSSessionTest do
     assert_control(wire, %{"operation" => "flush"})
   end
 
+  test "an interrupted batch keeps estimated words separate from accepted and played PCM" do
+    {session, wire} = start_session()
+    assert {:ok, %{ref: request}} = Session.speak(session, "One two")
+    context = assert_control(wire, %{"text" => "One two"})
+    assert_control(wire, %{"operation" => "flush"})
+    assert %Event{kind: :input_submitted, request_ref: ^request} = next_event(session)
+
+    payload =
+      JSON.encode!(%{
+        type: "timestamps",
+        contextId: context,
+        word_timestamps: %{words: ["One", "two"], start: [0, 0.125], end: [0.09, 0.2]}
+      })
+
+    TestTextToSpeechTransport.deliver_control(wire, payload)
+    assert_receive {:vxpipe_tts_timing, ^session, ^request, {:estimated_word, _} = timing}
+    pcm = :binary.copy(<<1, 0>>, 3_200)
+    ref = TestTextToSpeechTransport.deliver_audio_with_result(wire, pcm)
+    assert_receive {:vxpipe_speech_audio, %Audio{request_ref: ^request, payload: ^pcm} = audio}
+    assert :ok = Session.ack_audio(session, audio)
+    assert_receive {:test_tts_audio_result, ^ref, :ok}
+
+    assert {:ok, ticket} = Session.fence_output(session, request)
+    assert {:ok, playback} = Session.cancel(session, ticket, 100)
+    assert playback.request_played_ms == 100
+
+    assert {:cut, "One", :estimated_word} =
+             PlaybackText.cut(
+               PlaybackText.add(nil, timing),
+               "One two",
+               playback.request_played_ms
+             )
+
+    assert {:error, :busy} = Session.speak(session, "Too early")
+    TestTextToSpeechTransport.deliver_control(wire, ~s({"type":"done"}))
+    assert %Event{kind: :cancelled, request_ref: ^request, usage: usage} = next_event(session)
+
+    assert usage.usage_identity == %{
+             provider: :rime,
+             model: :coda,
+             provenance: :provider_reported
+           }
+
+    assert usage.generated_bytes == 6_400
+    assert usage.input_characters == 7
+    assert :ok = Session.close(session)
+  end
+
   test "cancellation drops late audio until the provider batch ends" do
     {session, wire} = start_session()
     assert {:ok, %{ref: request}} = Session.speak(session, "First")
@@ -93,6 +141,7 @@ defmodule Vxpipe.Providers.Rime.TTSSessionTest do
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
                provider: TTSSession,
+               usage: true,
                options: [model: "coda", speaker: "astra"],
                private: [
                  config: config,

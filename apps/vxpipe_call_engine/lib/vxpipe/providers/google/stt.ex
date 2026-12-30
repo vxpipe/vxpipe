@@ -2,28 +2,50 @@ defmodule Vxpipe.Providers.Google.STT do
   @moduledoc false
 
   @endpoint "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-  @model "gemini-3.5-transcribe-live"
-  @languages ~w(af-ZA am-ET ar-EG as-IN az-AZ be-BY bg-BG bn-BD bn-IN bs-BA ca-ES ceb cmn-Hans-CN cs-CZ da-DK de-DE el-GR en-GB en-IN en-US es-419 es-ES es-US et-EE fa-IR fi-FI fil-PH fr-FR gl-ES gu-IN ha-NG he-IL hi-IN hr-HR hu-HU hy-AM id-ID is-IS it-IT ja-JP jv-ID ka-GE kea-CV kk-KZ km-KH kn-IN ko-KR ky-KG ln-CD lt-LT lv-LV mk-MK ml-IN mn-MN mr-IN ms-MY mt-MT my-MM nb-NO ne-NP nl-NL or-IN pa-Guru-IN pa-IN pl-PL pt-BR pt-PT ro-RO ru-RU rup-BG sd-Arab-IN sk-SK sl-SI sr-RS sv-SE sw-KE te-IN tg-TJ th-TH tr-TR uk-UA uz-UZ vi-VN yue-Hant-HK)
-  def languages, do: @languages
-
   @maximum_message_bytes 262_144
   @maximum_audio_bytes 32_000
   @maximum_text_bytes 65_536
 
   @enforce_keys [:api_key, :model, :encoding, :sample_rate]
   @derive {Inspect, only: [:model, :encoding, :sample_rate]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, languages: []]
+  defstruct @enforce_keys ++ [speech_ref: nil, endpoint: @endpoint, languages: []]
 
-  alias Vxpipe.CallEngine.Speech.Model
+  alias Vxpipe.CallEngine.Speech.{Models, Offering, Recognition}
+  alias Vxpipe.Providers.Google
 
-  def models do
-    [
-      Model.new("gemini-3.5-transcribe-live", "Gemini 3.5 Transcribe Live", true)
-    ]
-  end
+  @default "gemini-3.5-transcribe-live"
+
+  def offerings,
+    do:
+      Offering.direct(:stt, :google, __MODULE__, [
+        %{
+          Offering.entry(@default, Models.GeminiTranscribe, :live_3_5, true)
+          | upstream: "models/" <> @default
+        }
+      ])
+
+  def speech_protocol,
+    do: %{
+      capability: :stt,
+      session: Google.STTSession,
+      auth: :api_key,
+      transport: {:wire, Google.STTSocket},
+      input: Models.GeminiTranscribe,
+      controls: [:force_end_turn],
+      max_hints: :all,
+      vad: true,
+      boundary: :forced,
+      provenance: :provider_reported,
+      readiness: :provider_acknowledged,
+      endpointing: :provider_semantic
+    }
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @default)
 
   def new(options) when is_list(options) do
-    with {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
+    with true <- Offering.keywords?(options),
+         {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
          api_key when is_binary(api_key) <- Keyword.get(options, :api_key),
          true <- byte_size(api_key) in 1..8_192,
          true <- Regex.match?(~r/\A[\x21-\x7E]+\z/, api_key) do
@@ -35,42 +57,28 @@ defmodule Vxpipe.Providers.Google.STT do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with {:ok, options} <-
-           Keyword.validate(options,
-             model: @model,
-             languages: [],
-             encoding: :linear16,
-             sample_rate: 16_000
-           ),
-         model <- Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         codes <- Keyword.fetch!(options, :languages),
-         true <-
-           is_list(codes) and Enum.all?(codes, &(&1 in @languages)) and codes == Enum.uniq(codes),
-         :linear16 <- Keyword.fetch!(options, :encoding),
-         16_000 <- Keyword.fetch!(options, :sample_rate) do
-      {:ok,
-       Map.new(
-         settings_options(codes) ++ [model: model, encoding: :linear16, sample_rate: 16_000]
-       )}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Recognition.validate(offer, options)
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
+  def settings(config) do
+    base = [model: config.model, encoding: config.encoding, sample_rate: config.sample_rate]
 
-  def settings_options([]), do: []
-  def settings_options(codes), do: [languages: codes]
+    case Map.get(config, :languages, []) do
+      [] -> base
+      codes -> [languages: codes] ++ base
+    end
+  end
 
   def connection_options(%__MODULE__{} = config),
     do: %{url: config.endpoint, headers: [{"x-goog-api-key", config.api_key}]}
 
   def setup(%__MODULE__{} = config) do
+    {:ok, offer} = offering(model: config.model)
+
     %{
       "setup" => %{
-        "model" => "models/" <> config.model,
+        "model" => offer.upstream,
         "generationConfig" => %{"responseModalities" => ["TEXT"]},
         "inputAudioTranscription" =>
           if(config.languages == [], do: %{}, else: %{"languageCodes" => config.languages})

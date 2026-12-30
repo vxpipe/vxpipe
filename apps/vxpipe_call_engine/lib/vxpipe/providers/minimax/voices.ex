@@ -1,7 +1,8 @@
 defmodule Vxpipe.Providers.MiniMax.Voices do
   @moduledoc "Authoring-time discovery for the effective regional account."
   alias Vxpipe.CallEngine.VoiceCatalog.{HTTP, Query}
-  alias Vxpipe.Providers.MiniMax.{CredentialValidation, TTS}
+  alias Vxpipe.Providers.MiniMax.CredentialValidation
+  alias Vxpipe.CallEngine.Speech.Models.MiniMaxSpeech
 
   @groups [
     {"system_voice", "system", "System"},
@@ -9,7 +10,9 @@ defmodule Vxpipe.Providers.MiniMax.Voices do
     {"voice_generation", "voice_generation", "Generated"}
   ]
 
+  def valid_id?(id), do: MiniMaxSpeech.valid_voice?(:turbo_2_8, id)
   def catalog_policy, do: {:cached, :credential}
+  def snapshot(payload, options), do: catalog(payload, options)
 
   def filters do
     [
@@ -73,7 +76,7 @@ defmodule Vxpipe.Providers.MiniMax.Voices do
   defp entries([%{"voice_id" => id} = row | rest], type, acc) do
     name = Map.get(row, "voice_name") || id
 
-    if TTS.valid_voice?(id) and Query.text?(name, 256) do
+    if valid_id?(id) and Query.text?(name, 256) do
       entry = %{
         id: id,
         name: name,

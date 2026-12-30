@@ -138,7 +138,7 @@ defmodule Vxpipe.Console.MiniMaxServiceActivationTest do
         model_type: "llm",
         capabilities: %{
           llm: %{provider: "fixture", model: "echo"},
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           text_to_speech: %{
             provider: "minimax",
             model: "speech-2.8-turbo",

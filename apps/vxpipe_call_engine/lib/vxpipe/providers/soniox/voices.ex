@@ -5,6 +5,8 @@ defmodule Vxpipe.Providers.Soniox.Voices do
 
   def catalog_policy, do: {:cached, :credential}
 
+  def searchable?, do: false
+
   def filters do
     [
       select("gender", ~w(male female neutral)),

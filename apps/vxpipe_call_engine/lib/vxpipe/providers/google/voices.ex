@@ -1,9 +1,10 @@
 defmodule Vxpipe.Providers.Google.Voices do
   @moduledoc "Credential-scoped prebuilt voices for turn-based Gemini Live."
   alias Vxpipe.CallEngine.VoiceCatalog.{HTTP, Query}
-  alias Vxpipe.Providers.Google.STS
+  alias Vxpipe.CallEngine.Speech.Models.GeminiLive
   @endpoint "https://generativelanguage.googleapis.com/v1beta/voices"
 
+  def language_codes(locales), do: locales
   def filters, do: [%{key: "language", label: "Language", type: "language"}]
 
   def list(_scope, query, payload, options) do
@@ -33,7 +34,7 @@ defmodule Vxpipe.Providers.Google.Voices do
   # Google's detail API is restricted to custom voices. Only accept an exact
   # prebuilt ID from the filtered list, even if a description also matched.
   def get(scope, id, payload, options) do
-    if STS.preset?(id),
+    if GeminiLive.preset?(id),
       do: lookup(scope, %{search: id, filters: %{}, cursor: nil}, payload, options, MapSet.new()),
       else: {:ok, nil}
   end
@@ -76,7 +77,7 @@ defmodule Vxpipe.Providers.Google.Voices do
   defp entry(%{"type" => "prebuilt", "id" => id} = row) do
     name = row["display_name"] || row["displayName"] || id
 
-    if STS.preset?(id) and Query.text?(name, 256) and name != "",
+    if GeminiLive.preset?(id) and Query.text?(name, 256) and name != "",
       do: {:ok, %{id: id, name: name, attributes: []}},
       else: {:error, :invalid_voice_catalog_response}
   end

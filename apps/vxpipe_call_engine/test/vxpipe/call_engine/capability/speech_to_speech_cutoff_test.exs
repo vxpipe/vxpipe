@@ -9,13 +9,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechCutoffTest do
       pending_text: nil
     }
 
-    assert OutputTranscript.prefix(output, 101, :openai) == "Quick brown"
-    assert OutputTranscript.prefix(output, 100, :openai) == "Quick"
-    assert OutputTranscript.prefix(output, 120, :openai) == "Quick brown"
-    assert OutputTranscript.prefix(output, 185, :openai) == "Quick brown"
-    assert OutputTranscript.prefix(output, 300, :openai) == "Quick brown fox"
-    assert OutputTranscript.prefix(output, 0, :openai) == nil
-    assert OutputTranscript.prefix(output, :unknown, :openai) == nil
+    assert OutputTranscript.prefix(output, 101, :fragment) == "Quick brown"
+    assert OutputTranscript.prefix(output, 100, :fragment) == "Quick"
+    assert OutputTranscript.prefix(output, 120, :fragment) == "Quick brown"
+    assert OutputTranscript.prefix(output, 185, :fragment) == "Quick brown"
+    assert OutputTranscript.prefix(output, 300, :fragment) == "Quick brown fox"
+    assert OutputTranscript.prefix(output, 0, :fragment) == nil
+    assert OutputTranscript.prefix(output, :unknown, :fragment) == nil
   end
 
   test "a partly played GPT-Live caption cannot credit an entire unsegmented phrase" do
@@ -42,15 +42,15 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechCutoffTest do
           {" Again again", " Again"}
         ] do
       output = %{fragments: [{0, 1_000, caption}]}
-      assert OutputTranscript.prefix(output, 20, :openai) == expected
-      assert OutputTranscript.prefix(output, 1_000, :openai) == caption
+      assert OutputTranscript.prefix(output, 20, :fragment) == expected
+      assert OutputTranscript.prefix(output, 1_000, :fragment) == caption
     end
   end
 
   test "withholding a partial caption keeps the complete deltas before it" do
     output = %{fragments: [{100, 500, " 再见。"}, {0, 100, "你好。"}]}
-    assert OutputTranscript.prefix(output, 120, :openai) == "你好。"
-    assert OutputTranscript.prefix(output, 500, :openai) == "你好。 再见。"
+    assert OutputTranscript.prefix(output, 120, :fragment) == "你好。"
+    assert OutputTranscript.prefix(output, 500, :fragment) == "你好。 再见。"
   end
 
   test "a zero-length caption at the exact interruption has not started" do
@@ -58,21 +58,21 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechCutoffTest do
           [{300, 300, "Hello world."}],
           [{300, 500, "Bien?"}, {300, 300, "¿"}]
         ] do
-      assert OutputTranscript.prefix(%{fragments: fragments}, 300, :openai) == nil
+      assert OutputTranscript.prefix(%{fragments: fragments}, 300, :fragment) == nil
     end
   end
 
   test "an estimated overrun only settles with complete GPT-Live playback" do
     descriptor = %{
-      usage_identity: %{provider: :openai},
+      output_timing: :fragment,
       format: %{sample_rate: 24_000, channels: 1}
     }
 
     output = %{fragments: [{300, 560, "Hello there."}], input_samples: 540 * 24}
     assert OutputTranscript.completed_text(output, 540, descriptor) == "Hello there."
     assert OutputTranscript.completed_text(output, 539, descriptor) == nil
-    assert OutputTranscript.prefix(output, 539, :openai) == "Hello"
-    assert OutputTranscript.prefix(output, 300, :openai) == nil
+    assert OutputTranscript.prefix(output, 539, :fragment) == "Hello"
+    assert OutputTranscript.prefix(output, 300, :fragment) == nil
 
     longer = %{output | fragments: [{300, 841, "Hello there."}]}
     assert OutputTranscript.completed_text(longer, 540, descriptor) == nil
@@ -82,7 +82,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechCutoffTest do
     assert OutputTranscript.completed_text(%{output | input_samples: 540 * 48}, 540, stereo) ==
              "Hello there."
 
-    receipt = %{descriptor | usage_identity: %{provider: :fish_audio}}
+    receipt = %{descriptor | output_timing: :receipt}
     assert OutputTranscript.completed_text(output, 540, receipt) == nil
   end
 
@@ -93,21 +93,39 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechCutoffTest do
       word_spans: [{"Quick", 0, 100}, {" brown", 120, 180}, {" fox", 180, 380}]
     }
 
-    assert OutputTranscript.prefix(output, 150, :google) == "Quick brown"
-    assert OutputTranscript.prefix(%{output | word_spans: nil}, 150, :google) == nil
+    assert OutputTranscript.prefix(output, 150, :optional_word) == "Quick brown"
+    assert OutputTranscript.prefix(%{output | word_spans: nil}, 150, :optional_word) == nil
 
     assert OutputTranscript.prefix(
              %{output | word_spans: nil, fragments: [{0, 100, "Quick"}]},
              150,
-             :google
+             :optional_word
            ) == nil
 
-    assert OutputTranscript.prefix(%{output | word_spans: nil}, 150, :elevenlabs) == nil
+    assert OutputTranscript.prefix(%{output | word_spans: nil}, 150, :untimed_final) == nil
+  end
+
+  test "untimed finals and local bursts cannot borrow timings or a receipt" do
+    output = %{
+      pending_text: "Quick brown",
+      fragments: [{0, 100, "Quick"}],
+      word_spans: [{"Quick", 0, 100}, {" brown", 100, 300}]
+    }
+
+    for basis <- [:local_burst, :untimed_final, :untimed_control, nil, :unrecognized] do
+      assert OutputTranscript.prefix(output, 150, basis) == nil
+    end
+  end
+
+  test "local Morse words need the end of the played word" do
+    output = %{fragments: [{110, 245, " brown"}, {0, 100, "Quick"}], pending_text: nil}
+    assert OutputTranscript.prefix(output, 244, :local_word) == "Quick"
+    assert OutputTranscript.prefix(output, 245, :local_word) == "Quick brown"
   end
 
   test "a provider receipt extending beyond playback must never be expanded" do
     output = %{fragments: [{0, 250, "One and two."}], pending_text: nil}
-    assert OutputTranscript.prefix(output, 200, :fish_audio) == nil
-    assert OutputTranscript.prefix(output, 250, :fish_audio) == "One and two."
+    assert OutputTranscript.prefix(output, 200, :receipt) == nil
+    assert OutputTranscript.prefix(output, 250, :receipt) == "One and two."
   end
 end

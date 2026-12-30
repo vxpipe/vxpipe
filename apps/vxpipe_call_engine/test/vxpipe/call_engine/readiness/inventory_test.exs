@@ -910,7 +910,7 @@ defmodule Vxpipe.CallEngine.Readiness.InventoryTest do
   defp selection(kind) do
     %CapabilitySelection{
       kind: kind,
-      provider: if(kind == :llm, do: "fixture", else: "morse"),
+      provider: if(kind == :llm, do: "fixture", else: "morse_code"),
       model: if(kind == :llm, do: "selected-model", else: "morse"),
       credential_name: nil,
       options: %{},

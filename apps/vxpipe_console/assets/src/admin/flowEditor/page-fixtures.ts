@@ -11,8 +11,8 @@ export function pageSnapshot(scenario: EditorScenario): EditorSnapshot {
     model_type: "llm",
     capabilities: {
       llm: { provider: "google", model: "gemini-2.5-flash" },
-      text_to_speech: { provider: "morse", model: "morse" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      text_to_speech: { provider: "morse_code", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     },
   };
   const intake = document.source.participants.intake;

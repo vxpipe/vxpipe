@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.DataRequest.PlanLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
   alias Vxpipe.CallEngine.DataRequest.Plan
+  alias Vxpipe.CallEngine.Speech.TwoWay.Profile
   @moduletag :laws
   # Model the presence of validated resolved selections, after inheritance.
   laws "a requester needs exactly one complete voice path" do
@@ -16,14 +17,25 @@ defmodule Vxpipe.CallEngine.DataRequest.PlanLawsTest do
     law(mixed(), expects: not Plan.voice?(:native_speech, true, true, true))
   end
 
-  laws "a requester needs a model that can receive private notices" do
-    law(duplex(),
-      expects:
-        not Vxpipe.CallEngine.Flow.DataRequest.accepts_notices?("google", "gemini-live-duplex-1")
+  # Installed and alternate sessions supply their own verified profile at runtime.
+  laws "private notices and audio-only openings are independent permissions" do
+    law(continuous(), expects: not Profile.supports?(%{private_notices?: false}, :private_notice))
+    law(turn_based(), expects: Profile.supports?(%{private_notices?: true}, :private_notice))
+
+    law(no_implied_notice(),
+      expects: not Profile.supports?(%{audio_only_opening?: true}, :private_notice)
     )
 
-    law(turn_based(),
-      expects: Vxpipe.CallEngine.Flow.DataRequest.accepts_notices?("google", "gemini-live-1")
+    law(completed_audio(),
+      expects: Profile.supports?(%{audio_only_opening?: true}, :audio_only_opening)
+    )
+
+    law(text_required(),
+      expects: not Profile.supports?(%{audio_only_opening?: false}, :audio_only_opening)
+    )
+
+    law(no_implied_opening(),
+      expects: not Profile.supports?(%{private_notices?: true}, :audio_only_opening)
     )
   end
 

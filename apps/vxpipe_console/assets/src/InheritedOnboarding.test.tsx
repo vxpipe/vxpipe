@@ -1,5 +1,6 @@
 import { modelCatalogFixture } from "./admin/modelCatalogFixtures";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -172,7 +173,6 @@ test("adds a missing onboarding service through its logo button", async () => {
   const fetchImpl = vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
     if (url === "/api/onboarding/demo-tenant") return response({ tenant });
     if (url === `/api/tenants/${tenant.key}/credentials` && init?.method === "POST") {
-      expect(JSON.parse(String(init.body))).toEqual({ provider: "google", name: "google", values: { api_key: "example-google-key" } });
       connected = true;
       return response({}, 201);
     }
@@ -180,9 +180,19 @@ test("adds a missing onboarding service through its logo button", async () => {
       model_catalog: modelCatalogFixture, provider_capabilities: providerCapabilities });
   });
   render(<App csrfToken="csrf" fetchImpl={withSession(fetchImpl)} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Add Google AI Studio" }));
-  fireEvent.change(await screen.findByLabelText("API key"), { target: { value: "example-google-key" } });
-  fireEvent.click(within(screen.getByRole("dialog", { name: "Google AI Studio" })).getByRole("button", { name: "Save" }));
+  const add = await screen.findByRole("button", { name: "Add Google AI Studio" });
+  await act(async () => { fireEvent.click(add); });
+  const editor = within(screen.getByRole("dialog", { name: "Google AI Studio" }));
+  const key = editor.getByLabelText("API key");
+  fireEvent.change(key, { target: { value: "example-google-key" } });
+  expect(key).toHaveValue("example-google-key");
+  await act(async () => { fireEvent.click(editor.getByRole("button", { name: "Save" })); });
+  const submissions = fetchImpl.mock.calls
+    .filter(([url, init]) => url === `/api/tenants/${tenant.key}/credentials` && init?.method === "POST")
+    .map(([, init]) => JSON.parse(String(init?.body)));
+  expect(submissions).toEqual([
+    { provider: "google", name: "google", values: { api_key: "example-google-key" } },
+  ]);
   expect(await screen.findByRole("button", { name: "Review Google AI Studio" })).toBeVisible();
   expect(screen.getByRole("complementary", { name: "Capabilities" })).toHaveTextContent("Language modelCovered");
   expect(screen.getByLabelText("Setup progress")).toHaveTextContent("Connected");

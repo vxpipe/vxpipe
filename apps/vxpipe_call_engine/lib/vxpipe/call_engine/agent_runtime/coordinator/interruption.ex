@@ -29,8 +29,8 @@ defmodule Vxpipe.CallEngine.AgentRuntime.Coordinator.Interruption do
         do: [state.pending_literal.command | interrupted],
         else: interrupted
 
-    state = LiteralOutput.cancel(state)
-    report_interruption(current, state)
+    state = LiteralOutput.cancel(state, completed_turn_ids)
+    report_interruption(current, state, completed_turn_ids)
     state = cancel_current(state, timeout)
     state = drop_held(state, held, timeout)
     {correlations, history} = History.select(state.history, completed_turn_ids)
@@ -63,10 +63,12 @@ defmodule Vxpipe.CallEngine.AgentRuntime.Coordinator.Interruption do
 
   defp report_interruption(
          %ActiveRequest{kind: kind, command: %SendText{} = command} = current,
-         state
+         state,
+         turns
        )
        when kind in @ordinary_request_kinds do
-    send(state.owner, {:vxpipe_capability_failed, self(), command, :interrupted})
+    reason = History.interruption_reason(state.history_mode, command, turns)
+    send(state.owner, {:vxpipe_capability_failed, self(), command, reason})
 
     Telemetry.model_request_stop(
       current.started_at,
@@ -76,7 +78,7 @@ defmodule Vxpipe.CallEngine.AgentRuntime.Coordinator.Interruption do
     )
   end
 
-  defp report_interruption(_current, _state), do: :ok
+  defp report_interruption(_current, _state, _turns), do: :ok
 
   defp cancel_current(%State{current: nil} = state, _timeout), do: state
 

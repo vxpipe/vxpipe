@@ -107,6 +107,59 @@ or a native-schema capability flag is not a successful conversation. See the
 [acceptance milestone](https://github.com/HashNuke/notes/blob/main/vxpipe/milestones/universal-agent-replies.md)
 for the current implementation and outstanding gates.
 
+## Speech model offerings
+
+A Flow chooses a capability, a provider and a public model ID. That combination
+selects one **offering**. The model defines what a variant can do. The provider
+supplies account access and connection details. Its offering maps the public ID
+to a variant, an upstream name and a session protocol.
+
+For example, these lookups exercise the installed catalog in `iex -S mix`
+without fetching credentials or opening speech sessions.
+
+```elixir
+alias Vxpipe.CallEngine.Speech.{Models, Offerings}
+
+{:ok, %{model: Models.Scribe, variant: :live_v3}} =
+  Offerings.resolve(:stt, "elevenlabs", "scribe_v3_live")
+
+{:ok, %{model: Models.Sonic, encoding: :locale}} =
+  Offerings.resolve(:tts, "cartesia", "sonic-3.6-2026-08-27")
+
+{:ok, %{model: Models.GeminiLive, protocol: Vxpipe.Providers.Google.Duplex}} =
+  Offerings.resolve(:sts, "google", "gemini-live-duplex-1")
+
+{:error, :unsupported_capability} =
+  Offerings.resolve(:sts, "google", "gemini-live-duplex-2")
+```
+
+To add another host for an existing model, register the host in its
+[manifest](../../../apps/vxpipe_providers/lib/vxpipe/providers/registry.ex)
+and implement `offerings/0` on its speech adapter. Reuse the model's
+`variant/1` and choose the protocol that matches the host.
+
+- **Recognition.** [Scribe](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/elevenlabs/scribe.ex)
+  uses `Offering.direct/4` for two variants on one protocol. For compatible
+  or translated Flux streams, follow the [stream adapter example](speech-to-text-integration-checklist.md#serve-an-existing-model-through-another-provider).
+- **Synthesis.** [Cartesia](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/cartesia/tts.ex)
+  uses `Offering.new/3` with `encoding: :language` as the default. Only its
+  two Sonic 3.6 entries override the encoding with `:locale`. Sonic uses
+  voice IDs. For an example of a host narrowing voice choices, [ZenMux](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/zenmux/tts.ex)
+  reuses Google's Gemini TTS model with `named_only: true`.
+- **Two-way speech.** [Google](../../../apps/vxpipe_call_engine/lib/vxpipe/providers/google/speech.ex)
+  declares both session protocols. Only Duplex selects `protocol: Duplex`.
+  Its continuous audio and hold rules stay separate from the turn-based
+  Gemini Live sessions.
+
+Keep modules, protocol choices and limits in trusted code. Per-entry settings
+replace the corresponding defaults, including explicit `false` values. They
+must satisfy the model, host and selected protocol. Give each capability one
+recommended entry. Test discovery with
+[`Offerings.resolve/3`](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/offerings.ex)
+and saved Flow selections with `Offerings.select/1`. Exercise a rejected
+combination before credential lookup and verify the serving provider, model
+and terminal usage on a successful call.
+
 ## Speech adapter checklist
 
 1. Implement `Speech.STTProvider`, `TTSProvider` or `STSProvider` as appropriate.

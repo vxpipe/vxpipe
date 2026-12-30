@@ -161,7 +161,7 @@ defmodule Vxpipe.CallEngine.TelemetryTest do
         {RimeTTS, :rime},
         {CartesiaTTS, :cartesia},
         {ElevenLabsTTS, :elevenlabs},
-        {Vxpipe.Providers.MorseCodeApi.TTSSession, :morse_code_api}
+        {Vxpipe.Providers.MorseCode.Remote.TTSSession, :morse_code_api}
       ] do
     @tag tts_implementation: implementation, tts_label: label
     test "attributes #{label} synthesis and failure to the declared provider", %{
@@ -194,7 +194,7 @@ defmodule Vxpipe.CallEngine.TelemetryTest do
   for {implementation, label} <- [
         {Vxpipe.Providers.Cartesia.STTSession, :cartesia},
         {Vxpipe.Providers.ElevenLabs.STTSession, :elevenlabs},
-        {Vxpipe.Providers.MorseCodeApi.STTSession, :morse_code_api},
+        {Vxpipe.Providers.MorseCode.Remote.STTSession, :morse_code_api},
         {Vxpipe.CallEngine.SpeechOnsetProbe, :other}
       ] do
     @tag stt_implementation: implementation, stt_label: label

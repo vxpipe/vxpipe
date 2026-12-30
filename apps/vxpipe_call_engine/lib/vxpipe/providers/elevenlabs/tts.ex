@@ -1,36 +1,37 @@
 defmodule Vxpipe.Providers.ElevenLabs.TTS do
-  alias Vxpipe.CallEngine.Speech.TimingSpans
   @moduledoc false
-  alias Vxpipe.CallEngine.Speech.ModelLanguages
+  alias Vxpipe.CallEngine.Speech.{Models.ElevenTTS, Offering, Synthesis, TimingSpans}
+  alias Vxpipe.Providers.ElevenLabs.{TTSSession, Voices}
 
   @endpoint "https://api.elevenlabs.io/v1/text-to-speech"
   @rates [8_000, 16_000, 24_000, 48_000]
   @enforce_keys [:api_key, :model, :voice, :sample_rate]
   @derive {Inspect, only: [:model, :voice, :sample_rate]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, language: nil]
+  defstruct @enforce_keys ++ [:speech_ref, endpoint: @endpoint, language: nil]
 
-  alias Vxpipe.CallEngine.Speech.Model
+  @default "eleven_flash_v2_5"
 
-  def models do
-    [
-      Model.new(
-        "eleven_flash_v2_5",
-        "Eleven Flash v2.5",
-        true,
-        Model.free_voice("JBFqnCBsd6RMkjVDRZzb")
-      ),
-      Model.new(
-        "eleven_multilingual_v2",
-        "Eleven Multilingual v2",
-        false,
-        Model.free_voice("JBFqnCBsd6RMkjVDRZzb")
-      )
-    ]
+  def offerings do
+    Offering.direct(:tts, :elevenlabs, __MODULE__, [
+      Offering.entry(@default, ElevenTTS, :flash_v2_5, true),
+      Offering.entry("eleven_multilingual_v2", ElevenTTS, :multilingual_v2, false)
+    ])
   end
 
+  def speech_protocol,
+    do:
+      Synthesis.context_protocol(TTSSession, {:elevenlabs_tts, 1},
+        sample_rates: @rates,
+        language_source: :parameter,
+        named_only: false,
+        voice_catalog: Voices
+      )
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @default)
+
   def new(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- unique_options?(options),
+    with true <- Offering.keywords?(options),
          {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
          key <- Keyword.get(options, :api_key),
          :ok <- Vxpipe.Providers.APIKeyCredential.validate("api_key", %{"api_key" => key}) do
@@ -42,54 +43,15 @@ defmodule Vxpipe.Providers.ElevenLabs.TTS do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- unique_options?(options),
-         {:ok, options} <-
-           Keyword.validate(options,
-             model: "eleven_flash_v2_5",
-             voice: nil,
-             language: nil,
-             sample_rate: 16_000
-           ),
-         model <- Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         true <- websocket_compatible?(model),
-         voice when is_binary(voice) <- Keyword.fetch!(options, :voice),
-         true <- Regex.match?(~r/\A[A-Za-z0-9_-]{1,128}\z/, voice),
-         code = Keyword.get(options, :language),
-         true <- is_nil(code) or ModelLanguages.valid?(:tts, "elevenlabs", model, [code]),
-         rate <- Keyword.fetch!(options, :sample_rate),
-         true <- rate in @rates do
-      {:ok,
-       Map.new(ModelLanguages.option(code) ++ [model: model, voice: voice, sample_rate: rate])}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Synthesis.validate(offer, options)
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
+  defdelegate settings(config), to: Synthesis, as: :voice_settings
+  defdelegate validate_text(text), to: ElevenTTS
 
-  def settings(config),
-    do:
-      ModelLanguages.option(config.language) ++
-        [model: config.model, voice: config.voice, sample_rate: config.sample_rate]
-
-  def validate_text(text) when is_binary(text) do
-    if String.valid?(text) and String.trim(text) != "" and byte_size(text) <= 4_000 and
-         String.length(text) <= 1_000,
-       do: :ok,
-       else: {:error, :invalid_text}
-  end
-
-  def validate_text(_text), do: {:error, :invalid_text}
-
-  @websocket_models ["eleven_flash_v2_5", "eleven_multilingual_v2"]
-
-  def websocket_models, do: @websocket_models
-
-  def websocket_compatible?(model) when is_binary(model), do: model in @websocket_models
-  def websocket_compatible?(_model), do: false
+  def websocket_models, do: Enum.map(models(), & &1.id)
+  def websocket_compatible?(model), do: model in websocket_models()
 
   def connection_options(%__MODULE__{} = config) do
     uri = URI.new!(config.endpoint)
@@ -168,14 +130,11 @@ defmodule Vxpipe.Providers.ElevenLabs.TTS do
   defp query(config) do
     URI.encode_query(
       Map.merge(if(config.language, do: %{"language_code" => config.language}, else: %{}), %{
-        "model_id" => config.model,
+        "model_id" => Offering.upstream(__MODULE__, config.model),
         "output_format" => "pcm_#{config.sample_rate}",
         "sync_alignment" => "true",
         "inactivity_timeout" => "180"
       })
     )
   end
-
-  defp unique_options?(options),
-    do: length(options) == length(Enum.uniq(Keyword.keys(options)))
 end

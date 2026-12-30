@@ -61,7 +61,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
   end
 
   test "a transferred speech-to-speech agent hears and answers the original caller" do
-    context = room(%{speech_to_speech: %{provider: "morse", model: "morse-duplex"}})
+    context = room(%{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}})
     destination = context.destination.participant_id
     source = context.capability
     monitor = Process.monitor(source)
@@ -211,7 +211,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
 
   test "a fixed destination opening waits for caller input to be armed" do
     context =
-      morse_room(%{speech_to_speech: %{provider: "morse", model: "morse-duplex"}},
+      morse_room(%{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}},
         source_control?: true,
         first_message: %{mode: "fixed", text: "HELLO"}
       )
@@ -242,7 +242,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
 
   test "a transfer keeps the source when destination policy forbids the caller microphone" do
     context =
-      morse_room(%{speech_to_speech: %{provider: "morse", model: "morse-duplex"}},
+      morse_room(%{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}},
         destination_policy: %{audio_routes: %{"billing" => ["caller"]}}
       )
 
@@ -256,7 +256,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
   end
 
   test "a speech destination that fails during preparation leaves the caller with the source" do
-    context = room(%{speech_to_speech: %{provider: "morse", model: "morse-duplex"}})
+    context = room(%{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}})
     connection = TestTransferConnection.run(context.command, &self/0)
     assert :ok = GenServer.call(connection, :defer_readiness)
     task = transfer(context)
@@ -615,7 +615,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
   defp room(model) do
     morse_room(%{
       llm: %{provider: "fixture", model: model},
-      text_to_speech: %{provider: "morse", model: "morse"}
+      text_to_speech: %{provider: "morse_code", model: "morse"}
     })
   end
 
@@ -674,7 +674,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
       incoming_call: %{caller: "caller", handled_by: "assistant"},
       defaults: %{
         model_type: "speech_to_speech",
-        capabilities: %{speech_to_text: %{provider: "morse", model: "morse"}}
+        capabilities: %{speech_to_text: %{provider: "morse_code", model: "morse"}}
       },
       participants: %{
         "caller" => %{
@@ -698,7 +698,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
           model_type: "llm",
           capabilities: %{
             llm: %{provider: "fixture", model: destination_model},
-            text_to_speech: %{provider: "morse", model: "morse"}
+            text_to_speech: %{provider: "morse_code", model: "morse"}
           }
         }
       }

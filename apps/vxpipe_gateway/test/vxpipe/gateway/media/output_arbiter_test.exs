@@ -446,14 +446,40 @@ defmodule Vxpipe.Gateway.Media.OutputArbiterTest do
     assert :ok = RoomAudioEgress.await_ready(room)
     assert :ok = RoomAudioEgress.hold(room, 1)
     monitor = Process.monitor(room)
+    handler = {__MODULE__, make_ref()}
+    event = [:vxpipe, :gateway, :room_audio_output, :failed]
+
+    assert :ok = :telemetry.attach(handler, event, &__MODULE__.observe_release/4, {room, self()})
+    on_exit(fn -> :telemetry.detach(handler) end)
+
     stop_supervised!({RoomMixer, "incarnation"})
     assert {:error, :output_release_uncertain} = RoomAudioEgress.release(room, 1)
 
-    assert_receive {:vxpipe_connection_unavailable,
-                    {:room_audio_output, :output_release_uncertain}}
+    # Both signals come from the same egress. Receive the first of either kind
+    # so a selective receive cannot hide a diagnostic sent ahead of the owner.
+    assert_receive {kind, _} = first
+                   when kind in [:vxpipe_connection_unavailable, :release_report],
+                   1_000
 
-    assert_receive {:DOWN, ^monitor, :process, ^room, {:shutdown, :room_audio_output_unavailable}}
+    assert first ==
+             {:vxpipe_connection_unavailable, {:room_audio_output, :output_release_uncertain}}
+
+    assert_receive {:release_report, ^room}, 1_000
+
+    assert_receive {:DOWN, ^monitor, :process, ^room,
+                    {:shutdown, :room_audio_output_unavailable}},
+                   1_000
   end
+
+  def observe_release(
+        _event,
+        %{count: 1},
+        %{stage: :release, reason: :output_release_uncertain},
+        {room, observer}
+      )
+      when room == self(), do: send(observer, {:release_report, room})
+
+  def observe_release(_, _, _, _), do: :ok
 
   test "private playback follows the current room frame on one encoder and RTP clock" do
     {output, native} = start_output()

@@ -28,13 +28,34 @@ defmodule Vxpipe.Calls.ProviderCatalogTest do
       refute Enum.find(providers, &(&1.id == "elevenlabs")).credential_available
 
       assert %{credential_required: false, credential_available: true} =
-               Enum.find(providers, &(&1.id == "morse"))
+               Enum.find(providers, &(&1.id == "morse_code"))
 
       assert_received {:operator_bindings_requested, @tenant}
       encoded = JSON.encode!(providers)
       refute encoded =~ "private-sentinel"
       refute encoded =~ "credential_id"
       refute encoded =~ "saved_fields"
+    end
+  end
+
+  test "all local speech listings still require tenant access and no hosted credential" do
+    for capability <- ~w(speech_to_text text_to_speech speech_to_speech) do
+      authority = principal(@tenant, [:admin])
+
+      assert {:error, :tenant_access_forbidden} =
+               Vxpipe.Calls.list_providers(authority, @other, capability, options([], @other))
+
+      refute_received {:operator_bindings_requested, _}
+
+      assert {:ok, %{providers: providers}} =
+               Vxpipe.Calls.list_providers(authority, @tenant, capability, options([]))
+
+      assert_received {:operator_bindings_requested, @tenant}
+
+      assert [%{id: "morse_code", credential_available: true}] =
+               Enum.reject(providers, & &1.credential_required)
+
+      assert Enum.all?(providers, &(&1.credential_required != &1.credential_available))
     end
   end
 

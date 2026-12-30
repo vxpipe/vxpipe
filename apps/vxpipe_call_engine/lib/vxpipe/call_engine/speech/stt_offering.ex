@@ -1,6 +1,14 @@
 defmodule Vxpipe.CallEngine.Speech.STTOffering do
   @moduledoc "One validated provider, recognition model and protocol combination."
-  alias Vxpipe.CallEngine.Speech.{ConversationLanguages, Descriptor, Model}
+  alias Vxpipe.CallEngine.Flow.CapabilitySelection
+
+  alias Vxpipe.CallEngine.Speech.{
+    ConversationLanguages,
+    Descriptor,
+    Model,
+    Offerings,
+    Recognition
+  }
 
   @enforce_keys [
     :provider,
@@ -16,7 +24,7 @@ defmodule Vxpipe.CallEngine.Speech.STTOffering do
     :max_hints,
     :vad
   ]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [capability: :stt]
 
   def public_model(offer) do
     encoding = Atom.to_string(hd(offer.encodings))
@@ -24,6 +32,20 @@ defmodule Vxpipe.CallEngine.Speech.STTOffering do
     Model.new(offer.id, offer.name, offer.default)
     |> Map.put(:options, %{"encoding" => encoding, "sample_rate" => 16_000})
   end
+
+  # A fixed language can be selected in a saved Flow even when the protocol
+  # accepts no hints. A host that disables hints on a multilingual model
+  # does not thereby declare a fixed language.
+  def selection_languages(%{max_hints: 0, id: id} = offer, adapter) do
+    with %{fixed_language: code} <- offer.model.variant(offer.variant),
+         {^id, []} <- Offerings.recognition_id(adapter, id, [code]) do
+      %{multiple: false, default: code, values: [code]}
+    else
+      _ -> nil
+    end
+  end
+
+  def selection_languages(offer, _adapter), do: languages(offer)
 
   def languages(%{max_hints: 0}), do: nil
 
@@ -57,9 +79,15 @@ defmodule Vxpipe.CallEngine.Speech.STTOffering do
 
   def valid_hints?(_, _), do: false
 
+  def selection_options(offer, %CapabilitySelection{kind: :speech_to_text} = selection, hints)
+      when map_size(selection.provider_options) == 0,
+      do: selection_options(offer, selection.options, hints, selection.vad)
+
+  def selection_options(_offer, _selection, _hints), do: {:error, :unsupported_capability}
+
   def selection_options(offer, input, languages, vad) do
     with true <- is_map(input) and Map.keys(input) -- ["encoding", "sample_rate"] == [],
-         true <- is_boolean(vad) and (not vad or offer.vad),
+         true <- Recognition.permits_vad?(offer.vad, vad),
          encoding when not is_nil(encoding) <-
            Enum.find(offer.encodings, &(Atom.to_string(&1) == input["encoding"])),
          options = [model: offer.id, encoding: encoding, sample_rate: input["sample_rate"]],

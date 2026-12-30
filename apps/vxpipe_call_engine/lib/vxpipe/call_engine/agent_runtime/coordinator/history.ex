@@ -42,6 +42,23 @@ defmodule Vxpipe.CallEngine.AgentRuntime.Coordinator.History do
     {correlations, %{history | entries: retained}}
   end
 
+  # A room interrupt names the turns the room will settle itself if it gets
+  # the reply. Keep the notification in case the interrupt call times out.
+  @spec interruption_reason(:host_settled | :generated, SendText.t() | ContinueAgent.t(), [
+          identity()
+        ]) ::
+          :room_interrupted | :interrupted
+  def interruption_reason(mode, %SendText{} = command, turns) do
+    if room_settles?(mode, identity(command), turns), do: :room_interrupted, else: :interrupted
+  end
+
+  def interruption_reason(_, %ContinueAgent{}, _), do: :interrupted
+
+  @doc false
+  def room_settles?(:host_settled, key, [key | _]), do: true
+  def room_settles?(:host_settled, key, [_ | rest]), do: room_settles?(:host_settled, key, rest)
+  def room_settles?(_, _, _), do: false
+
   defp identity(%module{} = command) when module in [SendText, ContinueAgent] do
     {command.connection_id, command.correlation_id, command.id}
   end

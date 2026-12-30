@@ -18,34 +18,46 @@ defmodule Vxpipe.CallEngine.Integration.LocalVADTurnEndTest do
   alias Vxpipe.Providers.Deepgram.STTSession, as: FluxSession
   alias Vxpipe.Providers.Google.STT, as: GoogleSTT
   alias Vxpipe.Providers.Google.STTSession, as: GoogleSTTSession
+  alias Vxpipe.Providers.LiveModels
 
-  @tag :live_deepgram
-  test "Deepgram Flux ends one turn per answer on local silence" do
-    assert {:ok, config} =
-             Flux.new(
-               api_key: System.fetch_env!("DEEPGRAM_API_KEY"),
-               model: "flux-general-en",
-               encoding: :linear16,
-               sample_rate: 16_000
-             )
+  for key <- [:stt_en, :stt] do
+    model = LiveModels.speech("deepgram", key)
+    @tag :live_deepgram
+    @tag live_speech_model: model
+    test "#{model} ends one turn per answer on local silence", %{live_speech_model: model} do
+      {:ok, config} =
+        Flux.new(
+          api_key: System.fetch_env!("DEEPGRAM_API_KEY"),
+          model: model,
+          encoding: :linear16,
+          sample_rate: 16_000
+        )
 
-    assert_answers({FluxSession, config}, "deepgram flux")
+      assert_answers({FluxSession, config}, :deepgram, model)
+    end
   end
 
   @tag :live_gemini
-  test "Gemini Transcribe Live ends one turn per answer on local silence" do
-    assert {:ok, config} = GoogleSTT.new(api_key: System.fetch_env!("GEMINI_API_KEY"))
-    assert_answers({GoogleSTTSession, config}, "gemini transcribe")
+  @tag live_speech_model: LiveModels.speech("google", :stt)
+  test "Gemini Transcribe Live ends one turn per answer on local silence", %{
+    live_speech_model: model
+  } do
+    {:ok, config} = GoogleSTT.new(api_key: System.fetch_env!("GEMINI_API_KEY"), model: model)
+    assert_answers({GoogleSTTSession, config}, :google, model)
   end
 
   @tag :live_cartesia
-  test "Cartesia Ink 2 ends one turn per answer on local silence" do
-    assert {:ok, config} = CartesiaSTT.new(api_key: System.fetch_env!("CARTESIA_API_KEY"))
-    assert_answers({CartesiaSTTSession, config}, "cartesia ink-2")
+  @tag live_speech_model: LiveModels.speech("cartesia", :stt)
+  test "Cartesia Ink 2 ends one turn per answer on local silence", %{live_speech_model: model} do
+    {:ok, config} = CartesiaSTT.new(api_key: System.fetch_env!("CARTESIA_API_KEY"), model: model)
+    assert_answers({CartesiaSTTSession, config}, :cartesia, model)
   end
 
-  defp assert_answers(selected, label) do
+  defp assert_answers(selected, provider, model) do
     session = start_session(selected)
+
+    assert {:ok, %{usage_identity: %{provider: ^provider, model: ^model}}} =
+             Session.describe(session)
 
     for {fixture, word} <- [
           {LiveFixture.pcm_path(), "telescope"},
@@ -64,7 +76,7 @@ defmodule Vxpipe.CallEngine.Integration.LocalVADTurnEndTest do
       assert String.downcase(ended.text) =~ word
 
       IO.puts(
-        "Local VAD turn end (#{label}): word=#{word}, " <>
+        "Local VAD turn end (#{provider} #{model}): word=#{word}, " <>
           "speech_end_to_turn_end_ms=#{ended_at - speech_end}"
       )
 

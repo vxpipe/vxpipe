@@ -92,6 +92,35 @@ defmodule Vxpipe.Providers.FishAudio.RealtimeSessionTest do
     assert Base.decode64!(encoded) == part <> part
   end
 
+  @tag :fish_protocol_timeout
+  test "a Duplex Converse greeting never acknowledges the Realtime socket before setup expires" do
+    {session, wire, _, _} = begin_session()
+    monitor = Process.monitor(wire)
+
+    send_event(session, wire, "session.started", %{
+      "audio" => %{
+        "encoding" => "pcm_s16le",
+        "sample_rate" => 16_000,
+        "output_sample_rate" => 24_000
+      },
+      "limits" => %{
+        "max_session_s" => 1800,
+        "idle_s" => 30,
+        "max_text_bytes" => 4096,
+        "max_message_bytes" => 131_072
+      }
+    })
+
+    assert {:error, :not_ready} =
+             Session.push_audio(session, <<0, 0>>, response_context: make_ref())
+
+    send(Session.provider(session), :setup_timeout)
+    assert_receive {:vxpipe_speech_closed, ^session, _}, 1_000
+    assert_receive {:DOWN, ^monitor, :process, ^wire, _}, 1_000
+    refute_received {:vxpipe_speech, %Event{session: ^session, kind: :ready}}
+    refute_received {:realtime_wire, _}
+  end
+
   test "reject a silently ignored setting or unexpected acknowledgement" do
     for {field, value} <- [
           {["audio", "output", "voice"], "ignored"},

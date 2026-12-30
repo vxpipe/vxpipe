@@ -126,7 +126,7 @@ defmodule Vxpipe.Console.Integration.STTRestartCompatibilityTest do
         capabilities: %{
           llm: %{provider: "fixture", model: "echo"},
           speech_to_text: selection,
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{

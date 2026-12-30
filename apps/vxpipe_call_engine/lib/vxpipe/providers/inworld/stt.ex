@@ -3,18 +3,41 @@ defmodule Vxpipe.Providers.Inworld.STT do
   @endpoint "wss://api.inworld.ai/stt/v1/transcribe:streamBidirectional"
   @enforce_keys [:api_key, :model, :encoding, :sample_rate]
   @derive {Inspect, only: [:model, :encoding, :sample_rate]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, language: nil, turn_detection: :automatic]
+  defstruct @enforce_keys ++
+              [speech_ref: nil, endpoint: @endpoint, language: nil, turn_detection: :automatic]
 
-  alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
+  alias Vxpipe.CallEngine.Speech.{ModelLanguages, Models, Offering, Recognition}
+  alias Vxpipe.Providers.Inworld
 
-  def models do
-    [
-      Model.new("inworld/inworld-stt-1", "Inworld STT-1", true)
-    ]
-  end
+  @default "inworld/inworld-stt-1"
+
+  def offerings,
+    do:
+      Offering.direct(:stt, :inworld, __MODULE__, [
+        Offering.entry(@default, Models.InworldSTT, :v1, true)
+      ])
+
+  def speech_protocol,
+    do: %{
+      capability: :stt,
+      session: Inworld.STTSession,
+      auth: :api_key,
+      transport: {:wire, Inworld.STTSocket},
+      input: Recognition.TurnDetection,
+      controls: [:finite_input, :force_end_turn],
+      max_hints: 1,
+      vad: true,
+      boundary: :forced,
+      provenance: :locally_measured,
+      readiness: :initialized,
+      endpointing: :provider_semantic
+    }
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @default)
 
   def new(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
+    with true <- Offering.keywords?(options),
          {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
          key <- Keyword.get(options, :api_key),
          :ok <- Vxpipe.Providers.APIKeyCredential.validate("api_key", %{"api_key" => key}) do
@@ -26,31 +49,9 @@ defmodule Vxpipe.Providers.Inworld.STT do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- length(options) == length(Enum.uniq(Keyword.keys(options))),
-         {:ok, options} <-
-           Keyword.validate(options,
-             model: "inworld/inworld-stt-1",
-             encoding: :linear16,
-             sample_rate: 16_000,
-             language: nil,
-             turn_detection: :automatic
-           ),
-         model <- Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         code = options[:language],
-         true <- is_nil(code) or ModelLanguages.valid?(:stt, "inworld", model, [code]),
-         true <- options[:turn_detection] in [:automatic, :manual],
-         :linear16 <- Keyword.fetch!(options, :encoding),
-         16_000 <- Keyword.fetch!(options, :sample_rate) do
-      {:ok, Map.new(options)}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Recognition.validate(offer, options)
   end
-
-  def public_options(_options), do: {:error, :invalid_configuration}
 
   def connection_options(%__MODULE__{} = config) do
     %{url: config.endpoint, headers: [{"authorization", "Basic " <> config.api_key}]}
@@ -62,8 +63,10 @@ defmodule Vxpipe.Providers.Inworld.STT do
       |> Map.to_list()
 
   def setup(config) do
+    {:ok, offer} = offering(model: config.model)
+
     fields = %{
-      modelId: config.model,
+      modelId: offer.upstream,
       audioEncoding: "LINEAR16",
       sampleRateHertz: 16_000,
       numberOfChannels: 1

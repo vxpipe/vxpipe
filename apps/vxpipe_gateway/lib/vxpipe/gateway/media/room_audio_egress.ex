@@ -277,9 +277,22 @@ defmodule Vxpipe.Gateway.Media.RoomAudioEgress do
   # crash. A non-shutdown reason made OTP format a crash report of this state before exiting,
   # which delayed the exit by 12-140 ms.
   defp stop_unavailable(reason, state, stage \\ :pipeline) do
-    Vxpipe.Gateway.Telemetry.room_output_failure(stage, reason)
-    send(state.owner, {:vxpipe_connection_unavailable, {:room_audio_output, reason}})
+    Enum.each(failure_actions(stage, reason), fn
+      {:notify, message} -> send(state.owner, message)
+      {:report, stage, reason} -> Vxpipe.Gateway.Telemetry.room_output_failure(stage, reason)
+    end)
+
     {:stop, {:shutdown, :room_audio_output_unavailable}, state}
+  end
+
+  # Telemetry handlers and the logger can block. Signal the owner first so it
+  # can shut down a connection whose room output is no longer usable.
+  @doc false
+  def failure_actions(stage, reason) do
+    [
+      {:notify, {:vxpipe_connection_unavailable, {:room_audio_output, reason}}},
+      {:report, stage, reason}
+    ]
   end
 
   defp safe_call(server, message) do

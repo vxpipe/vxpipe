@@ -5,6 +5,7 @@ defmodule Vxpipe.CallEngine.Flow.DataRequest do
   """
   alias Vxpipe.CallEngine.Flow.VariableSchema
   alias Vxpipe.CallEngine.FlowValidation, as: Validation
+  alias Vxpipe.CallEngine.Speech.{Offering, Offerings, TwoWay}
 
   @code :invalid_flow
   @message "The flow is invalid."
@@ -48,12 +49,17 @@ defmodule Vxpipe.CallEngine.Flow.DataRequest do
     end
   end
 
+  def accepts_notices?(%Offering{capability: :sts} = offer), do: TwoWay.accepts_notices?(offer)
   def accepts_notices?(%{provider: provider, model: model}), do: accepts_notices?(provider, model)
   def accepts_notices?(_), do: true
 
   @doc false
-  def accepts_notices?("google", "gemini-live-duplex-1"), do: false
-  def accepts_notices?(_, _), do: true
+  def accepts_notices?(provider, model) do
+    case Offerings.for_selection(:sts, provider, model) do
+      {:ok, offer} -> accepts_notices?(offer)
+      _ -> true
+    end
+  end
 
   def settings("data_request", :platform, "data_request", input, path) do
     path = path ++ ["settings"]

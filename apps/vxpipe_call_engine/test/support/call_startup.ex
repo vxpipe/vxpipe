@@ -61,7 +61,7 @@ defmodule Vxpipe.CallEngine.TestCallStartup do
           prepared =
             update_in(
               prepared.destination.speech_to_speech.provider_private,
-              &Keyword.merge(&1, options)
+              &sts_transport(&1, options)
             )
 
           send(observer, {:fixture_sts_runtime, prepared.destination.speech_to_speech})
@@ -75,6 +75,20 @@ defmodule Vxpipe.CallEngine.TestCallStartup do
 
     assert_receive {:fixture_sts_runtime, runtime}
     runtime
+  end
+
+  # Only test fixtures can substitute I/O after preparation. Keep the approved
+  # session, credential, activation phase and descriptor intact.
+  def sts_transport(private, options) do
+    case Keyword.fetch(private, :speech_binding) do
+      {:ok, %CallEngine.Speech.NativeBinding{phase: :ready, offer: %{capability: :sts}} = proof} ->
+        private
+        |> Keyword.put(:speech_binding, %{proof | transport: Map.new(options)})
+        |> Keyword.merge(options)
+
+      :error ->
+        Keyword.merge(private, options)
+    end
   end
 
   def await_entry_transfer(room) do

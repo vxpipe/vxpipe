@@ -381,7 +381,7 @@ defmodule Vxpipe.CallEngine.HumanBriefingDestinationVoiceRoomTest do
       type: "agent",
       model_type: "speech_to_speech",
       prompt: "Route callers safely.",
-      capabilities: %{speech_to_speech: %{provider: "morse", model: "morse-duplex"}},
+      capabilities: %{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}},
       keypad_actions: %{caller: %{"6" => %{type: "transfer", participant: "human-support"}}},
       transfers: ["human-support"]
     }
@@ -424,7 +424,10 @@ defmodule Vxpipe.CallEngine.HumanBriefingDestinationVoiceRoomTest do
     }
 
     base_source(voice)
-    |> put_in([:defaults, :capabilities, :speech_to_text], %{provider: "morse", model: "morse"})
+    |> put_in([:defaults, :capabilities, :speech_to_text], %{
+      provider: "morse_code",
+      model: "morse"
+    })
     |> put_in([:participants, "reception"], reception)
   end
 

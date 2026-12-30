@@ -2,6 +2,8 @@ defmodule Vxpipe.Persistence.TestTenantGoogleStream do
   @moduledoc false
   use GenServer
 
+  alias Vxpipe.AgentRuntime.TestDialogue
+
   def start_link(_options), do: GenServer.start_link(__MODULE__, [])
   def port(server), do: GenServer.call(server, :port)
 
@@ -34,7 +36,10 @@ defmodule Vxpipe.Persistence.TestTenantGoogleStream do
         JSON.encode!(%{
           "candidates" => [
             %{
-              "content" => %{"role" => "model", "parts" => [%{"text" => "Hello back."}]},
+              "content" => %{
+                "role" => "model",
+                "parts" => [%{"text" => TestDialogue.speaker("Hello back.")}]
+              },
               "finishReason" => "STOP"
             }
           ],

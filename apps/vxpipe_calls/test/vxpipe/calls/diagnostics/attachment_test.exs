@@ -115,6 +115,14 @@ defmodule Vxpipe.Calls.Diagnostics.AttachmentTest do
     send(task, {:finish, {:ok, run}})
   end
 
+  test "a complete Scribe v3 acknowledgment cannot be attached to a v2 diagnostic run", c do
+    context = c.context
+    context = put_in(context.provider_profile.acknowledged["model_id"], "scribe_v3_live")
+    assert {:error, :unavailable} = Attachment.start(context, c.options)
+    assert DynamicSupervisor.which_children(__MODULE__.Collectors) == []
+    refute_received {:diagnostic_write, _, _}
+  end
+
   test "conflicting strategy and any other absent acknowledgement field reject capture", c do
     fields = c.context.provider_profile.acknowledged
 

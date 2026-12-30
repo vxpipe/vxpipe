@@ -157,6 +157,22 @@ defmodule Vxpipe.CallEngine.VoiceCatalogTest do
     assert {:ok, %{voices: [%{id: "voice-1"}]}} = list(%{})
   end
 
+  for operation <- [:validate, :describe, :list, :get] do
+    test "a tone-only model rejects #{operation} without calling a voice service" do
+      scope = %{provider: "morse_code", capability: "text_to_speech", model: "morse"}
+
+      result =
+        case unquote(operation) do
+          :validate -> VoiceCatalog.validate(scope, :list)
+          :describe -> VoiceCatalog.describe(scope)
+          :list -> VoiceCatalog.list(scope, %{}, %{})
+          :get -> VoiceCatalog.get(scope, "morse", %{})
+        end
+
+      assert {:error, :invalid_voice_scope} = result
+    end
+  end
+
   test "finite model voices reuse the same catalog shape without HTTP" do
     scope = %{provider: "morse_code_api", capability: "text_to_speech", model: "morse_v1"}
 

@@ -124,7 +124,7 @@ test("switching one agent to STS preserves every stored selection and leaves oth
 
 test("inherited STS loads unchanged and switching to LLM keeps the inactive override for round-trip", async () => {
   const initial = structuredClone(editorFixture);
-  const sts = { provider: "morse", model: "morse" };
+  const sts = { provider: "morse_code", model: "morse" };
   initial.source.defaults = { model_type: "speech_to_speech", capabilities: { speech_to_speech: sts } };
   initial.source.participants.reviewer = { type: "agent", prompt: "Review." };
   render(<Harness initial={initial} initialTab="voice" />);

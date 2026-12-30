@@ -1995,7 +1995,7 @@ defmodule Vxpipe.CallEngine.AgentTransferRoomTest do
 
         :speech_to_speech ->
           {%{mode: "fixed", text: "HI"},
-           %{speech_to_speech: %{provider: "morse", model: "morse-duplex"}}}
+           %{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}}}
       end
 
     {call_variables, initial_variables, reception_permissions, billing_permissions} =
@@ -2009,8 +2009,8 @@ defmodule Vxpipe.CallEngine.AgentTransferRoomTest do
                  defaults: %{
                    model_type: "llm",
                    capabilities: %{
-                     speech_to_text: %{provider: "morse", model: "morse"},
-                     text_to_speech: %{provider: "morse", model: "morse"}
+                     speech_to_text: %{provider: "morse_code", model: "morse"},
+                     text_to_speech: %{provider: "morse_code", model: "morse"}
                    }
                  },
                  call_variables: call_variables,

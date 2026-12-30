@@ -5,6 +5,8 @@ defmodule Vxpipe.Providers.MorseCode.STTSession do
 
   alias Vxpipe.CallEngine.Provider.MorseCodeSTT.Session, as: Native
 
+  defdelegate offerings(), to: Vxpipe.Providers.MorseCode.STT
+
   @impl true
   defdelegate models(), to: Native
 

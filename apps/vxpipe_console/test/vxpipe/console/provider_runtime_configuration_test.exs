@@ -72,15 +72,15 @@ defmodule Vxpipe.Console.ProviderRuntimeConfigurationTest do
     Application.put_env(:vxpipe_providers, :morse_code_api, missing)
 
     assert {:error, :endpoint_not_configured} =
-             Vxpipe.Providers.MorseCodeApi.TTS.new(api_key: "synthetic")
+             Vxpipe.Providers.MorseCode.Remote.TTS.new(api_key: "synthetic")
 
     System.put_env("MORSE_CODE_API_BASE_URL", "https://morse.example.test/")
     configured = Config.Reader.read!(@runtime, env: :prod)
     hosted = configured |> Keyword.fetch!(:vxpipe_providers) |> Keyword.fetch!(:morse_code_api)
     Application.put_env(:vxpipe_providers, :morse_code_api, hosted)
-    assert {:ok, selected} = Vxpipe.Providers.MorseCodeApi.TTS.new(api_key: "synthetic")
+    assert {:ok, selected} = Vxpipe.Providers.MorseCode.Remote.TTS.new(api_key: "synthetic")
     assert selected.endpoint == "https://morse.example.test"
-    assert {:ok, endpoint} = Vxpipe.Providers.MorseCodeApi.Endpoint.configured()
+    assert {:ok, endpoint} = Vxpipe.Providers.MorseCode.Remote.Endpoint.configured()
     assert endpoint.websocket == "wss://morse.example.test"
   end
 

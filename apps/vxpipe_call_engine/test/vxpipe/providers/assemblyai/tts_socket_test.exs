@@ -5,7 +5,7 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
   test "boundaries are optional and belong to the completed flush, even after the next generate" do
     for enabled <- [true, false] do
       {:ok, state} =
-        frame(Socket.initial_state(self(), 24_000), %{
+        frame(Socket.initial_state(self(), %{model: "assemblyai-tts-1", sample_rate: 24_000}), %{
           type: "Begin",
           configuration: %{
             model: "assemblyai-tts-1",
@@ -19,6 +19,17 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
       {:await, _, state} = audio(state, 1)
       {:ok, state} = frame(state, %{type: "FlushDone", flush_id: 1})
       state = Socket.handle_sent({:generate, "second"}, state)
+
+      # This protocol's absolute flush clock still requires integer milliseconds.
+      {:ok, state} =
+        frame(state, %{
+          type: "WordBoundaries",
+          flush_id: 1,
+          audio_start_ms: 1500,
+          words: [%{word: "Hi", start: 1520.25, end: 1650}]
+        })
+
+      refute_received {:vxpipe_tts_transport, _, {:control, {:timing, _, _}}}
 
       Enum.reduce([2, 1, 1], state, fn id, state ->
         {:ok, next} =
@@ -43,7 +54,7 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
   end
 
   test "only the pinned Begin admits audio, cancellation fences the old flush and reads the next id" do
-    state = Socket.initial_state(self(), 24_000)
+    state = Socket.initial_state(self(), %{model: "assemblyai-tts-1", sample_rate: 24_000})
 
     assert {:ok, state} =
              frame(state, %{
@@ -87,7 +98,12 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
           %{type: "Error", code: 3012},
           %{type: "Error", code: 3014}
         ] do
-      assert {:ok, _} = frame(Socket.initial_state(self(), 24_000), message)
+      assert {:ok, _} =
+               frame(
+                 Socket.initial_state(self(), %{model: "assemblyai-tts-1", sample_rate: 24_000}),
+                 message
+               )
+
       assert_receive {:vxpipe_tts_transport, _, {:control, {:error, :provider_failure}}}
     end
   end
@@ -98,7 +114,12 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
 
     opts = [
       owner: self(),
-      connection: %{url: TestSpeechWireServer.endpoint(server), headers: [], sample_rate: 16_000},
+      connection: %{
+        url: TestSpeechWireServer.endpoint(server),
+        headers: [],
+        model: "assemblyai-tts-1",
+        sample_rate: 16_000
+      },
       transport_options: []
     ]
 
@@ -148,6 +169,10 @@ defmodule Vxpipe.Providers.AssemblyAI.TTSSocketTest do
     assert :ok = Session.close(session)
     assert_receive {:speech_wire_frame, ^peer, :text, ~s({"type":"Terminate"})}, 1000
   end
+
+  defdelegate accepts?(provider), to: Socket
+  defdelegate send_control(socket, message), to: Socket
+  defdelegate close(socket, goodbye), to: Socket
 
   def start_link(options) do
     endpoint = options |> Keyword.fetch!(:transport_options) |> Keyword.fetch!(:endpoint)

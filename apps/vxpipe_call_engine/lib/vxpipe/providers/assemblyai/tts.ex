@@ -1,44 +1,55 @@
 defmodule Vxpipe.Providers.AssemblyAI.TTS do
   @moduledoc false
-  alias Vxpipe.CallEngine.Speech.{Model, ModelLanguages}
-  alias Vxpipe.Providers.AssemblyAI.Connection
+  alias Vxpipe.CallEngine.Speech.{ModelLanguages, Models.AssemblyAITTS, Offering, Synthesis}
+  alias Vxpipe.Providers.AssemblyAI.{Connection, TTSSession, Voices}
 
   @model "assemblyai-tts-1"
-  @languages Map.new(
-               Enum.zip(
-                 ~w(en es de it pt fr),
-                 ~w(english spanish german italian portuguese french)
-               )
-             )
-  @defaults [model: @model, voice: "aai-kyla", sample_rate: 16_000, language: nil]
+  @languages %{
+    "en" => "english",
+    "es" => "spanish",
+    "de" => "german",
+    "it" => "italian",
+    "pt" => "portuguese",
+    "fr" => "french"
+  }
   @derive {Inspect, only: [:model, :sample_rate]}
-  defstruct [:api_key, :endpoint] ++ @defaults
+  defstruct [:api_key, :endpoint, :model, :voice, :sample_rate, :language, :speech_ref]
 
-  def settings(config),
-    do: config |> Map.from_struct() |> Map.drop([:api_key, :endpoint]) |> Map.to_list()
+  def offerings,
+    do:
+      Offering.direct(:tts, :assemblyai, __MODULE__, [
+        Offering.entry(@model, AssemblyAITTS, :v1, true)
+      ])
 
-  def models, do: [Model.new(@model, "AssemblyAI TTS 1", true, Model.free_voice("aai-kyla"))]
+  def speech_protocol,
+    do:
+      Synthesis.context_protocol(TTSSession, {:assemblyai_tts, 1},
+        auth: :optional_region,
+        sample_rates: [16_000, 24_000],
+        language_source: :parameter,
+        named_only: false,
+        voice_catalog: Voices
+      )
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @model)
   def new(options), do: Connection.new(__MODULE__, :tts, options)
 
   def public_options(options) do
-    with true <- Keyword.keyword?(options),
-         {:ok, settings} <- Keyword.validate(options, @defaults),
-         %{model: @model, sample_rate: rate, voice: voice, language: code} = public <-
-           Map.new(settings),
-         true <- rate in [16_000, 24_000],
-         true <- valid_voice?(voice),
-         true <- is_nil(code) or Map.has_key?(@languages, code) do
-      {:ok, public}
-    else
-      _ -> {:error, :invalid_configuration}
-    end
+    with {:ok, offer} <- offering(options), do: public_options(offer, options)
   end
 
-  defdelegate valid_voice?(id), to: Vxpipe.CallEngine.VoiceCatalog.Query, as: :valid_id?
+  # The published descriptor and its opening-audio cache key include nil.
+  def public_options(offer, options) do
+    with {:ok, public} <- Synthesis.validate(offer, options),
+         do: {:ok, Map.put_new(public, :language, nil)}
+  end
+
+  defdelegate settings(config), to: Synthesis, as: :voice_settings
 
   def connection_options(config) do
     query = %{
-      model_id: config.model,
+      model_id: Offering.upstream(__MODULE__, config.model),
       voice_id: config.voice,
       sample_rate: config.sample_rate,
       word_boundaries: true,
@@ -50,13 +61,8 @@ defmodule Vxpipe.Providers.AssemblyAI.TTS do
       ModelLanguages.put(query, :language, @languages[config.language]),
       config.api_key
     )
-    |> Map.put(:sample_rate, config.sample_rate)
+    |> Map.merge(%{sample_rate: config.sample_rate, model: query.model_id})
   end
 
-  def validate_text(text) when is_binary(text) and byte_size(text) in 1..8000 do
-    if String.valid?(text) and String.trim(text) != "" and
-         length(String.to_charlist(text)) <= 2000, do: :ok, else: {:error, :invalid_text}
-  end
-
-  def validate_text(_), do: {:error, :invalid_text}
+  defdelegate validate_text(text), to: AssemblyAITTS
 end

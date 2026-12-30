@@ -4,10 +4,19 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
   use GenServer
 
   @behaviour Vxpipe.CallEngine.Speech.TTSProvider
+  @behaviour Vxpipe.CallEngine.Speech.PersistentTTSProvider
 
   alias Vxpipe.Providers.Deepgram.{FluxTextToSpeech, TTSSocket}
   alias Vxpipe.Providers.Deepgram.FluxTextToSpeech.Signal
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, Playback, TTSProvider}
+
+  alias Vxpipe.CallEngine.Speech.{
+    Channel,
+    Event,
+    PersistentTTSProvider,
+    Playback,
+    Synthesis,
+    TTSProvider
+  }
 
   @derive {Inspect, only: [:phase, :ready?, :terminal?]}
   defstruct [
@@ -31,32 +40,29 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
     terminal?: false
   ]
 
+  defdelegate offerings(), to: FluxTextToSpeech
+
+  @impl true
+  def stream do
+    %{
+      protocol: FluxTextToSpeech,
+      transport: {:persistent, TTSSocket},
+      completion: :speech_completed,
+      timing: :receipt,
+      interruption: :interrupt,
+      readiness: :provider_acknowledged,
+      usage_label: :wire_model
+    }
+  end
+
   @impl true
   defdelegate models(), to: FluxTextToSpeech
 
   @impl true
   def configure(options) do
-    with {:ok, settings} <- FluxTextToSpeech.public_options(options) do
-      Descriptor.new(
-        kind: :tts,
-        settings: settings,
-        format: provider_format(settings),
-        usage_identity: %{
-          provider: :deepgram,
-          model: settings.model,
-          provenance: :provider_reported
-        },
-        readiness: :provider_acknowledged,
-        endpointing: :none,
-        cache_identity:
-          :crypto.hash(
-            :sha256,
-            :erlang.term_to_binary({:deepgram_flux_tts, 1, settings})
-          )
-      )
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+    with {:ok, [offer]} <- offerings(),
+         {:ok, settings} <- FluxTextToSpeech.public_options(offer, options),
+         do: Synthesis.describe(offer, settings)
   end
 
   @impl true
@@ -90,7 +96,11 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
 
     with %FluxTextToSpeech{} <- config,
          true <- matching_configuration?(descriptor, config),
-         true <- valid_wire?(wire_module, wire_options),
+         true <-
+           PersistentTTSProvider.private?(__MODULE__, private, [
+             :request_timeout_ms,
+             :cancel_timeout_ms
+           ]),
          true <- is_integer(request_timeout) and request_timeout in 1..60_000,
          true <- is_integer(cancel_timeout) and cancel_timeout in 1..5_000,
          :ok <- Channel.bind(channel),
@@ -544,12 +554,6 @@ defmodule Vxpipe.Providers.Deepgram.TTSSession do
       encoding: config.encoding,
       sample_rate: config.sample_rate
     } and descriptor.format == provider_format(descriptor.settings)
-  end
-
-  defp valid_wire?(module, options) do
-    is_atom(module) and is_list(options) and Keyword.keyword?(options) and
-      Code.ensure_loaded?(module) and function_exported?(module, :start_link, 1) and
-      function_exported?(module, :send_control, 2) and function_exported?(module, :close, 1)
   end
 
   defp provider_format(%{sample_rate: sample_rate}) do

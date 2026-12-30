@@ -3,6 +3,8 @@ defmodule Vxpipe.Console.Test.HeldInterruptTransport do
   use GenServer
   alias Vxpipe.CallEngine.TestTextToSpeechTransport, as: Transport
 
+  defdelegate accepts?(session), to: Vxpipe.Providers.Deepgram.TTSSocket
+
   def start_link(options), do: GenServer.start_link(__MODULE__, options)
   defdelegate send_control(transport, payload), to: Transport
   defdelegate close(transport), to: Transport

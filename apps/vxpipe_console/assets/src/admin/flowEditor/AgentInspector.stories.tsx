@@ -25,7 +25,7 @@ const initial = structuredClone(editorFixture);
 initial.source.defaults = { model_type: "llm", capabilities: {
   llm: { provider: "google", model: "gemini-2.5-flash" },
   text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "hannah" } },
-  speech_to_text: { provider: "morse", model: "morse" },
+  speech_to_text: { provider: "morse_code", model: "morse" },
 } };
 initial.source.participants.reviewer = { type: "agent", prompt: "Help with billing questions.", description: "Billing specialist" };
 const voice = structuredClone(initial);
@@ -33,7 +33,7 @@ voice.source.participants.intake!.capabilities = { text_to_speech: { provider: "
 const speechToSpeech = structuredClone(initial);
 speechToSpeech.source.defaults = { model_type: "speech_to_speech", capabilities: {
   speech_to_speech: recommendedSelection(modelCatalogFixture, "speech_to_speech", "google"),
-  speech_to_text: { provider: "morse", model: "morse" },
+  speech_to_text: { provider: "morse_code", model: "morse" },
 } };
 const fixed = structuredClone(initial);
 if (fixed.source.participants.intake?.type === "agent") fixed.source.participants.intake.first_message = { mode: "fixed_text", text: "Hello, how can I help you today?" };

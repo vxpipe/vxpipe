@@ -12,20 +12,47 @@ defmodule Vxpipe.Providers.ElevenLabs.Scribe do
   ]
   @enforce_keys [:api_key, :model, :encoding, :sample_rate, :language_code, :commit_strategy]
   @derive {Inspect, only: [:model, :encoding, :sample_rate, :language_code, :commit_strategy]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, secondary_languages: []]
+  defstruct @enforce_keys ++ [speech_ref: nil, endpoint: @endpoint, secondary_languages: []]
 
-  alias Vxpipe.CallEngine.Speech.Model
-  alias Vxpipe.Providers.ElevenLabs.STTProtocol
+  alias Vxpipe.CallEngine.Speech.{Models, Offering, Recognition}
+  alias Vxpipe.Providers.ElevenLabs.{ScribeSocket, STTProtocol, STTSession}
 
-  def models do
-    [
-      Model.new(@model, "Scribe v2 Realtime", true),
-      Model.new(@live_model, "Scribe v3 Live", false)
-    ]
+  @variants [{@model, :realtime_v2}, {@live_model, :live_v3}]
+  @ids Enum.map(@variants, &elem(&1, 0))
+
+  def offerings do
+    entries =
+      Enum.map(@variants, fn {id, variant} ->
+        Offering.entry(id, Models.Scribe, variant, id == @model)
+      end)
+
+    Offering.direct(:stt, :elevenlabs, __MODULE__, entries)
   end
 
+  def speech_protocol do
+    %{
+      capability: :stt,
+      session: STTSession,
+      auth: :api_key,
+      input: Models.Scribe,
+      transport: {:wire, ScribeSocket},
+      activity_options: true,
+      controls: [:force_end_turn, :frame_input],
+      max_hints: :all,
+      vad: true,
+      boundary: :forced,
+      provenance: :locally_measured,
+      readiness: :provider_acknowledged,
+      endpointing: :provider_gap,
+      speech_start_evidence: :transcript
+    }
+  end
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @model)
+
   def new(options) when is_list(options) do
-    with true <- Keyword.keyword?(options) and unique_options?(options),
+    with true <- Offering.keywords?(options),
          {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
          key <- Keyword.get(options, :api_key),
          :ok <- Vxpipe.Providers.APIKeyCredential.validate("api_key", %{"api_key" => key}) do
@@ -37,45 +64,44 @@ defmodule Vxpipe.Providers.ElevenLabs.Scribe do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options) and unique_options?(options),
-         {:ok, options} <-
-           Keyword.validate(options,
-             model: @model,
-             encoding: :linear16,
-             sample_rate: 16_000,
-             language_code: nil,
-             secondary_languages: [],
-             commit_strategy: :manual
-           ),
-         model <- Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         :linear16 <- Keyword.fetch!(options, :encoding),
-         16_000 <- Keyword.fetch!(options, :sample_rate),
-         strategy when strategy in [:manual, :vad] <- Keyword.fetch!(options, :commit_strategy),
-         language <- Keyword.fetch!(options, :language_code),
-         secondary <- Keyword.fetch!(options, :secondary_languages),
-         true <- valid_language?(language) and valid_secondary?(language, secondary, model) do
-      {:ok,
-       %{
-         model: model,
-         encoding: :linear16,
-         sample_rate: 16_000,
-         language_code: language,
-         secondary_languages: secondary,
-         commit_strategy: strategy
-       }}
-    else
-      _invalid -> {:error, :invalid_configuration}
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Recognition.validate(offer, options)
+  end
+
+  def settings(config) do
+    [
+      model: config.model,
+      encoding: config.encoding,
+      sample_rate: config.sample_rate,
+      language_code: config.language_code,
+      secondary_languages: config.secondary_languages,
+      commit_strategy: config.commit_strategy
+    ]
+  end
+
+  def configure(options) do
+    with {:ok, offer} <- offering(options),
+         {:ok, public} <- Recognition.validate(offer, options) do
+      case public.commit_strategy do
+        :vad ->
+          Recognition.describe(offer, public)
+
+        :manual ->
+          Recognition.describe(offer, public,
+            endpointing: :local_gap,
+            without: [:frame_input, :force_end_turn],
+            speech_start_evidence: nil
+          )
+      end
     end
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
-
   def connection_options(%__MODULE__{} = config) do
+    {:ok, offer} = offering(model: config.model)
+
     query =
       [
-        model_id: config.model,
+        model_id: offer.upstream,
         audio_format: "pcm_16000",
         commit_strategy: wire_strategy(config.commit_strategy)
       ] ++ vad_options(config.commit_strategy)
@@ -110,7 +136,7 @@ defmodule Vxpipe.Providers.ElevenLabs.Scribe do
   end
 
   def decode_with_profile(payload, strategy, model)
-      when strategy in [:manual, :vad] and model in [@model, @live_model] do
+      when strategy in [:manual, :vad] and model in @ids do
     case STTProtocol.decode(payload) do
       {:ok, {:ready, session_id, config}} ->
         if matching_configuration?(config, strategy, model),
@@ -131,7 +157,7 @@ defmodule Vxpipe.Providers.ElevenLabs.Scribe do
       )
       when map_size(profile) == 2 and is_map(fields) and map_size(fields) <= 9 and
              not is_struct(fields) and
-             is_list(missing) and strategy in [:manual, :vad] and model in [@model, @live_model] do
+             is_list(missing) and strategy in [:manual, :vad] and model in @ids do
     keys = Enum.map(expected_configuration(strategy, model), &elem(&1, 0))
 
     if Map.keys(fields) -- keys == [] and missing == keys -- Map.keys(fields) and
@@ -152,9 +178,6 @@ defmodule Vxpipe.Providers.ElevenLabs.Scribe do
       _ -> :error
     end
   end
-
-  defp unique_options?(options),
-    do: length(options) == length(Enum.uniq(Keyword.keys(options)))
 
   defp expected_configuration(strategy, model) do
     [
@@ -193,21 +216,4 @@ defmodule Vxpipe.Providers.ElevenLabs.Scribe do
 
   defp vad_options(:manual), do: []
   defp vad_options(:vad), do: @vad_profile
-
-  defp valid_secondary?(_primary, [], _model), do: true
-
-  defp valid_secondary?(primary, secondary, model) when is_binary(primary) and is_list(secondary),
-    do:
-      Vxpipe.CallEngine.Speech.ModelLanguages.valid?(:stt, "elevenlabs", model, [
-        primary | secondary
-      ])
-
-  defp valid_secondary?(_, _, _), do: false
-
-  defp valid_language?(nil), do: true
-
-  defp valid_language?(language) when is_binary(language),
-    do: Regex.match?(~r/\A[a-z]{2,3}\z/, language)
-
-  defp valid_language?(_language), do: false
 end

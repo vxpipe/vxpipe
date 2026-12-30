@@ -56,7 +56,7 @@ export async function exerciseProducts(client, { tenant, mount, secrets, progres
     schema_version: "20261128.01", name: `SDK ${mount}`,
     incoming_call: { caller: "caller", handled_by: "assistant" },
     call_variables: { sections: { order: { schema: { type: "object", properties: { id: { type: "string" } } } } } },
-    defaults: { model_type: "llm", capabilities: { speech_to_text: { provider: "morse", model: "morse" }, text_to_speech: { provider: "morse", model: "morse" }, llm: { provider: "fixture", model: "test" } } },
+    defaults: { model_type: "llm", capabilities: { speech_to_text: { provider: "morse_code", model: "morse" }, text_to_speech: { provider: "morse_code", model: "morse" }, llm: { provider: "fixture", model: "test" } } },
     participants: {
       caller: { type: "human", connection: { service: "web", mode: "receive", admission: "start_call" } },
       assistant: { type: "agent", prompt: "Synthetic acceptance only; no provider invocation." }
@@ -99,7 +99,7 @@ export async function exerciseProducts(client, { tenant, mount, secrets, progres
   const services = await tool("list_services", { tenant_key: tenant, capability: "text_to_speech", page_size: 1 });
   assert.equal(services.items.length, 0);
   assert.equal(services.pagination.total, 0);
-  const models = await tool("list_provider_models", { tenant_key: tenant, provider: "morse", capability: "text_to_speech" });
+  const models = await tool("list_provider_models", { tenant_key: tenant, provider: "morse_code", capability: "text_to_speech" });
   assert.ok(models.items.length > 0);
 
   const create = { ...identity, variables: { order: { id: "synthetic-private-variable" } }, idempotency_key: `sdk-${mount}` };

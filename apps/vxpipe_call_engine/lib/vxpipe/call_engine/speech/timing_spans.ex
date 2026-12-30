@@ -24,12 +24,12 @@ defmodule Vxpipe.CallEngine.Speech.TimingSpans do
   defp convert({text, start, stop}, :seconds), do: {text, round(start * 1000), round(stop * 1000)}
 
   def words([_ | _] = words, start_key, end_key, origin)
-      when is_integer(origin) and origin >= 0 and length(words) <= 65_536 do
+      when (origin == :request_relative or (is_integer(origin) and origin >= 0)) and
+             length(words) <= 65_536 do
     spans =
       Enum.map(words, fn
-        %{"word" => word, ^start_key => start, ^end_key => stop}
-        when is_integer(start) and is_integer(stop) ->
-          {word, start - origin, stop - origin}
+        %{"word" => word, ^start_key => start, ^end_key => stop} ->
+          {word, word_time(start, origin), word_time(stop, origin)}
 
         _ ->
           nil
@@ -39,6 +39,17 @@ defmodule Vxpipe.CallEngine.Speech.TimingSpans do
   end
 
   def words(_, _, _, _), do: nil
+
+  # Request-relative timestamps can include fractional milliseconds. A flush
+  # offset belongs to an integer clock and must be subtracted in that clock.
+  @doc false
+  def word_time(ms, :request_relative) when is_number(ms), do: ms
+
+  def word_time(ms, origin) when is_integer(ms) and is_integer(origin) and origin >= 0,
+    do: ms - origin
+
+  def word_time(_, _), do: nil
+
   defp valid_word?(nil), do: false
   defp valid_word?(span), do: valid?(span)
 

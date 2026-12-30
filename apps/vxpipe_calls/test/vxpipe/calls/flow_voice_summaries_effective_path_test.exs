@@ -127,7 +127,7 @@ defmodule Vxpipe.Calls.FlowVoiceSummariesEffectivePathTest do
           llm: %{provider: "fixture", model: "test"},
           text_to_speech: tts_defaults,
           speech_to_speech: sts_defaults,
-          speech_to_text: %{provider: "morse", model: "morse"}
+          speech_to_text: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{

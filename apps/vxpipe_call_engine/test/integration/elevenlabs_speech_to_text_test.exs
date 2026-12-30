@@ -112,26 +112,40 @@ defmodule Vxpipe.CallEngine.Integration.ElevenLabsSpeechToTextTest do
     assert_receive {:DOWN, ^monitor, :process, ^wire, _reason}, 5_000
   end
 
-  test "recognizes a brief first answer below the initial processing window" do
+  for key <- [:stt, :stt_v3] do
+    model = LiveModels.speech("elevenlabs", key)
+    @tag live_speech_model: model
+    test "#{model} recognizes a brief first answer below the initial processing window", %{
+      live_speech_model: model
+    } do
+      check_brief_answer(model)
+    end
+  end
+
+  defp check_brief_answer(model) do
     assert :ok = LiveFixture.ensure_short!()
     tree = start_supervised!({CapabilityTree, owner: self()})
 
-    assert {:ok, config} =
-             Scribe.new(
-               api_key: System.fetch_env!("ELEVENLABS_API_KEY"),
-               model: LiveModels.speech("elevenlabs", :stt),
-               language_code: "en"
-             )
+    {:ok, config} =
+      Scribe.new(
+        api_key: System.fetch_env!("ELEVENLABS_API_KEY"),
+        model: model,
+        language_code: "en"
+      )
 
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
                provider: STTSession,
-               options: [language_code: "en"],
+               options: [model: model, language_code: "en"],
                private: [config: config]
              )
 
-    assert_receive {:vxpipe_speech, %Event{kind: :ready} = ready}, 20_000
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :ready} = ready}, 20_000
     assert :ok = Session.ack(session, ready)
+
+    assert {:ok, %{usage_identity: %{provider: :elevenlabs, model: ^model}}} =
+             Session.describe(session)
+
     pcm = File.read!(LiveFixture.short_pcm_path())
     assert byte_size(pcm) <= 64_000
     events = stream(session, pcm <> :binary.copy(<<0>>, 32_768), [])

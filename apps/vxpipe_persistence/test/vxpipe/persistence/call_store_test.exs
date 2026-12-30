@@ -254,7 +254,10 @@ defmodule Vxpipe.Persistence.CallStoreTest do
     assert reloaded.initial_variables == variables
     assert reloaded.plan == prepared.plan
     assert reloaded.plan.participants["__entry__"].opening.text == "A private opening."
-    assert reloaded.plan.participants["__entry__"].capabilities.text_to_speech.provider == "morse"
+
+    assert reloaded.plan.participants["__entry__"].capabilities.text_to_speech.provider ==
+             "morse_code"
+
     assert reloaded.plan.participants["__entry__"].capabilities.text_to_speech.model == "morse"
     assert reloaded.plan.participants["__entry__"].capabilities.text_to_speech.options == %{}
     assert reloaded.plan.wait_sounds.transfer_joining == :cafe_bossa
@@ -1357,9 +1360,9 @@ defmodule Vxpipe.Persistence.CallStoreTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "test:scripted"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       call_variables: %{

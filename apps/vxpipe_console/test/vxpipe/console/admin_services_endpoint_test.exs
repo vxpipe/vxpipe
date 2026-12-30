@@ -614,7 +614,7 @@ defmodule Vxpipe.Console.AdminServicesEndpointTest do
                "tts"
              ],
              "jev" => ["credential", "credential_validation", "decisions"],
-             "morse" => ["sts", "stt", "tts"],
+             "morse_code" => ["sts", "stt", "tts"],
              "openai" => ["credential", "credential_validation", "decisions", "llm", "sts"],
              "openrouter" => ["credential", "credential_validation", "llm"],
              "rime" => ["credential", "credential_validation", "tts"],
@@ -627,7 +627,7 @@ defmodule Vxpipe.Console.AdminServicesEndpointTest do
     # Gemini Live uses the existing Google key; credential-free Morse remains
     # outside the credential-backed setup catalog.
     assert "sts" in json_response(conn, 200)["provider_capabilities"]["google"]
-    refute "credential" in json_response(conn, 200)["provider_capabilities"]["morse"]
+    refute "credential" in json_response(conn, 200)["provider_capabilities"]["morse_code"]
 
     refute conn.resp_body =~ "payload"
 

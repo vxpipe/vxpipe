@@ -51,7 +51,7 @@ function FlowEditorStory({ dataDestinations, manyNumbers, initialDocument, theme
     source.defaults.capabilities ??= {};
     source.defaults.capabilities.llm ??= { provider: "google", model: "gemini-2.5-flash" };
     source.defaults.capabilities.text_to_speech ??= { provider: "deepgram", model: "flux", options: { voice: "hannah" } };
-    source.defaults.capabilities.speech_to_text ??= { provider: "morse", model: "morse" };
+    source.defaults.capabilities.speech_to_text ??= { provider: "morse_code", model: "morse" };
     source.defaults.capabilities.decisions ??= { provider: "openai", model: "gpt-6-luna" };
     const intake = source.participants.intake;
     if (intake?.type === "agent") intake.guardrails = {

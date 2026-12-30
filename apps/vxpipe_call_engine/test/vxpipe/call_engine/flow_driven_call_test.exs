@@ -2451,7 +2451,11 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
   end
 
   defp speech_selection(_kind, :morse) do
-    %{provider: "morse", model: "morse", options: %{sample_rate: 16_000, unit_duration_ms: 20}}
+    %{
+      provider: "morse_code",
+      model: "morse",
+      options: %{sample_rate: 16_000, unit_duration_ms: 20}
+    }
   end
 
   defp speech_selection(:speech_to_text, :deepgram) do
@@ -2481,7 +2485,7 @@ defmodule Vxpipe.CallEngine.FlowDrivenCallTest do
         else: %{speech_to_text: speech_selection(:speech_to_text, :morse)}
 
     defaults_capabilities =
-      Map.put(defaults_capabilities, :text_to_speech, %{provider: "morse", model: "morse"})
+      Map.put(defaults_capabilities, :text_to_speech, %{provider: "morse_code", model: "morse"})
 
     receiver_capabilities =
       if speech?,

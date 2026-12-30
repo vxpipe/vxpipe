@@ -195,8 +195,8 @@ defmodule Vxpipe.Console.Integration.UniversalEditorBrowserTest do
             credential_name: "browser",
             options: %{max_tokens: 4096}
           },
-          speech_to_text: %{provider: "morse", model: "morse"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          speech_to_text: %{provider: "morse_code", model: "morse"},
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{

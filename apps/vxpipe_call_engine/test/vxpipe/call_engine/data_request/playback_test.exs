@@ -11,7 +11,8 @@ defmodule Vxpipe.CallEngine.DataRequest.PlaybackTest do
 
   alias Vxpipe.CallEngine.{TestAudioOutputSink, TestLookupAction}
   alias Vxpipe.CallEngine.TestDataRequestVoice, as: Voice
-  alias Vxpipe.CallEngine.RoomAuthority.DataWait
+  alias Vxpipe.CallEngine.AgentRuntime.Coordinator
+  alias Vxpipe.CallEngine.RoomAuthority.{DataWait, TurnState}
   import Vxpipe.CallEngine.TestVoiceToolRoom
 
   setup tags do
@@ -24,7 +25,7 @@ defmodule Vxpipe.CallEngine.DataRequest.PlaybackTest do
     end
 
     Voice.start(
-      speech_to_text: tags[:recognizer] || %{provider: "morse", model: "morse"},
+      speech_to_text: tags[:recognizer] || %{provider: "morse_code", model: "morse"},
       first_message: tags[:first_message] || "wait_for_input",
       billing_transfer: tags[:transfer] || false,
       wait_sounds: if(tags[:silent], do: nil, else: %{call_setup: nil}),
@@ -335,6 +336,103 @@ defmodule Vxpipe.CallEngine.DataRequest.PlaybackTest do
     timer = state.data_event_timer
     send(ctx.authority, {:timeout, timer, :data_request_delivery})
     _ = :sys.get_state(ctx.authority)
+  end
+
+  @tag :interrupt_settlement
+  @tag recognizer: true
+  test "caller audio settles the interrupted lookup turn only once and resumes the response",
+       ctx do
+    assert_receive {:test_stt_transport_started, stt, _}
+    _provider = initiate(ctx)
+    assert {:dispatch, attempt} = DataWait.request(ctx.context)
+    ctx = Map.put(ctx, :id, attempt.id)
+    assert {:ok, %{queued_at: nil}} = Voice.respond(ctx)
+
+    {_, verify} = watch_settlement(ctx)
+    turn(stt, "StartOfTurn", 1, "Hello")
+    assert_receive {:vxpipe_event, %ParticipantTurnStarted{modality: :audio}}, 1_000
+    verify.()
+
+    turn(stt, "EndOfTurn", 2, "Hello")
+    assert_receive {:test_agent_runtime_stream, provider, _}, 1_000
+    reply(provider, :listener, nil)
+    assert_resume(ctx, "call_variables_updated")
+  end
+
+  @tag :interrupt_settlement
+  test "an interruption still closes a tracked turn when the room misses the reply", ctx do
+    command = submit(ctx.room, ctx.caller, "Please check", "check")
+    assert_receive {:test_agent_runtime_stream, _, _}
+    {coordinator, verify} = watch_settlement(ctx)
+    key = TurnState.key(command)
+    id = command.id
+
+    # Deliver the synchronous reply to the test, leaving only the notification
+    # for the room as when its interrupt call times out.
+    assert {:ok, [_]} = Coordinator.interrupt(coordinator, [key])
+
+    assert_receive {:vxpipe_event,
+                    %AgentTurnFailed{command_id: ^id, reason: :provider_unavailable}},
+                   1_000
+
+    verify.()
+    assert :sys.get_state(ctx.authority).agent_turns == %{}
+  end
+
+  @tag :interrupt_settlement
+  test "an unlisted interruption still settles a command without a public turn", ctx do
+    {coordinator, verify} = watch_settlement(ctx)
+
+    assert {:ok, command} =
+             Vxpipe.CallEngine.Command.SendText.new(
+               tenant_id: ctx.room.tenant_id,
+               actor_id: "actor-demo",
+               room_id: ctx.room.room_id,
+               incarnation_id: ctx.room.incarnation_id,
+               participant_id: ctx.caller.participant_id,
+               connection_id: "idle-human",
+               correlation_id: "check",
+               content: "Check privately",
+               deadline: DateTime.add(DateTime.utc_now(), 5, :second)
+             )
+
+    assert :ok = Coordinator.respond(coordinator, command)
+    assert_receive {:test_agent_runtime_stream, _, _}
+    assert :sys.get_state(ctx.authority).agent_turns == %{}
+    assert {:ok, [^command]} = Coordinator.interrupt(coordinator, [])
+    verify.()
+  end
+
+  defp watch_settlement(ctx) do
+    coordinator =
+      Vxpipe.CallEngine.AgentActivationSupervisor.whereis_child(
+        ctx.context.activation_id,
+        :coordinator
+      )
+
+    observer = self()
+    ref = make_ref()
+
+    watch = fn
+      token, {:in, {:"$gen_call", _, {:settle_output, %{correlation_id: "check"}, nil}}}, _ ->
+        send(observer, {:settling, token})
+        token
+
+      token, _, _ ->
+        token
+    end
+
+    :ok = :sys.install(coordinator, {watch, ref})
+
+    verify = fn ->
+      # Notifications sent before the interrupt reply precede this room barrier.
+      _ = :sys.get_state(ctx.authority)
+      :ok = :sys.remove(coordinator, watch)
+      assert_received {:settling, ^ref}
+      refute_received {:settling, ^ref}
+    end
+
+    {coordinator, verify}
   end
 
   @tag recognizer: true

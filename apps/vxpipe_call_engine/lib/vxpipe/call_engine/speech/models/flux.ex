@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.Speech.Models.Flux do
   alias Vxpipe.CallEngine.Speech.ConversationLanguages
 
   @languages ~w(en es fr de hi ru pt ja it nl)
-  def variant(:english), do: %{name: "Flux General English", max_hints: 0}
+  def variant(:english), do: %{name: "Flux General English", max_hints: 0, fixed_language: "en"}
   def variant(:multi), do: %{name: "Flux General Multilingual", max_hints: :all}
   def variant(_), do: nil
 

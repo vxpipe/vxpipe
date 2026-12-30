@@ -286,17 +286,17 @@ defmodule Vxpipe.Calls.FlowsTest do
           {"llm",
            %{
              llm: %{provider: "fixture", model: "test"},
-             speech_to_text: %{provider: "morse", model: "morse"}
+             speech_to_text: %{provider: "morse_code", model: "morse"}
            },
            %{
              llm: %{provider: "fixture", model: "test"},
-             text_to_speech: %{provider: "morse", model: "morse"},
-             speech_to_text: %{provider: "morse", model: "morse"}
+             text_to_speech: %{provider: "morse_code", model: "morse"},
+             speech_to_text: %{provider: "morse_code", model: "morse"}
            }},
-          {"speech_to_speech", %{speech_to_speech: %{provider: "morse", model: "morse"}},
+          {"speech_to_speech", %{speech_to_speech: %{provider: "morse_code", model: "morse"}},
            %{
-             speech_to_speech: %{provider: "morse", model: "morse"},
-             speech_to_text: %{provider: "morse", model: "morse"}
+             speech_to_speech: %{provider: "morse_code", model: "morse"},
+             speech_to_text: %{provider: "morse_code", model: "morse"}
            }}
         ] do
       source =
@@ -1344,9 +1344,9 @@ defmodule Vxpipe.Calls.FlowsTest do
       defaults: %{
         model_type: "llm",
         capabilities: %{
-          speech_to_text: %{provider: "morse", model: "morse"},
+          speech_to_text: %{provider: "morse_code", model: "morse"},
           llm: %{provider: "fixture", model: "test"},
-          text_to_speech: %{provider: "morse", model: "morse"}
+          text_to_speech: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{
@@ -1401,7 +1401,7 @@ defmodule Vxpipe.Calls.FlowsTest do
     native =
       put_in(data_source(), [:defaults], %{
         model_type: "speech_to_speech",
-        capabilities: %{speech_to_speech: %{provider: "morse", model: "morse"}}
+        capabilities: %{speech_to_speech: %{provider: "morse_code", model: "morse"}}
       })
 
     for {source, kind} <- [

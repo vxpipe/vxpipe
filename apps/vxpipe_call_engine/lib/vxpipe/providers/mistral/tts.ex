@@ -1,16 +1,35 @@
 defmodule Vxpipe.Providers.Mistral.TTS do
   @moduledoc false
-  alias Vxpipe.CallEngine.Speech.Model
+  alias Vxpipe.CallEngine.Speech.{Models.VoxtralTTS, Offering, Synthesis}
+  alias Vxpipe.Providers.Mistral.{TTSSession, Voices}
+
   @model "voxtral-mini-tts-3-0"
   @enforce_keys [:api_key, :model, :voice, :sample_rate]
   @derive {Inspect, only: [:model, :voice, :sample_rate]}
-  defstruct @enforce_keys ++ [endpoint: "wss://api.mistral.ai/v1/audio/speech/realtime"]
+  defstruct @enforce_keys ++
+              [speech_ref: nil, endpoint: "wss://api.mistral.ai/v1/audio/speech/realtime"]
 
-  def models,
-    do: [Model.new(@model, "Voxtral Mini TTS 3 (preview)", true, Model.free_voice("voice_447"))]
+  def offerings,
+    do:
+      Offering.direct(:tts, :mistral, __MODULE__, [
+        Offering.entry(@model, VoxtralTTS, :mini_3, true)
+      ])
+
+  def speech_protocol,
+    do:
+      Synthesis.context_protocol(TTSSession, {:mistral_tts, 1},
+        sample_rates: [24_000],
+        language_source: :input_text,
+        named_only: false,
+        voice_catalog: Voices
+      )
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @model)
 
   def new(options) when is_list(options) do
-    with {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
+    with true <- Offering.keywords?(options),
+         {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
          key <- Keyword.get(options, :api_key),
          :ok <- Vxpipe.Providers.APIKeyCredential.validate("api_key", %{"api_key" => key}) do
       {:ok, struct(__MODULE__, Map.put(public, :api_key, key))}
@@ -21,28 +40,17 @@ defmodule Vxpipe.Providers.Mistral.TTS do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         {:ok, public} <-
-           Keyword.validate(options, model: @model, voice: "voice_447", sample_rate: 24_000),
-         @model <- public[:model],
-         24_000 <- public[:sample_rate],
-         voice when is_binary(voice) <- public[:voice],
-         true <- Regex.match?(~r/\Avoice_[0-9]{1,8}\z/, voice) do
-      {:ok, Map.new(public)}
-    else
-      _ -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Synthesis.validate(offer, options)
   end
 
-  def public_options(_), do: {:error, :invalid_configuration}
-
-  def settings(config),
-    do: [model: config.model, voice: config.voice, sample_rate: config.sample_rate]
+  defdelegate settings(config), to: Synthesis, as: :voice_settings
 
   def connection_options(config),
     do: %{
-      url: config.endpoint <> "?" <> URI.encode_query(model: config.model),
+      url:
+        config.endpoint <>
+          "?" <> URI.encode_query(model: Offering.upstream(__MODULE__, config.model)),
       headers: [{"authorization", "Bearer " <> config.api_key}],
       voice: config.voice
     }
@@ -65,10 +73,5 @@ defmodule Vxpipe.Providers.Mistral.TTS do
 
   def validate_audio(_), do: {:error, :invalid_audio}
 
-  def validate_text(text) when is_binary(text) do
-    if String.valid?(text) and String.trim(text) != "" and byte_size(text) <= 4_000 and
-         String.length(text) <= 1_000, do: :ok, else: {:error, :invalid_text}
-  end
-
-  def validate_text(_text), do: {:error, :invalid_text}
+  defdelegate validate_text(text), to: VoxtralTTS
 end

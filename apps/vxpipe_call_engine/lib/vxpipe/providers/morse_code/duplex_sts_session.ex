@@ -10,11 +10,38 @@ defmodule Vxpipe.Providers.MorseCode.DuplexSTSSession do
 
   alias Vxpipe.CallEngine.Provider.MorseCodeDuplex.Session, as: Native
 
-  @impl true
-  defdelegate models(), to: Native
+  alias Vxpipe.CallEngine.Provider.MorseCode.Config
+  alias Vxpipe.CallEngine.Speech.TwoWay.Profile
+  alias Vxpipe.Providers.MorseCode.DuplexSTS
+
+  defdelegate offerings(), to: DuplexSTS
+
+  def profile do
+    %Profile{
+      protocol: DuplexSTS,
+      readiness: :initialized,
+      input_rate: Config.default_sample_rate(),
+      output_rate: Config.default_sample_rate(),
+      controls: ["provider"],
+      endpointing: :inferred_gap,
+      shape: :continuous,
+      settlement: :transcript_end,
+      timing: :local_word,
+      barge_in: :provider,
+      hold: :mute,
+      continuity: :history_reseed,
+      provenance: :locally_measured,
+      reasoning: :native,
+      tool_cancellation?: false,
+      private_notices?: true
+    }
+  end
 
   @impl true
-  defdelegate configure(options), to: Native
+  defdelegate models(), to: DuplexSTS
+
+  @impl true
+  defdelegate configure(options), to: DuplexSTS, as: :new
 
   @impl true
   defdelegate start_link(options), to: Native

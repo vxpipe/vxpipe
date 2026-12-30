@@ -27,7 +27,12 @@ defmodule Vxpipe.CallEngine.PlanStartup.DestinationCredentialsTest do
       assert {TTSFluxSession, public_voice} = destination.text_to_speech.provider
       assert public_voice[:model] == "flux-haley-en"
 
-      assert [config: voice, wire_module: _, wire_options: _] =
+      assert [
+               config: voice,
+               speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
+               wire_module: _,
+               wire_options: _
+             ] =
                destination.text_to_speech.provider_private
 
       assert voice.api_key == tenant <> "-voice-private-marker"
@@ -108,7 +113,12 @@ defmodule Vxpipe.CallEngine.PlanStartup.DestinationCredentialsTest do
     assert Keyword.fetch!(second.agent_activation, :model).api_key == "new-model-private-marker"
     assert {TTSFluxSession, _public_voice} = second.text_to_speech.provider
 
-    assert [config: voice, wire_module: _, wire_options: _] =
+    assert [
+             config: voice,
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
+             wire_module: _,
+             wire_options: _
+           ] =
              second.text_to_speech.provider_private
 
     assert voice.api_key == "new-voice-private-marker"

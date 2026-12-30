@@ -8,7 +8,7 @@ defmodule Vxpipe.CallEngine.Integration.MorseCodeApiTTSTest do
   alias Vxpipe.CallEngine.{LiveContextTTSSocket, LiveTTSCancellation}
   alias Vxpipe.CallEngine.Provider.MorseCode.{Config, Decoder}
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
-  alias Vxpipe.Providers.MorseCodeApi.{CredentialValidation, TTS, TTSSession}
+  alias Vxpipe.Providers.MorseCode.Remote.{CredentialValidation, TTS, TTSSession}
 
   test "persistent API sessions produce independently decoded PCM across utterances" do
     key = "vxpipe compatibility smoke key"

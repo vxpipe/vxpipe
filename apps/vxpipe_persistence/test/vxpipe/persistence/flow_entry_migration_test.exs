@@ -11,7 +11,7 @@ defmodule Vxpipe.Persistence.FlowEntryMigrationTest do
   @current "20261125.01"
   @directional "20261004.01"
   @legacy "20260915.01"
-  @voice %{"provider" => "morse", "model" => "morse"}
+  @voice %{"provider" => "morse_code", "model" => "morse"}
   @other_voice %{
     "provider" => "deepgram",
     "model" => "flux-haley-en",

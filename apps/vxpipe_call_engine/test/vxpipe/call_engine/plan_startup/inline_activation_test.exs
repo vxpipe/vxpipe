@@ -1,7 +1,8 @@
 defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
   use ExUnit.Case, async: true
 
-  alias Vxpipe.CallEngine.{Flow, CallInvocation, FlowCompiler, PlanStartup}
+  import Vxpipe.CallEngine.PlanStartup.InlineActivationFixture
+  alias Vxpipe.CallEngine.PlanStartup
   alias Vxpipe.Providers.Deepgram.TTSSession, as: TTSFluxSession
   alias Vxpipe.Providers.Deepgram.STTSession, as: FluxSession
   alias Vxpipe.Providers.Rime.TTSSession, as: RimeTTSSession
@@ -49,7 +50,12 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     assert public_tts_config[:model] == "flux-haley-en"
     assert public_tts_config[:sample_rate] == 16_000
 
-    assert [config: tts_config, wire_module: _, wire_options: []] =
+    assert [
+             config: tts_config,
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
+             wire_module: _,
+             wire_options: []
+           ] =
              startup.text_to_speech.provider_private
 
     assert tts_config.api_key == "deepgram-tenant-private-marker"
@@ -143,7 +149,12 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     assert public[:speaker] == "astra"
     assert public[:sample_rate] == 24_000
 
-    assert [config: config, wire_module: Vxpipe.Providers.Rime.TTSSocket, wire_options: []] =
+    assert [
+             config: config,
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
+             wire_module: Vxpipe.Providers.Rime.TTSSocket,
+             wire_options: []
+           ] =
              startup.text_to_speech.provider_private
 
     assert config.api_key == "synthetic-rime-private-marker"
@@ -175,7 +186,11 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     assert public[:voice] == "Kore"
     assert public[:model] == "gemini-3.1-flash-tts-preview"
 
-    assert [config: config, request_module: Vxpipe.Providers.Google.TTSRequest] =
+    assert [
+             config: config,
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
+             request_module: Vxpipe.Providers.Google.TTSRequest
+           ] =
              startup.text_to_speech.provider_private
 
     assert config.api_key == "google-tenant-private-marker"
@@ -193,6 +208,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
 
     assert [
              config: config,
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
              wire_module: Vxpipe.CallEngine.Speech.ContextTTSSocket,
              wire_options: []
            ] =
@@ -234,15 +250,20 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
 
   test "compiled Cartesia configuration starts a credited session with measured usage" do
     alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session, TTSUsage}
-    assert {:ok, startup} = PlanStartup.new(cartesia_plan(), cartesia_options())
+
+    transport = [
+      wire_module: Vxpipe.CallEngine.TestTextToSpeechTransport,
+      wire_options: [observer: self()]
+    ]
+
+    options =
+      Keyword.put(cartesia_options(), :text_to_speech,
+        providers: %{CartesiaTTSSession => transport}
+      )
+
+    assert {:ok, startup} = PlanStartup.new(cartesia_plan(), options)
     {provider, public} = startup.text_to_speech.provider
     private = startup.text_to_speech.provider_private
-
-    private =
-      Keyword.merge(private,
-        wire_module: Vxpipe.CallEngine.TestTextToSpeechTransport,
-        wire_options: [observer: self()]
-      )
 
     tree = start_supervised!({CapabilityTree, owner: self()})
 
@@ -362,9 +383,16 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
     assert public[:encoding] == :linear16
     assert public[:sample_rate] == 16_000
 
-    assert [config: config, wire_module: Vxpipe.Providers.Google.STTSocket, wire_options: []] =
-             runtime.provider_private
+    assert [
+             config: config,
+             speech_binding: binding,
+             wire_module: Vxpipe.Providers.Google.STTSocket,
+             wire_options: []
+           ] = runtime.provider_private
 
+    assert binding.tenant == plan.tenant_id
+    assert binding.config == config
+    assert binding.offer.id == "gemini-3.5-transcribe-live"
     assert config.api_key == "google-tenant-private-marker"
     refute inspect(startup) =~ "google-tenant-private-marker"
   end
@@ -619,7 +647,18 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
   test "ElevenLabs compiled TTS uses its scoped credential and measured credited audio" do
     alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session, TTSUsage}
     plan = elevenlabs_plan()
-    assert {:ok, startup} = PlanStartup.new(plan, elevenlabs_options())
+
+    transport = [
+      wire_module: Vxpipe.CallEngine.TestTextToSpeechTransport,
+      wire_options: [observer: self()]
+    ]
+
+    options =
+      Keyword.put(elevenlabs_options(), :text_to_speech,
+        providers: %{ElevenLabsTTSSession => transport}
+      )
+
+    assert {:ok, startup} = PlanStartup.new(plan, options)
     assert {ElevenLabsTTSSession, public} = startup.text_to_speech.provider
     assert Keyword.fetch!(public, :model) == "eleven_flash_v2_5"
     assert Keyword.fetch!(public, :voice) == "JBFqnCBsd6RMkjVDRZzb"
@@ -627,11 +666,13 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
 
     assert [
              config: config,
-             wire_module: Vxpipe.CallEngine.Speech.ContextTTSSocket,
-             wire_options: []
+             speech_binding: %Vxpipe.CallEngine.Speech.NativeBinding{},
+             wire_module: Vxpipe.CallEngine.TestTextToSpeechTransport,
+             wire_options: [observer: observer]
            ] =
              startup.text_to_speech.provider_private
 
+    assert observer == self()
     assert config.api_key == "synthetic-elevenlabs-private-marker"
     assert startup.text_to_speech.usage_provider.name == "elevenlabs"
     refute inspect(startup) =~ "synthetic-elevenlabs-private-marker"
@@ -644,11 +685,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
              Session.start(CapabilityTree.scope(tree),
                provider: ElevenLabsTTSSession,
                options: public,
-               private:
-                 Keyword.merge(startup.text_to_speech.provider_private,
-                   wire_module: Vxpipe.CallEngine.TestTextToSpeechTransport,
-                   wire_options: [observer: self()]
-                 ),
+               private: startup.text_to_speech.provider_private,
                usage: true
              )
 
@@ -742,154 +779,5 @@ defmodule Vxpipe.CallEngine.PlanStartup.InlineActivationTest do
       Keyword.put(options, :credential_source, Keyword.fetch!(options(), :credential_source))
 
     assert {:error, _error} = PlanStartup.new(elevenlabs_plan(), missing)
-  end
-
-  defp elevenlabs_plan do
-    plan(%{
-      provider: "elevenlabs",
-      model: "eleven_flash_v2_5",
-      options: %{voice: "JBFqnCBsd6RMkjVDRZzb", sample_rate: 16_000}
-    })
-  end
-
-  defp elevenlabs_options do
-    options = options()
-
-    {TestTenantCredentialSource, {observer, bindings}} =
-      Keyword.fetch!(options, :credential_source)
-
-    bindings =
-      Map.put(bindings, {"tenant-inline", "elevenlabs", "default"}, %{
-        "api_key" => "synthetic-elevenlabs-private-marker"
-      })
-
-    options
-    |> Keyword.put(:credential_source, {TestTenantCredentialSource, {observer, bindings}})
-    |> Keyword.put(:text_to_speech,
-      providers: %{ElevenLabsTTSSession => [enabled: true, maximum_requests: 4]}
-    )
-  end
-
-  defp cartesia_plan do
-    plan(%{
-      provider: "cartesia",
-      model: "sonic-3.6",
-      options: %{voice: "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4", sample_rate: 16_000}
-    })
-  end
-
-  defp cartesia_options do
-    options = options()
-
-    {TestTenantCredentialSource, {observer, bindings}} =
-      Keyword.fetch!(options, :credential_source)
-
-    bindings =
-      Map.put(bindings, {"tenant-inline", "cartesia", "default"}, %{
-        "api_key" => "synthetic-cartesia-private-marker"
-      })
-
-    options
-    |> Keyword.put(:credential_source, {TestTenantCredentialSource, {observer, bindings}})
-    |> Keyword.put(:text_to_speech,
-      providers: %{CartesiaTTSSession => [enabled: true, maximum_requests: 4]}
-    )
-  end
-
-  defp options do
-    settings = Application.fetch_env!(:vxpipe_call_engine, Vxpipe.CallEngine.Application)
-
-    bindings = %{
-      {"tenant-inline", "google", "default"} => %{"api_key" => "google-tenant-private-marker"},
-      {"tenant-inline", "deepgram", "default"} => %{"api_key" => "deepgram-tenant-private-marker"}
-    }
-
-    [
-      owner: self(),
-      credential_source: {TestTenantCredentialSource, {self(), bindings}},
-      agent_runtime:
-        settings
-        |> Keyword.fetch!(:agent_runtime)
-        |> Keyword.put(:model_provider_options, api_key: "retired-private-marker"),
-      speech_to_text: [
-        providers: %{
-          FluxSession => [
-            enabled: true,
-            wire_options: [],
-            media_ingress: [
-              maximum_frames: 50,
-              maximum_bytes: 262_144,
-              maximum_age_ms: 2_000,
-              maximum_consecutive_overflows: 5
-            ]
-          ]
-        }
-      ],
-      text_to_speech: [
-        providers: %{
-          TTSFluxSession => [
-            enabled: true,
-            wire_options: [],
-            maximum_requests: 4
-          ]
-        }
-      ]
-    ]
-  end
-
-  defp plan(
-         tts_selection \\ %{
-           provider: "deepgram",
-           model: "flux",
-           options: %{voice: "haley"}
-         },
-         stt_selection \\ %{
-           provider: "deepgram",
-           model: "flux-general-en",
-           options: %{encoding: "opus", sample_rate: 48_000}
-         }
-       ) do
-    source = %{
-      schema_version: Flow.schema_version(),
-      incoming_call: %{caller: "caller", handled_by: "assistant"},
-      wait_sounds: nil,
-      defaults: %{
-        model_type: "llm",
-        capabilities: %{
-          speech_to_text: stt_selection,
-          llm: %{
-            provider: "google",
-            model: "gemini-2.5-flash",
-            options: %{temperature: 0.2}
-          },
-          text_to_speech: tts_selection
-        }
-      },
-      participants: %{
-        "caller" => %{
-          type: "human",
-          connection: %{service: "web", mode: "receive", admission: "start_call"}
-        },
-        "assistant" => %{
-          type: "agent",
-          prompt: "Answer briefly.",
-          first_message: %{mode: "wait_for_input"},
-          tools: %{},
-          transfers: []
-        }
-      }
-    }
-
-    {:ok, flow} = Flow.new(source, resource_id: "activation", revision: 1)
-
-    {:ok, invocation} =
-      CallInvocation.new(
-        %{flow: %{id: "activation", revision: 1}, transport: %{type: "web"}},
-        tenant_id: "tenant-inline",
-        actor_id: "operator-inline"
-      )
-
-    {:ok, plan} = FlowCompiler.compile(flow, invocation, %{host_tools: %{}})
-    plan
   end
 end

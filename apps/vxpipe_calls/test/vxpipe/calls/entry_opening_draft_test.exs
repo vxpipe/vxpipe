@@ -32,7 +32,7 @@ defmodule Vxpipe.Calls.EntryOpeningDraftTest do
         model_type: "llm",
         capabilities: %{
           llm: %{provider: "fixture", model: "test"},
-          speech_to_text: %{provider: "morse", model: "morse"}
+          speech_to_text: %{provider: "morse_code", model: "morse"}
         }
       },
       participants: %{
@@ -43,7 +43,7 @@ defmodule Vxpipe.Calls.EntryOpeningDraftTest do
         "agent" => %{
           type: "agent",
           prompt: "Help.",
-          capabilities: %{text_to_speech: %{provider: "morse", model: "morse"}}
+          capabilities: %{text_to_speech: %{provider: "morse_code", model: "morse"}}
         },
         "__entry__" => %{
           type: "entry",
@@ -82,7 +82,7 @@ defmodule Vxpipe.Calls.EntryOpeningDraftTest do
 
     corrected =
       put_in(source, [:participants, "__entry__", :capabilities], %{
-        text_to_speech: %{provider: "morse", model: "morse"}
+        text_to_speech: %{provider: "morse_code", model: "morse"}
       })
 
     assert {:ok, %{revision: 2, validation_errors: []}} =

@@ -64,7 +64,7 @@ defmodule Vxpipe.CallEngine.Speech.PlaybackText do
     with :no_cut <- receipt(timing.receipt, text, ms) do
       Enum.find_value(@order, :no_cut, fn basis ->
         case Map.get(timing.tracks, basis) do
-          {[_ | _] = rev, _, _} -> prefix(Enum.reverse(rev), text, ms, basis)
+          {[_ | _] = rev, _, _} -> prefix(Enum.reverse(rev), text, ms, basis, timing.segment)
           _ -> nil
         end
       end)
@@ -82,7 +82,7 @@ defmodule Vxpipe.CallEngine.Speech.PlaybackText do
 
   defp receipt(_, _, _), do: :no_cut
 
-  defp prefix(spans, text, ms, :character) do
+  defp prefix(spans, text, ms, :character, _segment) do
     spans = spans |> Enum.reverse() |> Enum.drop_while(&whitespace?/1) |> Enum.reverse()
 
     if spans != [] do
@@ -90,7 +90,7 @@ defmodule Vxpipe.CallEngine.Speech.PlaybackText do
     end
   end
 
-  defp prefix(spans, text, ms, basis), do: match_prefix(spans, text, ms, basis)
+  defp prefix(spans, text, ms, basis, segment), do: match_prefix(spans, text, ms, basis, segment)
 
   defp match_unpadded(spans, text, ms) do
     case Enum.drop_while(spans, &whitespace?/1) do
@@ -104,15 +104,32 @@ defmodule Vxpipe.CallEngine.Speech.PlaybackText do
 
   defp whitespace?({token, _, _}), do: String.trim(token) == ""
 
-  defp match_prefix(spans, text, ms, basis) do
+  defp match_prefix(spans, text, ms, basis, segment \\ nil) do
     case Enum.reduce_while(spans, {text, 0}, &match_span(&1, &2, ms, basis)) do
       :invalid ->
         nil
 
       {_, bytes} ->
+        bytes = if basis == :word and segment != nil, do: word_end(text, bytes), else: bytes
         <<head::binary-size(^bytes), tail::binary>> = text
         {:cut, finish(head, tail, basis), basis}
     end
+  end
+
+  # Cumulative subtitles can split one word across several timed tokens.
+  # Expand only after every token matches. Keep any already timed separator
+  # so finish/3 can attach closing punctuation at the original position.
+  defp word_end(text, bytes) do
+    # A connector can have its own timestamp. Include it in the continuation
+    # check so "don’t" cannot shrink to "don’" as playback advances.
+    position =
+      case String.last(binary_part(text, 0, bytes)) do
+        mark when mark in ["'", "’", "-"] -> bytes - byte_size(mark)
+        _ -> bytes
+      end
+
+    <<head::binary-size(^position), tail::binary>> = text
+    max(bytes, byte_size(round_word(head, tail)))
   end
 
   defp match_span({token, start, _}, {rest, bytes}, ms, basis) do

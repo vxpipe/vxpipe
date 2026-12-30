@@ -1,66 +1,34 @@
 defmodule Vxpipe.Providers.ElevenLabs.Realtime do
   @moduledoc "Pure configuration and bounded wire codec for ElevenLabs Realtime models."
 
-  alias Vxpipe.CallEngine.Speech.Model
-  alias Vxpipe.CallEngine.Speech.Realtime.Protocol
+  alias Vxpipe.CallEngine.Speech.{Models, Offering, TwoWay}
+  alias Vxpipe.CallEngine.Speech.Realtime.{Configuration, Protocol}
+  alias Vxpipe.Providers.ElevenLabs.{RealtimeSession, Voices}
   alias Vxpipe.Providers.APIKeyCredential
 
+  @mini "eleven_realtime_v1_mini"
   @enforce_keys [:api_key, :model, :voice]
   @derive {Inspect, only: [:model, :voice]}
-  defstruct @enforce_keys ++ [system_prompt: "", tools: [], language: nil]
+  defstruct @enforce_keys ++ [:speech_ref, system_prompt: "", tools: [], language: nil]
 
-  def models do
-    [
-      Model.new(
-        "eleven_realtime_v1_mini",
-        "Eleven Realtime v1 Mini",
-        true,
-        Model.free_voice("brian")
-      ),
-      Model.new(
-        "eleven_realtime_v1_max",
-        "Eleven Realtime v1 Max",
-        false,
-        Model.free_voice("brian")
-      )
-    ]
+  def offerings do
+    Offering.direct(:sts, :elevenlabs, __MODULE__, [
+      Offering.entry(@mini, Models.ElevenRealtime, :v1_mini, true),
+      Offering.entry("eleven_realtime_v1_max", Models.ElevenRealtime, :v1_max, false)
+    ])
   end
 
-  def public_options(options) when is_list(options) do
-    with true <- Keyword.keyword?(options),
-         true <- length(options) == length(Enum.uniq(Keyword.keys(options))),
-         {:ok, options} <-
-           Keyword.validate(options,
-             model: "eleven_realtime_v1_mini",
-             voice: "brian",
-             language: nil,
-             turn_control: "provider"
-           ),
-         model = Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         language = Keyword.fetch!(options, :language),
-         true <-
-           is_nil(language) or
-             (is_binary(language) and Regex.match?(~r/\A[a-z]{2,3}(-[a-z]{2})?\z/, language)),
-         voice = Keyword.fetch!(options, :voice),
-         true <-
-           is_binary(voice) and byte_size(voice) in 1..64 and
-             Regex.match?(~r/\A[A-Za-z0-9_-]+\z/, voice),
-         "provider" <- Keyword.fetch!(options, :turn_control) do
-      {:ok,
-       Map.merge(Map.new(language_options(language)), %{
-         model: model,
-         voice: voice,
-         turn_control: "provider",
-         input_sample_rate: 24_000,
-         output_sample_rate: 24_000
-       })}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @mini)
+  def speech_protocol, do: TwoWay.protocol(RealtimeSession, %{account: Voices})
+
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: TwoWay.validate(offer, options)
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
+  defdelegate public_settings(offer, public), to: Configuration
+  defdelegate settings(config), to: Configuration
+  defdelegate activate(config, activation, tools), to: Configuration
 
   def new(options) when is_list(options) do
     with true <- Keyword.keyword?(options),
@@ -89,16 +57,16 @@ defmodule Vxpipe.Providers.ElevenLabs.Realtime do
   def new(_options), do: {:error, :invalid_configuration}
 
   def validate(%__MODULE__{} = config) do
-    case new(Map.to_list(Map.from_struct(config))) do
+    config = %{config | speech_ref: nil}
+    options = config |> Map.from_struct() |> Map.delete(:speech_ref) |> Map.to_list()
+
+    case new(options) do
       {:ok, ^config} -> :ok
       _invalid -> {:error, :invalid_configuration}
     end
   end
 
   def validate(_config), do: {:error, :invalid_configuration}
-
-  def language_options(nil), do: []
-  def language_options(code), do: [language: code]
 
   def acknowledged?(config, session) do
     get_in(session, ["model"]) == config.model and

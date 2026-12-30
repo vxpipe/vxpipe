@@ -3,12 +3,18 @@ defmodule Vxpipe.Providers.FishAudio.TTSRequest do
   alias Vxpipe.CallEngine.Speech.SocketConnection
   alias Vxpipe.Providers.FishAudio.{Protocol, TTS}
 
+  def timing, do: :untimed_socket
+  def accepts?(protocol), do: protocol == TTS
+
   # The supervised utterance task owns the TCP socket, so cancellation closes
   # this generation even while the consumer is waiting for playback credit.
   def run(config, text, consume) do
     connection = %{
       url: config.endpoint,
-      headers: [{"authorization", "Bearer " <> config.api_key}, {"model", config.model}]
+      headers: [
+        {"authorization", "Bearer " <> config.api_key},
+        {"model", Vxpipe.CallEngine.Speech.Offering.upstream(TTS, config.model)}
+      ]
     }
 
     with {:ok, socket, pending} <- SocketConnection.open(connection, receive_timeout: 10_000) do

@@ -7,6 +7,7 @@ defmodule Vxpipe.CallEngine.STTAttributionTest do
   alias Vxpipe.CallEngine.Capability.SpeechToText.Usage
   alias Vxpipe.CallEngine.Speech.{ConversationalSTT, Event, LocalTurnEnd, RecognitionWindows}
   alias Vxpipe.Providers.Deepgram.STTSession
+  alias Vxpipe.Providers.ElevenLabs.STTProtocol
 
   # Decoder checks nonnegative ordered offsets. Only a new open turn can reach
   # this check. Equal boundaries cover adjacent windows and explicit zero.
@@ -42,11 +43,55 @@ defmodule Vxpipe.CallEngine.STTAttributionTest do
     law(acoustic(), expects: wrapped_provider(true) == STTSession)
   end
 
-  defp wrapped_provider(vad) do
-    State.telemetry_provider(%{
+  # Before allocation we only unwrap a successfully configured recognizer.
+  # The supervised test separately checks rejected wrapper input.
+  laws "a failed initial reservation reports the same selected recognizer" do
+    law(reservation_native(),
+      expects:
+        State.startup_failure(%{provider_module: STTSession}) ==
+          {:error, :provider_start_failed, STTSession}
+    )
+
+    law(reservation_transcript(),
+      expects:
+        State.startup_failure(wrapped_state(false)) ==
+          {:error, :provider_start_failed, STTSession}
+    )
+
+    law(reservation_acoustic(),
+      expects:
+        State.startup_failure(wrapped_state(true)) ==
+          {:error, :provider_start_failed, STTSession}
+    )
+  end
+
+  defp wrapped_provider(vad), do: State.telemetry_provider(wrapped_state(vad))
+
+  defp wrapped_state(vad) do
+    %{
       provider_module: ConversationalSTT,
       provider_options: [provider: STTSession, options: [], vad: vad]
-    })
+    }
+  end
+
+  # The session_started decoder validates the session ID. The supervised room
+  # tests check both protocol users through detach and hangup before audio.
+  laws "a Scribe or Morse acknowledgement identifies that attempt before any transcript" do
+    law(initial_session(),
+      expects:
+        STTProtocol.ready_fields("one") == [
+          readiness: :provider_acknowledged,
+          provider_request_id: "one"
+        ]
+    )
+
+    law(replacement_session(),
+      expects:
+        STTProtocol.ready_fields("two") == [
+          readiness: :provider_acknowledged,
+          provider_request_id: "two"
+        ]
+    )
   end
 
   # Each allocation starts with no recognizer event. The session acknowledges

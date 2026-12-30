@@ -20,6 +20,23 @@ defmodule Vxpipe.Persistence.LanguageCatalogTest do
     end
   end
 
+  test "a job without an installed feed cannot fetch credentials or write a catalog" do
+    for provider <- ~w(morse_code unknown) do
+      assert {:error, :language_catalog_unavailable} =
+               LanguageCatalogWorker.perform(%{args: %{"provider" => provider}})
+
+      assert :miss =
+               Vxpipe.Persistence.ProviderCatalogStore.fetch(Repo, "languages:" <> provider, 1)
+    end
+  end
+
+  test "uninstalled speech directions skip the cache and scheduler" do
+    repo = {Vxpipe.Persistence.ProviderCatalogStore, Repo}
+    assert CatalogLanguages.source(:sts, "soniox", repo, __MODULE__) == %{}
+    refute_received :queued
+    refute_received :live_page
+  end
+
   test "a language miss consults one live metadata page and schedules the durable refresh" do
     repo = {Vxpipe.Persistence.ProviderCatalogStore, Repo}
 

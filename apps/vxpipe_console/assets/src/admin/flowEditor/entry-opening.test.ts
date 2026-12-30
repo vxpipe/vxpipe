@@ -17,8 +17,8 @@ function base(): FlowSource {
       model_type: "llm",
       capabilities: {
         llm: { provider: "fixture", model: "test" },
-        text_to_speech: { provider: "morse", model: "morse" },
-        speech_to_text: { provider: "morse", model: "morse" },
+        text_to_speech: { provider: "morse_code", model: "morse" },
+        speech_to_text: { provider: "morse_code", model: "morse" },
       },
     },
     participants: {
@@ -42,9 +42,9 @@ test("Entry text opening validates without an STS veto", () => {
   const source = withEntry(base(), { opening: { type: "text", text: "Welcome." } });
   source.defaults!.model_type = "speech_to_speech";
   source.defaults!.capabilities = {
-    speech_to_speech: { provider: "morse", model: "morse" },
-    text_to_speech: { provider: "morse", model: "morse" },
-    speech_to_text: { provider: "morse", model: "morse" },
+    speech_to_speech: { provider: "morse_code", model: "morse" },
+    text_to_speech: { provider: "morse_code", model: "morse" },
+    speech_to_text: { provider: "morse_code", model: "morse" },
   };
   const issues = validateSource(source);
   expect(issues.filter((i) => i.code === "opening_model_conflict")).toEqual([]);
@@ -75,7 +75,7 @@ test("Entry file opening and no opening need no call TTS", () => {
     type: "agent",
     prompt:
       "Help the caller schedule an appointment. Ask which date and time they prefer, confirm the details, and transfer to the specialist when needed.",
-    capabilities: { text_to_speech: { provider: "morse", model: "morse" } },
+    capabilities: { text_to_speech: { provider: "morse_code", model: "morse" } },
   };
   expect(validateSource(file).filter((i) => JSON.stringify(i.path) === JSON.stringify(["participants", "__entry__", "opening"]))).toEqual([]);
 
@@ -88,20 +88,20 @@ test("Entry file opening and no opening need no call TTS", () => {
 test("Entry allows only a text_to_speech capability and no inline opening voice", () => {
   const ok = withEntry(base(), {
     opening: { type: "text", text: "Hi." },
-    capabilities: { text_to_speech: { provider: "morse", model: "morse" } },
+    capabilities: { text_to_speech: { provider: "morse_code", model: "morse" } },
   });
   expect(validateSource(ok).filter((i) => i.path[1] === "__entry__" && i.path[2] === "capabilities")).toEqual([]);
 
   const badKind = withEntry(base(), {
     opening: { type: "text", text: "Hi." },
-    capabilities: { speech_to_text: { provider: "morse", model: "morse" } },
+    capabilities: { speech_to_text: { provider: "morse_code", model: "morse" } },
   });
   expect(validateSource(badKind)).toContainEqual(
     expect.objectContaining({ path: ["participants", "__entry__", "capabilities", "speech_to_text"] }),
   );
 
   const inline = withEntry(base(), {
-    opening: { type: "text", text: "Hi.", text_to_speech: { provider: "morse", model: "morse" } },
+    opening: { type: "text", text: "Hi.", text_to_speech: { provider: "morse_code", model: "morse" } },
   });
   expect(validateSource(inline)).toContainEqual(
     expect.objectContaining({ path: ["participants", "__entry__", "opening", "text_to_speech"] }),
@@ -135,15 +135,15 @@ test("Entry voice uses the ordinary participant summary key", () => {
 
   const source = withEntry(base(), {
     opening: { type: "text", text: "Hi." },
-    capabilities: { text_to_speech: { provider: "morse", model: "morse" } },
+    capabilities: { text_to_speech: { provider: "morse_code", model: "morse" } },
   });
   expect(
     openedVoiceSelection(source, ["participants", "__entry__", "opening"], "text_to_speech"),
-  ).toEqual({ provider: "morse", model: "morse" });
+  ).toEqual({ provider: "morse_code", model: "morse" });
 
   const summaries = parseInlineVoiceSummaries({
     defaults: {},
-    participants: { __entry__: { text_to_speech: { id: "v", name: "V", attributes: [], provider: "morse", credential_name: "default" } } },
+    participants: { __entry__: { text_to_speech: { id: "v", name: "V", attributes: [], provider: "morse_code", credential_name: "default" } } },
   });
   expect(summaries?.['["__entry__","text_to_speech"]']).toBeDefined();
 });

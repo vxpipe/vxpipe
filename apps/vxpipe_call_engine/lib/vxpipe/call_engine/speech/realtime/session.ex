@@ -1,10 +1,11 @@
 defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
   @moduledoc "Participant-owned Realtime conversation, tool, playback and event-credit lifecycle."
   use GenServer
-  alias Vxpipe.CallEngine.Speech.{Channel, Descriptor, Event, Opening, SessionTree, STSProvider}
+  alias Vxpipe.CallEngine.Speech.{Channel, Event, Opening, SessionTree, STSProvider}
   alias Vxpipe.CallEngine.Speech.Realtime.Protocol, as: Realtime
 
   alias Vxpipe.CallEngine.Speech.Realtime.{
+    Configuration,
     RealtimeInput,
     RealtimeOpening,
     RealtimeOutput,
@@ -13,40 +14,8 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
     RealtimeWatchdog
   }
 
-  def configure(provider, codec, options) do
-    with {:ok, public} <- codec.public_options(options) do
-      Descriptor.new(
-        kind: :sts,
-        settings: public,
-        input_format: %{Realtime.pcm_format() | sample_rate: public.input_sample_rate},
-        format: Realtime.pcm_format(),
-        usage_identity: %{
-          provider: provider,
-          model: public.model,
-          provenance: :locally_measured
-        },
-        readiness: :provider_acknowledged,
-        endpointing: :provider_semantic,
-        speech_start?: true,
-        turn_control: "provider",
-        turn_control_supported: ["provider"],
-        input_transcript?: true,
-        output_transcript?: true,
-        response_start?: true,
-        output_settlement: :transcript_end,
-        history_reconciliation?: false,
-        output_shape: :turns,
-        barge_in: :room,
-        continuity: :none,
-        tool_cancellation?: true,
-        hold: :stop,
-        input_cutover: :close
-      )
-    end
-  end
-
-  def start_link(provider, codec, api, options) do
-    STSProvider.start_link(__MODULE__, Keyword.put(options, :protocol, {provider, codec, api}))
+  def start_link(session, codec, api, options) do
+    STSProvider.start_link(__MODULE__, Keyword.put(options, :protocol, {session, codec, api}))
   end
 
   def submit_input(pid, context, operation),
@@ -67,27 +36,21 @@ defmodule Vxpipe.CallEngine.Speech.Realtime.Session do
 
   @impl true
   def init(options) do
-    {provider, codec, api} = Keyword.fetch!(options, :protocol)
+    {session, codec, api} = Keyword.fetch!(options, :protocol)
     private = Keyword.fetch!(options, :private)
     config = Keyword.fetch!(private, :config)
     channel = options |> Keyword.fetch!(:channel) |> GenServer.whereis()
     descriptor = Keyword.fetch!(options, :descriptor)
 
     with :ok <- codec.validate(config),
-         {:ok, ^descriptor} <-
-           configure(
-             provider,
-             codec,
-             codec.language_options(config.language) ++
-               [model: config.model, voice: config.voice]
-           ),
+         {:ok, ^descriptor} <- session.configure(Configuration.settings(config)),
          :ok <- Channel.bind(channel) do
       {:ok,
        %{
          channel: channel,
          config: config,
          supervisor: SessionTree.providers(Keyword.fetch!(options, :allocation)),
-         provider: provider,
+         provider: descriptor.usage_identity.provider,
          codec: codec,
          api: Keyword.get(private, :api_module, api),
          api_options: Keyword.get(private, :api_options, []),

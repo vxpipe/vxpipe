@@ -1,5 +1,7 @@
 defmodule Vxpipe.Providers.ElevenLabs.STTProtocol do
   @moduledoc false
+  alias Vxpipe.CallEngine.Speech.Event
+
   @errors ~w(auth_error quota_exceeded transcriber_error input_error invalid_request error
     commit_throttled unaccepted_terms rate_limited queue_overflow resource_exhausted
     session_time_limit_exceeded chunk_size_exceeded insufficient_audio_activity)
@@ -11,6 +13,10 @@ defmodule Vxpipe.Providers.ElevenLabs.STTProtocol do
   def encode_audio(_audio), do: {:error, :invalid_audio}
   def commit, do: input_message("", true)
   def keepalive, do: input_message("", false)
+
+  # Both protocol users receive a session-wide ID before the first transcript.
+  def ready_fields(session_id),
+    do: [readiness: :provider_acknowledged, provider_request_id: session_id]
 
   # Interpretation of the acknowledgement and committed segments belongs to
   # each provider's explicit model and endpoint profile, not the JSON codec.
@@ -27,8 +33,8 @@ defmodule Vxpipe.Providers.ElevenLabs.STTProtocol do
          "session_started",
          %{"session_id" => session_id, "config" => config}
        )
-       when is_binary(session_id) and byte_size(session_id) in 1..256 and is_map(config) do
-    if String.valid?(session_id),
+       when is_map(config) do
+    if Event.valid_request_id?(session_id),
       do: {:ok, {:ready, session_id, config}},
       else: {:error, :invalid_message}
   end

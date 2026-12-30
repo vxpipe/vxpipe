@@ -1,6 +1,7 @@
 defmodule Vxpipe.CallEngine.Integration.SonioxTextToSpeechTest do
   use ExUnit.Case, async: false
 
+  alias Vxpipe.CallEngine.LiveTTSProfile
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Session}
   alias Vxpipe.Providers.Soniox.{TTS, TTSSession}
   alias Vxpipe.CallEngine.LiveContextTTSSocket
@@ -11,13 +12,10 @@ defmodule Vxpipe.CallEngine.Integration.SonioxTextToSpeechTest do
   @moduletag timeout: 60_000
 
   test "successive phrases reuse one live socket with credited PCM" do
-    {:ok, config} =
-      TTS.new(
+    {config, options, descriptor} =
+      LiveTTSProfile.prepare(:soniox, TTS, TTSSession,
         api_key: System.fetch_env!("SONIOX_API_KEY"),
-        region: System.get_env("SONIOX_REGION", "us"),
-        model: "tts-rt-v2",
-        voice: "Adrian",
-        sample_rate: 24_000
+        region: System.get_env("SONIOX_REGION", "us")
       )
 
     tree = start_supervised!({CapabilityTree, owner: self()})
@@ -25,11 +23,7 @@ defmodule Vxpipe.CallEngine.Integration.SonioxTextToSpeechTest do
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
                provider: TTSSession,
-               options: [
-                 model: config.model,
-                 voice: config.voice,
-                 sample_rate: config.sample_rate
-               ],
+               options: options,
                private: [
                  config: config,
                  wire_module: LiveContextTTSSocket,
@@ -45,13 +39,7 @@ defmodule Vxpipe.CallEngine.Integration.SonioxTextToSpeechTest do
     assert_receive {:live_tts_socket, wire}, 1_000
     monitor = Process.monitor(wire)
 
-    assert {:ok, descriptor} = TTSSession.configure(model: config.model, voice: config.voice)
-
-    assert descriptor.usage_identity == %{
-             provider: :soniox,
-             model: config.model,
-             provenance: :locally_measured
-           }
+    assert {:ok, ^descriptor} = Session.describe(session)
 
     Vxpipe.CallEngine.LiveTTSCancellation.check(session)
 

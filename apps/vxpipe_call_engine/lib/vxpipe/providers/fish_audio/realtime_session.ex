@@ -1,15 +1,22 @@
 defmodule Vxpipe.Providers.FishAudio.RealtimeSession do
   @moduledoc "Fish Audio Realtime speech-to-speech with provider-native turn detection."
   @behaviour Vxpipe.CallEngine.Speech.STSProvider
-  alias Vxpipe.CallEngine.Speech.Realtime.Session
+  alias Vxpipe.CallEngine.Speech.Realtime.{Configuration, Session}
+  alias Vxpipe.CallEngine.Speech.TwoWay
   alias Vxpipe.Providers.FishAudio.Realtime
 
   @impl true
   defdelegate models(), to: Realtime
+
+  defdelegate offerings(), to: Realtime
+  def profile, do: Configuration.profile(Realtime, 16_000)
   @impl true
-  def configure(options), do: Session.configure(:fish_audio, Realtime, options)
+  def configure(options) do
+    with {:ok, offer} <- Realtime.offering(options), do: TwoWay.configure(offer, options)
+  end
+
   @impl true
-  def start_link(options), do: Session.start_link(:fish_audio, Realtime, Realtime, options)
+  def start_link(options), do: Session.start_link(__MODULE__, Realtime, Realtime, options)
   @impl true
   defdelegate submit_input(pid, context, operation), to: Session
   @impl true

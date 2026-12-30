@@ -92,9 +92,10 @@ defmodule Vxpipe.CallEngine.AgentRuntime.Coordinator.LiteralOutput do
     end
   end
 
-  def cancel(%{pending_literal: nil} = state), do: state
+  def cancel(state, turns \\ [])
+  def cancel(%{pending_literal: nil} = state, _turns), do: state
 
-  def cancel(state) do
+  def cancel(state, turns) do
     literal = state.pending_literal
 
     case literal do
@@ -102,7 +103,8 @@ defmodule Vxpipe.CallEngine.AgentRuntime.Coordinator.LiteralOutput do
       %{task: task} -> Task.shutdown(task, :brutal_kill)
     end
 
-    fail(%{state | pending_literal: nil}, literal, :interrupted)
+    reason = History.interruption_reason(state.history_mode, literal.command, turns)
+    fail(%{state | pending_literal: nil}, literal, reason)
   end
 
   defp deliver(state, literal, access \\ :remember)

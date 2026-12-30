@@ -7,6 +7,17 @@ defmodule Vxpipe.Persistence.VoiceCatalogCacheTest do
   @scope %{provider: "rime", model: "coda", capability: "text_to_speech"}
   @key "voices:public:rime"
 
+  test "public refresh cannot stand in for credential, live or unknown catalogs" do
+    for provider <- ~w(elevenlabs minimax cartesia unknown) do
+      key = "voices:public:" <> provider
+
+      assert {:error, :invalid_voice_scope} =
+               VoiceCatalogWorker.perform(%{args: %{"key" => key}})
+
+      assert :miss = ProviderCatalogStore.fetch(Repo, key, 1, :public)
+    end
+  end
+
   test "miss serves one page, stale returns saved data and manual refresh has a cooldown" do
     queue = fn key ->
       send(self(), {:queued, key})

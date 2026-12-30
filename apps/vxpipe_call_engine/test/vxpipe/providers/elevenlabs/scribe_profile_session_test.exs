@@ -62,9 +62,23 @@ defmodule Vxpipe.Providers.ElevenLabs.ScribeProfileSessionTest do
       {:ok, handoff} =
         CaptureHandoff.new(self(), settings: Vxpipe.CallEngine.TestCallSettings.get(__MODULE__))
 
-      assert :ok = DiagnosticSubscription.request_profile(session, handoff)
+      # A manual recognizer has no profile endpoint. Its channel must answer
+      # even if the recognizer is busy, without handing it capture authority.
+      inner =
+        if unquote(wrapped), do: :sys.get_state(Session.provider(session)).inner, else: session
+
+      recognizer = Session.provider(inner)
       canonical = session.generation
-      assert {:provider_profile, ^canonical, _provider, :unsupported} = packet(handoff)
+      provider = inner.generation
+      :ok = :sys.suspend(recognizer)
+
+      try do
+        assert :ok = DiagnosticSubscription.request_profile(session, handoff)
+        assert {:provider_profile, ^canonical, ^provider, :unsupported} = packet(handoff)
+      after
+        :ok = :sys.resume(recognizer)
+      end
+
       assert :ok = Session.push_audio(session, :binary.copy(<<7, 0>>, 2_048))
       assert_receive {:scribe_audio, ^wire, _}, 1_000
     end

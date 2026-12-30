@@ -12,7 +12,7 @@ defmodule Vxpipe.CallEngine.CutoffModels do
       {"inworld", :tts, :word, ~w(inworld-tts-2)},
       {"minimax", :tts, :word, ~w(speech-2.8-turbo)},
       {"mistral", :tts, :untimed_socket, ~w(voxtral-mini-tts-3-0)},
-      {"morse", :tts, :untimed_control, ~w(morse)},
+      {"morse_code", :tts, :untimed_control, ~w(morse)},
       {"morse_code_api", :tts, :untimed_control, ~w(morse_v1)},
       {"rime", :tts, :estimated_word, ~w(coda)},
       {"sarvam", :tts, :untimed_socket, ~w(bulbul:v4-flash)},
@@ -24,7 +24,7 @@ defmodule Vxpipe.CallEngine.CutoffModels do
       {"google", :sts, :optional_word, ~w(gemini-3.8-live gemini-4-live gemini-live-1)},
       {"google", :sts, :local_burst, ~w(gemini-live-duplex-1)},
       {"openai", :sts, :fragment, ~w(gpt-live-1 gpt-live-1.1 gpt-live-1.2)},
-      {"morse", :sts, :untimed_control, ~w(morse)}
+      {"morse_code", :sts, :untimed_control, ~w(morse)}
     ]
   end
 

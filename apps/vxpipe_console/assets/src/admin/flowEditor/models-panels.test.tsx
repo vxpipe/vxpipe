@@ -146,7 +146,7 @@ test("Call settings type switch preserves every stored selection and fills only 
     capabilities: {
       llm: { provider: "google", model: "saved-llm" },
       text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "kept" }, credential_name: "office" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     },
   };
   render(<DefaultsHarness initial={initial} />);
@@ -170,7 +170,7 @@ test("Agent Models shows inherited values editable and keeps an inactive overrid
     capabilities: {
       llm: { provider: "google", model: "gemini-2.5-flash" },
       text_to_speech: { provider: "deepgram", model: "flux" },
-      speech_to_text: { provider: "morse", model: "morse" },
+      speech_to_text: { provider: "morse_code", model: "morse" },
     },
   };
   const intake = initial.source.participants.intake;

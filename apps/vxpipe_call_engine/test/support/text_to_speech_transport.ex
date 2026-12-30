@@ -3,6 +3,8 @@ defmodule Vxpipe.CallEngine.TestTextToSpeechTransport do
 
   use GenServer
 
+  def accepts?(_provider), do: true
+
   def start_link(options), do: GenServer.start_link(__MODULE__, options)
 
   def send_control(transport, payload), do: GenServer.call(transport, {:send_control, payload})

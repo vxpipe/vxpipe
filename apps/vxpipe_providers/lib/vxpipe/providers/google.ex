@@ -17,4 +17,8 @@ defmodule Vxpipe.Providers.Google do
       decisions: Vxpipe.Providers.Google.Decisions
     }
   end
+
+  @impl true
+  def speech_telemetry,
+    do: %{aliases: [sts: __MODULE__.STSSession, sts: __MODULE__.DuplexSession]}
 end

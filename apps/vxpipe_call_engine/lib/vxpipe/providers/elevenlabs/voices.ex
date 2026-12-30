@@ -11,6 +11,15 @@ defmodule Vxpipe.Providers.ElevenLabs.Voices do
   ]
   def catalog_policy, do: {:cached, :credential}
 
+  def snapshot(payload, options),
+    do:
+      Vxpipe.CallEngine.VoiceCatalog.Snapshot.pages(
+        __MODULE__,
+        %{model: :catalog},
+        payload,
+        options
+      )
+
   def filters do
     [
       %{
@@ -39,7 +48,7 @@ defmodule Vxpipe.Providers.ElevenLabs.Voices do
            HTTP.get("https://api.elevenlabs.io/v2/voices", headers(payload), params, options),
          {:ok, cursor} <- cursor(body),
          voices when is_list(voices) and length(voices) <= 100 <- Map.get(body, "voices"),
-         {:ok, entries} <- entries(voices, scope.model) do
+         {:ok, entries} <- entries(voices, voice_scope(scope)) do
       {:ok, %{voices: entries, nextCursor: cursor}}
     else
       {:error, _} = error -> error
@@ -49,14 +58,25 @@ defmodule Vxpipe.Providers.ElevenLabs.Voices do
 
   # The official Realtime schema documents this named default; catalog choices
   # otherwise keep the account voice ID, never a name-derived slug.
-  def get(%{capability: "speech_to_speech"}, "brian", _payload, _options),
-    do: {:ok, %{id: "brian", name: "Brian", attributes: []}}
+  def preset(%{capability: "speech_to_speech"}, "brian"),
+    do: %{id: "brian", name: "Brian", attributes: []}
+
+  def preset(_, _), do: nil
 
   def get(scope, id, payload, options) do
+    case preset(scope, id) do
+      nil -> account_voice(scope, id, payload, options)
+      voice -> {:ok, voice}
+    end
+  end
+
+  defp account_voice(scope, id, payload, options) do
     case HTTP.get("https://api.elevenlabs.io/v1/voices/" <> id, headers(payload), %{}, options) do
       {:ok, body} ->
         with {:ok, entry} <- entry(body) do
-          if entry.id == id and compatible?(body, scope.model), do: {:ok, entry}, else: {:ok, nil}
+          if entry.id == id and compatible?(body, voice_scope(scope)),
+            do: {:ok, entry},
+            else: {:ok, nil}
         end
 
       {:error, :voice_not_found} ->
@@ -128,8 +148,10 @@ defmodule Vxpipe.Providers.ElevenLabs.Voices do
 
   defp entry(_), do: {:error, :invalid_voice_catalog_response}
 
-  defp compatible?(_, model) when model in ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"],
-    do: true
+  defp voice_scope(%{capability: "speech_to_speech"}), do: :realtime
+  defp voice_scope(%{model: model}), do: model
+
+  defp compatible?(_, :realtime), do: true
 
   defp compatible?(%{"category" => "professional", "fine_tuning" => %{"state" => states}}, model)
        when is_map(states),

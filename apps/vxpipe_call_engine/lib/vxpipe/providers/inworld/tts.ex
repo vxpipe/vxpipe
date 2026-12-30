@@ -1,20 +1,44 @@
 defmodule Vxpipe.Providers.Inworld.TTS do
-  alias Vxpipe.CallEngine.Speech.TimingSpans
   @moduledoc false
-  alias Vxpipe.CallEngine.Speech.ModelLanguages
+  alias Vxpipe.CallEngine.Speech.{
+    ModelLanguages,
+    Models.InworldTTS,
+    Offering,
+    Synthesis,
+    TimingSpans
+  }
+
+  alias Vxpipe.Providers.Inworld.{TTSSession, Voices}
+
+  @model "inworld-tts-2"
 
   @endpoint "wss://api.inworld.ai/tts/v1/voice:streamBidirectional"
-  @rates [8_000, 16_000, 24_000, 48_000]
   @enforce_keys [:api_key, :model, :voice, :sample_rate]
   @derive {Inspect, only: [:model, :voice, :sample_rate]}
-  defstruct @enforce_keys ++ [language: nil]
+  defstruct @enforce_keys ++ [speech_ref: nil, language: nil]
 
-  alias Vxpipe.CallEngine.Speech.Model
+  def offerings,
+    do:
+      Offering.direct(:tts, :inworld, __MODULE__, [
+        Offering.entry(@model, InworldTTS, :v2, true)
+      ])
 
-  def models, do: [Model.new("inworld-tts-2", "Inworld TTS-2", true, Model.free_voice("Ashley"))]
+  def speech_protocol,
+    do:
+      Synthesis.context_protocol(TTSSession, {:inworld_tts, 1},
+        auth: :api_key,
+        sample_rates: [8_000, 16_000, 24_000, 48_000],
+        language_source: :parameter,
+        named_only: false,
+        voice_catalog: Voices
+      )
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @model)
 
   def new(options) when is_list(options) do
-    with {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
+    with true <- Offering.keywords?(options),
+         {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
          key <- Keyword.get(options, :api_key),
          :ok <- Vxpipe.Providers.APIKeyCredential.validate("api_key", %{"api_key" => key}) do
       {:ok, struct(__MODULE__, Map.put(public, :api_key, key))}
@@ -25,42 +49,13 @@ defmodule Vxpipe.Providers.Inworld.TTS do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with {:ok, options} <-
-           Keyword.validate(options,
-             model: "inworld-tts-2",
-             voice: "Ashley",
-             language: nil,
-             sample_rate: 16_000
-           ),
-         model <- Keyword.fetch!(options, :model),
-         true <- Model.supported?(models(), model),
-         voice when is_binary(voice) <- Keyword.fetch!(options, :voice),
-         true <- Vxpipe.CallEngine.VoiceCatalog.Query.valid_id?(voice),
-         code = Keyword.get(options, :language),
-         true <- is_nil(code) or ModelLanguages.valid?(:tts, "inworld", model, [code]),
-         rate <- Keyword.fetch!(options, :sample_rate),
-         true <- rate in @rates do
-      {:ok,
-       Map.new(ModelLanguages.option(code) ++ [model: model, voice: voice, sample_rate: rate])}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Synthesis.validate(offer, options)
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
+  defdelegate settings(config), to: Synthesis, as: :voice_settings
 
-  def settings(config),
-    do:
-      ModelLanguages.option(config.language) ++
-        [model: config.model, voice: config.voice, sample_rate: config.sample_rate]
-
-  def validate_text(text) when is_binary(text) do
-    if String.valid?(text) and String.trim(text) != "" and byte_size(text) <= 4_000 and
-         String.length(text) <= 1_000, do: :ok, else: {:error, :invalid_text}
-  end
-
-  def validate_text(_text), do: {:error, :invalid_text}
+  defdelegate validate_text(text), to: InworldTTS
 
   def connection_options(%__MODULE__{api_key: key}),
     do: %{url: @endpoint, headers: [{"authorization", "Basic " <> key}]}
@@ -75,7 +70,7 @@ defmodule Vxpipe.Providers.Inworld.TTS do
         %{
           timestampType: "WORD",
           timestampTransportStrategy: "ASYNC",
-          modelId: config.model,
+          modelId: Offering.upstream(__MODULE__, config.model),
           voiceId: config.voice,
           audioConfig: %{audioEncoding: "PCM", sampleRateHertz: config.sample_rate}
         },

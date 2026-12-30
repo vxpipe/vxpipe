@@ -45,8 +45,8 @@ defmodule Vxpipe.Providers.Deepgram.Recognition do
     STTOfferings.models(catalog)
   end
 
-  def pinned_model("flux"), do: @multi
-  def pinned_model(model), do: model
+  defp pinned_model("flux"), do: @multi
+  defp pinned_model(model), do: model
 
   def wire_model(opts), do: pinned_model(Keyword.get(opts, :model, @english))
 
@@ -58,16 +58,6 @@ defmodule Vxpipe.Providers.Deepgram.Recognition do
   # A saved per-model English preference predates call-wide pinning.
   def selection(model, ["en"]) when model in ["flux", @english], do: {@english, []}
   def selection(model, languages), do: {pinned_model(model), languages}
-
-  def language_field(@english),
-    do: %{multiple: false, default: "en", values: Models.Flux.languages(:english)}
-
-  def language_field(model) do
-    case offering(model) do
-      {:ok, offer} -> STTOffering.languages(offer)
-      _ -> nil
-    end
-  end
 
   def configure(opts) do
     with true <- Keyword.keyword?(opts),

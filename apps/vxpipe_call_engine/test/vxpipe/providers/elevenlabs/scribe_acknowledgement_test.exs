@@ -29,6 +29,19 @@ defmodule Vxpipe.Providers.ElevenLabs.ScribeAcknowledgementTest do
     refute Map.has_key?(profile.acknowledged, "unrelated")
   end
 
+  test "a blank session ID cannot identify an acknowledged Scribe attempt" do
+    for model <- ["scribe_v2_realtime", "scribe_v3_live"], strategy <- [:manual, :vad] do
+      payload =
+        JSON.encode!(%{
+          "message_type" => "session_started",
+          "session_id" => " \t",
+          "config" => %{"model_id" => model, "commit_strategy" => Atom.to_string(strategy)}
+        })
+
+      assert {:error, :invalid_message} = Scribe.decode_with_profile(payload, strategy, model)
+    end
+  end
+
   test "empty echoes remain unknown and a missing config object remains invalid" do
     ready = %{"message_type" => "session_started", "session_id" => "synthetic", "config" => %{}}
 

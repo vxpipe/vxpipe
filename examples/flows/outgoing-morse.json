@@ -6,7 +6,7 @@
     "handled_by": "assistant",
     "ring_timeout_ms": 15000
   },
-  "defaults": {"model_type": "llm", "capabilities": {"speech_to_text": {"provider": "morse", "model": "morse", "options": {}}}},
+  "defaults": {"model_type": "llm", "capabilities": {"speech_to_text": {"provider": "morse_code", "model": "morse", "options": {}}}},
   "participants": {
     "callee": {
       "type": "human",
@@ -22,7 +22,7 @@
       "first_message": {"mode": "agent_speaks_first"},
       "capabilities": {
         "llm": {"provider": "google", "model": "gemini-3.5-flash-lite"},
-        "text_to_speech": {"provider": "morse", "model": "morse", "options": {}}
+        "text_to_speech": {"provider": "morse_code", "model": "morse", "options": {}}
       },
       "tools": {},
       "transfers": []

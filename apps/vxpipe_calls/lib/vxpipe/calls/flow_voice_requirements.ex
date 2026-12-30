@@ -2,7 +2,7 @@ defmodule Vxpipe.Calls.FlowVoiceRequirements do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Error
-  alias Vxpipe.Providers.Registry
+  alias Vxpipe.CallEngine.Speech.Offerings
 
   def validate(source) do
     participants =
@@ -20,8 +20,8 @@ defmodule Vxpipe.Calls.FlowVoiceRequirements do
 
   defp missing_voice(%{"provider" => provider, "model" => model} = selection, path)
        when is_binary(provider) and is_binary(model) do
-    with {:ok, adapter} <- Registry.resolve_capability(provider, :tts),
-         %{voices: %{parameter: parameter}} <- Enum.find(adapter.models(), &(&1.id == model)),
+    with {:ok, %{voices: %{parameter: parameter}}} <-
+           Offerings.public_model(:tts, provider, model),
          false <- selected?(field(field(selection, "options"), parameter)) do
       {:error,
        Error.new(:invalid_flow, "The flow is invalid.",

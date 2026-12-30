@@ -136,7 +136,7 @@ defmodule Vxpipe.Console.Integration.DataRequestNativeTest do
   defp published_call(c, model) do
     # Tolerate Opus delay and energy loss at the edges of a Morse tone.
     native = %{
-      "provider" => "morse",
+      "provider" => "morse_code",
       "model" => model,
       "options" => %{
         "unit_duration_ms" => 40,

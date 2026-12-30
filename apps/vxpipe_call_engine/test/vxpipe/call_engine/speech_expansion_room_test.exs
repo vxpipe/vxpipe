@@ -246,6 +246,9 @@ defmodule Vxpipe.CallEngine.SpeechExpansionRoomTest do
     end
   end
 
+  def timing, do: :word
+  def accepts?(protocol), do: protocol == Vxpipe.Providers.MiniMax.TTS
+
   def run(config, text, consume) do
     send(__MODULE__, {:minimax_request, self()})
 

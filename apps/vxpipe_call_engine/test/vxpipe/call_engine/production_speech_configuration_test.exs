@@ -23,7 +23,7 @@ defmodule Vxpipe.CallEngine.ProductionSpeechConfigurationTest do
 
   test "room startup ignores retired application speech settings" do
     source = source()
-    morse = %{provider: "morse", model: "morse", options: %{}}
+    morse = %{provider: "morse_code", model: "morse", options: %{}}
 
     source =
       source

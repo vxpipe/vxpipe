@@ -10,7 +10,7 @@ defmodule Vxpipe.Calls.ProviderAuth do
   end
 
   def merge_changes("morse_code_api", stored, changes) when is_map(changes),
-    do: Vxpipe.Providers.MorseCodeApi.Credential.merge_for_save(stored, changes)
+    do: Vxpipe.Providers.MorseCode.Remote.Credential.merge_for_save(stored, changes)
 
   def merge_changes(_provider, stored, changes), do: Map.merge(stored, changes)
 

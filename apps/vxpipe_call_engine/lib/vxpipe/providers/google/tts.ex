@@ -1,5 +1,8 @@
 defmodule Vxpipe.Providers.Google.TTS do
   @moduledoc false
+  alias Vxpipe.CallEngine.Speech.{Models.GeminiTTS, Offering, Synthesis}
+  alias Vxpipe.CallEngine.VoiceCatalog.NamedVoices
+  alias Vxpipe.Providers.Google.{TTSRequest, TTSSession}
 
   alias Vxpipe.CallEngine.Speech.ModelLanguages
 
@@ -8,23 +11,29 @@ defmodule Vxpipe.Providers.Google.TTS do
 
   @enforce_keys [:api_key, :model, :voice, :sample_rate]
   @derive {Inspect, only: [:model, :voice, :sample_rate]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, language: nil]
+  defstruct @enforce_keys ++ [speech_ref: nil, endpoint: @endpoint, language: nil]
 
-  alias Vxpipe.CallEngine.Speech.Model
+  def offerings,
+    do:
+      Offering.direct(:tts, :google, __MODULE__, [
+        Offering.entry(@model, GeminiTTS, :flash_3_1_preview, true)
+      ])
 
-  def models do
-    [
-      Model.new(
-        "gemini-3.1-flash-tts-preview",
-        "Gemini 3.1 Flash TTS Preview",
-        true,
-        Model.free_voice("Kore")
+  def speech_protocol,
+    do:
+      Synthesis.request_protocol(TTSSession, TTSRequest, {:google_tts, 1},
+        sample_rates: [24_000],
+        language_source: :parameter,
+        named_only: false,
+        voice_catalog: NamedVoices
       )
-    ]
-  end
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @model)
 
   def new(options) when is_list(options) do
-    with {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
+    with true <- Offering.keywords?(options),
+         {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
          api_key when is_binary(api_key) <- Keyword.get(options, :api_key),
          true <- byte_size(api_key) in 1..8_192,
          true <- Regex.match?(~r/\A[\x21-\x7E]+\z/, api_key) do
@@ -36,39 +45,20 @@ defmodule Vxpipe.Providers.Google.TTS do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with {:ok, options} <- Keyword.validate(options, model: @model, language: nil, voice: "Kore"),
-         model <- Keyword.fetch!(options, :model),
-         code = Keyword.get(options, :language),
-         true <- is_nil(code) or ModelLanguages.valid?(:tts, "google", model, [code]),
-         true <- Model.supported?(models(), model),
-         voice when is_binary(voice) <- Keyword.fetch!(options, :voice),
-         true <- byte_size(voice) in 1..128,
-         true <- Regex.match?(~r/\A[A-Za-z][A-Za-z0-9_-]*\z/, voice) do
-      {:ok,
-       ModelLanguages.put(%{model: model, voice: voice, sample_rate: 24_000}, :language, code)}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Synthesis.validate(offer, options)
   end
 
-  def public_options(_options), do: {:error, :invalid_configuration}
+  def settings(%{language: language} = config),
+    do: ModelLanguages.option(language) ++ [model: config.model, voice: config.voice]
 
-  def settings(config),
-    do: ModelLanguages.option(config.language) ++ [model: config.model, voice: config.voice]
+  def settings(config), do: [model: config.model, voice: config.voice]
 
-  def validate_text(text) when is_binary(text) do
-    if String.valid?(text) and String.trim(text) != "" and byte_size(text) <= 4_000 and
-         String.length(text) <= 1_000,
-       do: :ok,
-       else: {:error, :invalid_text}
-  end
-
-  def validate_text(_text), do: {:error, :invalid_text}
+  defdelegate validate_text(text), to: GeminiTTS
 
   def request_body(%__MODULE__{} = config, text) do
     %{
-      model: config.model,
+      model: Offering.upstream(__MODULE__, config.model),
       input: text,
       response_format: %{type: "audio"},
       generation_config: %{

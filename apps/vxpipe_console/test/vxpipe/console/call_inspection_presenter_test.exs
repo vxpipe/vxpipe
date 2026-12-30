@@ -753,7 +753,7 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
     assert caller["value"]["connection"] == %{"kind" => "webrtc"}
 
     assert caller["value"]["capabilities"] == [
-             %{"name" => "STT", "provider" => "morse", "model" => "morse"}
+             %{"name" => "STT", "provider" => "morse_code", "model" => "morse"}
            ]
 
     assert assistant["value"]["role"] == "agent"
@@ -767,7 +767,7 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
                "provider" => "google",
                "model" => "gemini-2.5-flash"
              },
-             %{"name" => "TTS", "provider" => "morse", "model" => "morse"}
+             %{"name" => "TTS", "provider" => "morse_code", "model" => "morse"}
            ]
 
     assert assistant["value"]["tools"] == [
@@ -1144,7 +1144,7 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
     assistant = plan.participants["assistant"]
 
     sts_caps = %Capabilities{
-      speech_to_speech: selection(:speech_to_speech, "morse", "morse")
+      speech_to_speech: selection(:speech_to_speech, "morse_code", "morse")
     }
 
     participants = Map.put(plan.participants, "assistant", %{assistant | capabilities: sts_caps})
@@ -1155,11 +1155,11 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
     assert [caller, presented_assistant, _support] = response["participants"]
 
     assert caller["value"]["capabilities"] == [
-             %{"name" => "STT", "provider" => "morse", "model" => "morse"}
+             %{"name" => "STT", "provider" => "morse_code", "model" => "morse"}
            ]
 
     assert presented_assistant["value"]["capabilities"] == [
-             %{"name" => "STS", "provider" => "morse", "model" => "morse"}
+             %{"name" => "STS", "provider" => "morse_code", "model" => "morse"}
            ]
   end
 
@@ -1329,7 +1329,7 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
             "caller-runtime",
             :human,
             web_connection(:start_call),
-            %Capabilities{speech_to_text: selection(:speech_to_text, "morse", "morse")}
+            %Capabilities{speech_to_text: selection(:speech_to_text, "morse_code", "morse")}
           ),
         "assistant" =>
           participant(
@@ -1345,7 +1345,7 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
                   "gemini-2.5-flash",
                   "private-credential-selector"
                 ),
-              text_to_speech: selection(:text_to_speech, "morse", "morse")
+              text_to_speech: selection(:text_to_speech, "morse_code", "morse")
             },
             prompt: "Help the caller.",
             tools: %{

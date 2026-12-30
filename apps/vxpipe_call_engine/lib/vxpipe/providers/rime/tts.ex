@@ -1,29 +1,36 @@
 defmodule Vxpipe.Providers.Rime.TTS do
-  alias Vxpipe.CallEngine.Speech.TimingSpans
   @moduledoc false
 
-  alias Vxpipe.CallEngine.Speech.ModelLanguages
+  alias Vxpipe.CallEngine.Speech.{ModelLanguages, Models.Coda, Offering, Synthesis, TimingSpans}
+  alias Vxpipe.Providers.Rime.{TTSSession, Voices}
 
   @endpoint "wss://users-ws.rime.ai/ws3"
   @sample_rates [8_000, 16_000, 24_000, 48_000]
-  @maximum_text_bytes 4_000
   @maximum_message_bytes 1_400_000
   @maximum_audio_bytes 1_048_576
 
   @enforce_keys [:api_key, :model, :speaker, :sample_rate]
   @derive {Inspect, only: [:model, :speaker, :sample_rate]}
-  defstruct @enforce_keys ++ [endpoint: @endpoint, language: nil]
+  defstruct @enforce_keys ++ [:speech_ref, endpoint: @endpoint, language: nil]
 
-  alias Vxpipe.CallEngine.Speech.Model
+  def offerings,
+    do: Offering.direct(:tts, :rime, __MODULE__, [Offering.entry("coda", Coda, :coda, true)])
 
-  def models do
-    [
-      Model.new("coda", "Coda", true, Model.free_voice("astra", "speaker"))
-    ]
-  end
+  def speech_protocol,
+    do:
+      Synthesis.persistent_protocol(TTSSession, {:rime_coda_tts, 1},
+        sample_rates: @sample_rates,
+        language_source: :parameter,
+        named_only: false,
+        voice_catalog: Voices
+      )
+
+  def models, do: Offering.models(__MODULE__)
+  def offering(options), do: Offering.for_options(__MODULE__, options, "coda")
 
   def new(options) when is_list(options) do
-    with {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
+    with true <- Offering.keywords?(options),
+         {:ok, public} <- public_options(Keyword.drop(options, [:api_key])),
          api_key when is_binary(api_key) <- Keyword.get(options, :api_key),
          true <- byte_size(api_key) in 1..8_192,
          true <- Regex.match?(~r/\A[\x21-\x7E]+\z/, api_key) do
@@ -35,45 +42,20 @@ defmodule Vxpipe.Providers.Rime.TTS do
 
   def new(_options), do: {:error, :invalid_configuration}
 
-  def public_options(options) when is_list(options) do
-    with {:ok, options} <-
-           Keyword.validate(options,
-             model: "coda",
-             language: nil,
-             speaker: "astra",
-             sample_rate: 16_000
-           ),
-         model <- Keyword.fetch!(options, :model),
-         code = Keyword.get(options, :language),
-         true <- is_nil(code) or ModelLanguages.valid?(:tts, "rime", model, [code]),
-         true <- Model.supported?(models(), model),
-         speaker when is_binary(speaker) <- Keyword.fetch!(options, :speaker),
-         true <- byte_size(speaker) in 1..128,
-         true <- Regex.match?(~r/\A[A-Za-z0-9][A-Za-z0-9_-]*\z/, speaker),
-         sample_rate when sample_rate in @sample_rates <- Keyword.fetch!(options, :sample_rate) do
-      {:ok,
-       ModelLanguages.put(
-         %{model: model, speaker: speaker, sample_rate: sample_rate},
-         :language,
-         code
-       )}
-    else
-      _invalid -> {:error, :invalid_configuration}
-    end
+  def public_options(options) do
+    with {:ok, offer} <- offering(options), do: Synthesis.validate(offer, options)
   end
-
-  def public_options(_options), do: {:error, :invalid_configuration}
 
   def settings(config),
     do:
-      ModelLanguages.option(config.language) ++
+      ModelLanguages.option(Map.get(config, :language)) ++
         [model: config.model, speaker: config.speaker, sample_rate: config.sample_rate]
 
   def connection_options(%__MODULE__{} = config) do
     query =
       %{
         "speaker" => config.speaker,
-        "modelId" => config.model,
+        "modelId" => Offering.upstream(__MODULE__, config.model),
         "audioFormat" => "pcm",
         "samplingRate" => Integer.to_string(config.sample_rate),
         "segment" => "never"
@@ -90,8 +72,7 @@ defmodule Vxpipe.Providers.Rime.TTS do
   def encode_text(text), do: encode_text(text, nil)
 
   def encode_text(text, context) when is_binary(text) do
-    if String.valid?(text) and String.trim(text) != "" and
-         byte_size(text) <= @maximum_text_bytes and String.length(text) <= 1_000 do
+    if Coda.valid_text?(text) do
       message = if context, do: %{"text" => text, "contextId" => context}, else: %{"text" => text}
       {:ok, JSON.encode!(message)}
     else

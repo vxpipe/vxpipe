@@ -7,6 +7,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     CapabilityTree,
     Cancellation,
     ChannelFailure,
+    DiagnosticSubscription,
     Event,
     EventDelivery,
     EventQueue,
@@ -54,13 +55,15 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
 
   def recognizer_acknowledged(_, _), do: :ok
 
-  def configure(allocation, module, descriptor, usage?, timeout),
-    do:
-      GenServer.call(
-        address(allocation),
-        {:configure, module, descriptor, usage?, timeout},
-        5_000
-      )
+  def configure(allocation, module, descriptor, usage?, timeout) do
+    diagnostics? = DiagnosticSubscription.supported?(module, descriptor)
+
+    GenServer.call(
+      address(allocation),
+      {:configure, module, descriptor, diagnostics?, usage?, timeout},
+      5_000
+    )
+  end
 
   def started(allocation, pid), do: GenServer.call(address(allocation), {:started, pid}, 5_000)
 
@@ -94,6 +97,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
        producer_down_reason: :session_failed,
        consumer: allocation.consumer,
        descriptor: nil,
+       diagnostics?: false,
        module: nil,
        call_timeout: 5_000,
        started?: false,
@@ -127,12 +131,13 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     end
   end
 
-  def handle_call({:configure, module, descriptor, usage?, timeout}, _from, state) do
+  def handle_call({:configure, module, descriptor, diagnostics?, usage?, timeout}, _from, state) do
     {:reply, :ok,
      %{
        state
        | module: module,
          descriptor: descriptor,
+         diagnostics?: diagnostics?,
          usage?: usage?,
          call_timeout: timeout
      }}
@@ -579,10 +584,10 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
 
   @impl true
   def handle_info({:diagnostic_profile_request, _, _, _, _} = request, state),
-    do: {:noreply, Vxpipe.CallEngine.Speech.DiagnosticSubscription.forward(request, state)}
+    do: {:noreply, DiagnosticSubscription.forward(request, state)}
 
   def handle_info({:diagnostic_observer_request, _, _, _} = request, state),
-    do: {:noreply, Vxpipe.CallEngine.Speech.DiagnosticSubscription.forward(request, state)}
+    do: {:noreply, DiagnosticSubscription.forward(request, state)}
 
   def handle_info({:input_expired, reference}, %{input: %{command: %{ref: reference}}} = state) do
     if Allocation.valid?(state.allocation) and ChannelFailure.drainable_stt_failure?(state),

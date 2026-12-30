@@ -1,6 +1,11 @@
 defmodule Vxpipe.CallEngine.TestRequestTTS do
   @moduledoc false
 
+  def timing, do: :untimed_socket
+
+  def accepts?(protocol),
+    do: protocol in [Vxpipe.Providers.Google.TTS, Vxpipe.Providers.Zenmux.TTS]
+
   def run(config, text, consume) do
     send(config.endpoint, {:test_request_tts_started, self(), text})
     loop(config.endpoint, consume)

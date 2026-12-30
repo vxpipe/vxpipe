@@ -381,7 +381,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanDestinationPr
                  defaults: %{
                    model_type: "llm",
                    capabilities: %{
-                     speech_to_text: %{provider: "morse", model: "morse"},
+                     speech_to_text: %{provider: "morse_code", model: "morse"},
                      text_to_speech: %{
                        provider: "deepgram",
                        model: "flux-test-voice",

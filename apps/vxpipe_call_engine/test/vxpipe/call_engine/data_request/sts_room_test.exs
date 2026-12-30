@@ -1016,7 +1016,7 @@ defmodule Vxpipe.CallEngine.DataRequest.STSRoomTest do
           variable_permissions: %{"crm" => ["read"]},
           transfers: [],
           capabilities: %{
-            speech_to_speech: %{provider: "morse", model: model, options: options}
+            speech_to_speech: %{provider: "morse_code", model: model, options: options}
           }
         }
       }

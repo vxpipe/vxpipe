@@ -53,7 +53,6 @@ defmodule Vxpipe.CallEngine.Speech.CompatibleSTT do
     end
   end
 
-  def selection(model, languages), do: {model, languages}
   def wire_module, do: Vxpipe.CallEngine.TestSpeechToTextTransport
   def standalone?(_), do: false
   def public_options(config), do: config.public

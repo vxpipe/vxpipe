@@ -25,7 +25,7 @@ defmodule Vxpipe.Calls.ProviderCatalog do
          {:ok, providers} <- ModelCatalog.providers(capability),
          {:ok, %{bindings: bindings}} <- EffectiveServiceBindings.list(tenant_key, options) do
       visible = visible_bindings(principal, bindings)
-      {:ok, %{providers: available_providers(providers, visible)}}
+      {:ok, %{providers: available_providers(providers, capability, visible)}}
     end
   end
 
@@ -33,7 +33,7 @@ defmodule Vxpipe.Calls.ProviderCatalog do
     with :ok <- FlowAuthorization.authorize(authority, :read, tenant_key),
          {:ok, providers} <- ModelCatalog.providers(capability),
          {:ok, %{bindings: bindings}} <- EffectiveServiceBindings.list(tenant_key, options) do
-      {:ok, %{providers: available_providers(providers, bindings)}}
+      {:ok, %{providers: available_providers(providers, capability, bindings)}}
     end
   end
 
@@ -45,14 +45,14 @@ defmodule Vxpipe.Calls.ProviderCatalog do
     end
   end
 
-  defp available_providers(providers, bindings) do
+  defp available_providers(providers, capability, bindings) do
     providers
     |> ProviderVisibility.filter(& &1.id, ProviderVisibility.hidden_ids())
-    |> Enum.map(&availability(&1, bindings))
+    |> Enum.map(&availability(&1, capability, bindings))
   end
 
-  defp availability(provider, bindings) do
-    required? = provider.id != "morse"
+  defp availability(provider, capability, bindings) do
+    required? = ModelCatalog.credential_required?(provider.id, capability)
 
     available? =
       not required? or

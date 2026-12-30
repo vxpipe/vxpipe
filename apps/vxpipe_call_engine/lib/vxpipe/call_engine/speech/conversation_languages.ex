@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.ResolvedCallPlan
   alias Vxpipe.CallEngine.Speech.ModelLanguages
-  alias Vxpipe.CallEngine.Speech.RimeSpeakerLanguages
+  alias Vxpipe.CallEngine.Speech.{Offering, Offerings, STTOffering}
 
   @external_resource Path.expand("../../../../priv/conversation_languages.json", __DIR__)
   @tags @external_resource |> File.read!() |> JSON.decode!()
@@ -46,24 +46,15 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
   defp pin_selection(nil, _, _), do: nil
 
   defp pin_selection(%CapabilitySelection{} = selection, kind, preferences) do
-    model =
-      if {kind, selection.provider} == {:stt, "deepgram"},
-        do: Vxpipe.Providers.Deepgram.Recognition.pinned_model(selection.model),
-        else: selection.model
+    model = pinned_model(kind, selection.provider, selection.model)
 
     options =
-      if kind == :stt and selection.provider == "elevenlabs",
-        do: Map.delete(selection.options, "language_code"),
-        else: selection.options
-
-    languages =
-      case {kind, selection.provider, model} do
-        {:tts, "rime", "coda"} ->
-          RimeSpeakerLanguages.hint(preferences, Map.get(options, "speaker"))
-
-        _ ->
-          resolve(preferences, kind, selection.provider, model)
+      case ModelLanguages.language_option(kind, selection.provider, model) do
+        nil -> selection.options
+        key -> Map.delete(selection.options, key)
       end
+
+    languages = resolve_selection(preferences, kind, selection.provider, model, options)
 
     selection
     |> Map.put(:languages, languages)
@@ -71,85 +62,47 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
     |> Map.put(:options, options)
   end
 
-  def resolve(preferences, kind, "sarvam", model)
-      when {kind, model} in [{:stt, "saaras:v4"}, {:tts, "bulbul:v4-flash"}] do
-    %{values: locales} = ModelLanguages.descriptor(kind, "sarvam", model)
-    fallback = if kind == :tts, do: ["en-IN"], else: []
-
-    Enum.find_value(preferences || [], fallback, fn tag ->
-      Enum.find_value(locales, fn locale ->
-        if tag == locale or tag <> "-IN" == locale, do: [locale]
-      end)
-    end)
-  end
-
-  def resolve(preferences, kind, "soniox", model)
-      when {kind, model} in [{:stt, "stt-rt-v6"}, {:tts, "tts-rt-v2"}] do
-    %{values: values, multiple: multiple} = ModelLanguages.descriptor(kind, "soniox", model)
-    preferences = Enum.map(preferences || [], &soniox_language(&1, kind))
-
-    case resolve_supported(preferences, values, multiple) do
-      [] when kind == :tts -> ["en"]
-      codes -> codes
+  # Call-wide preferences pin the model before filtering the languages.
+  defp pinned_model(:stt, provider, model) do
+    case Offerings.for_selection(:stt, provider, model) do
+      {:ok, offer} -> offer.id
+      _ -> model
     end
   end
 
-  def resolve(preferences, _, _, _) when preferences in [nil, []], do: []
+  defp pinned_model(_, _, model), do: model
 
-  def resolve(preferences, :stt, "deepgram", model) do
-    case Vxpipe.Providers.Deepgram.Recognition.offering(model) do
-      {:ok, offer} -> Vxpipe.CallEngine.Speech.STTOffering.hints(offer, preferences)
+  defp resolve_selection(preferences, :tts, provider, model, options) do
+    case Offerings.resolve(:tts, provider, model) do
+      {:ok, %Offering{} = offer} -> Offering.hints(offer, preferences, options)
+      _ -> resolve(preferences, :tts, provider, model)
+    end
+  end
+
+  defp resolve_selection(preferences, kind, provider, model, _options),
+    do: resolve(preferences, kind, provider, model)
+
+  def resolve(preferences, kind, _, _) when preferences in [nil, []] and kind != :tts, do: []
+
+  def resolve(preferences, kind, provider, model) do
+    case language_offering(kind, provider, model) do
+      {:ok, %Offering{} = offer} -> Offering.hints(offer, preferences)
+      {:ok, %STTOffering{} = offer} -> STTOffering.hints(offer, preferences)
       _ -> []
     end
   end
 
-  def resolve(_, :tts, "deepgram", "flux"), do: []
-  # Coda voices each serve one language; hints follow the selected speaker
-  # (default astra/English) instead of assuming English for every voice.
-  def resolve(preferences, :tts, "rime", "coda"),
-    do: RimeSpeakerLanguages.hint(preferences, nil)
+  defp language_offering(:stt, provider, model),
+    do: Offerings.for_selection(:stt, provider, model)
 
-  def resolve(preferences, :stt, "inworld", "inworld/inworld-stt-1" = model) do
-    %{values: values} = ModelLanguages.descriptor(:stt, "inworld", model)
-    resolve_supported(Enum.map(preferences, &mandarin_base/1), values, false)
-  end
+  defp language_offering(kind, provider, model), do: Offerings.resolve(kind, provider, model)
 
-  def resolve(preferences, :stt, provider, model)
-      when {provider, model} in [
-             {"elevenlabs", "scribe_v2_realtime"},
-             {"elevenlabs", "scribe_v3_live"},
-             {"assemblyai", "assemblyai-stt-3-7-realtime-agent"}
-           ] do
-    %{values: values} = ModelLanguages.descriptor(:stt, provider, model)
-
-    preferences
-    |> Enum.map(&mandarin_base/1)
-    |> resolve_supported(values, true)
-  end
-
-  def resolve(preferences, :tts, "fish_audio", "s2.1-pro") do
-    %{values: values} = ModelLanguages.descriptor(:tts, "fish_audio", "s2.1-pro")
-
-    preferences
-    |> Enum.map(fn
-      "cmn" -> "zh"
-      "cmn-" <> region -> "zh-" <> region
-      tag -> tag
+  def indian_locale(preferences, locales) do
+    Enum.find_value(preferences, [], fn tag ->
+      Enum.find_value(locales, fn locale ->
+        if tag == locale or tag <> "-IN" == locale, do: [locale]
+      end)
     end)
-    |> Enum.filter(&(&1 in values))
-    |> Enum.take(1)
-  end
-
-  def resolve(preferences, kind, provider, model) do
-    case ModelLanguages.descriptor(kind, provider, model) do
-      nil ->
-        []
-
-      %{values: values, multiple: multiple} = descriptor ->
-        preferences
-        |> resolve_supported(values, multiple)
-        |> ModelLanguages.limit_hints(descriptor)
-    end
   end
 
   def resolve_supported(preferences, values, multiple) do
@@ -166,31 +119,4 @@ defmodule Vxpipe.CallEngine.Speech.ConversationLanguages do
 
     if multiple, do: codes, else: Enum.take(codes, 1)
   end
-
-  defp soniox_language(tag, kind) do
-    [base | subtags] = String.split(String.downcase(tag), "-")
-    base = if base == "cmn", do: "zh", else: base
-    scripts = Enum.filter(subtags, &(byte_size(&1) == 4))
-
-    case {kind, base} do
-      {:tts, "zh"} ->
-        if Enum.any?(subtags, &(&1 in ["tw", "hk", "mo", "hant"])) or scripts -- ["hans"] != [],
-          do: "",
-          else: base
-
-      {:tts, code} when code in ["sr", "bs"] ->
-        if scripts -- ["latn"] == [], do: base, else: ""
-
-      {:tts, "kk"} ->
-        if scripts -- ["cyrl"] == [], do: base, else: ""
-
-      _ ->
-        base
-    end
-  end
-
-  # These recognizers use zh for Mandarin and a separate yue code for Cantonese.
-  defp mandarin_base("cmn"), do: "zh"
-  defp mandarin_base("cmn-" <> _), do: "zh"
-  defp mandarin_base(tag), do: tag
 end

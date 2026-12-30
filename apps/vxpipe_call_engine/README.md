@@ -343,7 +343,7 @@ flow, invocation, command, or RTVI message.
 implementations used for controlled audio. They encode and decode International Morse tones;
 they do not recognize spoken language, run VAD, or use a hosted API. Register each session under
 its speech setting's closed `:providers` map. Neither direction has a public transport setting.
-The flow selects `%{provider: "morse", model: "morse"}` with optional public signal settings
+The flow selects `%{provider: "morse_code", model: "morse"}` with optional public signal settings
 under `options`; modules never enter flow input.
 
 ```elixir

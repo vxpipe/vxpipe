@@ -76,16 +76,24 @@ defmodule Vxpipe.CallEngine.RoomIncarnationSupervisor do
         live_inspection_child(options) ++
         call_variables_child(options) ++
         call_lifecycle_child(options) ++
-        media_policy_child(options) ++
-        transcript_router_child(options) ++
-        room_mixer_child(options) ++
-        [authority] ++ diagnostic_children ++ recording_children
+        media_children(%{
+          router: transcript_router_child(options),
+          mixer: room_mixer_child(options),
+          policy: media_policy_child(options),
+          owner: authority
+        }) ++ diagnostic_children ++ recording_children
 
     Supervisor.init(children,
       strategy: :one_for_one,
       auto_shutdown: :any_significant
     )
   end
+
+  # RoomAuthority registers both workers with policy. Reverse shutdown must
+  # stop the observer before either worker reports its expected exit.
+  @doc false
+  def media_children(%{router: router, mixer: mixer, policy: policy, owner: owner}),
+    do: router ++ mixer ++ policy ++ [owner]
 
   defp diagnostic_child(options) do
     case Keyword.get(options, :plan) do

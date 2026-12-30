@@ -3,6 +3,18 @@ defmodule Vxpipe.Providers.RegistryTest do
 
   alias Vxpipe.Providers.Registry
 
+  test "speech language feeds are optional provider metadata outside public capability lists" do
+    assert Registry.language_catalog("deepgram") == Vxpipe.Providers.Deepgram.LanguageCatalog
+    assert Registry.language_catalog("elevenlabs") == Vxpipe.Providers.ElevenLabs.LanguageCatalog
+    assert Registry.language_catalog("soniox") == Vxpipe.Providers.Soniox.LanguageCatalog
+
+    for id <- ~w(google morse_code morse_code_api soniox-lookalike) do
+      assert is_nil(Registry.language_catalog(id))
+    end
+
+    for {_, capabilities} <- Registry.catalog(), do: refute(:language_catalog in capabilities)
+  end
+
   test "declares only each provider's supported capabilities" do
     assert {:ok, Vxpipe.Providers.OpenAI.GPTLiveSession} =
              Registry.fetch_capability("openai", :sts)
@@ -131,7 +143,7 @@ defmodule Vxpipe.Providers.RegistryTest do
              "deepgram" => [:credential, :credential_validation, :stt, :tts],
              "google" => [:credential, :credential_validation, :decisions, :llm, :sts, :stt, :tts],
              "jev" => [:credential, :credential_validation, :decisions],
-             "morse" => [:sts, :stt, :tts],
+             "morse_code" => [:sts, :stt, :tts],
              "morse_code_api" => [:credential, :credential_validation, :stt, :tts],
              "openai" => [:credential, :credential_validation, :decisions, :llm, :sts],
              "rime" => [:credential, :credential_validation, :tts],

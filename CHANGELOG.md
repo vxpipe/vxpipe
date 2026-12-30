@@ -22,7 +22,8 @@
   GPT-Live accounts for silence before speech and keeps delayed captions
   with the right reply when their timestamps identify it. Character timing
   from ElevenLabs and Soniox respects punctuation between Arabic and Hindi
-  words. This also applies to Hebrew on Soniox.
+  words. This also applies to Hebrew on Soniox. MiniMax keeps a started word
+  intact even when its subtitles split that word across several timestamps.
 - Run a speech-to-speech agent with Fish Audio Realtime1-Mini, or pair
   Live 3 with your own language model for replies and tools. Both support
   voices from your Fish Audio workspace.
@@ -39,12 +40,29 @@
 - The handbook publishes automatically with stable GitHub releases. Use
   **Actions → Publish documentation → Run workflow** to publish corrections
   between releases without running application CI.
+- Use `morse_code` as the provider for built-in Morse speech in test Flows.
+  The model remains `morse`. Existing Flows open with the new provider ID.
+  Remote speech still uses `morse_code_api`.
 - Configure the language model with `defaults.capabilities.llm` or override it
   for one agent with `participants.<agent>.capabilities.llm`. Provider discovery
   and validation use the same `llm` key.
 
 ### Fixed
 
+- A caller can interrupt a pending lookup without ending the call if the
+  agent restarts after the interrupted turn was already settled.
+- Normal call shutdown no longer reports the room mixer or transcript router
+  as a failed media policy enforcer. Losing either during a call still ends it.
+- Provider failure and first-audio events identify built-in Morse sessions
+  as `morse`. Remote Morse sessions keep the `morse_code_api` label.
+- Recognition failures report the selected provider when a validated
+  conversation cannot reserve its initial speech session.
+- When room audio fails, the connection can start closing immediately even
+  if telemetry or logging is slow.
+- Recognition sessions verify that connection settings match the prepared
+  model and account, even when two tenants use the same key. This covers
+  AssemblyAI, Cartesia, ElevenLabs, Fish Audio, Google, Inworld, Mistral,
+  MorseCode API, Sarvam and Soniox.
 - Vxpipe now acknowledges an incoming hangup that arrives just after call
   admission was cancelled, even while the room is shutting down.
 - Deepgram Flux usage keeps completed audio windows even when local voice
@@ -53,10 +71,11 @@
 - Billing lookups keep the final speech recognition outcome when a session
   ends in the same millisecond it starts or completes a turn.
 - Speech recognition disconnects now identify the selected provider in
-  failure telemetry with voice activity detection on or off. If a recognizer
-  disconnects before audio arrives, both usage records keep the request ID
-  it supplied at connection. Recovery now reports a disconnected recognizer
-  once even when its replacement succeeds.
+  failure telemetry with voice activity detection on or off. If a session
+  ends before audio arrives, both usage records keep the ID the recognizer
+  supplied at connection. This includes ElevenLabs Scribe and the MorseCode
+  API when the caller disconnects or hangs up. Recovery reports a disconnected
+  recognizer once even when its replacement succeeds.
 - With local voice activity detection, an empty result between turns no
   longer adds its duration or request ID to the next turn.
 - Billing skips a speech recognition attempt when the recognizer supplies
