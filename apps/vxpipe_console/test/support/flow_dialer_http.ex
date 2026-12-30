@@ -24,19 +24,26 @@ defmodule Vxpipe.Console.Test.FlowDialerHTTP do
   end
 
   def use_identity do
-    dependencies = Application.get_env(:vxpipe_identity, :dependencies)
+    configure(:vxpipe_console, :user_identity_backend, Vxpipe.Console.UserIdentity)
 
-    on_exit(fn ->
-      if dependencies,
-        do: Application.put_env(:vxpipe_identity, :dependencies, dependencies),
-        else: Application.delete_env(:vxpipe_identity, :dependencies)
-    end)
-
-    Application.put_env(:vxpipe_identity, :dependencies, %{
+    configure(:vxpipe_identity, :dependencies, %{
       users: IdentityUserStore,
       roles: IdentityRoleStore,
       sessions: IdentitySessionStore
     })
+  end
+
+  defp configure(app, key, value) do
+    previous = Application.fetch_env(app, key)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, original} -> Application.put_env(app, key, original)
+        :error -> Application.delete_env(app, key)
+      end
+    end)
+
+    Application.put_env(app, key, value)
   end
 
   def endpoint(ctx, operation),

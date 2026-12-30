@@ -121,7 +121,7 @@ defmodule Vxpipe.Console.Test.SavedMCPRuntimeCase do
   def configure_admission(options) do
     mount = Endpoint.config(:gateway_mount)
     original = Application.fetch_env!(:vxpipe_call_engine, Vxpipe.CallEngine.Application)
-    identity = Application.get_env(:vxpipe_console, :user_identity_backend)
+    identity = Application.fetch_env(:vxpipe_console, :user_identity_backend)
 
     runtime =
       original
@@ -169,7 +169,11 @@ defmodule Vxpipe.Console.Test.SavedMCPRuntimeCase do
     on_exit(fn ->
       Phoenix.Config.put(Endpoint, :gateway_mount, mount)
       Application.put_env(:vxpipe_call_engine, Vxpipe.CallEngine.Application, original)
-      Application.put_env(:vxpipe_console, :user_identity_backend, identity)
+
+      case identity do
+        {:ok, backend} -> Application.put_env(:vxpipe_console, :user_identity_backend, backend)
+        :error -> Application.delete_env(:vxpipe_console, :user_identity_backend)
+      end
     end)
   end
 
