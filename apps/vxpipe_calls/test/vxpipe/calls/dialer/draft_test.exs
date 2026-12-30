@@ -61,6 +61,45 @@ defmodule Vxpipe.Calls.Dialer.DraftTest do
     %{actor: actor, tenant: tenant.key, id: saved.flow_id, options: options, source: source}
   end
 
+  test "an issue added without a new revision invalidates a check during preparation", ctx do
+    {_, repository} = ctx.options[:flow_repository]
+
+    options =
+      Keyword.put(ctx.options, :call_id_generator, fn ->
+        assert :ok =
+                 TestMemoryRepository.update_validation_errors(
+                   repository,
+                   ctx.tenant,
+                   ctx.id,
+                   1,
+                   [%{"code" => "invalid"}]
+                 )
+
+        PublicId.uuid()
+      end)
+
+    assert {:error, :invalid_draft} = Draft.check(ctx.actor, ctx.tenant, ctx.id, 1, options)
+  end
+
+  test "a draft superseded during readiness checks is stale before microphone permission", ctx do
+    assert {:error, :stale_revision} =
+             Draft.check(ctx.actor, ctx.tenant, ctx.id, 1, save_during_compilation(ctx))
+  end
+
+  test "a draft superseded during admission cannot produce a private call", ctx do
+    assert {:ok, check} = Draft.check(ctx.actor, ctx.tenant, ctx.id, 1, ctx.options)
+    assert {:error, :stale_revision} = Draft.build(ctx.actor, check, save_during_compilation(ctx))
+  end
+
+  defp save_during_compilation(ctx) do
+    Keyword.put(ctx.options, :call_id_generator, fn ->
+      assert {:ok, %{revision: 2}} =
+               Flows.save(ctx.tenant, ctx.source, Keyword.put(ctx.options, :flow_id, ctx.id))
+
+      PublicId.uuid()
+    end)
+  end
+
   test "an editor checks a clean unpublished draft, revalidates it and keeps its limits", ctx do
     assert {:ok, check} = Draft.check(ctx.actor, ctx.tenant, ctx.id, 1, ctx.options)
     assert {:ok, call} = Draft.build(ctx.actor, check, ctx.options)

@@ -55,6 +55,19 @@ defmodule Vxpipe.Calls.FlowPreviewTest do
     %{actor: actor, tenant: tenant.key, id: saved.flow_id, options: options, source: source}
   end
 
+  test "an isolated draft replaced during compilation cannot reach the diagnostic room", ctx do
+    options =
+      Keyword.put(ctx.options, :call_id_generator, fn ->
+        assert {:ok, %{revision: 2}} =
+                 Flows.save(ctx.tenant, ctx.source, Keyword.put(ctx.options, :flow_id, ctx.id))
+
+        Vxpipe.Calls.PublicId.uuid()
+      end)
+
+    assert {:error, :stale_revision} =
+             FlowPreview.prepare(ctx.actor, ctx.tenant, ctx.id, 1, options)
+  end
+
   test "isolates a saved revision without publishing or allocating normal admission", ctx do
     assert {:ok, preview} = FlowPreview.prepare(ctx.actor, ctx.tenant, ctx.id, 1, ctx.options)
     assert preview.plan.diagnostic

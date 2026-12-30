@@ -37,6 +37,32 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
     [tenant: tenant, options: options]
   end
 
+  test "draft checks read the newest saved revision, even if it is invalid or unpublished", c do
+    tenant = c.tenant.key
+    assert {:ok, first} = Flows.save(tenant, flow_input(), c.options)
+    id = first.flow_id
+    assert {:ok, _} = Flows.publish(tenant, id, first.revision, c.options)
+    assert {:error, :not_found} = FlowStore.latest_draft(Repo, "other-tenant", id)
+
+    incomplete = update_in(flow_input(), [:defaults, :capabilities], &Map.delete(&1, :llm))
+    assert {:ok, saved} = Flows.save(tenant, incomplete, Keyword.put(c.options, :flow_id, id))
+    assert saved.validation_errors != []
+    assert {:ok, head} = FlowStore.latest_draft(Repo, tenant, id)
+
+    assert head ==
+             Map.take(saved, [
+               :tenant_key,
+               :flow_id,
+               :revision,
+               :source_digest,
+               :validation_errors
+             ])
+
+    assert :ok = FlowStore.update_validation_errors(Repo, tenant, id, 2, [])
+    assert {:ok, refreshed} = FlowStore.latest_draft(Repo, tenant, id)
+    assert refreshed == %{head | validation_errors: []}
+  end
+
   test "publication preview, list and write agree for identical web and phone revisions",
        %{tenant: tenant, options: options} do
     alias Vxpipe.Persistence.{AdminStore, FlowPublications}
