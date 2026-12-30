@@ -60,6 +60,45 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
              context.destination.participant_id
   end
 
+  @tag :coordinator_handoff
+  test "retirement tolerates a replacement speech actor whose input is not ready yet" do
+    ctx = room("test:scripted")
+    # Capture the state between replacement and its asynchronous ready notice.
+    state =
+      :sys.replace_state(ctx.authority, fn state ->
+        connection = Map.fetch!(state.connections, ctx.command.connection_id)
+
+        state
+        |> RoomAuthority.SpeechToSpeech.stop()
+        |> RoomAuthority.SpeechToSpeech.maybe_start(connection)
+      end)
+
+    refute Map.has_key?(state.speech_to_speech_capability, :ingress)
+
+    {agent, activation, source} = RoomAuthority.active_participant(state)
+    owner = Map.fetch!(state.participant_supervisors, agent.participant_id)
+
+    request = %{
+      source_participant_id: agent.participant_id,
+      source_activation_id: activation,
+      source_capability: source,
+      tool_call_id: nil
+    }
+
+    entry = %{participant_id: agent.participant_id, participant_supervisor: owner}
+
+    retained =
+      RoomAuthority.ParticipantTransfer.RetiringSpeechSource.retain(
+        %{state | pending_agent_teardowns: %{source => entry}},
+        request,
+        :detach
+      )
+
+    assert is_nil(retained.speech_to_speech_capability)
+    assert is_nil(retained.speech_to_speech_runtime)
+    assert Map.has_key?(retained.pending_agent_teardowns, source)
+  end
+
   test "a transferred speech-to-speech agent hears and answers the original caller" do
     context = room(%{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}})
     destination = context.destination.participant_id
@@ -185,7 +224,97 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     assert_receive {:test_audio_output, _, %{audio_scope: :conversation}}, 2000
   end
 
-  defp transfer_to_live do
+  for recipient <- [:speech, :text, :interrupted] do
+    @tag :coordinator_handoff
+    test "a Live 3 coordinator hands off the caller across #{recipient} transfer" do
+      verify_coordinator_handoff(unquote(recipient))
+    end
+  end
+
+  defp verify_coordinator_handoff(recipient) do
+    models =
+      case recipient do
+        :speech ->
+          %{speech_to_speech: %{provider: "morse_code", model: "morse-duplex"}}
+
+        kind when kind in [:text, :interrupted] ->
+          %{
+            llm: %{provider: "fixture", model: "test:scripted"},
+            text_to_speech: %{provider: "morse_code", model: "morse"}
+          }
+      end
+
+    {ctx, task, wire} =
+      transfer_to_live(
+        onward?: true,
+        onward_models: models,
+        caller_stt?: true,
+        transcript_policy: :selected,
+        privacy_participant?: true,
+        media_policy: %{record_audio: true}
+      )
+
+    Wire.ready(wire)
+    assert {:ok, %{"destination" => "billing"}} = Task.await(task, 5_000)
+    complete_agent_transfer(ctx)
+
+    state = :sys.get_state(ctx.authority)
+    {agent, activation, coordinator} = RoomAuthority.active_participant(state)
+    assert agent.participant_id == ctx.destination.participant_id
+    actor = state.speech_to_speech_capability.pid
+    refute actor == coordinator
+    monitor = Process.monitor(actor)
+
+    if recipient == :interrupted do
+      # Preserve the coordinator and runtime across loss of its speech binding.
+      stopped = :sys.replace_state(ctx.authority, &RoomAuthority.SpeechToSpeech.stop/1)
+      assert is_nil(stopped.speech_to_speech_capability)
+      assert stopped.speech_to_speech_runtime.participant_id == agent.participant_id
+    end
+
+    destination = Map.fetch!(ctx.plan.participants, "support")
+
+    next =
+      %{
+        ctx
+        | agent: %{agent | activation_id: activation},
+          capability: coordinator,
+          destination: destination
+      }
+      |> Map.merge(%{from_key: "billing", to_key: "support"})
+
+    assert {:ok, %{"destination" => "support"}} = Task.await(transfer(next), 5_000)
+    complete_agent_transfer(next)
+    assert_receive {:DOWN, ^monitor, :process, ^actor, _}, 5_000
+    current = :sys.get_state(ctx.authority)
+    policy = CallEngine.MediaPolicy.Authority.snapshot(current.media_policy_authority)
+    assert MapSet.member?(policy.present_participant_ids, destination.participant_id)
+    refute Map.has_key?(current.pending_agent_teardowns, coordinator)
+
+    assert {:ok, updated} =
+             CallEngine.MediaPolicy.Authority.admit(
+               current.media_policy_authority,
+               ctx.plan.participants["privacy"].participant_id
+             )
+
+    assert updated.revision > policy.revision
+    refute updated.effective.record_audio
+
+    if recipient == :speech do
+      id = destination.participant_id
+      speak_to_destination(ctx, id)
+
+      assert_receive {:vxpipe_event, %CallEngine.Event.AgentSpeechStarted{participant_id: ^id}},
+                     5_000
+    else
+      assert is_nil(current.speech_to_speech_runtime)
+      send_caller_word(ctx, nil)
+      assert_receive {:test_agent_runtime_stream, _, request}, 2000
+      assert List.last(request.messages).content =~ "HI"
+    end
+  end
+
+  defp transfer_to_live(options \\ []) do
     bindings = %{{@tenant, "fish_audio", "default"} => %{"api_key" => "test-only"}}
 
     context =
@@ -194,7 +323,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
           speech_to_speech: %{provider: "fish_audio", model: "live-3"},
           llm: %{provider: "fixture", model: "test:scripted"}
         },
-        credential_source: {TestTenantCredentialSource, {:await, self(), bindings}}
+        [credential_source: {TestTenantCredentialSource, {:await, self(), bindings}}] ++ options
       )
 
     task = transfer(context)
@@ -569,6 +698,136 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     end
   end
 
+  @tag :retiring_routing
+  test "losing the outgoing speech actor during arm cannot revive it on release" do
+    ctx = plain_destination()
+    task = transfer(ctx)
+    assert_receive {:test_sts_source_hold, peer, hold}, 1_000
+    acknowledge_hold(peer, hold)
+    assert_receive {:test_sts_source_arm, ^peer, arm}, 4_000
+
+    source = ctx.capability
+    monitor = Process.monitor(source)
+    :ok = ParticipantCapabilitySupervisor.stop_speech_to_speech(source)
+    assert_receive {:DOWN, ^monitor, :process, ^source, _}, 2_000
+    _ = :sys.get_state(ctx.authority)
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert {:ok, %{"destination" => "billing"}} = Task.await(task, 4_000)
+
+    state = :sys.get_state(ctx.authority)
+    refute Map.has_key?(state.pending_agent_teardowns, source)
+    refute Map.has_key?(state.participant_supervisors, ctx.agent.participant_id)
+    assert is_nil(state.speech_to_speech_runtime)
+    send_caller_word(ctx, arm.active_epoch)
+    assert_receive {:test_agent_runtime_stream, _, request}, 2_000
+    assert List.last(request.messages).content =~ "HI"
+  end
+
+  defp plain_destination do
+    morse_room(
+      %{
+        llm: %{provider: "fixture", model: "test:scripted"},
+        text_to_speech: %{provider: "morse_code", model: "morse"}
+      },
+      source_control?: true,
+      transcript_policy: :selected
+    )
+  end
+
+  defp assert_retained_tool(ctx, state) do
+    source = ctx.capability
+    retiring = Map.fetch!(state.pending_agent_teardowns, source)
+
+    assert retiring.completion_bridge ==
+             CallEngine.Capability.SpeechToSpeech.Tree.tool_completions(source)
+
+    assert retiring.activation_id == ctx.agent.activation_id
+    assert is_nil(state.speech_to_speech_capability)
+    assert is_nil(state.speech_to_speech_runtime)
+    assert %{held?: true, input_epoch: nil} = :sys.get_state(source)
+
+    assert {:error, :speech_to_speech_unavailable} =
+             CallEngine.speech_to_speech_input_configuration(
+               TestTransferConnection.attachment(ctx.command)
+             )
+  end
+
+  @tag :retiring_routing
+  test "an ordinary agent hears the caller while a transfer tool still awaits acknowledgement" do
+    ctx = plain_destination()
+    source = ctx.capability
+    monitor = Process.monitor(source)
+    bridge = CallEngine.Capability.SpeechToSpeech.Tree.tool_completions(source)
+    :ok = :sys.suspend(bridge)
+
+    try do
+      assert :ok =
+               CallEngine.Capability.SpeechToSpeech.push_text(
+                 source,
+                 ~s(TOOL transfer {"destination":"billing"})
+               )
+
+      assert_receive {:test_sts_source_hold, peer, hold}, 1_000
+      acknowledge_hold(peer, hold)
+      assert_receive {:test_sts_source_arm, ^peer, arm}, 4_000
+      :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+      assert_receive {:vxpipe_event, %CallEngine.Event.ToolCallCompleted{name: "transfer"}}, 5_000
+      state = :sys.get_state(ctx.authority)
+      assert state.text_capability.participant_id == ctx.destination.participant_id
+      assert_retained_tool(ctx, state)
+      send_caller_word(ctx, arm.active_epoch)
+
+      assert_receive {:vxpipe_event,
+                      %CallEngine.Event.ParticipantTranscription{final: true, text: "HI"}},
+                     2_000
+
+      assert_receive {:test_agent_runtime_stream, _, request}, 2_000
+      assert List.last(request.messages).content =~ "HI"
+      refute_received {:DOWN, ^monitor, :process, ^source, _}
+    after
+      :sys.resume(bridge)
+    end
+
+    assert_receive {:DOWN, ^monitor, :process, ^source, _}, 5_000
+    refute Map.has_key?(:sys.get_state(ctx.authority).pending_agent_teardowns, source)
+  end
+
+  defp send_caller_word(ctx, epoch) do
+    attachment = TestTransferConnection.attachment(ctx.command)
+    assert {:ok, config} = CallEngine.Provider.MorseCode.Config.new()
+    assert {:ok, pcm} = CallEngine.Provider.MorseCode.Encoder.encode(config, "HI")
+
+    frame = %CallEngine.Media.AudioFrame{
+      tenant_id: ctx.command.tenant_id,
+      room_id: ctx.command.room_id,
+      incarnation_id: ctx.command.incarnation_id,
+      participant_id: ctx.command.participant_id,
+      connection_id: ctx.command.connection_id,
+      track_id: "microphone",
+      codec: :linear16,
+      sample_rate: 16_000,
+      channels: 1,
+      sequence_number: 1,
+      timestamp: 160,
+      source_epoch: epoch,
+      payload: pcm,
+      received_at: System.monotonic_time(:millisecond)
+    }
+
+    assert :ok =
+             TestTransferConnection.run(ctx.command, fn ->
+               CallEngine.push_audio(attachment, frame)
+             end)
+  end
+
+  defp complete_agent_transfer(ctx) do
+    send(
+      ctx.authority,
+      {:vxpipe_platform_effect, ctx.capability, transfer_context(ctx),
+       :participant_transfer_committed}
+    )
+  end
+
   defp verify_required_recognizer(observed?) do
     ctx =
       morse_room(
@@ -849,6 +1108,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     provider_monitor = Process.monitor(provider)
     capability_monitor = Process.monitor(capability)
     wire = context.wire
+    wire_monitor = Process.monitor(wire)
 
     push_caller_audio(context)
     deliver_transfer(context.wire)
@@ -865,21 +1125,16 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
       "client_event_id" => event_id
     })
 
-    assert_receive {:test_gpt_live_control, ^wire,
-                    %{"type" => "session.input_audio.unmute", "event_id" => unmute_id}},
-                   5_000
-
-    TestGPTLiveTransport.deliver_sync(wire, %{
-      "type" => "session.input_audio.unmuted",
-      "client_event_id" => unmute_id
-    })
-
     assert_receive {:vxpipe_event, %Vxpipe.CallEngine.Event.ToolCallCompleted{name: "transfer"}},
                    5_000
 
     assert_receive {:DOWN, ^provider_monitor, :process, ^provider, _}, 5_000
     assert_receive {:DOWN, ^capability_monitor, :process, ^capability, _}, 5_000
-    _ = :sys.get_state(authority)
+    assert_receive {:DOWN, ^wire_monitor, :process, ^wire, _}, 5_000
+    refute_received {:test_gpt_live_control, ^wire, %{"type" => "session.input_audio.unmute"}}
+
+    assert :sys.get_state(authority).text_capability.participant_id ==
+             context.destination.participant_id
   end
 
   test "interrupting GPT-Live during retained silence publishes and reseeds no words" do
@@ -1089,26 +1344,28 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
   end
 
   defp transfer(context, origin \\ nil) do
+    prefix = if Map.has_key?(context, :to_key), do: "onward-transfer", else: "sts-transfer"
+
     request = %Request{
       request_origin: origin,
       tenant_id: context.plan.tenant_id,
       room_id: context.plan.room_id,
       incarnation_id: context.opened.incarnation_id,
-      source_flow_key: "assistant",
+      source_flow_key: Map.get(context, :from_key, "assistant"),
       source_participant_id: context.agent.participant_id,
       source_activation_id: context.agent.activation_id,
       source_capability: context.capability,
       caller_participant_id: context.caller.participant_id,
       connection_id: context.command.connection_id,
-      command_id: "sts-transfer-command",
-      correlation_id: "sts-transfer-turn",
-      tool_call_id: "sts-transfer-tool",
-      destination_flow_key: "billing",
+      command_id: "#{prefix}-command",
+      correlation_id: "#{prefix}-turn",
+      tool_call_id: "#{prefix}-tool",
+      destination_flow_key: Map.get(context, :to_key, "billing"),
       destination_participant_id: context.destination.participant_id,
       reason: nil
     }
 
-    supervisor = start_supervised!({Task.Supervisor, []})
+    supervisor = start_supervised!({Task.Supervisor, []}, id: make_ref())
     Task.Supervisor.async(supervisor, fn -> RoomAuthority.transfer(request) end)
   end
 

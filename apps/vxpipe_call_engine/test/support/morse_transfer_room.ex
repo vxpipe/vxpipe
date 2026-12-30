@@ -59,6 +59,42 @@ defmodule Vxpipe.CallEngine.TestMorseTransferRoom do
       }
     }
 
+    source =
+      if Keyword.get(options, :privacy_participant?, false) do
+        put_in(source, [:participants, "privacy"], %{
+          type: "human",
+          connection: %{service: "web", mode: "receive", admission: "start_call"},
+          capabilities: %{},
+          while_present: %{record_audio: false}
+        })
+      else
+        source
+      end
+
+    source =
+      if Keyword.get(options, :onward?, false) do
+        models = Keyword.get(options, :onward_models, destination_capabilities)
+        type = if Map.has_key?(models, :speech_to_speech), do: "speech_to_speech", else: "llm"
+
+        next = %{
+          source.participants["billing"]
+          | while_present: %{record_audio: false},
+            capabilities: models,
+            model_type: type
+        }
+
+        next =
+          if Keyword.get(options, :rollback?, false),
+            do: put_in(next, [:capabilities, :llm, :model], "test:unavailable"),
+            else: next
+
+        source
+        |> put_in([:participants, "billing", :transfers], ["support"])
+        |> put_in([:participants, "support"], next)
+      else
+        source
+      end
+
     source = Map.put(source, :media_policy, Keyword.get(options, :media_policy, %{}))
     assert {:ok, spec} = Flow.new(source, resource_id: "sts-transfer", revision: 1)
 

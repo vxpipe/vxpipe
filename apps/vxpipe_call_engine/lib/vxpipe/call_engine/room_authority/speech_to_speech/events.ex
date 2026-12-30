@@ -1,5 +1,7 @@
 defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Events do
   @moduledoc false
+  require Logger
+
   alias Vxpipe.CallEngine.RoomAuthority.{CallerIdle, EndCall, SpeechToSpeech, StartupReadiness}
   alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.ToolStartup
 
@@ -168,7 +170,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Events do
            bridge,
            lease
          ) do
-      {:ok, capability, participant} ->
+      {:retire, result, capability, participant} ->
+        if match?({:error, _}, result) do
+          Logger.warning("Could not acknowledge the retired speech agent's transfer result",
+            reason: elem(result, 1)
+          )
+        end
+
         {:noreply,
          Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.retire_source(
            state,

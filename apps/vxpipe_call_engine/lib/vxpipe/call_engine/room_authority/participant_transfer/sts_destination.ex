@@ -147,7 +147,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.STSDestination do
 
   def activate(state, %{ready?: true} = staged) do
     with {:ok, snapshot} <- current_connection_policy(state, staged),
-         :ok <- enable_cutover(state, staged),
+         {:ok, state} <- enable_cutover(state, staged),
          :ok <- STSInputHandle.select(staged.input_handle, staged.ingress) do
       Process.demonitor(staged.monitor, [:flush])
 
@@ -200,7 +200,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.STSDestination do
         )
 
       nil ->
-        :ok
+        {:ok, state}
     end
   end
 

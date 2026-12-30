@@ -5,19 +5,21 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
   alias Vxpipe.CallEngine.Media.Ingress
   alias Vxpipe.CallEngine.RoomAuthority.State
 
-  @spec enable_source_cutover(State.t(), String.t(), pid(), pid()) :: :ok | {:error, term()}
-  def enable_source_cutover(%State{speech_to_speech_runtime: nil}, _id, _capability, _ingress),
-    do: :ok
-
-  def enable_source_cutover(%State{} = state, connection_id, capability, ingress)
-      when is_binary(connection_id) and is_pid(ingress) do
-    case selected_source(state, connection_id) do
-      {:ok, %{source_control?: true}, _agent} ->
+  @spec enable_source_cutover(State.t(), String.t(), pid(), pid()) ::
+          {:ok, State.t()} | {:error, term()}
+  def enable_source_cutover(%State{} = state, id, capability, ingress) do
+    case selected_source(state, id) do
+      {:ok, %{source_control?: true} = connection, _agent}
+      when not is_nil(state.speech_to_speech_runtime) or connection.controlled_stt? == true ->
         with :ok <- SpeechToText.enable_source_cutover(capability),
-             do: Ingress.enable_source_cutover(ingress)
+             :ok <- Ingress.enable_source_cutover(ingress) do
+          # Control belongs to the attachment. A later transfer can replace
+          # the recognizer without changing who owns the microphone.
+          {:ok, put_in(state.connections[id], Map.put(connection, :controlled_stt?, true))}
+        end
 
       _not_selected ->
-        :ok
+        {:ok, state}
     end
   end
 
@@ -59,7 +61,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
            Map.get(state.connections, connection_id),
          true <- source == caller.participant_id,
          true <-
-           is_binary(agent) or
+           is_binary(agent) or Map.get(connection, :controlled_stt?, false) or
              match?(%{reporting_only?: true}, Map.get(state.speech_to_text_runtime, source)) do
       {:ok, connection, agent}
     else

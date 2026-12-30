@@ -31,6 +31,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanCommitter do
     enforcers = destination_enforcers(pending.preparation) ++ enforcers
 
     with :ok <- validate_private_participant(ready.participant),
+         {:ok, supervisor} <-
+           Map.fetch(state.participant_supervisors, pending.request.source_participant_id),
          {:ok, snapshot} <-
            Authority.commit_candidate(
              state.media_policy_authority,
@@ -45,6 +47,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanCommitter do
              }
            ) do
       with {:ok, state} <- commit_participant(snapshot, pending, ready, state) do
+        state = retain_source(state, pending.request, supervisor)
         activate_speech(pending, state)
       end
     else
@@ -70,13 +73,22 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanCommitter do
 
   defp destination_enforcers(_preparation), do: []
 
+  # Both destinations have committed at this point. A source may go down
+  # while media is being armed. Never recreate the teardown at release.
+  defp retain_source(state, request, supervisor) do
+    source = %{participant_id: request.source_participant_id, participant_supervisor: supervisor}
+    teardowns = Map.put(state.pending_agent_teardowns, request.source_capability, source)
+    %{state | pending_agent_teardowns: teardowns}
+  end
+
   defp activate_speech(%{preparation: %Preparation{speech_to_speech: staged}} = pending, state)
        when not is_nil(staged) do
-    state = RetiringSpeechSource.retain(state, pending.request)
+    state = RetiringSpeechSource.retain(state, pending.request, :replace)
     STSDestination.activate(state, staged)
   end
 
-  defp activate_speech(_pending, state), do: {:ok, state}
+  defp activate_speech(pending, state),
+    do: {:ok, RetiringSpeechSource.retain(state, pending.request, :detach)}
 
   defp validate_private_participant(preparation) do
     participant = preparation.snapshot
@@ -118,7 +130,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanCommitter do
     request = pending.request
     preparation = pending.preparation
     source_tts = state.text_to_speech_capability
-    supervisor = Map.fetch!(state.participant_supervisors, request.source_participant_id)
 
     state =
       if Map.has_key?(pending.handoff, :source_token),
@@ -138,11 +149,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanCommitter do
         pending_participant_transfer: nil,
         held_participant_ids: MapSet.new(),
         first_message: FirstMessage.completed(request.caller_participant_id),
-        pending_agent_teardowns:
-          Map.put(state.pending_agent_teardowns, request.source_capability, %{
-            participant_id: request.source_participant_id,
-            participant_supervisor: supervisor
-          }),
         speech_to_text_runtime:
           Map.put(
             state.speech_to_text_runtime,

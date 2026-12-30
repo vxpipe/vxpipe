@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- A new agent can hear the caller while the previous speech agent finishes
+  its transfer. Calls stay connected when the previous agent shuts down.
 - Callers can keep speaking to a speech agent when recording permissions
   change or the last transcript recipient leaves.
 - Transfers to staff and agents now wait for the caller's microphone to
