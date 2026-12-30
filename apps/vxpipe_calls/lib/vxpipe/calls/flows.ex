@@ -192,9 +192,13 @@ defmodule Vxpipe.Calls.Flows do
     with :ok <- telephony_scope(scope),
          true <- is_binary(service) and byte_size(service) > 0,
          true <- is_binary(number) and byte_size(number) > 0,
-         {:ok, repository} <- Repositories.fetch(options, :flow_repository) do
-      Repositories.call(repository, :resolve_telephony_route, [scope, service, number])
+         {:ok, repository} <- Repositories.fetch(options, :flow_repository),
+         {:tenant, tenant} = scope,
+         {:ok, %{tenant_key: ^tenant, service: ^service, number: ^number} = route} <-
+           Repositories.call(repository, :resolve_telephony_route, [scope, service, number]) do
+      {:ok, route}
     else
+      {:ok, _mismatch} -> {:error, :route_unavailable}
       false -> {:error, :invalid_telephony_route}
       {:error, _reason} = error -> error
     end

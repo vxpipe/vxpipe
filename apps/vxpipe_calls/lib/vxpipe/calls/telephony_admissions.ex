@@ -27,6 +27,7 @@ defmodule Vxpipe.Calls.TelephonyAdmissions do
          key = route_key(event.provider, event.provider_connection_id, event.to),
          {:ok, event} <- normalize_destination(service, event),
          {:ok, route, revision} <- publication(scope, service, key, options),
+         :ok <- PublishedFlow.expected_version(revision, options),
          {:ok, call} <- PreparedCallFactory.build_published(revision, %{}, :telephony, options),
          :ok <- entry_caller(route.participant_ref, call.entry_caller),
          :ok <-
@@ -96,10 +97,7 @@ defmodule Vxpipe.Calls.TelephonyAdmissions do
         Keyword.has_key?(options, :expected_flow_publication_version)
       )
 
-    with {:ok, route} <- Flows.resolve_telephony_route(scope, service, key, options),
-         true <-
-           scope == {:tenant, route.tenant_key} and route.service == service and
-             route.number == key do
+    with {:ok, route} <- Flows.resolve_telephony_route(scope, service, key, options) do
       case PublishedFlow.for_route(route, options) do
         {:ok, revision} ->
           {:ok, route, revision}
@@ -110,9 +108,6 @@ defmodule Vxpipe.Calls.TelephonyAdmissions do
         error ->
           error
       end
-    else
-      false -> {:error, :route_unavailable}
-      error -> error
     end
   end
 

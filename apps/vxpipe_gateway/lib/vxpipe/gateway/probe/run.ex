@@ -127,6 +127,7 @@ defmodule Vxpipe.Gateway.Probe.Run do
       Keyword.merge(options,
         diagnostic_profile: state.profile,
         probe_actor: state.actor,
+        expected_flow_publication_version: state.flow_publication_version,
         call_id_generator: fn -> scope.call_id end
       )
 
@@ -250,6 +251,7 @@ defmodule Vxpipe.Gateway.Probe.Run do
     key = {:nonce, state.actor.tenant_key, state.profile["participant"], Grant.digest(nonce)}
 
     with {:ok, call} <- Calls.ProbeReservation.preview(state.actor, state.profile, opts),
+         version when is_integer(version) and version > 0 <- call.flow_publication_version,
          {:ok, _} <- Registry.register(@registry, key, nil) do
       {:ok, call, nil, nonce}
     end
@@ -293,6 +295,7 @@ defmodule Vxpipe.Gateway.Probe.Run do
       digest: Grant.digest(secret),
       token: token && token.id,
       plan: call.plan_digest,
+      flow_publication_version: call.flow_publication_version,
       scope: scope,
       cap: cap,
       lease: min(now() + state.profile["lease_ms"], cap),
