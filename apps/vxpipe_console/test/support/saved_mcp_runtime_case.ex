@@ -50,10 +50,17 @@ defmodule Vxpipe.Console.Test.SavedMCPRuntimeCase do
 
     context = [repo: Repo, keyring: keyring]
 
+    {descriptor, invoke, tool_state} =
+      case Map.get(test, :wire_tool) do
+        nil -> {tool("lookup_customer"), nil, nil}
+        fixture -> fixture.wire_tool()
+      end
+
     server =
       start_supervised!(
         {RemoteMCPWireServer,
          owner: self(),
+         wire_tool: if(invoke, do: {descriptor, invoke}),
          authorization: "Bearer " <> @token,
          headers: [{"x-workspace", @header}],
          hold_stream: Map.get(test, :hold_mcp_stream, false),
@@ -88,7 +95,7 @@ defmodule Vxpipe.Console.Test.SavedMCPRuntimeCase do
       endpoint_identity: endpoint,
       server_name: "Records",
       auth_method: "bearer",
-      catalog: [tool("lookup_customer")]
+      catalog: [descriptor]
     }
 
     {:ok, connection} =
@@ -106,7 +113,8 @@ defmodule Vxpipe.Console.Test.SavedMCPRuntimeCase do
       options: options,
       context: context,
       connection: connection,
-      attributes: attributes
+      attributes: attributes,
+      tool_state: tool_state
     }
   end
 

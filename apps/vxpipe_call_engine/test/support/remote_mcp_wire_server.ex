@@ -17,6 +17,7 @@ defmodule Vxpipe.CallEngine.RemoteMCPWireServer do
       hold_invocation: Keyword.get(options, :hold_invocation, false),
       hold_initialization: Keyword.get(options, :hold_initialization, false),
       owner: owner,
+      wire_tool: Keyword.get(options, :wire_tool),
       redirect_to: Keyword.get(options, :redirect_to),
       request_label: Keyword.get(options, :request_label),
       session_id: "wire-session-#{System.unique_integer([:positive, :monotonic])}"
@@ -75,11 +76,13 @@ defmodule Vxpipe.CallEngine.RemoteMCPWireServer do
   end
 
   def call(%{method: "DELETE"} = conn, state) do
-    send(state.owner, {:remote_mcp_wire_delete, get_req_header(conn, "mcp-session-id")})
+    sessions = get_req_header(conn, "mcp-session-id")
+    send(state.owner, {:remote_mcp_wire_delete, sessions})
 
     if authorized?(conn, state.authorization) and
          Enum.all?(state.headers, fn {name, value} -> get_req_header(conn, name) == [value] end) do
-      release_sessions(state.session_capacity, get_req_header(conn, "mcp-session-id"))
+      release_sessions(state.session_capacity, sessions)
+      send(state.owner, {:remote_mcp_wire_deleted, sessions})
       send_resp(conn, 200, "")
     else
       send_resp(conn, 401, "unauthorized")
@@ -147,7 +150,7 @@ defmodule Vxpipe.CallEngine.RemoteMCPWireServer do
           send(state.owner, :remote_mcp_wire_capacity_rejected)
           send_resp(conn, 429, "session capacity reached")
         else
-          protocol_response(conn, request, session_id)
+          wire_response(conn, request, session_id, state.wire_tool)
         end
       end
     else
@@ -198,7 +201,7 @@ defmodule Vxpipe.CallEngine.RemoteMCPWireServer do
       receive do
         {:release_remote_mcp_wire_invocation, ^reference} ->
           send(owner, {:remote_mcp_wire_invocation_released, reference})
-          protocol_response(conn, request, state.session_id)
+          wire_response(conn, request, state.session_id, state.wire_tool)
 
         {:cancel_remote_mcp_wire_invocation, ^reference} ->
           send_resp(conn, 503, "cancelled")
@@ -214,6 +217,27 @@ defmodule Vxpipe.CallEngine.RemoteMCPWireServer do
     Process.demonitor(monitor, [:flush])
     result
   end
+
+  defp wire_response(conn, %{"method" => "tools/list", "id" => id}, _session, {tool, _}) do
+    json_response(conn, 200, %{"jsonrpc" => "2.0", "id" => id, "result" => %{"tools" => [tool]}})
+  end
+
+  defp wire_response(
+         conn,
+         %{
+           "method" => "tools/call",
+           "id" => id,
+           "params" => %{"name" => name, "arguments" => input}
+         },
+         _session,
+         {%{"name" => name}, invoke}
+       ),
+       do: success(conn, id, invoke.(input))
+
+  defp wire_response(conn, %{"method" => "tools/call"}, _, {_, _}),
+    do: send_resp(conn, 400, "unknown tool")
+
+  defp wire_response(conn, request, session, _), do: protocol_response(conn, request, session)
 
   defp protocol_response(conn, %{"method" => "initialize", "id" => id}, session_id) do
     result = %{
