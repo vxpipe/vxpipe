@@ -98,10 +98,11 @@ defmodule Vxpipe.Calls.CallCreationTest do
   end
 
   test "an internal expected publication rejects a changed revision before claiming a call", c do
-    updated =
-      publish(c.tenant, source(), Keyword.put(c.options, :flow_id, c.published.flow_id))
+    changed = put_in(source(), [:participants, "assistant", :prompt], "Next version.")
+    updated = publish(c.tenant, changed, Keyword.put(c.options, :flow_id, c.published.flow_id))
 
     assert updated.revision == 2
+    assert updated.publication.revision == 2
 
     options =
       Keyword.merge(c.options,
@@ -285,7 +286,11 @@ defmodule Vxpipe.Calls.CallCreationTest do
         {__MODULE__,
          {c.repository,
           fn ->
-            Calls.publish_flow(c.tenant, newer.flow_id, newer.revision, c.options)
+            assert {:ok, unchanged} =
+                     Calls.publish_flow(c.tenant, newer.flow_id, newer.revision, c.options)
+
+            assert unchanged.publication.version == c.published.publication.version
+            assert unchanged.publication.revision == 1
           end}}
       )
 
@@ -293,6 +298,12 @@ defmodule Vxpipe.Calls.CallCreationTest do
              Calls.claim_call(c.actor, c.tenant, c.published.flow_id, %{}, nil, nil, options)
 
     assert call.flow_revision == 1
+
+    changed = put_in(source(), [:participants, "assistant", :prompt], "Next version.")
+    latest = publish(c.tenant, changed, Keyword.put(c.options, :flow_id, newer.flow_id))
+    assert latest.publication.version == c.published.publication.version + 1
+    assert latest.publication.revision == 3
+
     assert {:ok, token} = Calls.issue_call_join_token(c.actor, c.tenant, call.id, nil, c.options)
     assert call.participant_routes[token.participant_key] == call.entry_caller
     assert token.participant_key in Enum.map(c.published.routes, & &1.key)

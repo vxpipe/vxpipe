@@ -573,6 +573,8 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
   test "create, update, historical read and explicit publication use shared immutable revisions",
        ctx do
     session = initialize(ctx.endpoint)
+    saved_at = ~U[2026-01-02 03:04:05Z]
+    published_at = DateTime.add(saved_at, 60, :second)
 
     create =
       invoke(ctx.endpoint, session, 2, "create_flow", %{
@@ -595,8 +597,10 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
 
     updated_source = Map.put(source(), "name", "Updated")
 
+    update_endpoint = put_in(ctx.endpoint, [:call_options, :now], saved_at)
+
     updated =
-      invoke(ctx.endpoint, session, 3, "update_flow", %{
+      invoke(update_endpoint, session, 3, "update_flow", %{
         tenant_key: ctx.tenant.key,
         flow_id: id,
         flow_definition: updated_source
@@ -613,7 +617,17 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
       })
       |> result()
 
+    publication = %{
+      "timezone" => "UTC",
+      "draft_saved_at" => DateTime.to_iso8601(saved_at),
+      "revision" => nil,
+      "version" => nil,
+      "history" => [],
+      "unpublished_changes" => true
+    }
+
     assert read["structuredContent"] == %{
+             "publication" => publication,
              "flow_id" => id,
              "revision" => 1,
              "latest_revision" => 2,
@@ -625,19 +639,32 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
     assert [%{"type" => "text", "text" => text}] = read["content"]
     assert JSON.decode!(text) == read["structuredContent"]
 
+    publish_endpoint = put_in(ctx.endpoint, [:call_options, :now], published_at)
+
     published =
-      invoke(ctx.endpoint, session, 5, "publish_flow_revision", %{
+      invoke(publish_endpoint, session, 5, "publish_flow_revision", %{
         tenant_key: ctx.tenant.key,
         flow_id: id,
         revision: 1
       })
       |> result()
 
+    history = [%{"version" => 1, "published_at" => DateTime.to_iso8601(published_at)}]
+
     assert published["structuredContent"] == %{
+             "publication" => %{
+               publication
+               | "revision" => 1,
+                 "version" => 1,
+                 "history" => history
+             },
              "flow_id" => id,
              "published_revision" => 1,
              "validation_warnings" => []
            }
+
+    assert [%{"type" => "text", "text" => published_text}] = published["content"]
+    assert JSON.decode!(published_text) == published["structuredContent"]
 
     latest =
       invoke(ctx.endpoint, session, 6, "get_flow", %{

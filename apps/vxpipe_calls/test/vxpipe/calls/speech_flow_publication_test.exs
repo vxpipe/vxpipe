@@ -18,6 +18,66 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
     [tenant: tenant, options: options]
   end
 
+  test "a policy change republishes Live 3 once, preserving immutable source and prior routes", %{
+    tenant: tenant,
+    options: options
+  } do
+    {TestMemoryRepository, repo} = options[:flow_repository]
+    input = live_three()
+    assert {:ok, draft} = Flows.save(tenant.key, input, options)
+
+    publish = fn policy ->
+      TestMemoryRepository.publish_revision(
+        repo,
+        tenant.key,
+        draft.flow_id,
+        draft.revision,
+        DateTime.utc_now(),
+        policy
+      )
+    end
+
+    assert {:ok, old} = publish.(:legacy)
+    assert old.publication.version == 1
+    assert old.publication.transcript_policy == nil
+    assert {:ok, selected} = publish.(:selected)
+    assert selected.publication.version == 2
+    assert selected.publication.transcript_policy == "selected"
+    assert selected.publication.transcript_sources["caller"] == "human_stt"
+    assert selected.revision == old.revision
+    assert selected.source_digest == old.source_digest
+    assert Enum.map(selected.routes, & &1.key) == Enum.map(old.routes, & &1.key)
+    assert {:ok, ^selected} = publish.(:selected)
+    assert {:ok, ^selected} = publish.(:legacy)
+
+    assert {:ok, ^selected} =
+             TestMemoryRepository.fetch_published_revision(repo, tenant.key, draft.flow_id)
+
+    assert {:ok, changed} =
+             Flows.save(
+               tenant.key,
+               Map.put(input, :name, "Changed"),
+               Keyword.put(options, :flow_id, draft.flow_id)
+             )
+
+    assert {:error, :publication_downgrade} =
+             TestMemoryRepository.publish_revision(
+               repo,
+               tenant.key,
+               changed.flow_id,
+               changed.revision,
+               DateTime.utc_now(),
+               :legacy
+             )
+
+    assert {:ok, current} =
+             TestMemoryRepository.fetch_published_revision(repo, tenant.key, draft.flow_id)
+
+    assert current.publication.version == 2
+    assert current.publication.unpublished_changes
+    assert current.routes == selected.routes
+  end
+
   for kind <- [:speech_to_text, :text_to_speech, :speech_to_speech] do
     test "publishing and reopening every installed #{kind} keeps the chosen provider, version and voice",
          %{tenant: tenant, options: options} do
@@ -85,6 +145,25 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
         end
       end
     end
+  end
+
+  defp live_three do
+    input =
+      speech_flow(
+        :speech_to_speech,
+        %{
+          provider: "fish_audio",
+          model: "live-3",
+          options: %{voice: "1c8ce946e6c847e6a3b32a88cce2a1e4"}
+        },
+        %{requires_llm: true}
+      )
+
+    put_in(
+      input,
+      [:defaults, :capabilities, :speech_to_text],
+      flow_input().defaults.capabilities.speech_to_text
+    )
   end
 
   defp voice_options(%{voices: nil} = model), do: Map.get(model, :options, %{})
