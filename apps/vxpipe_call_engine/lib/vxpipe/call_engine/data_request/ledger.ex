@@ -3,7 +3,7 @@ defmodule Vxpipe.CallEngine.DataRequest.Ledger do
   Participant tool lifecycles indexed by stable participant ID inside the
   incarnation's single variable writer. Activations do not own deadlines.
   """
-  alias Vxpipe.CallEngine.DataRequest.{Attempt, Lifecycle}
+  alias Vxpipe.CallEngine.DataRequest.{Attempt, Lifecycle, Window}
 
   @derive {Inspect, only: []}
   defstruct [
@@ -11,6 +11,7 @@ defmodule Vxpipe.CallEngine.DataRequest.Ledger do
     :connection,
     :room,
     :source,
+    :cutoff,
     revoked: MapSet.new(),
     owners: %{},
     # Append-only for the incarnation. Each admitted ID reserves a receipt slot.
@@ -41,6 +42,7 @@ defmodule Vxpipe.CallEngine.DataRequest.Ledger do
     %__MODULE__{
       caller_id: caller.participant_id,
       owners: owners,
+      cutoff: Keyword.get(options, :data_request_cutoff),
       source: Vxpipe.CallEngine.DataRequest.Destination.source(options)
     }
   end
@@ -128,18 +130,28 @@ defmodule Vxpipe.CallEngine.DataRequest.Ledger do
   defp register(state, ctx, owner, id, next, now) do
     requested_at = DateTime.utc_now(:microsecond)
 
-    if next.deadline - now > DateTime.diff(~U[9999-12-31 23:59:59Z], requested_at, :millisecond) do
-      {{:error, :invalid_timeout}, state}
-    else
-      reserve(state, ctx, owner, id, next, now, requested_at)
+    cutoff = state.requests.cutoff
+    remaining = cutoff && DateTime.diff(cutoff, requested_at, :microsecond)
+    duration = Window.response_window((next.deadline - now) * 1_000, remaining)
+
+    cond do
+      duration == :expired ->
+        {{:error, :unavailable}, state}
+
+      duration > DateTime.diff(~U[9999-12-31 23:59:59Z], requested_at, :microsecond) ->
+        {{:error, :invalid_timeout}, state}
+
+      true ->
+        expires_at = DateTime.add(requested_at, duration, :microsecond)
+        reserve(state, ctx, owner, id, next, requested_at, expires_at)
     end
   end
 
-  defp reserve(state, ctx, owner, id, next, now, requested_at) do
+  defp reserve(state, ctx, owner, id, next, requested_at, expires_at) do
     case Vxpipe.CallEngine.DataRequest.Index.register(id) do
       :ok ->
         state = Vxpipe.CallEngine.DataRequest.Decisions.retry(state, owner)
-        request = freeze(state, ctx, owner, id, next.deadline, now, requested_at)
+        request = freeze(state, ctx, owner, id, next.deadline, requested_at, expires_at)
 
         state =
           put_in(state.requests.owners[ctx.agent_participant_id], %{
@@ -157,7 +169,7 @@ defmodule Vxpipe.CallEngine.DataRequest.Ledger do
     end
   end
 
-  defp freeze(state, ctx, owner, id, deadline, now, requested_at) do
+  defp freeze(state, ctx, owner, id, deadline, requested_at, expires_at) do
     grants = Map.fetch!(state.grants, ctx.agent_participant_id)
 
     values =
@@ -181,7 +193,7 @@ defmodule Vxpipe.CallEngine.DataRequest.Ledger do
       requested_at: requested_at,
       binding: owner.binding,
       deadline: deadline,
-      expires_at: DateTime.add(requested_at, deadline - now, :millisecond),
+      expires_at: expires_at,
       # Only the exported section revisions survive dispatch. They also bound the reply.
       revisions: Map.new(values, fn {name, section} -> {name, section.revision} end),
       variables: values

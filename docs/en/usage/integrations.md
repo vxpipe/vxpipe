@@ -107,8 +107,22 @@ the following lookup.
 }
 ```
 
-The flow is the publication selected for this call. Phone calls may also
-include a reported `caller.phone_number` or `caller.name`. Treat caller ID
+A published call identifies its publication with `published_version`.
+Calls from **Dialer** in the flow editor use the saved draft, even when
+it matches a publication. The signed `flow` object then looks like this.
+
+```json
+{"flow_id": "123", "name": "Intake", "draft": true, "draft_id": 7}
+```
+
+The integer `draft_id` identifies a saved revision within the tenant and
+flow. Redialing the same revision keeps that number. Use `request_id`
+to deduplicate deliveries. If your service needs to treat tests differently,
+check `flow.draft` after verifying the signature. A test can reach your
+real endpoint. Its response window ends by the test call’s one-hour
+deletion deadline, and hanging up can close it sooner.
+
+Phone calls may also include a reported `caller.phone_number` or `caller.name`. Treat caller ID
 and caller statements as unverified. Messages are in order and limited to
 those visible to the requesting agent. The webhook excludes raw audio,
 prompts, tool traces and private transfer briefings. Vxpipe refuses an

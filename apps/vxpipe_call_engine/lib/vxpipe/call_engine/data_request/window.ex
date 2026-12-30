@@ -6,6 +6,14 @@ defmodule Vxpipe.CallEngine.DataRequest.Window do
   alias Vxpipe.CallEngine.DataRequest.{Lifecycle, Notifications, Revocation}
   alias Vxpipe.CallEngine.Id
 
+  # The immutable room lifetime limits the time promised to the receiver.
+  # Keep the agent's monotonic cooldown independent of wall-clock changes.
+  @doc false
+  def response_window(requested_us, nil), do: requested_us
+  def response_window(_, left_us) when left_us <= 0, do: :expired
+  def response_window(requested_us, left_us) when left_us < requested_us, do: left_us
+  def response_window(requested_us, _), do: requested_us
+
   def finish(%{room: room} = ledger, id, room, activation, reason)
       when is_pid(room) and reason in [:timeout, :delivery_failed] do
     with {:ok, attempt} <- Map.fetch(ledger.attempts, id),

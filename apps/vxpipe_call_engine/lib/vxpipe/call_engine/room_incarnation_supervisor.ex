@@ -131,8 +131,15 @@ defmodule Vxpipe.CallEngine.RoomIncarnationSupervisor do
 
   defp call_variables_child(options) do
     case Keyword.get(options, :plan) do
-      %ResolvedCallPlan{} -> [{CallVariables, options}]
-      nil -> []
+      %ResolvedCallPlan{origin: :flow_editor_dialer} ->
+        {_meter, expiry} = Keyword.fetch!(options, :dialer_usage)
+        [{CallVariables, Keyword.put(options, :data_request_cutoff, expiry)}]
+
+      %ResolvedCallPlan{} ->
+        [{CallVariables, options}]
+
+      nil ->
+        []
     end
   end
 

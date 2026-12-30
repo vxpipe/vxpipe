@@ -9,6 +9,8 @@
   variables and transfers as they happen. Changes save as a draft before
   dialing. Test calls stay out of Calls and expire one hour after they start.
   Configured integrations and phone transfers can have real effects.
+  [Signed webhooks](docs/en/usage/integrations.md#verify-a-delivery)
+  identify the draft and include the deadline for a response.
 - Try a prerelease with its exact container image tag, such as
   `ghcr.io/vxpipe/vxpipe:0.8.4-rc.1`. Publishing a GitHub prerelease leaves
   `latest`, Railway and the documentation website unchanged.

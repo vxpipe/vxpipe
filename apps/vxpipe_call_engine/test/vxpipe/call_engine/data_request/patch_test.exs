@@ -373,6 +373,25 @@ defmodule Vxpipe.CallEngine.DataRequest.PatchTest do
     assert map_size(:sys.get_state(server).requests.pending) == 1
   end
 
+  test "the writer shortens only the externally visible response window at a private cutoff" do
+    cutoff = DateTime.add(DateTime.utc_now(), 30)
+    {server, context, _} = data_room(data_request_cutoff: cutoff)
+    {:dispatch, attempt} = CallVariables.request_data(server, context)
+    assert attempt.expires_at == cutoff
+    assert attempt.deadline - System.monotonic_time(:millisecond) > 30_000
+  end
+
+  test "a long private lifetime leaves a shorter configured timeout alone" do
+    {server, context, _} = data_room(data_request_cutoff: DateTime.add(DateTime.utc_now(), 600))
+    {:dispatch, attempt} = CallVariables.request_data(server, context)
+    assert DateTime.diff(attempt.expires_at, attempt.requested_at, :microsecond) == 120_000_000
+  end
+
+  test "the writer cannot register new work past its private cutoff" do
+    {server, context, _} = data_room(data_request_cutoff: DateTime.add(DateTime.utc_now(), -1))
+    assert {:error, :unavailable} = CallVariables.request_data(server, context)
+  end
+
   test "an admitted request routes by its authenticated destination and ID only for that writer's lifetime" do
     {server, context, destination} = data_room()
     {:dispatch, request} = CallVariables.request_data(server, context)

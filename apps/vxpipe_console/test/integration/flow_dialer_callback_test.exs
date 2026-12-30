@@ -3,11 +3,14 @@ defmodule Vxpipe.Console.Integration.FlowDialerCallbackTest do
   import Vxpipe.Console.Test.FlowDialer
   alias Vxpipe.AgentRuntime.{ModelResponse, ToolCall}
   alias Vxpipe.Calls
-  alias Vxpipe.Calls.Dialer.Scope
+  alias Vxpipe.Calls.Dialer.{Scope, Sweeper}
+  alias Vxpipe.Console.Test.FlowDialerClock
   alias Vxpipe.Console.TestDataRequestFlow, as: CRM
   alias Vxpipe.Examples.DataRequestReceiver
   alias Vxpipe.Gateway.Dialer
   alias Vxpipe.Persistence.{DataDestinationStore, DataRequestStore, IdentitySessionStore, Repo}
+  alias Vxpipe.Persistence.Dialer.Store
+  alias Vxpipe.Persistence.Schema.{DataRequest, DialerRun}
 
   @moduletag integration: true, capture_log: true
 
@@ -54,6 +57,67 @@ defmodule Vxpipe.Console.Integration.FlowDialerCallbackTest do
       stop(ctx, run)
       assert CRM.callback(ctx, id).status == 404
     end
+  end
+
+  test "a signed request cannot outlive the private run, even while the sweeper is offline", c do
+    opts = Keyword.put(c.options, :dialer_repository, {FlowDialerClock, {Repo, 6}})
+    ctx = draft(%{c | options: opts}, :unpublished)
+    {run, worker, headers, raw} = deliver(ctx, "/crm")
+    %{"request_id" => id, "expires_at" => timestamp} = JSON.decode!(raw)
+    verify(ctx, headers, raw, id)
+    send(worker, :acknowledge)
+    {:ok, cutoff, _} = DateTime.from_iso8601(timestamp)
+    request = Repo.get!(DataRequest, id)
+    assert request.dialer_run_id == run.run_id
+    assert cutoff == run.expires_at
+    assert request.expires_at == cutoff
+    assert {:ok, %{receipt: nil}} = DataRequestStore.fetch(Repo, CRM.token_digest(ctx, id), id)
+
+    [{owner, _}] = Registry.lookup(Dialer.Registry, run.run_id)
+    ref = Process.monitor(owner)
+    assert_receive {:DOWN, ^ref, :process, ^owner, _}, 8_000
+
+    wait_until(
+      fn -> DateTime.before?(DateTime.utc_now(), cutoff) end,
+      fn
+        true -> nil
+        false -> :expired
+      end,
+      System.monotonic_time(:millisecond) + 1_000
+    )
+
+    assert Repo.get(DialerRun, run.id)
+    assert Repo.get(DataRequest, id)
+    assert CRM.callback(ctx, id).status == 404
+    assert {:error, :not_found} = Dialer.start(ctx.scope, run.id, ctx.options)
+    sweeper = start_supervised!({Sweeper, [repository: {Store, Repo}]})
+    _ = :sys.get_state(sweeper)
+    refute Repo.get(DialerRun, run.id)
+    refute Repo.get(DataRequest, id)
+    assert CRM.callback(ctx, id).status == 404
+    assert {:error, :not_found} = Dialer.start(ctx.scope, run.id, ctx.options)
+    refute_received {:delivery, _, _, _, _}
+  end
+
+  test "a late reply after an Intake transfer cannot write into Billing", c do
+    ctx = draft(c, :with_billing)
+    {run, worker, _headers, raw} = deliver(ctx, "/crm")
+    id = JSON.decode!(raw)["request_id"]
+    send(worker, :acknowledge)
+    {:ok, %{activation_id: activation}} = Dialer.status(ctx.scope, run.id, ctx.options)
+    key = press(run, activation, 1, "6")
+    assert {:ok, %{status: :pending}} = Dialer.press(ctx.scope, run.id, key, ctx.options)
+    assert %{status: :applied} = settled(ctx, run.id, key)
+    {:ok, %{inspection: before}} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+    assert %{status: 200, body: receipt} = CRM.callback(ctx, id)
+    assert %{"failure_reason" => "participant_unavailable", "failed_at" => stamp} = receipt
+    assert is_binary(stamp)
+    assert %{status: 200, body: ^receipt} = CRM.callback(ctx, id)
+    {:ok, %{inspection: after_callback}} = Dialer.observe(ctx.scope, run.id, nil, ctx.options)
+    assert before.call.latest_variable_revision == after_callback.call.latest_variable_revision
+    assert before.history.variable_snapshots == after_callback.history.variable_snapshots
+    stop(ctx, run)
+    assert CRM.callback(ctx, id).status == 404
   end
 
   test "redelivery, redial and editing preserve the admitted request and destination", context do
@@ -212,9 +276,30 @@ defmodule Vxpipe.Console.Integration.FlowDialerCallbackTest do
       |> Map.put("name", "Private intake")
       |> put_in(["participants", "intake", "first_message"], %{"mode" => "generated"})
 
+    input =
+      if variant == :with_billing do
+        billing = %{
+          "type" => "agent",
+          "description" => "Billing",
+          "prompt" => "Help with invoices.",
+          "first_message" => %{"mode" => "wait_for_input"},
+          "tools" => %{},
+          "transfers" => []
+        }
+
+        input
+        |> put_in(["participants", "billing"], billing)
+        |> put_in(["participants", "intake", "transfers"], ["billing"])
+        |> put_in(["participants", "intake", "keypad_actions"], %{
+          "caller" => %{"6" => %{"type" => "transfer", "participant" => "billing"}}
+        })
+      else
+        input
+      end
+
     {:ok, first} = Calls.save_flow(ctx.tenant, input, ctx.options)
 
-    if variant != :unpublished do
+    if variant in [:modified, :published] do
       assert {:ok, _} = Calls.publish_flow(ctx.tenant, first.flow_id, first.revision, ctx.options)
     end
 
