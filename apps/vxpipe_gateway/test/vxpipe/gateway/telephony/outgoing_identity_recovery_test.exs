@@ -329,21 +329,6 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingIdentityRecoveryTest do
              })
   end
 
-  defp ended_event(reason) do
-    %Event{
-      kind: :ended,
-      provider: :telnyx,
-      provider_event_id: "event-ended-#{reason}",
-      provider_connection_id: "voice-application-1",
-      provider_call_control_id: "outbound-call-control",
-      provider_call_leg_id: "outbound-call-leg",
-      provider_call_session_id: "outbound-call-session",
-      occurred_at: ~U[2026-09-11 14:30:00Z],
-      occurred_at_provenance: :provider_reported,
-      end_reason: reason
-    }
-  end
-
   defp start_accepted_leg(context, service) do
     assert {:ok, leg} =
              LegSupervisor.start_outgoing(
