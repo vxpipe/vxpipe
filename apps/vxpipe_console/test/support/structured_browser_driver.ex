@@ -14,6 +14,29 @@ defmodule Vxpipe.Console.Test.StructuredBrowserDriver do
                  ","
                )
 
+  # Chrome's default fake microphone plays periodic tones. The local
+  # Morse recognizer interprets them as a second caller turn.
+  def quiet_microphone do
+    path =
+      Path.join(
+        System.tmp_dir!(),
+        "vxpipe-mic-#{Base.url_encode64(:crypto.strong_rand_bytes(12))}.wav"
+      )
+
+    ExUnit.Callbacks.on_exit(fn -> File.rm(path) end)
+    pcm = :binary.copy(<<0, 0>>, 48_000)
+    bytes = byte_size(pcm)
+
+    File.write!(
+      path,
+      <<"RIFF", 36 + bytes::little-32, "WAVEfmt ", 16::little-32, 1::little-16, 1::little-16,
+        48_000::little-32, 96_000::little-32, 2::little-16, 16::little-16, "data",
+        bytes::little-32, pcm::binary>>
+    )
+
+    path
+  end
+
   def build_site! do
     directory =
       Path.join(

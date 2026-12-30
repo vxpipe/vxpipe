@@ -262,4 +262,42 @@ defmodule Vxpipe.Console.Test.FlowDialer do
         value
     end
   end
+
+  def menu do
+    schema = %{
+      "type" => "object",
+      "properties" => %{
+        "callback" => %{"type" => "boolean"},
+        "billing" => %{"type" => "boolean"}
+      },
+      "additionalProperties" => false
+    }
+
+    source = source()
+    receiver = source.participants["agent"]
+    permissions = %{"order" => ["read", "write"]}
+    key = fn path -> %{type: "variable", section: "order", path: [path]} end
+
+    agent =
+      Map.merge(receiver, %{
+        variable_permissions: permissions,
+        transfers: ["billing"],
+        keypad_actions: %{
+          caller: %{"1" => key.("callback"), "6" => %{type: "transfer", participant: "billing"}}
+        }
+      })
+
+    billing =
+      Map.merge(receiver, %{
+        description: "Billing",
+        prompt: "Help with billing.",
+        variable_permissions: permissions,
+        keypad_actions: %{caller: %{"1" => key.("billing")}}
+      })
+
+    source
+    |> Map.put(:call_variables, %{sections: %{"order" => %{schema: schema}}})
+    |> put_in([:participants, "agent"], agent)
+    |> put_in([:participants, "billing"], billing)
+  end
 end

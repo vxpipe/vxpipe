@@ -27,8 +27,10 @@ defmodule Vxpipe.Console.Integration.DataRequestBrowserTest do
     [route] = published.routes
     url = site(principal, route.key, c.options)
 
+    microphone = StructuredBrowserDriver.quiet_microphone()
+
     evidence =
-      StructuredBrowserDriver.run(url, [microphone: quiet_microphone()], fn command, session ->
+      StructuredBrowserDriver.run(url, [microphone: microphone], fn command, session ->
         assert_receive {:structured_browser_call, prepared}, 5_000
 
         on_exit(fn -> StructuredBrowserDriver.end_call(prepared) end)
@@ -187,29 +189,6 @@ defmodule Vxpipe.Console.Integration.DataRequestBrowserTest do
              ])
 
     refute_received {:test_agent_runtime_stream, _, _}
-  end
-
-  # Chrome's default fake microphone plays periodic tones. The local
-  # Morse recognizer interprets them as a second caller turn.
-  defp quiet_microphone do
-    path =
-      Path.join(
-        System.tmp_dir!(),
-        "vxpipe-mic-#{Base.url_encode64(:crypto.strong_rand_bytes(12))}.wav"
-      )
-
-    on_exit(fn -> File.rm(path) end)
-    pcm = :binary.copy(<<0, 0>>, 48_000)
-    bytes = byte_size(pcm)
-
-    File.write!(
-      path,
-      <<"RIFF", 36 + bytes::little-32, "WAVEfmt ", 16::little-32, 1::little-16, 1::little-16,
-        48_000::little-32, 96_000::little-32, 2::little-16, 16::little-16, "data",
-        bytes::little-32, pcm::binary>>
-    )
-
-    path
   end
 
   defp site(principal, route, options) do

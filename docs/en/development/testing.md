@@ -129,6 +129,17 @@ failure recovery and participant teardown. They complement browser interoperabil
 and live carrier checks. Keep public-network fixtures tagged `integration` and
 excluded from the ordinary suite.
 
+Run the Flow dialer check from the umbrella root with `agent-browser` and Chrome
+installed. The test signs in as a flow editor on loopback. It sends a known audio
+signal through the browser peer, checks for a spoken reply and exercises Entry,
+keypad actions, a transfer and a private review. It uses local Morse speech and
+a scripted model.
+
+```shell
+mix assets.build
+mix test --include integration apps/vxpipe_console/test/integration/flow_dialer_browser_test.exs
+```
+
 ## Live providers
 
 Use [`bin/livetests`](../../../bin/livetests), which loads the protected operator
