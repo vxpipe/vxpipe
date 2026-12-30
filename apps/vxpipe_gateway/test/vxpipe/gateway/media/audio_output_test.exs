@@ -352,7 +352,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     Process.exit(pipeline, :kill)
 
     assert_receive {:vxpipe_connection_unavailable, {:audio_output, :killed}}
-    assert_receive {:DOWN, ^monitor, :process, ^output, :audio_output_unavailable}
+    assert_receive {:DOWN, ^monitor, :process, ^output, {:shutdown, :audio_output_unavailable}}
   end
 
   test "private wait audio plays without entering the telephony recording handoff" do
@@ -439,7 +439,9 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     send(output, {:playback_ack_timeout, mark})
     assert {:reply, {:error, :playback_unavailable}} = :gen_server.wait_response(request, 1_000)
     assert_receive {:vxpipe_connection_unavailable, {:audio_output, :playback_unavailable}}, 1_000
-    assert_receive {:DOWN, ^monitor, :process, ^output, :audio_output_unavailable}, 1_000
+
+    assert_receive {:DOWN, ^monitor, :process, ^output, {:shutdown, :audio_output_unavailable}},
+                   1_000
   end
 
   test "the arbiter keeps conversation closed until the remote drain is acknowledged" do

@@ -3,7 +3,32 @@ defmodule Vxpipe.Gateway.Media.AudioOutputLawsTest do
   use Lynx.Case
   @moduletag :laws
 
-  alias Vxpipe.Gateway.Media.{AudioOutput, EgressAcceptance, RoomAudioEgress}
+  alias Vxpipe.Gateway.Media.{AudioOutput, EgressAcceptance, OutputFailure, RoomAudioEgress}
+
+  # Runtime monitors cover delivery and termination. These laws pin the
+  # cause visible to the owner and the shutdown classification for each role.
+  laws "handled output failures preserve the owner notification and shut down" do
+    law(native_pipeline(),
+      expects:
+        OutputFailure.shutdown({:native, :killed}) ==
+          {{:vxpipe_connection_unavailable, {:audio_output, :killed}},
+           {:shutdown, :audio_output_unavailable}}
+    )
+
+    law(playback(),
+      expects:
+        OutputFailure.shutdown({:native, :playback_unavailable}) ==
+          {{:vxpipe_connection_unavailable, {:audio_output, :playback_unavailable}},
+           {:shutdown, :audio_output_unavailable}}
+    )
+
+    law(arbiter(),
+      expects:
+        OutputFailure.shutdown(:arbiter) ==
+          {{:vxpipe_connection_unavailable, :audio_output},
+           {:shutdown, :audio_output_unavailable}}
+    )
+  end
 
   # The egress executes the actions sequentially. The monitored integration
   # test checks actual delivery order with a synchronous telemetry observer.

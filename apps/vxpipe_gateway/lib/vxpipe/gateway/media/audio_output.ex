@@ -9,7 +9,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
 
   alias Vxpipe.CallEngine.Media.AudioOutputFrame
   alias Vxpipe.CallEngine.Recording.EgressHandoff
-  alias Vxpipe.Gateway.Media.EgressAcceptance
+  alias Vxpipe.Gateway.Media.{EgressAcceptance, OutputFailure}
 
   alias Vxpipe.Gateway.Media.AudioOutput.{
     Buffering,
@@ -499,10 +499,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
     state
   end
 
-  defp stop_unavailable(reason, state) do
-    send(state.owner, {:vxpipe_connection_unavailable, {:audio_output, reason}})
-    {:stop, :audio_output_unavailable, state}
-  end
+  defp stop_unavailable(reason, state), do: OutputFailure.stop(state, {:native, reason})
 
   defp safe_call(server, message) do
     GenServer.call(server, message, @call_timeout)
