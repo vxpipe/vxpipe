@@ -35,6 +35,18 @@ adapter.
   and phone fallback in the [compiler tests](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/flow/model_consumers_test.exs).
   Check that historical calls keep their original bytes and that a missing or
   inconsistent source pin fails [stored plan checks](../../../apps/vxpipe_persistence/test/vxpipe/persistence/entry_opening_codec_test.exs).
+- **Test independent caller recognition.** Compile a private plan with
+  `transcript_policy: :selected`. Send conflicting text from the caller
+  recognizer and the speech session in both orders. Check that the selected
+  turn reaches authorized recipients once, including after a greeting. A
+  transfer, hold or permission change must invalidate pending inference.
+  Leave provider interruption and native transcription settings intact.
+  In the [Live 3 room checks](../../../apps/vxpipe_call_engine/test/integration/fish_audio_live_3_test.exs),
+  use the offline integration test to verify the reply ID and the absence
+  of a speculative turn link. Run the two hosted checks separately with
+  `bin/livetests run --only live_fish_independent` and
+  `bin/livetests run --only live_fish_native`, passing the test file to
+  each command. Verify audible frames and completed playout for both.
 - **Choose the reply owner.** Resolve the inherited speech selection first.
   For a model that needs the participant’s language model, set
   `requires_llm: true` on its public model and `llm_reply?: true` on its
