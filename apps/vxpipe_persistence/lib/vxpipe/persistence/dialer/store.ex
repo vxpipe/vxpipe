@@ -224,7 +224,15 @@ defmodule Vxpipe.Persistence.Dialer.Store do
         lock: "FOR UPDATE SKIP LOCKED"
       )
 
-    query = from(r in expired(now), where: r.id in subquery(due))
+    # A nested-loop DELETE can re-run a locking subquery for every target
+    # row. Freeze the selected IDs once, or each pass can pick another batch.
+    selected = from(r in "due_dialer_runs", select: r.id)
+
+    query =
+      expired(now)
+      |> with_cte("due_dialer_runs", materialized: true, as: ^due)
+      |> where([r], r.id in subquery(selected))
+
     {deleted, _} = repo.delete_all(query, @private)
     {:ok, deleted}
   end

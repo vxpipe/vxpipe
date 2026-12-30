@@ -19,4 +19,18 @@ defmodule Vxpipe.Persistence.DialerStoreLawsTest do
     law(later_stop(), expects: Store.retire_review?(false, true))
     law(hangup(), expects: not Store.retire_review?(false, false))
   end
+
+  # Model one row of the materialized ID set. PostgreSQL supplies at most
+  # LIMIT locked rows. The live adapter tests exercise the nested-loop plan,
+  # concurrent connections and the real expiry and origin comparisons.
+  def delete?(private, expired, selected, _would_fit_after_rescan),
+    do: private and expired and selected
+
+  laws "only the initial locked deletion batch is eligible" do
+    law(old(), expects: delete?(true, true, true, false))
+    law(refilled(), expects: not delete?(true, true, false, true))
+    law(other_worker(later), expects: not delete?(true, true, false, later))
+    law(younger(later), expects: not delete?(true, false, true, later))
+    law(ordinary(later), expects: not delete?(false, true, true, later))
+  end
 end
