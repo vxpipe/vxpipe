@@ -13,6 +13,10 @@ We rejected overwriting revision rows: calls, prepared capabilities and integrat
 
 Publishing rechecks the saved revision against current model requirements. The check refreshes model findings, preserves unrelated errors and leaves the saved source intact. A failed check leaves the published version and routes in place.
 
+If `mix vxpipe.flow.publish` fails with `flow_not_publishable`, read the
+`validation_errors` JSON that follows the code. Each issue includes the
+field path and a reason. Correct the draft before publishing again.
+
 The publication transaction serializes version allocation with live-pointer and route updates. It compares the canonical Flow definition and the effective transcript sources. If both match, the live version, routes and publication timestamp stay the same. A successful response can therefore describe a requested draft revision newer than the live revision. Use the publication summary to identify the live version.
 
 ## Starting a call
@@ -34,9 +38,11 @@ Existing calls keep the source they started with. An older writer cannot
 replace a publication that already records its transcript choices.
 
 Embedded calls and trusted Gateway calls use the selection as soon as
-they compile. If upgrading an existing deployment, migrate the database
-and replace older processes that cannot read these choices before starting
-new writers. Keep compatible readers if you roll back.
+they compile. On an existing installation, migrate the database and stop
+older processes before starting new publishers. Every serving process
+must be able to read transcript choices before the first new publication.
+Keep serving and publishing processes on the same draft policy. Retain
+compatible readers if you roll back.
 
 ## History
 

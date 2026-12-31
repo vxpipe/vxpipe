@@ -23,6 +23,7 @@
   immediately. Existing calls keep their original recognizer.
 - Flow validation groups missing models by editable field and lists the agents
   that require caller recognition, including transfer and fallback destinations.
+  The publish command reports every current validation issue with its field path.
 
 ### Fixed
 

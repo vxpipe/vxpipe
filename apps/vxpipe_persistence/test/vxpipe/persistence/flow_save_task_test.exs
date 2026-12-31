@@ -31,6 +31,50 @@ defmodule Vxpipe.Persistence.FlowSaveTaskTest do
     %{tenant: tenant}
   end
 
+  test "publish reports the current model issues for a previously accepted draft", ctx do
+    tenant = ctx.tenant.key
+
+    incomplete =
+      update_in(source(), ["defaults", "capabilities"], &Map.delete(&1, "speech_to_text"))
+
+    assert {:ok, draft} = Calls.save_flow(tenant, incomplete)
+    assert [issue] = draft.validation_errors
+    id = draft.flow_id
+    assert :ok = FlowStore.update_validation_errors(Repo, tenant, id, 1, [])
+
+    assert {:ok, _} =
+             FlowStore.publish_revision(Repo, tenant, id, 1, DateTime.utc_now(), :legacy)
+
+    error =
+      assert_raise Mix.Error, fn ->
+        Mix.Tasks.Vxpipe.Flow.Publish.run([
+          "--tenant",
+          tenant,
+          "--flow-id",
+          id,
+          "--revision",
+          "1"
+        ])
+      end
+
+    assert "Vxpipe operation failed: flow_not_publishable " <> body = error.message
+
+    assert %{
+             "validation_errors" => [
+               %{
+                 "code" => "missing_model_selection",
+                 "path" => ~w(defaults capabilities speech_to_text),
+                 "reason" => reason
+               }
+             ]
+           } = JSON.decode!(body)
+
+    assert reason =~ "caller speech recognition"
+
+    assert {:ok, %{publication: %{version: 1}, validation_errors: [^issue]}} =
+             FlowStore.fetch_published_revision(Repo, tenant, id)
+  end
+
   @tag :tmp_dir
   test "the ID flag references an existing spec and cannot set the ID of a new one", ctx do
     path = Path.join(ctx.tmp_dir, "source.json")
