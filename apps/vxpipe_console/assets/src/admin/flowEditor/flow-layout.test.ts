@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { editorFixture } from "./editorFixtures";
-import { canvasGraph, canConnectParticipants } from "./flow-layout";
+import { canvasGraph, canConnectParticipants, positionCanvas } from "./flow-layout";
 
 test("canvas derives participant cards and locked entry edge without changing the source", () => {
   const before = JSON.stringify(editorFixture);
@@ -91,20 +91,65 @@ test("edge accessible names use effective names and stay identifiable when dangl
   expect(danglingGraph.edges.find((edge) => edge.id === "transfer:intake:constructor")).toMatchObject({ source: "intake", target: "constructor", ariaLabel: "Transfer from intake to constructor" });
 });
 
-test("selection highlights only the active node's incoming and outgoing connections", () => {
+test("selection distinguishes incoming and outgoing transfers and hides unrelated ones", () => {
   const document = structuredClone(editorFixture);
   document.source.participants.triage = { type: "agent", prompt: "Route the caller.", transfers: ["intake", "specialist"] };
   const edges = (id: string | null) => canvasGraph(document, id).edges;
   const active = edges("intake");
   const blue = { stroke: "var(--primary)", strokeWidth: 3 };
   expect(active.find(edge => edge.id === "transfer:triage:intake")).toMatchObject({ label: "incoming", style: blue });
-  expect(active.find(edge => edge.id === "transfer:intake:specialist")).toMatchObject({ label: "outgoing", style: blue });
-  expect(active.find(edge => edge.id === "$entry-edge")).toMatchObject({ style: blue, deletable: false });
-  expect(active.find(edge => edge.id === "transfer:triage:specialist")).toMatchObject({
-    label: "transfer", style: { stroke: "var(--muted-foreground)" },
+  const transfer = "transfer:intake:specialist";
+  expect(active.find(edge => edge.id === transfer)).toMatchObject({
+    label: "outgoing",
+    style: { stroke: "var(--foreground)", strokeDasharray: "0 8", strokeLinecap: "round" },
+    labelStyle: { fill: "var(--foreground)" },
+    markerEnd: { color: "var(--foreground)" },
   });
-  expect(edges("specialist").find(edge => edge.id === "transfer:intake:specialist")?.label).toBe("incoming");
-  expect(edges(null).every(edge => edge.style?.stroke === "var(--muted-foreground)")).toBe(true);
+  expect(active.find(edge => edge.id === "$entry-edge")).toMatchObject({ style: blue, deletable: false });
+  expect(active.find(edge => edge.id === "transfer:triage:specialist")).toBeUndefined();
+  const incoming = edges("specialist").find(edge => edge.id === transfer);
+  expect(incoming).toMatchObject({
+    label: "incoming", style: blue, markerEnd: { color: "var(--primary)" },
+  });
+  expect(incoming?.style?.strokeDasharray).toBeUndefined();
+
+  const overview = edges(null);
+  expect(overview).toHaveLength(4);
+  expect(edges("removed-in-json")).toEqual(overview);
+  for (const edge of overview) {
+    expect(edge).toMatchObject({
+      type: "flowEdge", style: { stroke: "var(--muted-foreground)" },
+      markerEnd: { type: "arrowclosed", color: "var(--muted-foreground)" },
+    });
+  }
+});
+
+test("arrangement follows transfer branches, with shared destinations at their first level and cycles intact", () => {
+  const document = structuredClone(editorFixture);
+  const people = document.source.participants;
+  people.intake = { type: "agent", prompt: "Route.", transfers: ["sales", "support"] };
+  people.sales = { type: "agent", prompt: "Sell.", transfers: ["specialist", "billing", "intake"] };
+  people.support = { type: "agent", prompt: "Help.", transfers: ["billing", "returns"] };
+  people.returns = { type: "agent", prompt: "Refund.", transfers: ["specialist"] };
+  people.billing = { type: "agent", prompt: "Bill." };
+  people.unassigned = { type: "agent", prompt: "Wait." };
+  const graph = positionCanvas(canvasGraph(document));
+  const at = (id: string) => graph.nodes.find(node => node.id === id)!.position;
+
+  expect(at("$entry").y).toBeLessThan(at("intake").y);
+  expect(at("intake").y).toBeLessThan(at("sales").y);
+  expect(at("sales").y).toBe(at("support").y);
+  expect(at("sales").y).toBeLessThan(at("specialist").y);
+  expect(at("specialist").y).toBe(at("billing").y);
+  expect(at("billing").y).toBe(at("returns").y);
+  expect(at("billing").x - at("specialist").x).toBeGreaterThan(320);
+  expect(at("sales").x).toBe((at("specialist").x + at("billing").x) / 2);
+  expect(at("returns").x).toBe(at("support").x);
+  expect(at("support").x).toBeGreaterThan(at("billing").x);
+  expect(at("unassigned").x - at("returns").x).toBeGreaterThan(320);
+  expect(graph.nodes.filter(node => node.id === "billing")).toHaveLength(1);
+  expect(graph.edges.some(edge => edge.id === "transfer:sales:intake")).toBe(true);
+  expect(positionCanvas(canvasGraph(document, "returns")).nodes.map(n => n.position)).toEqual(graph.nodes.map(n => n.position));
 });
 
 test("the built-in transfer tool counts once only when destinations exist", () => {
@@ -123,9 +168,19 @@ test("the Entry card follows staff times and its locked backup edge", () => {
   doc.source.incoming_call = {caller:"caller",handled_by:"desk",phone_handler:{fallback:"second"}};
   doc.source.participants.desk = {type:"human",name:"Librarian",connection:{service:"office",mode:"dial",number:"201",ring_timeout_ms:20000}};
   doc.source.participants.second = {type:"human",name:"Backup librarian",connection:{service:"office",mode:"dial",number:"202",ring_timeout_ms:15000}};
-  const graph = canvasGraph(doc);
+  const graph = positionCanvas(canvasGraph(doc));
+  const at = (id: string) => graph.nodes.find(node => node.id === id)!.position;
+  expect(at("$entry").x).toBe((at("desk").x + at("second").x) / 2);
+  expect(at("desk").y).toBe(at("second").y);
+  expect(at("second").x).toBeGreaterThan(at("desk").x);
   expect(graph.nodes[0]?.data.route).toEqual({primary:"Librarian · 20s",fallback:"Backup librarian · 15s"});
   expect(graph.edges.find(e=>e.id==="$entry-backup")).toMatchObject({source:"$entry",target:"second",deletable:false,reconnectable:false,ariaLabel:"If unanswered, call Backup librarian"});
+  const focused = positionCanvas(canvasGraph(doc, "intake"));
+  expect(focused.edges.find(edge => edge.id === "$entry-edge")).toMatchObject({ label: "First" });
+  expect(focused.edges.find(edge => edge.id === "$entry-backup")).toMatchObject({
+    label: "If unanswered", style: { strokeDasharray: "6 4" },
+  });
+  expect(focused.nodes.map(node => node.position)).toEqual(graph.nodes.map(node => node.position));
   expect(new Set(graph.nodes.map(n=>JSON.stringify(n.position))).size).toBe(graph.nodes.length);
   delete doc.source.participants.desk.connection.ring_timeout_ms;
   expect(canvasGraph(doc).nodes[0]?.data.route?.primary).toBe("Librarian · 30s");

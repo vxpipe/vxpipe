@@ -1,13 +1,10 @@
-import type { Edge, Node } from "@xyflow/react";
+import { MarkerType, type Edge, type Node } from "@xyflow/react";
+import { arrangeFlow, type CanvasLayout } from "./flow-arrangement";
 import { projectGraph } from "./graph";
 import { effectiveParticipantName } from "./participant-names";
 import { isTransferDestination } from "./participants";
 import type { SourceDocument } from "./types";
 
-// Callpipe card geometry; source graph order replaces its mutable Dagre graph.
-export const FLOW_NODE_WIDTH = 320;
-export const FLOW_LAYOUT_NODE_SEPARATION = 80;
-export const FLOW_LAYOUT_MARGIN = 48;
 export type FlowNodeData = {
   kind: "entry" | "agent" | "human";
   label: string;
@@ -20,7 +17,19 @@ export type FlowNodeData = {
 };
 export type CanvasNode = Node<FlowNodeData, "flowNode">;
 
-export function canvasGraph(document: SourceDocument, selectedNodeId: string | null = null, issues: Record<string, number> = {}): { nodes: CanvasNode[]; edges: Edge[] } {
+type CanvasGraph = { nodes: Omit<CanvasNode, "position">[]; edges: Edge[]; parents: Map<string, string> };
+
+export function positionCanvas(graph: CanvasGraph, layout: CanvasLayout = new Map()) {
+  const positions = graph.nodes.some(node => !layout.get(node.id)?.position) ? arrangeFlow(graph, layout) : undefined;
+  const nodes: CanvasNode[] = graph.nodes.map(node => ({
+    ...node,
+    position: layout.get(node.id)?.position ?? positions!.get(node.id)!,
+    measured: layout.get(node.id)?.measured,
+  }));
+  return { nodes, edges: graph.edges };
+}
+
+export function canvasGraph(document: SourceDocument, selectedNodeId: string | null = null, issues: Record<string, number> = {}): CanvasGraph {
   const graph = projectGraph(document);
   const incoming = document.source.incoming_call;
   function summary(key: string) {
@@ -36,17 +45,18 @@ export function canvasGraph(document: SourceDocument, selectedNodeId: string | n
   } : undefined;
   const entryKey = graph.nodes[0]?.participantKey ?? "";
   const entryName = entryKey ? effectiveParticipantName(document.source, entryKey) : "Entry";
+  const active = graph.nodes.some(node => node.id === selectedNodeId) ? selectedNodeId : null;
+  const visibleEdges = graph.edges.filter(edge =>
+    edge.locked || active === null || edge.source === active || edge.target === active
+  );
   return {
+    parents: graph.parents,
     nodes: graph.nodes.map((node) => {
       const participant = document.source.participants[node.participantKey];
       const agent = participant?.type === "agent" ? participant : undefined;
       return {
         id: node.id,
         type: "flowNode",
-        position: {
-          x: FLOW_LAYOUT_MARGIN + (node.position.y / 180) * (FLOW_NODE_WIDTH + FLOW_LAYOUT_NODE_SEPARATION),
-          y: FLOW_LAYOUT_MARGIN + (node.position.x / 320) * 220,
-        },
         selected: selectedNodeId === node.id,
         deletable: false,
         data: {
@@ -65,18 +75,25 @@ export function canvasGraph(document: SourceDocument, selectedNodeId: string | n
         },
       };
     }),
-    edges: graph.edges.map((edge) => {
+    edges: visibleEdges.map((edge) => {
       const sourceName = edge.source === "$entry" ? "Entry" : effectiveParticipantName(document.source, edge.source);
       const targetName = edge.target === "$entry" ? entryName : effectiveParticipantName(document.source, edge.target);
       const backup = edge.id === "$entry-backup";
       const accessible = backup ? `If unanswered, call ${targetName}` : edge.locked ? `Entry to ${targetName}` : `Transfer from ${sourceName} to ${targetName}`;
-      const direction = edge.source === selectedNodeId ? "outgoing" : edge.target === selectedNodeId ? "incoming" : null;
+      const direction = edge.source === active ? "outgoing" : edge.target === active ? "incoming" : null;
+      const outgoing = !edge.locked && direction === "outgoing";
+      const stroke = outgoing ? "var(--foreground)" : direction ? "var(--primary)" : "var(--muted-foreground)";
       return {
-        ...edge, type: "smoothstep", deletable: false, reconnectable: false, ariaLabel: accessible,
+        ...edge, type: "flowEdge", deletable: false, reconnectable: false, ariaLabel: accessible,
+        markerEnd: { type: MarkerType.ArrowClosed, color: stroke, markerUnits: "userSpaceOnUse", width: 28, height: 28 },
         label: backup ? "If unanswered" : edge.locked ? (route ? "First" : undefined) : direction ?? "transfer",
         zIndex: direction ? 1 : 0,
-        style: backup ? { strokeDasharray: "6 4" } : direction ? { stroke: "var(--primary)", strokeWidth: 3 } : { stroke: "var(--muted-foreground)" },
-        labelStyle: direction ? { fill: "var(--primary)", fontWeight: 600 } : { fill: "var(--foreground)" },
+        style: {
+          stroke, strokeWidth: direction ? 3 : 1.5,
+          strokeDasharray: backup ? "6 4" : outgoing ? "0 8" : undefined,
+          strokeLinecap: outgoing ? "round" : undefined,
+        },
+        labelStyle: direction ? { fill: stroke, fontWeight: 600 } : { fill: "var(--foreground)" },
         labelBgStyle: { fill: "var(--background)" },
       };
     }),
@@ -88,4 +105,4 @@ export function canConnectParticipants(document: SourceDocument, source: string,
   return !document.readOnly && target !== "$entry" && source !== targetKey && document.source.participants[source]?.type === "agent" && isTransferDestination(document.source, targetKey);
 }
 
-export const flowFitViewOptions = { padding: 0.3, maxZoom: 0.85 };
+export const flowFitViewOptions = { padding: 0.3, minZoom: 0.1, maxZoom: 0.85 };
