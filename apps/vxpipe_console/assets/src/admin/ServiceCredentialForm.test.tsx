@@ -376,3 +376,70 @@ test.each([
   fireEvent.submit(screen.getByRole("form", {name: "Credential setup"}));
   expect(onSubmit).toHaveBeenCalledWith({provider: "zenmux", name, values: {apiKey: "synthetic"}});
 });
+
+test.each(["idle", "error"] as const)("keeps an API key entered as the %s form opens until the provider changes", status => {
+  const submit = vi.fn();
+  const fill = (node: HTMLDivElement | null) => {
+    // Autofill can deliver the first change before the form's passive effects.
+    if (node) fireEvent.change(screen.getByLabelText("API key"), { target: { value: "synthetic" } });
+  };
+  const form = (provider: "mistral" | "deepgram") => (
+    <div ref={fill}>
+      <ServiceCredentialForm initialProvider={provider} onCancel={vi.fn()} onSubmit={submit} status={status} />
+    </div>
+  );
+  const view = render(form("mistral"));
+  expect(screen.getByLabelText("API key")).toHaveValue("synthetic");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(submit).toHaveBeenCalledWith({ provider: "mistral", values: { apiKey: "synthetic" } });
+
+  view.rerender(form("deepgram"));
+  expect(screen.getByLabelText("API key")).toHaveValue("");
+});
+
+test.each(["success", "conflict", "validation", "error"] as const)(
+  "a metadata refresh preserves the draft until submission ends in %s",
+  async outcome => {
+    const probe = vi.fn().mockResolvedValue({ status: "valid" });
+    const form = (status: "idle" | "submitting" | typeof outcome, lastValidatedAt: string | null) => (
+      <ServiceCredentialForm
+        initialProvider="mistral"
+        connection={{ provider: "mistral", status: "connected", credentialId: "saved", lastValidatedAt }}
+        scope={{ kind: "platform" }}
+        onCancel={vi.fn()} onTest={probe} onSubmit={vi.fn()} status={status}
+      />
+    );
+    const view = render(form("idle", null));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("API key"), { target: { value: "synthetic" } });
+    fireEvent.click(screen.getByRole("button", { name: "Test credentials" }));
+    await screen.findByText("Model catalog access verified.");
+
+    const refreshed = "2026-01-01T00:00:00Z";
+    view.rerender(form("idle", refreshed));
+    expect(screen.getByLabelText("API key")).toHaveValue("synthetic");
+    view.rerender(form("submitting", refreshed));
+    expect(screen.getByLabelText("API key")).toHaveValue("synthetic");
+    view.rerender(form(outcome, refreshed));
+    expect(screen.getByLabelText("API key")).toHaveValue("");
+    expect(screen.queryByText("Model catalog access verified.")).not.toBeInTheDocument();
+  },
+);
+
+test("switching providers loads the new provider’s saved endpoint and region", () => {
+  const props = { onCancel: vi.fn(), onSubmit: vi.fn(), status: "idle", scope: { kind: "platform" } } as const;
+  const view = render(<ServiceCredentialForm {...props} initialProvider="mistral" />);
+
+  view.rerender(
+    <ServiceCredentialForm {...props} initialProvider="morse_code_api" initialBaseUrl="https://morse.example.test/" />,
+  );
+  expect(screen.getByLabelText("Base URL")).toHaveValue("https://morse.example.test/");
+
+  view.rerender(
+    <ServiceCredentialForm {...props} initialProvider="assemblyai"
+      connection={{ provider: "assemblyai", status: "connected", credentialId: "saved", settings: { region: "eu" } }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByRole("combobox", { name: "Region" })).toHaveValue("eu");
+});

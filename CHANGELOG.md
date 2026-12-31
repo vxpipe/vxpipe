@@ -41,6 +41,8 @@
 
 ### Fixed
 
+- A service connection keeps an API key entered as soon as the form opens.
+  You can test or save it without having to enter it twice.
 - Interrupting a speech agent as playback finishes now preserves the
   [confirmed local playback time](docs/en/development/speech-runtime.md#output-credit-and-settlement)
   for that listener. A final 20 ms packet can still count when its
