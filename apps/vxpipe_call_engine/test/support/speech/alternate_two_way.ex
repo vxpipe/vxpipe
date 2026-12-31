@@ -119,12 +119,27 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
     end
   end
 
+  # End-to-end tests supply only public WebRTC and Flow options. Receive their
+  # setup on a per-tenant test process without overriding the session transport.
+  def observe(tenant) do
+    {:ok, _} = Registry.register(Vxpipe.CallEngine.RoomRegistry, {__MODULE__, tenant}, nil)
+    :ok
+  end
+
+  defp observer(private) do
+    Keyword.get_lazy(Keyword.get(private, :wire_options, []), :observer, fn ->
+      binding = Keyword.fetch!(private, :speech_binding)
+      [{pid, _}] = Registry.lookup(Vxpipe.CallEngine.RoomRegistry, {__MODULE__, binding.tenant})
+      pid
+    end)
+  end
+
   @impl true
   def init(options) do
     channel = options |> Keyword.fetch!(:channel) |> GenServer.whereis()
     private = Keyword.fetch!(options, :private)
     config = Keyword.fetch!(private, :config)
-    observer = private |> Keyword.fetch!(:wire_options) |> Keyword.fetch!(:observer)
+    observer = observer(private)
     :ok = config.__struct__.validate(config)
     :ok = Channel.bind(channel)
     send(observer, {:alternate_setup, self(), config.wire, config.system_prompt})
