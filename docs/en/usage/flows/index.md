@@ -113,6 +113,22 @@ models, including a separate language model if the speech model needs one.
 Shared caller recognition counts once. If a required rate or usage assumption
 is missing, you can still see the other prices.
 
+For language and Decisions models, check the **Price (USD)** column for
+changes by time or date. Each row pairs the input and output prices for
+one million tokens. All times and date changes use UTC.
+
+- **Peak** and **Off-peak** show the two rates. For example, a weekday peak
+  might run from 01:00 to 04:00 and 06:00 to 10:00, except on public holidays
+  in China. The estimate includes minutes at both rates.
+- **Before** and **From** show a dated change. The estimate uses the rate
+  in effect today. A change on January 1 takes effect at 00:00 UTC.
+- **Price varies** means the schedule could not be determined. You can still
+  see the base rate when available. The estimate is unavailable if a required
+  schedule is unclear or two schedules for one agent cannot be combined.
+
+The estimate uses standard service prices. It excludes adjustments for
+service tier, batch processing, region and context length.
+
 Where applicable, the estimate uses one minute per speech stream, 500 spoken
 characters for text-to-speech, 4,000 input and 250 output tokens for the
 language model, and two Decisions checks of 120 input and 12 output tokens

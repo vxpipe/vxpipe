@@ -13,8 +13,7 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(partial(), expects: not unavailable?(true, 1))
   end
 
-  # Each flag means a rate is present, including an explicit zero. The
-  # browser estimates base token rates only if all charge units are covered.
+  # Each flag means a rate is present, including an explicit zero.
   def token_minute(input, output, assumed, covered),
     do: input and output and assumed and covered
 
@@ -24,6 +23,16 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(no_output(), expects: not token_minute(true, false, true, true))
     law(no_usage(), expects: not token_minute(true, true, false, true))
     law(other_charge(), expects: not token_minute(true, true, true, false))
+  end
+
+  # A period represents one compatible set of charges for the whole agent.
+  def timed_minute(covered, understood, same_period), do: covered and understood and same_period
+
+  laws "a timed minute needs a complete pair and a coherent price period" do
+    law(time_pair(), expects: timed_minute(true, true, true))
+    law(missing_direction(), expects: not timed_minute(false, true, true))
+    law(unreadable_period(), expects: not timed_minute(true, false, true))
+    law(incompatible_periods(), expects: not timed_minute(true, true, false))
   end
 
   # Model the source boundary for any exact, compatible, valid model rate.

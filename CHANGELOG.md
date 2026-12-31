@@ -8,7 +8,9 @@
   to find errors and warnings, jump to the affected setting and see which
   agents use each model. Review also explains when caller transcription is
   required and keeps your selected recognizer. Cost Preview checks prices
-  daily and estimates a minute when it can price every required model.
+  daily and shows peak hours, holiday exceptions and dated rate changes in UTC.
+  Its per-minute estimate includes peak and off-peak rates when every required
+  model has a known price and schedule.
   It tells you when no prices are available, marks missing prices and names
   as **Unknown** and keeps saved IDs visible.
 

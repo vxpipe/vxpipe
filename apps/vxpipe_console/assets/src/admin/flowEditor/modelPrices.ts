@@ -1,5 +1,5 @@
 import type { CatalogCapability, ModelCatalog } from "../modelCatalog";
-import { minuteAmount, modelRate } from "./modelRate";
+import { minuteAmount, modelRate, type ModelRate } from "./modelRate";
 import type { PriceCatalog } from "./priceCatalog";
 import { agentModelMode } from "./agent-models";
 import { needsBriefing } from "./briefing-required";
@@ -9,65 +9,75 @@ import type { CostPreview, PriceRow } from "./ReviewCost";
 import type { CapabilitySelection, FlowSource } from "./types";
 
 const names: Record<string, string> = {
-  google: "Google", openai: "OpenAI", deepgram: "Deepgram", elevenlabs: "ElevenLabs", fish_audio: "Fish Audio", jev: "Jev",
+  google: "Google", openai: "OpenAI", deepseek: "DeepSeek", deepgram: "Deepgram", elevenlabs: "ElevenLabs", fish_audio: "Fish Audio", jev: "Jev",
 };
 const groups: Record<CatalogCapability, string> = {
   llm: "Language model (LLM)", text_to_speech: "Text-to-speech (TTS)", speech_to_text: "Speech-to-text (STT)",
   speech_to_speech: "Speech-to-speech", decisions: "Decisions",
 };
 
-export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?: PriceCatalog): CostPreview {
+export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?: PriceCatalog, today?: string): CostPreview {
   const providers = pricing?.currency === "USD" && pricing.schema_version === 1 ? pricing.providers : undefined;
   const rows = new Map<string, PriceRow>();
   const defaults = source.defaults?.capabilities;
   const { agents, requirement } = callerTranscription(source, catalog);
   const { key: callerKey, selection: recognizer } = callerSelection(source);
   let incomplete = !recognizer && requirement !== "Optional";
+  let dated = false;
   function addModel(kind: CatalogCapability, selection: CapabilitySelection | undefined, agent: string, conversational = true) {
     const { provider = "", model = "" } = selection ?? {};
     const id = JSON.stringify([kind, provider, model]);
     const rates = providers?.[provider]?.models?.[model]?.[kind];
-    const rate = modelRate(kind, rates);
+    const rate = modelRate(kind, rates, today);
+    if (rates?.schedule && rates.schedule !== "variable" && (rates.schedule.period.from || rates.schedule.period.until)) dated = true;
     if (conversational && rate?.minute === undefined) incomplete = true;
     const models = catalog[kind]?.[provider];
     const label = Array.isArray(models) && models.find(item => item.id === model)?.name;
     const row = rows.get(id) ?? {
       id, kind, provider: Object.hasOwn(names, provider) ? names[provider] : provider,
       model: label || "Unknown", savedId: !label && model ? model : undefined,
-      agents: [] as string[], rate: rate?.text,
+      agents: [] as string[], rate: rate?.text, schedule: rate?.schedule,
     };
     row.agents.push(agent);
     rows.set(id, row);
-    return rate?.minute ?? 0;
+    return rate;
   }
 
   // Each end represents one complete agent configuration plus the same caller stream.
-  const caller = recognizer || requirement === "Required" ? addModel("speech_to_text", recognizer, "Entire call") : 0;
+  const caller = recognizer || requirement === "Required" ? addModel("speech_to_text", recognizer, "Entire call") : undefined;
   const totals: { name: string; minute: number }[] = [];
+  let recurring = false;
   for (const { key, name } of agents) {
     const participant = source.participants[key];
     if (participant.type !== "agent") continue;
     const selection = (kind: CatalogCapability) => participant.capabilities?.[kind] ?? defaults?.[kind];
     const speech = agentModelMode(source, key) === "speech_to_speech";
-    let minute = caller;
+    const charges: (ModelRate | undefined)[] = [caller];
     let needsLlm: boolean | undefined = true;
     if (speech) {
       const selected = selection("speech_to_speech");
-      minute += addModel("speech_to_speech", selected, name);
+      charges.push(addModel("speech_to_speech", selected, name));
       const models = selected && catalog.speech_to_speech?.[selected.provider];
       needsLlm = Array.isArray(models) ? models.find(m => m.id === selected?.model)?.requires_llm : undefined;
       if (needsLlm === undefined) incomplete = true;
     }
     if (needsLlm) {
-      minute += addModel("llm", selection("llm"), name);
+      charges.push(addModel("llm", selection("llm"), name));
     }
     if (!speech) {
-      minute += addModel("text_to_speech", selection("text_to_speech"), name);
+      charges.push(addModel("text_to_speech", selection("text_to_speech"), name));
     }
     if (Object.values(participant.guardrails ?? {}).some(questions => questions.length)) {
-      minute += addModel("decisions", defaults?.decisions, name);
+      charges.push(addModel("decisions", defaults?.decisions, name));
     }
-    totals.push({ name, minute });
+    totals.push({ name, minute: charges.reduce((sum, rate) => sum + (rate?.minute ?? 0), 0) });
+    // Combine prices for the same period only. Independent peaks may never coincide.
+    const periods = new Set(charges.flatMap(rate => rate?.recurring ? [rate.recurring.key] : []));
+    if (periods.size > 1) incomplete = true;
+    if (periods.size === 1) {
+      recurring = true;
+      totals.push({ name, minute: charges.reduce((sum, rate) => sum + (rate?.recurring?.minute ?? rate?.minute ?? 0), 0) });
+    }
   }
   // One-off openings and staff participation have no assumed duration in
   // the agent conversation minute. Keep their rates in the inventory.
@@ -92,11 +102,12 @@ export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?:
   if (!incomplete && low && high) {
     const same = minuteAmount(low.minute) === minuteAmount(high.minute);
     range = (same ? minuteAmount(low.minute) : minuteAmount(low.minute) + "–" + minuteAmount(high.minute)) + "/min";
-    explanation = same ? "Estimated for one minute of conversation." :
+    explanation = recurring ? "The estimate includes recurring price changes." :
+      same ? "Estimated for one minute of conversation." :
       "Lower when " + low.name + " speaks most, higher when " + high.name + " does.";
   }
   return {
-    range, explanation, asOf: pricing?.as_of,
+    range, explanation, asOf: pricing?.as_of, recurring, dated,
     groups: Object.entries(groups).flatMap(([kind, label]) => {
       const models = [...rows.values()].filter(row => row.kind === kind);
       return models.length ? [{ label, models }] : [];

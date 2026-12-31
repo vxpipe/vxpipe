@@ -154,3 +154,50 @@ test("speech prices may use audio tokens or several units without a minute assum
   expect(estimate.explanation).toBe("We don’t have enough pricing or usage details to estimate a minute.");
   expect(estimate.range).toBeUndefined();
 });
+
+function scheduledSpeechAgent(period: object, today?: string) {
+  const { source } = reviewDocument("optional");
+  source.defaults!.capabilities!.speech_to_speech!.model = "live-3";
+  const llm = {
+    input_per_million_tokens: 10, output_per_million_tokens: 0,
+    schedule: { period, rates: { input_per_million_tokens: 0, output_per_million_tokens: 320 } },
+  };
+  return modelPrices(source, catalog, {
+    ...pricing, providers: { ...pricing.providers, google: { models: { "gemini-2.5-flash": { llm } } } },
+  }, today);
+}
+
+test("each price period uses its own pair of input and output rates for the same agent", () => {
+  // $0.19 of speech plus either $0.04 input or $0.08 output. Never both or neither.
+  const result = scheduledSpeechAgent({ hours: [["01:00", "15:00"]] });
+  expect(result.range).toBe("$0.23–$0.27/min");
+  expect(result.explanation).not.toContain("speaks most");
+});
+
+test("a dated change switches at UTC midnight even if the cached price document is unchanged", () => {
+  expect(scheduledSpeechAgent({ from: "2027-01-01" }, "2026-12-31").range).toBe("$0.23/min");
+  expect(scheduledSpeechAgent({ from: "2027-01-01" }, "2027-01-01").range).toBe("$0.27/min");
+  expect(scheduledSpeechAgent({ until: "2027-01-01" }, "2026-12-31").range).toBe("$0.27/min");
+  expect(scheduledSpeechAgent({ until: "2027-01-01" }, "2027-01-01").range).toBe("$0.23/min");
+});
+
+test("uses a common period for two scheduled services and avoids combining unrelated schedules", () => {
+  const { source } = reviewDocument("cost");
+  const period = { hours: [["01:00", "15:00"]] };
+  const llm = {
+    input_per_million_tokens: 10, output_per_million_tokens: 0,
+    schedule: { period, rates: { input_per_million_tokens: 20, output_per_million_tokens: 0 } },
+  };
+  const decisions = {
+    input_per_million_tokens: 0, output_per_million_tokens: 5000,
+    schedule: { period, rates: { input_per_million_tokens: 0, output_per_million_tokens: 0 } },
+  };
+  const snapshot = { ...pricing, providers: {
+    ...pricing.providers, google: { models: { "gemini-2.5-flash": { llm } } },
+    jev: { models: { "jev-1.14.0": { decisions } } },
+  } };
+  // Billing can cost $0.345 or $0.265. Its two higher rates never apply together.
+  expect(modelPrices(source, catalog, snapshot).range).toBe("$0.22–$0.35/min");
+  decisions.schedule.period = { hours: [["13:00", "18:00"]] };
+  expect(modelPrices(source, catalog, snapshot).range).toBeUndefined();
+});

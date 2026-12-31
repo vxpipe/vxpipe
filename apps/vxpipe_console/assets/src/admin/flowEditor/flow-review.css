@@ -136,6 +136,12 @@
 .review-pricing td span { color: var(--admin-muted); font-size: 13px; margin-inline-start: 4px; }
 .review-pricing tr > :last-child { text-align: end; padding-inline-end: 0; font-variant-numeric: tabular-nums; }
 .review-price span { color: var(--admin-amber); }
+.review-schedule { display: grid; gap: 5px; max-width: 24rem; margin-inline-start: auto; }
+.review-schedule small { font-size: 13px; line-height: 1.5; color: var(--admin-muted); white-space: pre-line; text-wrap: balance; }
+.review-schedule dl { display: grid; gap: 4px; margin: 0; }
+.review-schedule dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; }
+.review-schedule dt { text-align: start; font-weight: 500; }
+.review-schedule dd { margin: 0; }
 @media (max-width: 860px) {
   .review-columns { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .review-columns aside { padding: 24px 0 0; border: 0; }
@@ -151,9 +157,15 @@
   .review-pricing td:has(b) { grid-column: 1; }
   .review-pricing .review-users { order: 1; }
 }
+@media (min-width: 621px) and (max-width: 860px) {
+  .review-pricing tr:has(.review-schedule) { grid-template-rows: auto 1fr; }
+  .review-pricing tr:has(th):has(.review-schedule) { grid-template-rows: auto auto 1fr; }
+  .review-pricing tr:has(.review-schedule) .review-users { align-self: start; }
+}
 @media (max-width: 620px) {
   .review-pricing tr { grid-template-columns: minmax(0,1fr); }
-  .review-pricing .review-price { grid-column: 1; grid-row: auto; order: 2; text-align: start; }
+  .review-pricing tr > .review-price { grid-column: 1; grid-row: auto; order: 2; text-align: start; }
+  .review-schedule { margin: 5px 0 0; max-width: none; }
   .review-pricing .review-users::before { content: "Used by "; }
   .review-pricing td span { margin-inline-start: 0; }
   .review-pricing td b { margin-inline-end: 4px; }

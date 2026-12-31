@@ -425,6 +425,39 @@ export const ReviewCostAnalysis: Story = {
     await expect(review.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Scheduling, Support");
   },
 };
+export const ReviewPeakPrices: Story = {
+  ...reviewStory("peak"),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    const row = await page.findByRole("row", { name: /DeepSeek/ });
+    await expect(row).toHaveTextContent("$0.30 in · $1.20 out");
+    await expect(row).toHaveTextContent("Mon–Fri 01:00–04:00 and 06:00–10:00 UTC");
+    await expect(row).toHaveTextContent("Except public holidays in China");
+  },
+};
+export const ReviewDatedPrices: Story = {
+  ...reviewStory("dated"),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    await expect(await page.findByRole("row", { name: /Gemini/ })).toHaveTextContent("Before Jan 1, 2027");
+    await expect(page.getByRole("row", { name: /Jev/ })).toHaveTextContent("From Jan 1, 2027");
+  },
+};
+export const ReviewMonthlyPrices: Story = {
+  name: "Review Monthly Prices (Illustrative)",
+  ...reviewStory("monthly"),
+  play: async ({ canvasElement }) => {
+    await expect(await within(canvasElement).findByText(/1st and 15th of each month/)).toBeVisible();
+  },
+};
+export const ReviewVariablePrices: Story = {
+  ...reviewStory("variable"),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    await expect(await page.findByText("Price varies")).toBeVisible();
+    await expect(page.getByText("Estimate unavailable")).toBeVisible();
+  },
+};
 export const ReviewPartialEstimate: Story = {
   ...reviewStory("partial"),
   play: async ({ canvasElement }) => {

@@ -1,6 +1,8 @@
 import { dialerDocument } from "./dialerFixtures";
 
-const costScenarios = ["cost", "partial", "noSpeechPrices", "noPrices", "unknown", "free"] as const;
+const costScenarios = [
+  "cost", "peak", "dated", "monthly", "variable", "partial", "noSpeechPrices", "noPrices", "unknown", "free",
+] as const;
 export type ReviewScenario = typeof costScenarios[number] | "overview" | "editor" | "optional" | "missing" | "loading" | "failure" | "readonly" | "live" | "rejection" | "recording";
 
 export function isCostScenario(scenario?: ReviewScenario) {
@@ -20,6 +22,7 @@ export function reviewDocument(scenario: ReviewScenario) {
   };
   const intake = source.participants.intake;
   const billing = source.participants.billing;
+  if (scenario === "peak") source.defaults!.capabilities.llm = { provider: "deepseek", model: "deepseek-flash" };
   if (intake.type === "agent" && billing.type === "agent") {
     intake.model_type = "speech_to_speech";
     if (scenario === "recording") source.media_policy = { record_audio: true };
