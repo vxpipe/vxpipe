@@ -43,7 +43,10 @@
 - The [flow editor](docs/en/usage/flows/transfers.md#trace-transfers-on-the-canvas)
   arranges agents below Entry and shows transfers as curved arrows. Select an
   agent to see solid blue incoming transfers and dotted outgoing transfers.
-  Click empty space to see the whole flow again.
+  Click empty space to see the whole flow again. In the side column, arrows
+  curve around intervening cards and follow separate paths when they share
+  a gap. Restoring a deleted agent key leaves other cards in place and gives
+  the restored card its own spot.
 - Fish Live 3 uses the Flow’s caller speech-to-text model to trigger replies.
   Test a saved draft in the Dialer and publish it when you’re ready to
   switch new calls. Embedded and trusted Gateway calls use the selection
@@ -64,6 +67,9 @@
   when its readiness confirmation takes longer than one second. The original
   startup deadline still applies. After a keypad transfer, staff see the
   call become active only once caller input opens.
+- The [flow editor](docs/en/usage/flows/index.md) flags repeated JSON keys
+  and shows the line to correct before saving. Two identical entries for
+  the same agent can no longer collapse into one without a warning.
 - A service connection keeps an API key entered as soon as the form opens.
   You can test or save it without having to enter it twice.
 - Interrupting a speech agent as playback finishes now preserves the

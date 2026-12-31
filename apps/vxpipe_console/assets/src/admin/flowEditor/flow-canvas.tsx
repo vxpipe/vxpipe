@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Background, Controls, ReactFlow, type OnNodesChange } from "@xyflow/react";
 import { updateLayout, type CanvasLayout } from "./flow-arrangement";
 import { FitCanvasOnResize } from "./fit-canvas-on-resize";
@@ -21,6 +21,10 @@ export type FlowCanvasProps = {
 export function FlowCanvas({ document, selectedNodeId, issues, onConnect, onSelectNode, onSelectEdge }: FlowCanvasProps) {
   const [positions, setPositions] = useState<CanvasLayout>(() => new Map());
   const projection = useMemo(() => canvasGraph(document, selectedNodeId, issues), [document, selectedNodeId, issues]);
+  // Removing a participant need not cause a measurement or drag event.
+  useEffect(() => {
+    setPositions(current => updateLayout(current, [], projection));
+  }, [projection]);
   const graph = useMemo(() => positionCanvas(projection, positions), [projection, positions]);
   return <FlowCanvasView {...{ graph, onConnect, onSelectNode, onSelectEdge }}
     onNodesChange={changes => setPositions(current => updateLayout(current, changes, projection))}

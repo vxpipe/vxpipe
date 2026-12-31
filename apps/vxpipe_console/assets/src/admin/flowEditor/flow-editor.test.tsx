@@ -810,3 +810,28 @@ test.each(["UTC midnight", "tab resume", "midnight after sleep", "a silent clock
     vi.useRealTimers();
   }
 });
+
+test("the editor blocks saving duplicate agent keys until the JSON is corrected", async () => {
+  const props = properties();
+  render(<FlowEditor {...props} />);
+  openJsonEditor();
+  const source = { ...snapshot.document.source, name: "Repairs" };
+  const clean = JSON.stringify(source);
+  const duplicate = clean.replace('"intake":', '"intake":' + JSON.stringify(source.participants.intake) + ',"intake":');
+  fill("Flow JSON", duplicate);
+  click("Apply JSON");
+  await screen.findByText(/Duplicate JSON key “intake”/);
+  click("Close");
+  expectDraftDisabled();
+  expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
+  expect(props.execute).not.toHaveBeenCalled();
+  click("Review JSON edits");
+  expect(screen.getByRole("textbox", { name: "Flow JSON" })).toHaveValue(duplicate);
+  fill("Flow JSON", clean);
+  click("Apply JSON");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Review JSON edits" })).toBeNull());
+  click("Close");
+  saveDraft();
+  await waitFor(() => expect(props.execute).toHaveBeenCalledOnce());
+  expect(props.execute.mock.calls[0]![0]).toMatchObject({ action: "save", source: { name: "Repairs" } });
+});
