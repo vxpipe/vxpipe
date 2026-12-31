@@ -25,6 +25,50 @@ defmodule Vxpipe.CallEngine.Speech.RecognitionTerminationTest do
   @external_resource Path.expand("../../../fixtures/speech/installed.json", __DIR__)
   @track %{track_id: "mic", codec: :linear16, sample_rate: 16_000, channels: 1}
 
+  alias Vxpipe.CallEngine.TestPlayedSpeechRoom, as: PlayedRoom
+  alias Vxpipe.CallEngine.Event.TextOutput
+
+  @tag :played_speech
+  test "cancelling while finish is paused records accepted audio under the original job once" do
+    ctx = PlayedRoom.room()
+    PlayedRoom.speak(ctx)
+    assert_receive {:allocated, provider, _}, 1_000
+    assert_receive {:clip_command, ^provider, {:audio, _}, accept}, 1_000
+    GenServer.reply(accept, :ok)
+    assert_receive {:clip_command, ^provider, :finish, _}, 1_000
+    assert :ok = CallEngine.Capability.SpeechToSpeech.hold(ctx.capability)
+
+    assert_receive {:test_archive_fact,
+                    %{
+                      kind: :usage_observed,
+                      payload: %{
+                        "capability" => "speech_to_text",
+                        "measurement" => %{"unit" => "samples", "quantity" => 320}
+                      }
+                    } = samples},
+                   1_000
+
+    assert_receive {:test_archive_fact,
+                    %{
+                      kind: :usage_observed,
+                      payload: %{"capability" => "speech_to_text", "outcome" => "cancelled"}
+                    } = terminal},
+                   1_000
+
+    assert samples.payload["attempt_id"] == terminal.payload["attempt_id"]
+
+    refute_received {:test_archive_fact,
+                     %{
+                       kind: :usage_observed,
+                       payload: %{
+                         "capability" => "speech_to_text",
+                         "measurement" => %{"unit" => "samples"}
+                       }
+                     }}
+
+    refute_received {:vxpipe_event, %TextOutput{}}
+  end
+
   for row <- @external_resource |> File.read!() |> JSON.decode!(),
       row["capability"] == "stt",
       stop <- [:detach, :hangup] do

@@ -20,6 +20,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.EndCall do
   def complete(state, reason) do
     state =
       state
+      |> SpeechToSpeech.AgentClips.abort()
       |> finish_recording()
       |> SpeechToSpeech.finish_usage()
       |> UsageObservations.finish_speech()
