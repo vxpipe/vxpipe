@@ -4,8 +4,37 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
 
   @moduletag :laws
 
-  # Each flag means a rate is present, including an explicit zero. The
-  # browser estimates base token rates only if all charge units are covered.
+  # Production always supplies an object, including while both workers are cold.
+  def unavailable?(supplied, providers), do: not supplied or providers == 0
+
+  laws "an empty price snapshot and an absent snapshot both have no prices" do
+    law(absent(), expects: unavailable?(false, 0))
+    law(empty_snapshot(), expects: unavailable?(true, 0))
+    law(partial(), expects: not unavailable?(true, 1))
+  end
+
+  # A missing estimate is nil. A zero lower bound is an available price.
+  def cost_heading(nil), do: :estimate_unavailable
+  def cost_heading(_estimate), do: :estimated_ai_cost
+
+  laws "the summary heading distinguishes missing and free estimates" do
+    law(no_estimate(), expects: cost_heading(nil) == :estimate_unavailable)
+    law(free_minute(), expects: cost_heading(0) == :estimated_ai_cost)
+    law(priced_minute(), expects: cost_heading(19) == :estimated_ai_cost)
+  end
+
+  # A model row may represent a caller stream, named users, or both.
+  def usage(true, true), do: :both
+  def usage(true, false), do: :entire_call
+  def usage(false, true), do: :named_users
+
+  laws "a shared recognizer retains the caller scope independently of participant names" do
+    law(caller_only(), expects: usage(true, false) == :entire_call)
+    law(named_only(), expects: usage(false, true) == :named_users)
+    law(caller_and_staff(), expects: usage(true, true) == :both)
+  end
+
+  # Each flag means a rate is present, including an explicit zero.
   def token_minute(input, output, assumed, covered),
     do: input and output and assumed and covered
 
@@ -15,6 +44,56 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(no_output(), expects: not token_minute(true, false, true, true))
     law(no_usage(), expects: not token_minute(true, true, false, true))
     law(other_charge(), expects: not token_minute(true, true, true, false))
+  end
+
+  # A period represents one compatible set of charges for the whole agent.
+  def timed_minute(covered, understood, same_period), do: covered and understood and same_period
+
+  laws "a timed minute needs a complete pair and a coherent price period" do
+    law(time_pair(), expects: timed_minute(true, true, true))
+    law(missing_direction(), expects: not timed_minute(false, true, true))
+    law(unreadable_period(), expects: not timed_minute(true, false, true))
+    law(incompatible_periods(), expects: not timed_minute(true, true, false))
+  end
+
+  # A standard call is outside batch and has no special tier. The second
+  # argument describes the time predicate independently of the service guard.
+  def rule(:other_only, _supported), do: :skip
+  def rule(:regular_or_time, _supported), do: :flat
+  def rule(:usage_or_time, _supported), do: :variable
+  def rule(_ordinary, true), do: :scheduled
+  def rule(_ordinary, false), do: :variable
+
+  laws "only understood time changes for standard service can produce a scheduled price" do
+    law(ordinary_time(), expects: rule(:time, true) == :scheduled)
+    law(unknown_time(), expects: rule(:time, false) == :variable)
+    law(another_tier(supported), expects: rule(:other_only, supported) == :skip)
+    law(excludes_batch(), expects: rule(:except_other, true) == :scheduled)
+    law(excluded_tier_unknown_time(), expects: rule(:except_other, false) == :variable)
+    law(usage_or_time(supported), expects: rule(:usage_or_time, supported) == :variable)
+    law(batch_or_time(), expects: rule(:other_or_time, true) == :scheduled)
+    law(regular_or_time(supported), expects: rule(:regular_or_time, supported) == :flat)
+  end
+
+  # Compare UTC days independently of when the daily snapshot was fetched.
+  def show_change?(scheduled, cutoff_reached), do: scheduled and not cutoff_reached
+
+  laws "a proposed price change leaves the display when its UTC day arrives" do
+    law(upcoming_change(), expects: show_change?(true, false))
+    law(effective_change(), expects: not show_change?(true, true))
+    law(flat_price(day), expects: not show_change?(false, day))
+  end
+
+  # A visible tab can resume with a new wall clock and an old timer.
+  # These delays measure active timer time, independent of source refresh.
+  def day_check_in(until_midnight) do
+    if until_midnight < 60_000, do: until_midnight, else: 60_000
+  end
+
+  laws "the editor checks the UTC day within a minute or sooner at midnight" do
+    law(last_millisecond(), expects: day_check_in(1) == 1)
+    law(last_minute(), expects: day_check_in(60_000) == 60_000)
+    law(suspended_at_noon(), expects: day_check_in(43_200_000) == 60_000)
   end
 
   # Model the source boundary for any exact, compatible, valid model rate.

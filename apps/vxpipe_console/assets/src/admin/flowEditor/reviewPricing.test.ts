@@ -2,18 +2,27 @@ import { expect, test } from "vitest";
 import { modelCatalogFixture } from "../modelCatalogFixtures";
 import { reviewDocument } from "./reviewDocument";
 import { modelPrices } from "./modelPrices";
+import { parsePriceCatalog } from "./priceCatalog";
 import pricing from "./reviewPricing.json";
 
 const catalog = modelCatalogFixture;
 
 test("no public rates means a model inventory without an estimate, even with Storybook fixtures present", () => {
   const { source } = reviewDocument("cost");
-  for (const snapshot of [undefined, { schema_version: 1, currency: "USD", providers: {} }]) {
+  for (const snapshot of [undefined, parsePriceCatalog({ schema_version: 1, currency: "USD", providers: {} })]) {
     const estimate = modelPrices(source, catalog, snapshot);
     expect(estimate.range).toBeUndefined();
+    expect(estimate.explanation).toBe("Model prices are not available yet.");
     expect(estimate.groups).toHaveLength(5);
     expect(estimate.groups.flatMap(group => group.models).every(row => !row.rate)).toBe(true);
   }
+});
+
+test("available rates with an incomplete estimate keep the more specific explanation", () => {
+  const { source } = reviewDocument("cost");
+  const snapshot = parsePriceCatalog({ ...pricing, providers: { google: pricing.providers.google } });
+  expect(modelPrices(source, catalog, snapshot).explanation)
+    .toBe("We don’t have enough pricing or usage details to estimate a minute.");
 });
 
 test("exact model IDs, an explicit zero and unsupported rates are distinct", () => {
@@ -43,7 +52,7 @@ test("the bounds come from whole agents even when the cheapest voice uses the mo
   const changes = structuredClone(pricing);
   changes.providers.deepgram.models.flux.text_to_speech.per_thousand_characters = 0.60;
   // Billing uses $0.30 of voice, $0.01 of STT, $0.01 of LLM and a fraction of a cent for Decisions.
-  expect(modelPrices(source, catalog, changes).range).toBe("$0.22–$0.32/min");
+  expect(modelPrices(source, catalog, changes).range).toBe("$0.22 - $0.32/min");
 });
 
 test("speech turn control or a required caller stream needs STT even on a speech-only flow", () => {
@@ -97,6 +106,19 @@ test("Entry speech, staff briefings and staff recognizers are visible separately
   expect(estimate.range).toBe("$0.22/min");
 });
 
+test("the entire call is a usage scope, even when an agent has that name", () => {
+  const { source } = reviewDocument("overview");
+  source.participants.intake.name = "Entire call";
+  const estimate = modelPrices(source, catalog, pricing);
+  const rows = estimate.groups.flatMap(group => group.models);
+  expect(rows.filter(row => row.kind === "speech_to_text"))
+    .toMatchObject([{ entireCall: true, agents: ["Front desk"] }]);
+  const agent = rows.find(row => row.kind === "speech_to_speech");
+  expect(agent?.agents).toEqual(["Entire call"]);
+  expect(agent?.entireCall).toBeFalsy();
+  expect(estimate.range).toBe("$0.20 - $0.25/min");
+});
+
 test("the active caller selection wins, with no second charge for an inherited recognizer", () => {
   const { source } = reviewDocument("optional");
   source.participants.caller.capabilities = { speech_to_text: { provider: "morse_code", model: "morse" } };
@@ -113,7 +135,7 @@ test("prices two illustrative Decisions checks by input and output tokens for th
   });
   const result = withDecision({ input_per_million_tokens: 1000, output_per_million_tokens: 5000 });
   // Billing uses $0.195 of speech and LLM plus $0.24 of input and $0.12 of output.
-  expect(result.range).toBe("$0.22–$0.56/min");
+  expect(result.range).toBe("$0.22 - $0.56/min");
   expect(result.explanation).toContain("higher when Billing");
   const missing = withDecision({ input_per_million_tokens: 0.042 });
   expect(missing.range).toBeUndefined();
@@ -144,4 +166,138 @@ test("speech prices may use audio tokens or several units without a minute assum
   expect(speech?.rate).toContain("$12.00 audio out / 1M tokens");
   expect(estimate.explanation).toBe("We don’t have enough pricing or usage details to estimate a minute.");
   expect(estimate.range).toBeUndefined();
+});
+
+function scheduledSpeechAgent(period: object, today?: string) {
+  const { source } = reviewDocument("optional");
+  source.defaults!.capabilities!.speech_to_speech!.model = "live-3";
+  const llm = {
+    input_per_million_tokens: 10, output_per_million_tokens: 0,
+    schedule: { period, rates: { input_per_million_tokens: 0, output_per_million_tokens: 320 } },
+  };
+  return modelPrices(source, catalog, {
+    ...pricing, providers: { ...pricing.providers, google: { models: { "gemini-2.5-flash": { llm } } } },
+  }, today);
+}
+
+test("each price period uses its own pair of input and output rates for the same agent", () => {
+  // $0.19 of speech plus either $0.04 input or $0.08 output. Never both or neither.
+  const result = scheduledSpeechAgent({ hours: [["01:00", "15:00"]] });
+  expect(result.range).toBe("$0.23 - $0.27/min");
+  expect(result.explanation).toBe("The estimate includes recurring price changes.");
+});
+
+test("a dated change switches at UTC midnight even if the cached price document is unchanged", () => {
+  expect(scheduledSpeechAgent({ from: "2027-01-01" }, "2026-12-31").range).toBe("$0.23/min");
+  expect(scheduledSpeechAgent({ from: "2027-01-01" }, "2027-01-01").range).toBe("$0.27/min");
+  expect(scheduledSpeechAgent({ until: "2027-01-01" }, "2026-12-31").range).toBe("$0.27/min");
+  expect(scheduledSpeechAgent({ until: "2027-01-01" }, "2027-01-01").range).toBe("$0.23/min");
+});
+
+test.each([
+  [{ from: "2027-01-01" }, "$0.00 in · $320.00 out / 1M tokens"],
+  [{ until: "2027-01-01" }, "$10.00 in · $0.00 out / 1M tokens"],
+] as const)("only a pending change shows two rates for %o", (period, current) => {
+  expect(scheduledSpeechAgent(period, "2026-12-31").dated).toBe(true);
+  for (const date of ["2027-01-01", "2027-02-01"]) {
+    const cost = scheduledSpeechAgent(period, date);
+    const llm = cost.groups.flatMap(group => group.models).find(row => row.kind === "llm");
+    expect(llm?.rate).toBe(current);
+    expect(llm?.schedule).toBeUndefined();
+    expect(cost.dated).toBe(false);
+  }
+});
+
+test("a later pending change keeps the explanation after the first change", () => {
+  const { source } = reviewDocument("cost");
+  const pair = { input_per_million_tokens: 10, output_per_million_tokens: 0 };
+  const changed = (from: string) => ({
+    ...pair, schedule: { period: { from }, rates: { ...pair, input_per_million_tokens: 20 } },
+  });
+  const result = modelPrices(source, catalog, { ...pricing, providers: {
+    ...pricing.providers,
+    google: { models: { "gemini-2.5-flash": { llm: changed("2027-02-01") } } },
+    jev: { models: { "jev-1.14.0": { decisions: changed("2027-01-01") } } },
+  } }, "2027-01-01");
+  expect(result.dated).toBe(true);
+  expect(result.groups.flatMap(group => group.models).filter(row => row.schedule).map(row => row.kind)).toEqual(["llm"]);
+});
+
+test.each([{ holiday: "CN" }, { from: "2027-01-01", until: "2027-02-01" }])(
+  "an unsupported time rule %o stays variable", period => {
+    const result = scheduledSpeechAgent(period, "2027-01-10");
+    expect(result.groups.flatMap(group => group.models).find(row => row.kind === "llm")?.rate).toBe("Price varies");
+    expect(result.range).toBeUndefined();
+    expect(result.dated).toBe(false);
+  },
+);
+
+test("uses a common period for two scheduled services and avoids combining unrelated schedules", () => {
+  const { source } = reviewDocument("cost");
+  const period = { hours: [["01:00", "15:00"]] };
+  const llm = {
+    input_per_million_tokens: 10, output_per_million_tokens: 0,
+    schedule: { period, rates: { input_per_million_tokens: 20, output_per_million_tokens: 0 } },
+  };
+  const decisions = {
+    input_per_million_tokens: 0, output_per_million_tokens: 5000,
+    schedule: { period, rates: { input_per_million_tokens: 0, output_per_million_tokens: 0 } },
+  };
+  const snapshot = { ...pricing, providers: {
+    ...pricing.providers, google: { models: { "gemini-2.5-flash": { llm } } },
+    jev: { models: { "jev-1.14.0": { decisions } } },
+  } };
+  // Billing can cost $0.345 or $0.265. Its two higher rates never apply together.
+  expect(modelPrices(source, catalog, snapshot).range).toBe("$0.22 - $0.35/min");
+  decisions.schedule.period = { hours: [["13:00", "18:00"]] };
+  expect(modelPrices(source, catalog, snapshot).range).toBeUndefined();
+});
+
+test("keeps price periods through lookups and confines unreadable schedules to their own rows", () => {
+  const tokens = { input_per_million_tokens: 0.15, output_per_million_tokens: 0.60 };
+  const rates = { input_per_million_tokens: 0.30, output_per_million_tokens: 1.20 };
+  const period = { weekdays: ["mon", "fri"], hours: [["01:00", "04:00"], ["06:00", "10:00"]], except_holiday: "CN" };
+  const scheduled = { ...tokens, schedule: { period, rates } };
+  const variable = { ...tokens, schedule: "variable" };
+  const dated = { ...tokens, schedule: { period: { from: "2027-01-01" }, rates } };
+  const monthly = { ...tokens, schedule: { period: { month_days: [1, 15] }, rates } };
+  const invalid = [
+    null, {}, { period, rates: { per_minute: 1 } }, { period, rates: { ...rates, input_per_million_tokens: -1 } },
+    { period: { from: "2027-02-29" }, rates }, { period: { from: "2027-01-01", until: "2027-01-02" }, rates },
+    { period: { ...period, except_holiday: "xxx" }, rates }, { period: { weekdays: ["noday"] }, rates },
+    { period: { hours: [["25:00", "26:00"]] }, rates }, { period: { hours: [null] }, rates },
+    { period: { holiday: "CN" }, rates }, { period: { month_days: [32] }, rates }, { period: {}, rates },
+    { period: { weekdays: ["mon"], from: "2027-01-01" }, rates }, { period, rates, unknown: true },
+    { period: { hours: [["01:00", "10:00"], ["09:00", "14:00"]] }, rates },
+    { period: { hours: [["02:00", "01:00"]] }, rates }, { period: { weekdays: [] }, rates },
+    { period, rates: { input_per_million_tokens: 1 } }, { period, rates: { ...rates, unknown: 5 } },
+  ];
+  const models = {
+    ordinary: { llm: tokens }, "org/model": { llm: scheduled }, pending: { decisions: dated },
+    variable: { llm: variable }, monthly: { llm: monthly },
+  };
+  const parsed = parsePriceCatalog({ schema_version: 1, currency: "USD", providers: {
+    test: { models: {
+      ...models, mislabelled: { speech_to_text: scheduled },
+      ...Object.fromEntries(invalid.map((schedule, i) => [i, { llm: { ...tokens, schedule } }])),
+    } },
+  } });
+  expect(parsed?.providers.test.models).toMatchObject(models);
+  expect(parsed?.providers.test.models.mislabelled).toBeUndefined();
+  invalid.forEach((_, i) => expect(parsed?.providers.test.models[i].llm).toEqual(variable));
+});
+
+test("the order of JSON fields cannot split a shared price period across LLM and Decisions", () => {
+  const { source } = reviewDocument("cost");
+  const weekdays = ["mon", "fri"], hours = [["08:00", "24:00"]];
+  const tokens = { input_per_million_tokens: 2, output_per_million_tokens: 8 };
+  const rates = { input_per_million_tokens: 4, output_per_million_tokens: 16 };
+  const snapshot = parsePriceCatalog({ ...pricing, providers: {
+    ...pricing.providers,
+    google: { models: { "gemini-2.5-flash": { llm: { ...tokens, schedule: { period: { hours, weekdays }, rates } } } } },
+    jev: { models: { "jev-1.14.0": { decisions: { ...tokens, schedule: { period: { weekdays, hours }, rates } } } } },
+  } });
+  const estimate = modelPrices(source, catalog, snapshot);
+  expect(estimate.recurring).toBe(true);
+  expect(estimate.range).toBe("$0.20 - $0.25/min");
 });

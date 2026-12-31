@@ -92,9 +92,12 @@ even during a test call.
   needs it. Warnings are for information only. They won’t prevent you from
   saving or publishing this flow.
 - **Cost Preview** lists models by capability and shows who uses each one.
-  A shared model appears once per capability. **Unknown** marks a missing
-  price or model name. If a saved model is no longer listed, its provider and
-  ID stay visible. A price of $0.00 means the published rate is zero.
+  A shared model appears once per capability. **Entire call** marks the
+  caller’s speech-to-text model. If staff use it too, their names appear
+  alongside that label. **Unknown** marks a missing price or model name.
+  If a saved model is no longer listed, its provider and
+  ID stay visible. If no prices are available yet, the list still shows all
+  the models. A price of $0.00 means the published rate is zero.
   Missing prices do not affect saving, testing or publishing. A missing
   required model still appears in Errors.
 
@@ -110,7 +113,28 @@ The low and high estimates assume the least or most expensive agent handles
 the conversation for a minute. Each estimate uses that agent’s full set of
 models, including a separate language model if the speech model needs one.
 Shared caller recognition counts once. If a required rate or usage assumption
-is missing, you can still see the other prices.
+is missing, **Estimate unavailable** explains why. You can still see the other
+prices, grouped by capability, including **Speech-to-speech (STS)**.
+
+For language and Decisions models, check the **Price (USD)** column for
+changes by time or date. Each row pairs the input and output prices for
+one million tokens. All times and date changes use UTC.
+
+- **Off-peak rate** and **Peak rate** show the two prices. A weekday peak
+  might run from 01:00 to 04:00 and 06:00 to 10:00, except on public holidays
+  in China. The estimate includes minutes at both rates.
+- **Before** and **From** show an upcoming change. The estimate uses today’s
+  rate. For a January 1 change, only the new price appears from 00:00 UTC
+  on January 1. An open preview updates automatically. If your device slept
+  through the change, allow up to a minute after waking for the preview
+  to catch up. This uses the prices already loaded in the editor.
+- **Price varies** means the schedule could not be determined. You can still
+  see the base rate when available. The estimate is unavailable if a required
+  schedule is unclear or two schedules for one agent cannot be combined.
+
+The estimate uses standard service prices. A weekday discount that excludes
+batch jobs still applies to calls. Rates restricted to batch jobs, a special
+service tier, a region or a particular context length are excluded.
 
 Where applicable, the estimate uses one minute per speech stream, 500 spoken
 characters for text-to-speech, 4,000 input and 250 output tokens for the

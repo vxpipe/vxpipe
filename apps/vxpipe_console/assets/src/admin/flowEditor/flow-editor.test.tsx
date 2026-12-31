@@ -710,7 +710,8 @@ test("every draft has Review and the real model inventory never shows Storybook 
   expect(screen.getByRole("tab", { name: "All 0" })).toHaveAttribute("aria-selected", "true");
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Cost Preview" }), { button: 0 });
   expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("Unknown");
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
+  expect(screen.queryByText("Estimated AI cost")).toBeNull();
   expect(screen.queryByText(/Sample USD|\$.*\/min/)).toBeNull();
 });
 
@@ -762,4 +763,46 @@ test("Review respects explicit read-only permission on a current draft with a re
   const review = within(screen.getByRole("region", { name: "Flow review" }));
   expect(review.queryByRole("button", { name: "Save to recheck" })).toBeNull();
   expect(review.getAllByText("Read only").length).toBeGreaterThan(0);
+});
+
+test.each(["UTC midnight", "tab resume", "midnight after sleep", "a silent clock jump"])("Cost Preview updates on %s without editing the saved flow", event => {
+  const before = new Date("2026-12-31T23:59:59Z");
+  const startAtNoon = event === "midnight after sleep" || event === "a silent clock jump";
+  vi.useFakeTimers({ now: startAtNoon ? new Date("2026-12-31T12:00:00Z") : before });
+  try {
+    const props = properties();
+    const llm = {
+      input_per_million_tokens: 20, output_per_million_tokens: 0,
+      schedule: { period: { until: "2027-01-01" }, rates: { input_per_million_tokens: 10, output_per_million_tokens: 0 } },
+    };
+    const prices = { schema_version: 1, currency: "USD", providers: {
+      google: { models: { "gemini-2.5-flash": { llm } } },
+      morse_code: { models: { morse: {
+        speech_to_text: { per_minute: 0.02 }, text_to_speech: { per_thousand_characters: 0.2 },
+      } } },
+    } };
+    render(<FlowEditor {...props} lookups={{ ...props.lookups, prices }} />);
+    click("Review");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Cost Preview" }), { button: 0 });
+    expect(screen.getByText("Before Jan 1, 2027")).toBeVisible();
+    if (event === "midnight after sleep") act(() => {
+      vi.setSystemTime(before);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    act(() => { vi.advanceTimersByTime(999); });
+    expect(screen.getByText("$0.16/min")).toBeVisible();
+    act(() => {
+      if (event === "tab resume" || event === "a silent clock jump") {
+        vi.setSystemTime(new Date("2027-01-02T10:00:00Z"));
+        if (event === "tab resume") document.dispatchEvent(new Event("visibilitychange"));
+        else vi.advanceTimersByTime(60_000);
+      } else vi.advanceTimersByTime(1);
+    });
+    expect(screen.queryByText("Before Jan 1, 2027")).toBeNull();
+    expect(screen.getByText("$0.20/min")).toBeVisible();
+    expect(screen.getByText("$20.00 in · $0.00 out / 1M tokens")).toBeVisible();
+    expect(props.execute).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

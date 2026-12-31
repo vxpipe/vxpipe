@@ -1,15 +1,15 @@
 defmodule Vxpipe.Console.ModelPricing.Catalog do
   @moduledoc """
-  Public base rates by exact Vxpipe provider, model ID and capability.
+  Public rates by exact Vxpipe provider, model ID and capability.
   Only installed providers participate. Prices never determine model availability.
   """
 
+  alias Vxpipe.Console.ModelPricing.TokenRates
   alias Vxpipe.Providers.Registry
 
   @provider_ids %{"fireworks" => "fireworks-ai", "jev" => "typesafe"}
   @chat_apis ~w(chat-completions responses messages generate-content interactions)
   @decision_apis %{"google" => "gemini-decisions", "jev" => "systemone", "openai" => "decisions"}
-  @text_rates %{"input" => "input_per_million_tokens", "output" => "output_per_million_tokens"}
   @language %{"llm" => :llm, "decisions" => :decisions}
 
   @speech %{"speech_to_text" => :stt, "text_to_speech" => :tts, "speech_to_speech" => :sts}
@@ -24,7 +24,7 @@ defmodule Vxpipe.Console.ModelPricing.Catalog do
           %{"id" => ^source, "models" => models} when is_map(models) <- [data[source]],
           {id, %{"id" => model_id, "cost" => %{"text" => text}} = model} <- models,
           id == model_id and valid_id?(id) and is_map(text),
-          rates = token_rates(text),
+          rates = TokenRates.parse(model["cost"]),
           map_size(rates) > 0,
           kind <- kinds,
           compatible?(kind, provider, model),
@@ -44,7 +44,7 @@ defmodule Vxpipe.Console.ModelPricing.Catalog do
           valid_id?(id) and is_map(capabilities),
           {name, rates} <- capabilities,
           @speech[name] in kinds,
-          valid_rates?(rates, @speech_units),
+          valid_rates?(:directory, rates),
           into: %{} do
         {{provider, id, name}, rates}
       end
@@ -56,10 +56,10 @@ defmodule Vxpipe.Console.ModelPricing.Catalog do
 
   # A stored validator is only usable with the complete matching snapshot.
   def restore(source, rows) when is_list(rows) do
-    {kinds, units} =
+    kinds =
       case source do
-        :models_dev -> {@language, Map.values(@text_rates)}
-        :directory -> {@speech, @speech_units}
+        :models_dev -> @language
+        :directory -> @speech
       end
 
     installed = Registry.catalog()
@@ -68,7 +68,7 @@ defmodule Vxpipe.Console.ModelPricing.Catalog do
       for [provider, id, kind, rates] <- rows,
           valid_id?(id),
           kinds[kind] in Map.get(installed, provider, []),
-          valid_rates?(rates, units),
+          valid_rates?(source, rates),
           into: %{} do
         {{provider, id, kind}, rates}
       end
@@ -80,10 +80,12 @@ defmodule Vxpipe.Console.ModelPricing.Catalog do
 
   defp valid_id?(id), do: is_binary(id) and byte_size(id) in 1..512
 
-  defp valid_rates?(rates, units) do
+  defp valid_rates?(:models_dev, rates), do: TokenRates.valid?(rates)
+
+  defp valid_rates?(:directory, rates) do
     is_map(rates) and map_size(rates) > 0 and
       Enum.all?(rates, fn {unit, price} ->
-        unit in units and is_number(price) and price >= 0
+        unit in @speech_units and is_number(price) and price >= 0
       end)
   end
 
@@ -96,13 +98,4 @@ defmodule Vxpipe.Console.ModelPricing.Catalog do
        do: is_map(apis[@decision_apis[provider]])
 
   defp compatible?(_, _, _), do: false
-
-  defp token_rates(text) do
-    for {direction, unit} <- @text_rates,
-        %{"price" => price} = entry <- [text[direction]],
-        Map.get(entry, "unit", "token") == "token",
-        is_number(price) and price >= 0,
-        into: %{},
-        do: {unit, price}
-  end
 end

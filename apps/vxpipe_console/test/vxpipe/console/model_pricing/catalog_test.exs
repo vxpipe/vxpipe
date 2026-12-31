@@ -47,6 +47,23 @@ defmodule Vxpipe.Console.ModelPricing.CatalogTest do
            }
   end
 
+  test "a one-sided Jev Decisions override preserves free output and the exact start date" do
+    change = %{"when" => %{"date" => %{"gte" => "2027-01-01"}}, "price" => 0.042}
+
+    model =
+      decision("jev-1.16.0", "systemone", 0.021)
+      |> put_in(["cost", "text", "input", "overrides"], [change])
+
+    data = %{"typesafe" => provider("typesafe", [model])}
+    assert {:ok, prices} = Catalog.parse(:models_dev, data)
+
+    assert prices[{"jev", "jev-1.16.0", "decisions"}] ==
+             Map.put(tokens(0.021, 0), "schedule", %{
+               "period" => %{"from" => "2027-01-01"},
+               "rates" => tokens(0.042, 0)
+             })
+  end
+
   test "ignores speech, incompatible protocols, unsupported units and malformed models independently" do
     models = [
       chat("kept", 1, 2),

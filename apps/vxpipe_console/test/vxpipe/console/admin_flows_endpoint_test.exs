@@ -622,7 +622,28 @@ defmodule Vxpipe.Console.AdminFlowsEndpointTest do
              }
 
       owner = self()
-      tokens = %{"input_per_million_tokens" => 0.1, "output_per_million_tokens" => 0.5}
+
+      tokens = %{
+        "input_per_million_tokens" => 0.1,
+        "output_per_million_tokens" => 0.5,
+        "schedule" => %{
+          "period" => %{"until" => "2027-01-01"},
+          "rates" => %{"input_per_million_tokens" => 0.05, "output_per_million_tokens" => 0.25}
+        }
+      }
+
+      model = %{
+        "id" => "gpt-6-luna",
+        "type" => "chat",
+        "api" => %{"responses" => %{}, "decisions" => %{}},
+        "cost" => %{
+          "text" => %{"input" => %{"price" => 0.1}, "output" => %{"price" => 0.5}},
+          "multipliers" => [%{"when" => %{"date" => %{"lt" => "2027-01-01"}}, "factor" => 0.5}]
+        }
+      }
+
+      provider = %{"id" => "openai", "models" => %{"gpt-6-luna" => model}}
+      {:ok, language} = ModelPricing.Catalog.parse(:models_dev, %{"openai" => provider})
       speech = %{"per_minute" => 0.04}
 
       fetch = fn source, nil ->
@@ -631,10 +652,7 @@ defmodule Vxpipe.Console.AdminFlowsEndpointTest do
         prices =
           case source do
             :models_dev ->
-              %{
-                {"openai", "gpt-6-luna", "llm"} => tokens,
-                {"openai", "gpt-6-luna", "decisions"} => tokens
-              }
+              language
 
             :directory ->
               %{
