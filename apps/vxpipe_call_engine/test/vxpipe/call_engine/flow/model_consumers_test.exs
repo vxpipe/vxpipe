@@ -4,6 +4,26 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
   alias Vxpipe.CallEngine.{CallInvocation, Flow, FlowCompiler}
   alias Vxpipe.CallEngine.Flow.CapabilityRequirements
 
+  test "embedded compilation uses the current server policy, including when a legacy option is supplied" do
+    source = put_in(flow_source(), [:defaults, :model_type], "speech_to_speech")
+    assert {:ok, flow} = Flow.new(source, resource_id: "flow", revision: 1)
+
+    assert {:ok, invocation} =
+             CallInvocation.new(%{flow: %{id: "flow", revision: 1}, transport: %{type: "web"}},
+               tenant_id: "tenant",
+               actor_id: "actor"
+             )
+
+    for options <- [[], [transcript_policy: :legacy]] do
+      assert {:ok, plan} =
+               Vxpipe.CallEngine.compile_flow(flow, invocation, %{host_tools: %{}}, options)
+
+      assert plan.transcript_policy == :selected
+      assert plan.transcript_sources.caller == :human_stt
+      assert plan.transcript_sources.outputs == %{"agent" => :sts}
+    end
+  end
+
   test "legacy uses Fish input only on agents with delegated replies, including an override" do
     source =
       flow_source()
@@ -26,6 +46,22 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
     assert sources.entry_caller == "caller"
     assert sources.caller == :human_stt
     assert sources.outputs == %{"agent" => :sts, "specialist" => :sts}
+
+    alias Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources
+    assert {:ok, legacy} = compile_for_policy(flow, [])
+    assert {:ok, selected} = compile_for_policy(flow, transcript_policy: :selected)
+    assert TranscriptSources.for_agent(legacy, "agent") == {:human_stt, :sts}
+    assert TranscriptSources.for_agent(legacy, "specialist") == {:sts, :sts}
+    assert TranscriptSources.for_agent(selected, "agent") == {:human_stt, :sts}
+    assert TranscriptSources.for_agent(selected, "specialist") == {:human_stt, :sts}
+    assert is_nil(TranscriptSources.for_agent(selected, "caller"))
+    malformed = put_in(selected.transcript_sources.outputs["agent"], :unknown)
+    assert is_nil(TranscriptSources.for_agent(malformed, "agent"))
+    assert is_nil(TranscriptSources.for_agent(selected, "absent"))
+
+    assert is_nil(
+             TranscriptSources.for_agent(%{selected | transcript_sources: nil}, "specialist")
+           )
 
     native = update_in(source, [:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
     assert {:ok, flow} = Flow.new(native, resource_id: "flow", revision: 2)

@@ -32,12 +32,12 @@ defmodule Vxpipe.Calls.CallPlanCompiler do
            CallDurationSettings.compiler_options(invocation.tenant_id, options),
          {:ok, flow, engine_options} <- engine_options(flow, invocation.tenant_id, options),
          {:ok, plan} <-
-           CallEngine.compile_flow(
+           CallEngine.compile_flow_for_policy(
              flow,
              invocation,
              registries,
-             [transcript_policy: policy] ++
-               engine_options ++ duration_options ++ Keyword.take(options, [:draft_validation])
+             engine_options ++ duration_options ++ Keyword.take(options, [:draft_validation]),
+             policy
            ) do
       with {:ok, plan} <-
              Vxpipe.CallEngine.AgentProtocol.pin(plan, Keyword.get(options, :agent_protocol)),

@@ -11,17 +11,25 @@
   daily and estimates a minute when it can price every required model.
   It marks missing prices and names as **Unknown** and keeps saved IDs visible.
 
+- Authorized call inspections now identify the caller and agent transcript
+  sources for each speech-to-speech agent, including transfer destinations.
 - Check whether a speech-to-speech model needs a separate caller or agent
   recognizer with `requires_input_stt` and `requires_output_stt` in the
   [model catalog](docs/en/usage/platform-api.md#tenants-flows-and-provider-catalogs).
 
 ### Changed
 
+- After your operator [enables caller transcript selection](docs/en/usage/operations.md#deployment-settings),
+  Fish Live 3 uses the Flow’s chosen caller recognizer to trigger replies.
+  Test a saved draft in the Dialer and publish it when you’re ready to
+  switch new calls. Existing calls keep their original recognizer.
 - Flow validation groups missing models by editable field and lists the agents
   that require caller recognition, including transfer and fallback destinations.
 
 ### Fixed
 
+- The Dialer and private previews now reject a draft replaced during
+  preparation. The Dialer also checks your login again before starting audio.
 - Publishing a saved Flow rechecks its required models. A draft saved before a
   recognizer became mandatory stays unpublished until you select one.
 - Starting a call during a Flow update can no longer combine a route from

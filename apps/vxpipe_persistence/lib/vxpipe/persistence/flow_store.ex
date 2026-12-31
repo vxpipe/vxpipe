@@ -93,6 +93,30 @@ defmodule Vxpipe.Persistence.FlowStore do
   end
 
   @impl true
+  def latest_draft(repo, tenant_key, flow_id) do
+    query =
+      from(revision in StoredRevision,
+        join: flow in assoc(revision, :flow),
+        join: tenant in assoc(flow, :tenant),
+        where: tenant.key == ^tenant_key and flow.id == ^FlowId.database_id(flow_id),
+        order_by: [desc: revision.revision],
+        limit: 1,
+        select: %{
+          tenant_key: tenant.key,
+          flow_id: type(flow.id, :string),
+          revision: revision.revision,
+          source_digest: revision.source_digest,
+          validation_errors: revision.validation_errors
+        }
+      )
+
+    case repo.one(query) do
+      nil -> {:error, :not_found}
+      head -> {:ok, head}
+    end
+  end
+
+  @impl true
   def next_revision(repo, tenant_key, flow_id) do
     query =
       from(revision in StoredRevision,

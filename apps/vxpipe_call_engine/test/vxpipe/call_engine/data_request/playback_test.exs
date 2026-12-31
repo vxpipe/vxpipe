@@ -6,7 +6,8 @@ defmodule Vxpipe.CallEngine.DataRequest.PlaybackTest do
     AgentTurnCompleted,
     AgentTurnFailed,
     ParticipantTurnStarted,
-    ToolCallCompleted
+    ToolCallCompleted,
+    ToolCallStarted
   }
 
   alias Vxpipe.CallEngine.{TestAudioOutputSink, TestLookupAction}
@@ -268,11 +269,22 @@ defmodule Vxpipe.CallEngine.DataRequest.PlaybackTest do
   test "a callback before tool completion cannot open the microphone for the pending cue", ctx do
     Process.register(self(), TestLookupAction)
     call(initiate(ctx), "earliest")
+    deadline = System.monotonic_time(:millisecond) + 1_000
     assert_receive {:reserved, id, worker}, 1_000
     ctx = Map.put(ctx, :id, id)
-    assert {:ok, %{queued_at: nil}} = Voice.respond(ctx)
 
     try do
+      assert {:ok, %{queued_at: nil}} = Voice.respond(ctx)
+      assert_held(ctx)
+
+      # Reservation can beat the registry's start event. Advance the grace
+      # clock only once the room knows which tool is still running.
+      remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+      assert_receive {:vxpipe_event,
+                      %ToolCallStarted{tool_call_id: "earliest", name: "lookup_test"}},
+                     remaining
+
       expire_grace(ctx)
       assert_held(ctx)
     after

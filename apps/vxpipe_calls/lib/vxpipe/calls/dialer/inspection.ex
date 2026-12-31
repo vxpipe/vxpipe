@@ -5,6 +5,7 @@ defmodule Vxpipe.Calls.Dialer.Inspection do
   remote tool bindings have no place in a retained result.
   """
   alias Vxpipe.CallEngine.ResolvedCallPlan
+  alias Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources
   alias Vxpipe.CallEngine.LiveInspection.Snapshot
 
   alias Vxpipe.Calls.{
@@ -36,8 +37,8 @@ defmodule Vxpipe.Calls.Dialer.Inspection do
   defstruct @enforce_keys
 
   @plan ~w(tenant_id call_id room_id flow_id flow_revision schema_version entry_caller entry_receiver
-           origin direction media_policy call_variables)a
-  @participant ~w(flow_key participant_id name kind description prompt transfers)a
+           origin direction media_policy call_variables transcript_policy)a
+  @participant ~w(flow_key participant_id name kind description prompt transfers model_type)a
   @failed [:failed, :owner_lost, :unavailable, :abandoned, :media_failed, :connection_timeout]
 
   def capture(%ResolvedCallPlan{origin: :flow_editor_dialer} = plan) do
@@ -52,10 +53,36 @@ defmodule Vxpipe.Calls.Dialer.Inspection do
       end)
 
     definitions = %{plan.call_variables | sections: sections}
-    {:ok, %{select(plan, @plan) | participants: people, call_variables: definitions}}
+
+    {:ok,
+     %{
+       select(plan, @plan)
+       | participants: people,
+         call_variables: definitions,
+         transcript_sources: sources(plan)
+     }}
   end
 
   def capture(_), do: {:error, :not_found}
+
+  defp sources(
+         %{
+           transcript_policy: :selected,
+           entry_caller: key,
+           transcript_sources: %TranscriptSources{entry_caller: key, caller: caller}
+         } = plan
+       )
+       when caller in [:human_stt, :sts, :none] do
+    outputs =
+      for {agent, _} <- plan.participants,
+          {_, label} <- [TranscriptSources.for_agent(plan, agent)],
+          into: %{},
+          do: {agent, label}
+
+    %TranscriptSources{entry_caller: key, caller: caller, outputs: outputs}
+  end
+
+  defp sources(_), do: nil
 
   defp describe(participant) do
     tools = Map.new(participant.tools, fn {name, _} -> {name, true} end)

@@ -96,6 +96,59 @@ defmodule Vxpipe.Persistence.PublishedAdmissionTest do
     assert {:ok, _} = CallStore.claim_call(Repo, prepared, fn -> {:ok, :authorized} end)
   end
 
+  test "enabling writes preserves old calls and rolling back cannot downgrade an adopted Flow",
+       c do
+    {app, key} = {:vxpipe_call_engine, :write_caller_transcript_sources}
+    prior = Application.fetch_env(app, key)
+
+    on_exit(fn ->
+      case prior do
+        {:ok, value} -> Application.put_env(app, key, value)
+        :error -> Application.delete_env(app, key)
+      end
+    end)
+
+    [route] = c.legacy.routes
+    id = c.legacy.flow_id
+    Application.put_env(app, key, true)
+    assert {:ok, before} = Calls.fetch_flow(c.tenant, id, 1, c.options)
+    assert before.publication.unpublished_changes
+    assert {:ok, old, token} = Calls.prepare_call(c.actor, route.key, %{}, c.options)
+    assert old.plan.transcript_sources == nil
+    assert old.flow_publication_version == 1
+
+    assert {:ok, selected} = Calls.publish_flow(c.tenant, id, 1, c.options)
+    assert selected.revision == 1
+    assert selected.publication.version == 2
+    assert selected.source_digest == c.legacy.source_digest
+    refute selected.publication.unpublished_changes
+    assert {:ok, repeat} = Calls.publish_flow(c.tenant, id, 1, c.options)
+    assert repeat.publication == selected.publication
+    assert repeat.routes == selected.routes
+
+    Application.put_env(app, key, false)
+    assert Calls.FlowPublication.current() == :legacy
+    assert {:ok, new, _} = Calls.prepare_call(c.actor, route.key, %{}, c.options)
+    assert new.flow_publication_version == 2
+    assert new.plan.transcript_sources.caller == :human_stt
+    assert {:ok, %{publication: %{version: 2}}} = Calls.publish_flow(c.tenant, id, 1, c.options)
+    changed = put_in(source(false), [:participants, "assistant", :prompt], "Next version.")
+
+    assert {:ok, %{revision: 2}} =
+             Calls.save_flow(c.tenant, changed, Keyword.put(c.options, :flow_id, id))
+
+    assert {:error, :publication_downgrade} = Calls.publish_flow(c.tenant, id, 2, c.options)
+
+    assert {:ok, %{publication: %{version: 2}}} =
+             FlowStore.fetch_published_revision(Repo, c.tenant, id)
+
+    assert {:ok, ^new} = Calls.fetch_call(c.tenant, new.id, c.options)
+    scope = %{tenant_key: c.tenant, call_id: old.id, participant_key: route.key}
+    assert {:ok, claim} = Calls.claim_join_token(token.secret, scope, c.options)
+    assert claim.call.plan == old.plan
+    assert claim.call.plan_digest == old.plan_digest
+  end
+
   @tag :independent
   test "an admission waiting for a publisher checks the committed version after acquiring the lock",
        c do

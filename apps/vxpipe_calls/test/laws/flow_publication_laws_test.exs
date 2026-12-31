@@ -14,4 +14,20 @@ defmodule Vxpipe.Calls.FlowPublicationLawsTest do
     law(republish(), expects: FlowPublication.transition(false, :selected) == :publish)
     law(rollback_changed(), expects: FlowPublication.transition(false, :legacy) == :downgrade)
   end
+
+  # This is only the support and duration check. No validation plan is retained.
+  # Runtime tests exercise the actual model diagnostics and publication boundary.
+  laws "only an incomplete draft can take the compatibility path on a selected writer" do
+    law(valid_draft(), expects: FlowPublication.draft_check_policy(:selected, []) == :selected)
+
+    law(incomplete_draft(),
+      expects: FlowPublication.draft_check_policy(:selected, [:missing]) == :legacy
+    )
+
+    law(old_writer(), expects: FlowPublication.draft_check_policy(:legacy, []) == :legacy)
+
+    law(old_incomplete(),
+      expects: FlowPublication.draft_check_policy(:legacy, [:missing]) == :legacy
+    )
+  end
 end

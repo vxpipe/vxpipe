@@ -20,6 +20,19 @@ defmodule Vxpipe.Calls.FlowRepository do
               {:ok, non_neg_integer()} | {:error, term()}
   @optional_callbacks participant_key_floor: 4
 
+  @doc "Newest saved revision, regardless of validity or publication."
+  @callback latest_draft(context(), String.t(), String.t()) ::
+              {:ok,
+               %{
+                 tenant_key: String.t(),
+                 flow_id: String.t(),
+                 revision: pos_integer(),
+                 source_digest: String.t(),
+                 validation_errors: [map()]
+               }}
+              | {:error, term()}
+  @optional_callbacks latest_draft: 3
+
   @callback next_revision(context(), String.t(), String.t()) ::
               {:ok, pos_integer()} | {:error, term()}
   @callback insert_revision(

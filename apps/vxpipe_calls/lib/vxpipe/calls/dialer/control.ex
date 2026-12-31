@@ -64,15 +64,24 @@ defmodule Vxpipe.Calls.Dialer.Control do
     end
   end
 
-  defp check(actor, scope, options),
-    do: Draft.check(actor, scope.tenant_key, scope.flow_id, scope.revision, options)
+  defp check(actor, scope, options) do
+    Draft.check(
+      actor,
+      scope.tenant_key,
+      scope.flow_id,
+      scope.revision,
+      options,
+      verify(scope, options)
+    )
+  end
 
   def build(scope, run, options) do
     with {:ok, actor} <- starting(scope, run, options) do
       Draft.build(
         actor,
         run.draft,
-        Keyword.put(options, :call_id_generator, fn -> run.run_id end)
+        Keyword.put(options, :call_id_generator, fn -> run.run_id end),
+        verify(scope, options)
       )
     end
   end

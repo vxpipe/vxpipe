@@ -38,6 +38,7 @@ variables and references instead of uploading the sample.
 | `SECRET_KEY_BASE` | Stable random signing secret, at least 64 bytes. Required in production and for a non-loopback development listener. |
 | `VXPIPE_ENCRYPTION_KEY` | Required with PostgreSQL. Supply 32 random bytes encoded as exactly 64 hex characters. Generate once with `openssl rand -hex 32`. |
 | `VXPIPE_ROOM_SAMPLE_RATE` | Internal mono PCM rate for newly prepared rooms. Set `16000` for 16 kHz (default) or `48000` for 48 kHz. Both use 20 ms frames. To roll back, set `48000` and restart the release. Previously prepared calls and recordings retain their original format. |
+| `VXPIPE_WRITE_CALLER_TRANSCRIPT_SOURCES` | Leave unset until every reader can load stored caller transcript choices. Then set to `true` and restart the serving and publishing processes together. See [rollout and rollback](../development/flow-publications.md#caller-transcript-rollout). |
 | `VXPIPE_WRITE_TELEPHONY_CONNECTION_TYPES` | Leave unset during a rolling upgrade. After all readers support connection types, set to `true` and restart writers to pin the connection type and configuration revision in new call plans. Unsetting it restores legacy writes. Keep compatible readers for existing extended plans. |
 | `TELEPHONY_HOST` | Optional explicit HTTPS callback/media origin, including a mount prefix when needed. Overrides the Installation URL for telephony. |
 | `MORSE_CODE_API_BASE_URL` | Optional trusted HTTPS origin for a self-hosted MorseCode API. |

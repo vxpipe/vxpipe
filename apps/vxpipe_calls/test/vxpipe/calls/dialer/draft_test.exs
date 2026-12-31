@@ -61,6 +61,81 @@ defmodule Vxpipe.Calls.Dialer.DraftTest do
     %{actor: actor, tenant: tenant.key, id: saved.flow_id, options: options, source: source}
   end
 
+  test "a private dialer call and its retained metadata keep only stable transcript sources",
+       ctx do
+    speech = %{provider: "morse_code", model: "morse"}
+
+    source =
+      ctx.source
+      |> put_in([:defaults, :model_type], "speech_to_speech")
+      |> put_in([:defaults, :capabilities, :speech_to_speech], speech)
+
+    assert {:ok, saved} = Flows.save(ctx.tenant, source, ctx.options)
+    options = Keyword.put(ctx.options, :transcript_policy, :legacy)
+    assert {:ok, check} = Draft.check(ctx.actor, ctx.tenant, saved.flow_id, 1, options)
+    assert {:ok, call} = Draft.build(ctx.actor, check, options)
+    assert is_nil(call.flow_publication_version)
+    assert call.plan.transcript_policy == :selected
+    assert call.plan.transcript_sources.caller == :human_stt
+    assert call.plan.transcript_sources.outputs == %{"agent" => :sts}
+    assert call.plan.origin == :flow_editor_dialer
+    refute call.plan.media_policy.record_audio
+    assert {:ok, retained} = Inspection.capture(call.plan)
+    assert retained.transcript_sources == call.plan.transcript_sources
+    assert retained.transcript_policy == :selected
+    enriched = Map.put(call.plan.transcript_sources, :private, "runtime-only")
+    assert {:ok, filtered} = Inspection.capture(%{call.plan | transcript_sources: enriched})
+    refute :erlang.term_to_binary(filtered) =~ "runtime-only"
+    assert {:ok, second} = Draft.build(ctx.actor, check, options)
+    refute second.plan.call_id == call.plan.call_id
+    assert second.plan.transcript_sources == call.plan.transcript_sources
+    {_, repo} = ctx.options[:flow_repository]
+
+    assert {:error, :flow_not_published} =
+             TestMemoryRepository.fetch_published_revision(repo, ctx.tenant, saved.flow_id)
+
+    assert Agent.get(repo, &(map_size(&1.calls) == 0 and map_size(&1.tokens) == 0))
+  end
+
+  test "an issue added without a new revision invalidates a check during preparation", ctx do
+    {_, repository} = ctx.options[:flow_repository]
+
+    options =
+      Keyword.put(ctx.options, :call_id_generator, fn ->
+        assert :ok =
+                 TestMemoryRepository.update_validation_errors(
+                   repository,
+                   ctx.tenant,
+                   ctx.id,
+                   1,
+                   [%{"code" => "invalid"}]
+                 )
+
+        PublicId.uuid()
+      end)
+
+    assert {:error, :invalid_draft} = Draft.check(ctx.actor, ctx.tenant, ctx.id, 1, options)
+  end
+
+  test "a draft superseded during readiness checks is stale before microphone permission", ctx do
+    assert {:error, :stale_revision} =
+             Draft.check(ctx.actor, ctx.tenant, ctx.id, 1, save_during_compilation(ctx))
+  end
+
+  test "a draft superseded during admission cannot produce a private call", ctx do
+    assert {:ok, check} = Draft.check(ctx.actor, ctx.tenant, ctx.id, 1, ctx.options)
+    assert {:error, :stale_revision} = Draft.build(ctx.actor, check, save_during_compilation(ctx))
+  end
+
+  defp save_during_compilation(ctx) do
+    Keyword.put(ctx.options, :call_id_generator, fn ->
+      assert {:ok, %{revision: 2}} =
+               Flows.save(ctx.tenant, ctx.source, Keyword.put(ctx.options, :flow_id, ctx.id))
+
+      PublicId.uuid()
+    end)
+  end
+
   test "an editor checks a clean unpublished draft, revalidates it and keeps its limits", ctx do
     assert {:ok, check} = Draft.check(ctx.actor, ctx.tenant, ctx.id, 1, ctx.options)
     assert {:ok, call} = Draft.build(ctx.actor, check, ctx.options)
@@ -107,10 +182,23 @@ defmodule Vxpipe.Calls.Dialer.DraftTest do
     participant =
       put_in(participant.capabilities.llm.provider_options, %{"value" => "runtime-only"})
 
-    private = %{private | participants: Map.put(private.participants, "agent", participant)}
+    sources = %Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources{
+      entry_caller: plan.entry_caller,
+      caller: :human_stt,
+      outputs: %{}
+    }
+
+    private = %{
+      private
+      | participants: Map.put(private.participants, "agent", participant),
+        transcript_policy: :selected,
+        transcript_sources: %{sources | outputs: %{"unknown" => "runtime-only"}}
+    }
+
     assert {:ok, metadata} = Inspection.capture(private)
     refute String.contains?(:erlang.term_to_binary(metadata), "runtime-only")
     assert metadata.entry_caller == "visitor"
+    assert metadata.transcript_sources == sources
     assert Map.fetch!(metadata.participants, "agent").capabilities.llm.model == "test"
     assert Map.keys(Map.fetch!(metadata.participants, "agent").tools) == ["lookup"]
     assert {:error, :not_found} = Inspection.capture(%{plan | origin: nil})

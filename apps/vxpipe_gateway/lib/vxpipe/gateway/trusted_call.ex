@@ -64,11 +64,9 @@ defmodule Vxpipe.Gateway.TrustedCall do
     end
   end
 
-  @spec start(t(), keyword(), term()) ::
-          {:ok, Vxpipe.CallEngine.Room.Snapshot.t(), Vxpipe.CallEngine.Participant.Snapshot.t(),
-           Vxpipe.CallEngine.ResolvedCallPlan.ToolVisibility.t()}
-          | {:error, Vxpipe.CallEngine.Error.t()}
-  def start(%__MODULE__{} = trusted_call, principal, room_id) when is_list(principal) do
+  @spec compile(t(), keyword(), term()) ::
+          {:ok, ResolvedCallPlan.t()} | {:error, Vxpipe.CallEngine.Error.t()}
+  def compile(%__MODULE__{} = trusted_call, principal, room_id) when is_list(principal) do
     flow = trusted_call.flow
 
     invocation_input = %{
@@ -82,14 +80,24 @@ defmodule Vxpipe.Gateway.TrustedCall do
              tenant_id: Keyword.fetch!(principal, :tenant_id),
              actor_id: Keyword.fetch!(principal, :actor_id),
              room_id: room_id
-           ),
-         {:ok, %ResolvedCallPlan{} = plan} <-
-           FlowCompiler.compile(
-             flow,
-             invocation,
-             trusted_call.registries,
-             compiler_options(trusted_call)
-           ),
+           ) do
+      options =
+        Keyword.put(
+          compiler_options(trusted_call),
+          :transcript_policy,
+          CallEngine.transcript_policy()
+        )
+
+      FlowCompiler.compile(flow, invocation, trusted_call.registries, options)
+    end
+  end
+
+  @spec start(t(), keyword(), term()) ::
+          {:ok, Vxpipe.CallEngine.Room.Snapshot.t(), Vxpipe.CallEngine.Participant.Snapshot.t(),
+           Vxpipe.CallEngine.ResolvedCallPlan.ToolVisibility.t()}
+          | {:error, Vxpipe.CallEngine.Error.t()}
+  def start(%__MODULE__{} = trusted_call, principal, room_id) when is_list(principal) do
+    with {:ok, plan} <- compile(trusted_call, principal, room_id),
          {:ok, room} <- CallEngine.start_call(plan),
          entry_caller <- Map.fetch!(plan.participants, plan.entry_caller),
          {:ok, participant} <-

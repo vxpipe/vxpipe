@@ -3,7 +3,7 @@ defmodule Vxpipe.Calls.FlowPreview do
   Compile a private WebRTC preview without inserting a call, reserving routes
   or issuing bearer credentials. The returned plan is internal to the owner.
   """
-  alias Vxpipe.Calls.{OperatorFlows, PreparedCallFactory, UserAuthorization}
+  alias Vxpipe.Calls.{OperatorFlows, PreparedCallFactory, SavedDraft, UserAuthorization}
   alias Vxpipe.CallEngine.Tool
   alias Vxpipe.Identity.Principal
 
@@ -23,7 +23,8 @@ defmodule Vxpipe.Calls.FlowPreview do
              :web,
              Keyword.put(options, :diagnostic_profile, %{})
            ),
-         true <- confined?(call.plan) do
+         true <- confined?(call.plan),
+         :ok <- SavedDraft.verify(result.flow, call.plan, options) do
       {:ok,
        %{plan: call.plan, source_digest: result.flow.source_digest, substitutions: substitutions}}
     else

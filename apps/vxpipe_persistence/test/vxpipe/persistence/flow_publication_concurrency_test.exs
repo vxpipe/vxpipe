@@ -128,8 +128,8 @@ defmodule Vxpipe.Persistence.FlowPublicationConcurrencyTest do
               FlowRevision.changeset(%FlowRevision{}, %{
                 flow_id: spec.id,
                 revision: number,
-                schema_version: "20261004.01",
-                source: %{"name" => "Source #{number}"},
+                schema_version: "20261128.01",
+                source: live_three(number),
                 source_digest: String.duplicate("a", 64),
                 compiled_metadata: %{},
                 validation_errors: []
@@ -169,9 +169,9 @@ defmodule Vxpipe.Persistence.FlowPublicationConcurrencyTest do
                from(p in FlowPublication,
                  where: p.flow_id == ^spec.id,
                  order_by: p.version,
-                 select: p.version
+                 select: {p.version, p.transcript_policy}
                )
-             ) == [1, 2, 3]
+             ) == [{1, "selected"}, {2, "selected"}, {3, "selected"}]
 
       assert Repo.get!(Flow, spec.id).published_version == 3
 

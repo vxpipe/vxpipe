@@ -277,7 +277,15 @@ Both speech-to-speech models use `realtime:write`. To browse the Fish Audio libr
 
 **Realtime1-Mini** (`realtime-1-mini`) handles listening, replies and speech on one connection. An optional conversation language sets the speaking locale and supplies a language hint for transcripts.
 
-**Live 3** (`live-3`) handles caller speech and speaks replies from your agent’s language model. On the agent’s **Models** tab, choose **Speech-to-Speech**, **Fish Audio** and **Live 3**. The language model selector appears below the speech selection. Set the default `llm` under **Call settings → LLM** or override it on the agent. Connect both providers before publishing. The language model handles tools. Live 3 needs no separate synthesis or transcription selection for these replies. For example, use the following Flow defaults with the default Fish Audio and OpenAI connections.
+**Live 3** (`live-3`) handles caller speech and speaks replies from your agent’s language model. On the agent’s **Models** tab, choose **Speech-to-Speech**, **Fish Audio** and **Live 3**. The language model selector appears below the speech selection. Set the default `llm` under **Call settings → LLM** or override it on the agent. Connect both providers before publishing. The language model handles tools. Live 3 supplies both transcripts and needs no separate synthesis selection.
+
+If you choose a [caller recognizer](index.md#direction-and-entry-participant),
+it supplies the text that triggers the language model on installations with
+caller transcript selection enabled. Without a recognizer, Live 3 supplies
+the caller text. A different agent or the Flow’s turn controls can still
+require a caller recognizer.
+
+For example, use the following Flow defaults with the default Fish Audio and OpenAI connections.
 
 ```json
 {

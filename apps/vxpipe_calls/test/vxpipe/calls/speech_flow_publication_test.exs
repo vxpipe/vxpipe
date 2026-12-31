@@ -18,6 +18,36 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
     [tenant: tenant, options: options]
   end
 
+  test "a caller recognizer survives becoming optional and drives the next publication", c do
+    recognizer = %{
+      provider: "deepgram",
+      model: "flux-general-en",
+      credential_name: "default",
+      options: %{encoding: "linear16", sample_rate: 48_000}
+    }
+
+    path = [:defaults, :capabilities, :speech_to_text]
+    required = put_in(flow_input(), path, recognizer)
+    assert {:ok, first} = Flows.save(c.tenant.key, required, c.options)
+    assert first.validation_errors == []
+    opts = Keyword.put(c.options, :flow_id, first.flow_id)
+    optional = put_in(live_three(), path, recognizer)
+    assert {:ok, second} = Flows.save(c.tenant.key, optional, opts)
+    assert second.validation_errors == []
+    assert {:ok, saved} = Flows.fetch(c.tenant.key, first.flow_id, second.revision, c.options)
+    field = ["defaults", "capabilities", "speech_to_text"]
+    assert get_in(saved.source, field) == get_in(first.source, field)
+
+    assert %{
+             "provider" => "deepgram",
+             "credential_name" => "default",
+             "options" => %{"sample_rate" => 48_000}
+           } = get_in(saved.source, field)
+
+    assert {:ok, live} = Flows.publish(c.tenant.key, first.flow_id, 2, c.options)
+    assert live.publication.transcript_sources["caller"] == "human_stt"
+  end
+
   test "a configured sample cannot switch to a newer publication of the chosen revision", %{
     tenant: tenant,
     options: options

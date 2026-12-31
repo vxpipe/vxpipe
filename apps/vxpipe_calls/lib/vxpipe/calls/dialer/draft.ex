@@ -16,7 +16,8 @@ defmodule Vxpipe.Calls.Dialer.Draft do
     FlowCredentials,
     Flows,
     PreparedCallFactory,
-    Repositories
+    Repositories,
+    SavedDraft
   }
 
   alias Vxpipe.Identity.Principal
@@ -50,22 +51,29 @@ defmodule Vxpipe.Calls.Dialer.Draft do
 
   def authorize(_, _), do: {:error, :forbidden}
 
-  def check(actor, tenant, id, revision, options) do
-    with {:ok, check, _, _, _, _} <- resolve(actor, tenant, id, revision, options),
+  def check(actor, tenant, id, revision, options, reauthorize \\ &supplied_actor/1) do
+    with {:ok, check, _, plan, _, options} <- resolve(actor, tenant, id, revision, options),
+         :ok <- reauthorize.(check),
+         :ok <- SavedDraft.verify(check, plan, options),
          do: {:ok, check}
   end
+
+  def build(actor, check, options, reauthorize \\ &supplied_actor/1)
 
   def build(
         %Principal{user_public_id: user, session_public_id: session} = actor,
         %__MODULE__{user_id: user, session_id: session} = check,
-        options
+        options,
+        reauthorize
       ) do
     with {:ok, current, flow, plan, variables, options} <-
            resolve(actor, check.tenant_key, check.flow_id, check.revision, options),
          true <- current == check,
          {:ok, references} <- FlowCallerIds.prepare(flow, check.tenant_key, options),
          :ok <- FlowCallerIds.verify_plan(plan, references),
-         {:ok, plan} <- CallEngine.prepare_call_audio(plan, options) do
+         {:ok, plan} <- CallEngine.prepare_call_audio(plan, options),
+         :ok <- reauthorize.(check),
+         :ok <- SavedDraft.verify(check, plan, options) do
       call = PreparedCallFactory.prepared_call(plan, [], variables, options)
       caller = Map.fetch!(flow.participants, flow.entry_caller)
 
@@ -82,7 +90,11 @@ defmodule Vxpipe.Calls.Dialer.Draft do
     end
   end
 
-  def build(_, _, _), do: {:error, :forbidden}
+  def build(_, _, _, _), do: {:error, :forbidden}
+
+  # Direct callers supply an authorized principal. Control also checks that
+  # its original browser login is still current after slow preparation.
+  defp supplied_actor(_draft), do: :ok
 
   defp resolve(actor, tenant, id, revision, options) do
     with :ok <- authorize(actor, tenant),
@@ -223,6 +235,13 @@ defmodule Vxpipe.Calls.Dialer.Draft do
       {bindings, plan.credential_bindings, plan.agent_protocol, plan.tenant_timezone,
        plan.data_requests}
 
-    :crypto.hash(:sha256, :erlang.term_to_binary(fields, [:deterministic]))
+    # Preserve outstanding legacy checks byte for byte while writes are disabled.
+    stable =
+      case plan.transcript_policy do
+        nil -> fields
+        :selected -> {fields, :selected, plan.transcript_sources}
+      end
+
+    :crypto.hash(:sha256, :erlang.term_to_binary(stable, [:deterministic]))
   end
 end

@@ -4,6 +4,7 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
   alias Vxpipe.CallEngine.{CapabilityCatalog, FlowValidation}
   alias Vxpipe.CallEngine.Flow.{CapabilitySelection, TranscriptRequirements, TransferTurnControl}
   alias Vxpipe.CallEngine.ResolvedCallPlan.{Capabilities, Participant}
+  alias Vxpipe.CallEngine.Speech.ResponsePath
 
   @enforce_keys [:entry_caller, :caller, :outputs]
   defstruct @enforce_keys
@@ -54,6 +55,50 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
 
   def valid?(plan, _context),
     do: not Map.has_key?(plan, :transcript_policy) and not Map.has_key?(plan, :transcript_sources)
+
+  @doc "Effective caller and output labels for one speech agent in an authorized inspection."
+  def for_agent(plan, key) do
+    case Map.get(plan.participants, key) do
+      %Participant{kind: :agent, flow_key: ^key, model_type: :speech_to_speech} = agent ->
+        labels(plan, agent)
+
+      _ ->
+        nil
+    end
+  end
+
+  defp labels(
+         %{
+           transcript_policy: :selected,
+           entry_caller: entry,
+           transcript_sources: %__MODULE__{entry_caller: entry, caller: caller, outputs: outputs}
+         },
+         agent
+       )
+       when is_map(outputs) do
+    inspection_pair(caller, Map.get(outputs, agent.flow_key))
+  end
+
+  # Before pins, a Live 3 agent used the provider's caller text even when
+  # the very same call used a separate recognizer for another agent.
+  defp labels(%{transcript_policy: nil, transcript_sources: nil} = plan, agent) do
+    with %Participant{kind: :human} = human <- Map.get(plan.participants, plan.entry_caller),
+         %{} = speech <- agent.capabilities.speech_to_speech do
+      reply = :speech_to_speech |> ResponsePath.resolve(speech) |> ResponsePath.reply_source()
+      {ResponsePath.caller_source(reply, not is_nil(human.capabilities.speech_to_text)), :sts}
+    else
+      _ -> nil
+    end
+  end
+
+  defp labels(_, _), do: nil
+
+  @doc false
+  def inspection_pair(caller, output)
+      when caller in [:human_stt, :sts] and output in [:sts, :agent_stt],
+      do: {caller, output}
+
+  def inspection_pair(_, _), do: nil
 
   @doc "Only an optional reporting stream can fail without losing caller turns or control."
   def reporting_only?(

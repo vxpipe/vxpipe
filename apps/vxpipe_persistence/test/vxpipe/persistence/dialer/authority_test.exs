@@ -16,6 +16,143 @@ defmodule Vxpipe.Persistence.Dialer.AuthorityTest do
     %{user: user, scope: scope, session: session, options: options, principal: principal}
   end
 
+  test "a policy change during microphone permission cannot reserve an unchanged revision", ctx do
+    {scope, _, options} = saved(ctx)
+    disable_writes()
+    assert {:ok, ready} = Control.prepare(scope, options)
+    Application.put_env(:vxpipe_call_engine, :write_caller_transcript_sources, true)
+
+    assert {:error, :stale_bindings} = Control.reserve(scope, ready.id, options)
+    assert {:ok, %{run_id: nil, state: :prepared}} = Control.fetch(scope, ready.id, options)
+    assert {:ok, fresh} = Control.prepare(scope, options)
+    assert {:ok, run, :new} = Control.reserve(scope, fresh.id, options)
+    assert {:ok, call} = Control.build(scope, run, options)
+    assert call.plan.transcript_policy == :selected
+    assert is_nil(call.flow_publication_version)
+  end
+
+  test "policy replacement during compilation invalidates a prepared run before media", ctx do
+    {scope, _, options} = saved(ctx)
+    disable_writes()
+    assert {:ok, ready} = Control.prepare(scope, options)
+    assert {:ok, run, :new} = Control.reserve(scope, ready.id, options)
+
+    racing =
+      Keyword.put(options, :actor_id_generator, fn ->
+        Application.put_env(:vxpipe_call_engine, :write_caller_transcript_sources, true)
+        PublicId.uuid()
+      end)
+
+    assert {:error, :stale_bindings} = Control.build(scope, run, racing)
+    assert {:ok, ^run, :existing} = Control.reserve(scope, ready.id, options)
+
+    assert {:error, :stale_bindings} =
+             Control.activate(scope, run, "room", "incarnation", options)
+  end
+
+  test "a session revoked while compiling cannot finish a private admission", ctx do
+    {scope, _, options} = saved(ctx)
+    assert {:ok, ready} = Control.prepare(scope, options)
+    assert {:ok, run, :new} = Control.reserve(scope, ready.id, options)
+
+    racing =
+      Keyword.put(options, :actor_id_generator, fn ->
+        Repo.update!(Ecto.Changeset.change(ctx.session, revoked_at: DateTime.utc_now()))
+        PublicId.uuid()
+      end)
+
+    assert {:error, :forbidden} = Control.build(scope, run, racing)
+    assert {:error, :forbidden} = Control.activate(scope, run, "room", "incarnation", options)
+    assert {:ok, %{state: :stopping}} = Control.withdraw(scope, run.id, :revoked, options)
+  end
+
+  defp disable_writes do
+    previous = Application.fetch_env(:vxpipe_call_engine, :write_caller_transcript_sources)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} ->
+          Application.put_env(:vxpipe_call_engine, :write_caller_transcript_sources, value)
+
+        :error ->
+          Application.delete_env(:vxpipe_call_engine, :write_caller_transcript_sources)
+      end
+    end)
+
+    Application.put_env(:vxpipe_call_engine, :write_caller_transcript_sources, false)
+  end
+
+  for stage <- [:prepare, :reserve, :activate] do
+    test "revocation during #{stage} does not authorize the newly prepared result", ctx do
+      {scope, _, options} = saved(ctx)
+
+      racing =
+        Keyword.put(options, :actor_id_generator, fn ->
+          Repo.update!(Ecto.Changeset.change(ctx.session, revoked_at: DateTime.utc_now()))
+          PublicId.uuid()
+        end)
+
+      result =
+        case unquote(stage) do
+          :prepare ->
+            Control.prepare(scope, racing)
+
+          :reserve ->
+            assert {:ok, ready} = Control.prepare(scope, options)
+            Control.reserve(scope, ready.id, racing)
+
+          :activate ->
+            assert {:ok, ready} = Control.prepare(scope, options)
+            assert {:ok, run, :new} = Control.reserve(scope, ready.id, options)
+            Control.activate(scope, run, "room", "incarnation", racing)
+        end
+
+      assert {:error, :forbidden} = result
+    end
+  end
+
+  test "a save during the final session check prevents activation", ctx do
+    {scope, source, options} = saved(ctx)
+    assert {:ok, ready} = Control.prepare(scope, options)
+    assert {:ok, run, :new} = Control.reserve(scope, ready.id, options)
+
+    ref = make_ref()
+
+    recheck = fn ->
+      receive do
+        {:compiling, ^ref} ->
+          assert {:ok, %{revision: 2}} =
+                   Flows.save(
+                     scope.tenant_key,
+                     source,
+                     Keyword.put(options, :flow_id, scope.flow_id)
+                   )
+
+          send(self(), {:saved, ref})
+      after
+        0 -> :ok
+      end
+    end
+
+    racing =
+      Keyword.merge(options,
+        actor_id_generator: fn ->
+          send(self(), {:compiling, ref})
+          PublicId.uuid()
+        end,
+        dialer_authority: {__MODULE__, recheck}
+      )
+
+    assert {:error, :stale_revision} = Control.activate(scope, run, "room", "incarnation", racing)
+    assert_received {:saved, ^ref}
+    assert {:ok, %{state: :starting}} = Control.fetch(scope, run.id, options)
+  end
+
+  def current(recheck, scope) do
+    recheck.()
+    Authority.current(Repo, scope)
+  end
+
   test "an owner resolves current authority from the original session without its token", ctx do
     assert {:ok, principal} = Control.current(ctx.scope, ctx.options)
     assert principal == ctx.principal
