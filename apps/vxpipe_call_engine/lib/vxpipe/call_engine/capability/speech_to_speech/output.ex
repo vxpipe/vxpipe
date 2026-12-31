@@ -18,7 +18,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
 
   alias Vxpipe.CallEngine.Media.{AudioOutputFrame, OutputSink, PCMResampler, PlaybackDownsampler}
   alias Vxpipe.CallEngine.MediaPolicy.Effective
-  alias Vxpipe.CallEngine.Speech.{Audio, OutputTurn, Session}
+  alias Vxpipe.CallEngine.Speech.{Audio, OutputTurn, Playback, Session}
   alias Vxpipe.CallEngine.Telemetry
 
   defdelegate admit_response(turn_ref, context, sequence, state), to: ResponseQueue
@@ -281,11 +281,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
       nil ->
         {0, state}
 
-      %{sink_turn: turn, provider_turn: provider_turn} = output ->
+      %{provider_turn: provider_turn} = output ->
+        receipt = interrupt_receipt(state.sink, output)
+
         {played_ms, boundary} =
-          case OutputSink.interrupt(state.sink, turn, self()) do
+          case receipt do
             {:ok, played} -> {played, provider_playback_ms(state, output, played)}
-            {:error, _reason} -> {0, :unknown}
+            :unknown -> {0, :unknown}
           end
 
         _ = clear_sink(state)
@@ -318,6 +320,28 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
            | active_output: nil,
              fenced_turns: MapSet.put(state.fenced_turns, provider_turn)
          })}
+    end
+  end
+
+  defp interrupt_receipt(_sink, %{playback_done?: true, played_ms: played})
+       when is_integer(played) and played >= 0,
+       do: Playback.receipt(played)
+
+  defp interrupt_receipt(sink, %{sink_turn: turn}) do
+    case OutputSink.interrupt(sink, turn, self()) do
+      {:ok, played} ->
+        Playback.receipt(played)
+
+      _unconfirmed ->
+        # A sink may complete the exact turn before handling the call
+        # or going down. No other local receipt establishes its duration.
+        receive do
+          {:vxpipe_audio_playback, ^sink, ^turn, {:completed, played}}
+          when is_integer(played) and played >= 0 ->
+            Playback.receipt(played)
+        after
+          0 -> :unknown
+        end
     end
   end
 

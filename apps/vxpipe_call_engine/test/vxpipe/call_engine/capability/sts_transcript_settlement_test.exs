@@ -6,6 +6,87 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
   alias Vxpipe.CallEngine.Speech.{PrivateInit, Session}
   alias Vxpipe.CallEngine.{SpeechSTSContractProvider, TestAudioOutputSink}
 
+  test "an interrupt retains confirmed playback while an explicit final is still pending" do
+    context = start_output()
+    finish_generation(context)
+    finish_playback(context)
+    assert {:ok, 20} = SpeechToSpeech.interrupt(context.capability)
+    capability = context.capability
+    turn = context.turn
+    assert_receive {:vxpipe_sts_interrupted, ^capability, "agent", ^turn, 20, :no_prefix, _}
+    refute_received {:vxpipe_sts_agent_transcript, _, _, _, _, _, _, _}
+  end
+
+  test "the exact direct completion queued behind an interrupt survives a stale sink reply" do
+    context = start_output()
+    finish_generation(context)
+    assert :ok = TestAudioOutputSink.playback_progress(context.sink, 20, 20)
+    cap = context.capability
+    turn = :sys.get_state(cap).active_output.sink_turn
+    :ok = :sys.suspend(cap)
+
+    request =
+      try do
+        request = :gen_server.send_request(cap, :interrupt)
+        send(cap, {:vxpipe_audio_playback, self(), turn, {:completed, 100}})
+        send(cap, {:vxpipe_audio_playback, context.sink, "other", {:completed, 200}})
+        assert :ok = TestAudioOutputSink.playback_completed(context.sink)
+        request
+      after
+        :ok = :sys.resume(cap)
+      end
+
+    assert {:reply, {:ok, 20}} = :gen_server.wait_response(request, 1_000)
+    assert_receive {:vxpipe_sts_interrupted, ^cap, "agent", _, 20, :no_prefix, _}
+    _ = :sys.get_state(cap)
+    refute_received {:vxpipe_sts_agent_transcript, _, _, _, _, _, _, _}
+  end
+
+  for {completion, expected} <- [{true, 20}, {false, 0}] do
+    @completion completion
+    @expected expected
+
+    test "direct sink loss while interrupting with exact completion #{completion}" do
+      context = start_output()
+      finish_generation(context)
+      cap = context.capability
+      sink = context.sink
+      turn = :sys.get_state(cap).active_output.sink_turn
+      assert :ok = TestAudioOutputSink.playback_progress(sink, 20, 20)
+      assert :ok = TestAudioOutputSink.defer_interrupt(sink, true)
+      request = :gen_server.send_request(cap, :interrupt)
+      assert_receive {:test_audio_output_interrupt, ^sink, ^turn, 20}
+      if @completion, do: assert(:ok == TestAudioOutputSink.playback_completed(sink))
+      assert :ok = stop_supervised(TestAudioOutputSink)
+      assert {:reply, {:ok, @expected}} = :gen_server.wait_response(request, 1_000)
+      assert_receive {:vxpipe_sts_interrupted, ^cap, "agent", _, @expected, :no_prefix, _}
+    end
+  end
+
+  test "a cleared sink and unrelated completions provide no matching playback boundary" do
+    context = start_output()
+    finish_generation(context)
+    assert :ok = TestAudioOutputSink.playback_progress(context.sink, 20, 20)
+    cap = context.capability
+    turn = :sys.get_state(cap).active_output.sink_turn
+    assert {:ok, _} = Vxpipe.CallEngine.Media.OutputSink.clear(context.sink)
+    :ok = :sys.suspend(cap)
+
+    request =
+      try do
+        request = :gen_server.send_request(cap, :interrupt)
+        send(cap, {:vxpipe_audio_playback, self(), turn, {:completed, 100}})
+        send(cap, {:vxpipe_audio_playback, context.sink, "other", {:completed, 200}})
+        request
+      after
+        :ok = :sys.resume(cap)
+      end
+
+    assert {:reply, {:ok, 0}} = :gen_server.wait_response(request, 1_000)
+    assert_receive {:vxpipe_sts_interrupted, ^cap, "agent", _, 0, :no_prefix, _}
+    refute_received {:vxpipe_sts_agent_transcript, _, _, _, _, _, _, _}
+  end
+
   test "an explicit final waits for both generation and playback" do
     context = start_output()
     assert :ok = transcript(context, "FINAL", true)
