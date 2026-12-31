@@ -9,6 +9,23 @@ A transfer moves responsibility for the caller from one participant to another.
 The destination can be another AI agent or a human staff member who joins from
 the browser or a phone.
 
+## Trace transfers on the canvas
+
+The editor places the first handler and any backup below **Entry**. Follow the
+grey arrows down to see who can receive a transfer. A destination that several
+agents share appears once, at the first level where a caller can reach it.
+Cards with no path from Entry sit to the side.
+
+Select an agent to see its incoming transfers in solid blue and its outgoing
+transfers as dotted lines. For example, the arrow from Sales to Support is
+dotted when you select Sales and solid blue when you select Support. Other
+transfers disappear until you click empty space. The Entry and backup routes
+stay visible.
+
+Drag cards to adjust the view while you edit. Choose **Arrange nodes** to
+rebuild the layout from the current routes. Reopening the flow also arranges
+the cards. Dragging a card never changes who can transfer a call.
+
 ## Allow a transfer
 
 An agent may transfer only to destinations explicitly allowed by its flow. Add

@@ -142,10 +142,12 @@ test("conflict reload asks before discarding changes and replaces them only afte
   props.execute.mockResolvedValue({ status: 409, error: { code: "revision_conflict" } });
   props.onReload.mockResolvedValue({ ...snapshot, saved: { ...snapshot.saved!, revision: 8 } });
   render(<FlowEditor {...props} />); rename("Unsaved draft"); saveDraft();
+  const previousCard = screen.getByText("Select intake");
   await screen.findByText("This flow changed while saving. Reload to see the latest revision"); click("Reload");
   expect(props.onReload).not.toHaveBeenCalled();
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Reload latest revision" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Edit flow name" })).toHaveTextContent(snapshot.document.source.name!));
+  expect(screen.getByText("Select intake")).not.toBe(previousCard);
 });
 
 test.each([{ width: 1440, readOnly: false }, { width: 390, readOnly: false }, { width: 1440, readOnly: true }])("a transfer edge opens its source's Transfers tab at $width px with readOnly=$readOnly", ({ width, readOnly }) => {
@@ -267,8 +269,10 @@ test("a failed reload keeps the current draft and offers another reload", async 
   const props = properties(); props.execute.mockResolvedValue({ status: 409, error: { code: "revision_conflict" } });
   props.onReload.mockRejectedValue(new Error("offline"));
   render(<FlowEditor {...props} />); rename("Keep draft"); saveDraft();
+  const previousCard = screen.getByText("Select intake");
   await screen.findByText("This flow changed while saving. Reload to see the latest revision"); click("Reload"); click("Reload latest revision");
   await screen.findByText("Couldn't reload. Your changes are still here.");
+  expect(screen.getByText("Select intake")).toBe(previousCard);
   expect(screen.getByRole("button", { name: "Edit flow name" })).toHaveTextContent("Keep draft");
   expect(screen.getByText("Draft")).toBeVisible();
   expect(screen.getByRole("button", { name: "Reload" })).toBeEnabled();

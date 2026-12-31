@@ -77,6 +77,7 @@ export function FlowEditor({ snapshot, review, renderWorkspace, onEndTest, catal
   const [nameDraft, setNameDraft] = useState<string | null>(null);
   const [departure, setDeparture] = useState<Departure | null>(null);
   const [reloading, setReloading] = useState(false);
+  const [canvasRevision, setCanvasRevision] = useState(0);
   const reloadController = useRef<AbortController | undefined>(undefined);
   const dirty = (editor.dirty || hasJsonDrafts) && !state.document.readOnly;
   const unsaved = dirty || !!state.pending;
@@ -137,7 +138,12 @@ export function FlowEditor({ snapshot, review, renderWorkspace, onEndTest, catal
     const controller = new AbortController(); reloadController.current = controller; setReloading(true);
     try {
       const snapshot = await onReload(controller.signal);
-      if (!controller.signal.aborted) { editor.load(snapshot); setJsonDrafts({}); selectNode(null); }
+      if (!controller.signal.aborted) {
+        editor.load(snapshot);
+        setJsonDrafts({});
+        selectNode(null);
+        setCanvasRevision(previous => previous + 1);
+      }
     } catch {
       if (!controller.signal.aborted) reportFeedback({ tone: "error", persistent: true, message: "Couldn't reload. Your changes are still here.", action: "reload" });
     } finally {
@@ -172,7 +178,7 @@ export function FlowEditor({ snapshot, review, renderWorkspace, onEndTest, catal
     selectedNodeId={selectedNodeId} tab={tab} onTabChange={(tab) => { setTab(tab); setFocusRequest(undefined); }}
     onRenamed={selectNode} onRemoved={() => selectNode(null)} /></CredentialNamesContext></OpenedParticipantKeys>;
   const renderCanvas = (headerActions: ReactNode) => <JsonDraftContext value={{ drafts: jsonDrafts, setDrafts: setJsonDrafts, assigningQuestionIds: state.pending?.action === "save" && hasUnsavedQuestions(state.pending.source) }}><ActionFailureContext value={reportFailure}>
-    <FlowEditorLayout headerActions={headerActions} latestRevision={latestRevision} document={document} selectedNodeId={selectedNodeId} issues={counts.nodes} onSelectNode={selectNode}
+    <FlowEditorLayout key={canvasRevision} headerActions={headerActions} latestRevision={latestRevision} document={document} selectedNodeId={selectedNodeId} issues={counts.nodes} onSelectNode={selectNode}
       onSelectEdge={selectEdge} onAddNode={add}
       onConnect={(from, to) => { change((document) => setTransfer(document, from, to, true), "Couldn't connect these agents. Choose an agent and a transfer destination."); }}
       inspector={inspector} inspectorTitle={selectedNodeId && selectedNodeId !== "$entry" && Object.hasOwn(document.source.participants, selectedNodeId) ? `Agent settings for ${effectiveParticipantName(document.source, selectedNodeId)}` : "Call settings"} inspectorRequest={inspectorRequest}
