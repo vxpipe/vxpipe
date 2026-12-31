@@ -43,6 +43,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
     FirstMessage,
     InputTurns,
     Keypad,
+    LifecycleEvents,
     MediaBindings,
     RecordingBinding,
     IdleWait,
@@ -628,42 +629,33 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
   end
 
   def handle_info(
-        {:vxpipe_call_lifecycle, lifecycle, :readiness},
-        %{call_lifecycle: lifecycle, startup_ready?: false} = state
-      ) do
-    ConnectionLifecycle.notify(state.connections, :call_start_failed)
-    {:stop, {:shutdown, :startup_readiness_timeout}, state}
-  end
+        {[:alias | ref], _} = message,
+        %{startup: %{release_request: ref}} = state
+      ),
+      do: StartupReadiness.reply(StartupReadiness.release_response(message, state), state)
 
   def handle_info(
-        {:vxpipe_call_lifecycle, lifecycle, {:startup_failure, reason}},
-        %{call_lifecycle: lifecycle, startup_ready?: false} = state
-      ) do
-    ConnectionLifecycle.notify(state.connections, :call_start_failed)
-    {:stop, {:shutdown, {:startup_failure, reason}}, state}
-  end
+        {:DOWN, ref, :process, _, _} = message,
+        %{startup: %{release_request: ref}} = state
+      ),
+      do: StartupReadiness.reply(StartupReadiness.release_response(message, state), state)
 
   def handle_info(
-        {:vxpipe_call_lifecycle, lifecycle, {:idle, token}},
+        {:startup_release_cancelled, request, reason},
+        %{startup: %{cancelled_release: request}} = state
+      ),
+      do: LifecycleEvents.handle({:startup_failure, reason}, state)
+
+  def handle_info(
+        {:vxpipe_call_lifecycle, lifecycle, event},
         %{call_lifecycle: lifecycle} = state
-      ) do
-    {:noreply, CallerIdle.notify(token, state)}
-  end
+      ),
+      do: LifecycleEvents.handle(event, state)
 
-  def handle_info(
-        {:vxpipe_call_lifecycle, lifecycle, :max_duration},
-        %{call_lifecycle: lifecycle} = state
-      ) do
-    ConnectionLifecycle.notify(state.connections, :maximum_duration_reached)
-
-    {:stop, {:shutdown, :maximum_duration_reached},
-     EndCall.complete(state, :maximum_duration_reached)}
-  end
+  def handle_info({:vxpipe_call_lifecycle, _lifecycle, _event}, state), do: {:noreply, state}
 
   def handle_info({:entry_key_wait_elapsed, activation}, state),
     do: Entry.elapsed(activation, state)
-
-  def handle_info({:vxpipe_call_lifecycle, _lifecycle, _event}, state), do: {:noreply, state}
 
   def handle_info({:vxpipe_capability_failed, capability, command, reason}, state) do
     state = AgentOutput.failed(capability, command, reason, state)

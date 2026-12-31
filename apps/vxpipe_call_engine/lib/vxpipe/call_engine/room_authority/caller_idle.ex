@@ -15,6 +15,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.CallerIdle do
   @spec reconcile(State.t()) :: State.t()
   def reconcile(%State{call_lifecycle: nil} = state), do: state
 
+  # No caller-idle timer can be armed before readiness. A synchronous
+  # suspension here would block the room behind its own pending request.
+  def reconcile(%State{startup: %{status: :handing_off}} = state), do: IdleWait.reconcile(state)
+
   def reconcile(%State{} = state) do
     state = IdleWait.reconcile(state)
 

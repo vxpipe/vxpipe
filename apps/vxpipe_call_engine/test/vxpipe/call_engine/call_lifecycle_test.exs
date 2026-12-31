@@ -86,6 +86,38 @@ defmodule Vxpipe.CallEngine.CallLifecycleTest do
     if self() == source, do: send(receiver, {:startup_telemetry, event, measurements, metadata})
   end
 
+  test "a readiness call queued ahead of an elapsed timer cannot revive startup" do
+    incarnation_id = unique_id("incarnation")
+
+    lifecycle =
+      [
+        plan: plan(),
+        incarnation_id: incarnation_id,
+        call_lifecycle: [
+          readiness_timeout_ms: 30_000,
+          idle_timeout_ms: 15_000,
+          timer: {TestCallLifecycleTimer, [observer: self()]}
+        ]
+      ]
+      |> CallLifecycle.child_spec()
+      |> Map.put(:significant, false)
+      |> start_supervised!()
+
+    assert {:ok, ^lifecycle} = CallLifecycle.bind(incarnation_id, self())
+    assert_receive {:test_call_lifecycle_timer_scheduled, timer, 30_000}
+
+    # Model a delayed timer delivery with its actual deadline already elapsed.
+    :sys.replace_state(lifecycle, fn state ->
+      %{state | readiness_deadline_ms: System.monotonic_time(:millisecond) - 1}
+    end)
+
+    assert {:error, :unavailable} = CallLifecycle.ready(lifecycle)
+    assert_receive {:vxpipe_call_lifecycle, ^lifecycle, :readiness}
+    :ok = TestCallLifecycleTimer.fire(timer)
+    _ = :sys.get_state(lifecycle)
+    refute_received {:vxpipe_call_lifecycle, ^lifecycle, :readiness}
+  end
+
   for event <- [:readiness, :max_duration] do
     test "rejects readiness after #{event} fires before room authority binds" do
       incarnation_id = unique_id("incarnation")
