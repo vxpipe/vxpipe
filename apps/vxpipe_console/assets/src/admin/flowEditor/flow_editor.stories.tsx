@@ -227,13 +227,96 @@ export const RenameParticipant: Story = { name: "Rename agent", play: async ({ c
   const name = body.getByRole("textbox", { name: "Agent name" }); await userEvent.clear(name); await userEvent.type(name, "Assistant"); await userEvent.tab();
   await expect(body.getByRole("textbox", { name: "Agent name" })).toHaveValue("Assistant");
 } };
+const transferFlow = pageSnapshot("default").document;
+transferFlow.source.name = "Reception and sales";
+transferFlow.source.participants.intake = {
+  type: "agent", name: "Reception", transfers: ["sales", "specialist"],
+  prompt: "Greet callers and ask how you can help. Route pricing questions to Sales and existing customers to Support.",
+};
+transferFlow.source.participants.sales = {
+  type: "agent", name: "Sales", transfers: ["specialist", "intake"],
+  prompt: "Discuss pricing and transfer existing customers to Support. Return callers to Reception if they have other questions.",
+};
+transferFlow.source.participants.specialist!.name = "Support";
+
+const branches = structuredClone(transferFlow);
+branches.source.participants.billing = {
+  type: "agent", name: "Billing",
+  prompt: "Help the caller understand their invoice. Ask which payment they want to discuss before checking the account.",
+};
+branches.source.participants.training = {
+  type: "agent", name: "Training",
+  prompt: "Practice answering general questions about our services with new staff. Never ask for personal information.",
+};
+if (branches.source.participants.intake?.type === "agent") branches.source.participants.intake.transfers = ["sales", "specialist", "billing"];
+if (branches.source.participants.sales?.type === "agent") branches.source.participants.sales.transfers = ["billing"];
+
+async function checkTransferPath(canvasElement: HTMLElement, label: string) {
+  const cards = Array.from(canvasElement.querySelectorAll(".react-flow__node"), node => node.getBoundingClientRect());
+  const path = within(canvasElement).getByLabelText(label).querySelector<SVGPathElement>(".react-flow__edge-path")!;
+  const matrix = path.getScreenCTM()!;
+  const length = path.getTotalLength();
+  const crossesCard = Array.from({ length: 39 }, (_, i) =>
+    path.getPointAtLength(length * (i + 1) / 40).matrixTransform(matrix)
+  ).some(p => cards.some(r => p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom));
+  await expect(crossesCard, label).toBe(false);
+}
+
+export const TransferOverview: Story = {
+  args: { initialDocument: branches, theme: "light" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByLabelText("Transfer from Reception to Billing");
+    const bounds = (name: string) => canvas.getByText(name, { selector: "[data-flow-node-title-row] > div" })
+      .closest(".react-flow__node")!.getBoundingClientRect();
+    const area = canvasElement.querySelector("[data-flow-editor-canvas]")!.getBoundingClientRect();
+    await waitFor(() => {
+      expect(bounds("Reception").bottom).toBeLessThan(bounds("Sales").top);
+      expect(bounds("Sales").left).toBeGreaterThanOrEqual(area.left);
+      expect(bounds("Sales").top).toBe(bounds("Support").top);
+      expect(bounds("Support").top).toBe(bounds("Billing").top);
+      expect(bounds("Billing").right).toBeLessThan(bounds("Training").left);
+      expect(bounds("Training").right).toBeLessThanOrEqual(area.right);
+    });
+    await checkTransferPath(canvasElement, "Transfer from Sales to Billing");
+  },
+};
+
+export const TransferFocus: Story = {
+  args: { initialDocument: transferFlow, theme: "light" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    async function select(name: string) {
+      await userEvent.click(canvas.getByText(name, { selector: "[data-flow-node-title-row] > div" }));
+      const close = body.queryByRole("button", { name: "Close" });
+      if (close) {
+        await userEvent.click(close);
+        await waitFor(() => expect(body.queryByRole("dialog")).toBeNull());
+      }
+    }
+
+    await expect(await canvas.findByLabelText("Transfer from Sales to Support")).toBeVisible();
+    await select("Reception");
+    await expect(canvas.queryByLabelText("Transfer from Sales to Support")).toBeNull();
+    await expect(canvas.getByLabelText("Transfer from Reception to Sales")).toHaveTextContent("outgoing");
+    await select("Sales");
+    await expect(canvas.getByLabelText("Transfer from Reception to Sales")).toHaveTextContent("incoming");
+    await expect(canvas.getByLabelText("Transfer from Sales to Support")).toHaveTextContent("outgoing");
+    await expect(canvas.queryByLabelText("Transfer from Reception to Support")).toBeNull();
+    await expect(canvas.getByLabelText("Entry to Reception")).toBeVisible();
+    await checkTransferPath(canvasElement, "Transfer from Sales to Support");
+    await checkTransferPath(canvasElement, "Transfer from Sales to Reception");
+  },
+};
+
 export const DrawTransfer: Story = { play: async ({ canvasElement }) => {
   const body = within(canvasElement.ownerDocument.body); await userEvent.click(body.getByRole("button", { name: "Add agent" }));
   const close = body.queryByRole("button", { name: "Close" });
   if (close) { await userEvent.click(close); await waitFor(() => expect(body.queryByRole("dialog")).not.toBeInTheDocument()); }
   await userEvent.click(body.getByLabelText("Transfer from intake")); await userEvent.click(body.getByLabelText("Transfer to Agent"));
-  await userEvent.click(body.getByRole("button", { name: "More actions" }));
-  await userEvent.click(body.getByRole("menuitem", { name: "JSON editor" }));
+  await userEvent.click(await body.findByRole("button", { name: "More actions" }));
+  await userEvent.click(await body.findByRole("menuitem", { name: "JSON editor" }));
   await waitFor(() => {
     const source = JSON.parse((body.getByRole("textbox", { name: "Flow JSON" }) as HTMLTextAreaElement).value);
     expect(source.participants.intake.transfers).toContain("p1");

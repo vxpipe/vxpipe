@@ -1,11 +1,14 @@
 import { useMemo, useState } from "react";
-import { Background, Controls, ReactFlow, type XYPosition } from "@xyflow/react";
+import { Background, Controls, ReactFlow, type OnNodesChange } from "@xyflow/react";
+import { updateLayout, type CanvasLayout } from "./flow-arrangement";
 import { FitCanvasOnResize } from "./fit-canvas-on-resize";
+import { FlowEdge } from "./flow-edge";
 import { FlowNode } from "./flow-node";
-import { canvasGraph, canConnectParticipants, flowFitViewOptions } from "./flow-layout";
+import { canvasGraph, canConnectParticipants, flowFitViewOptions, positionCanvas } from "./flow-layout";
 import type { SourceDocument } from "./types";
 
 const nodeTypes = { flowNode: FlowNode };
+const edgeTypes = { flowEdge: FlowEdge };
 export type FlowCanvasProps = {
   document: SourceDocument;
   selectedNodeId: string | null;
@@ -16,38 +19,28 @@ export type FlowCanvasProps = {
 };
 
 export function FlowCanvas({ document, selectedNodeId, issues, onConnect, onSelectNode, onSelectEdge }: FlowCanvasProps) {
-  const graph = useMemo(() => canvasGraph(document, selectedNodeId, issues), [document, selectedNodeId, issues]);
+  const [positions, setPositions] = useState<CanvasLayout>(() => new Map());
+  const projection = useMemo(() => canvasGraph(document, selectedNodeId, issues), [document, selectedNodeId, issues]);
+  const graph = useMemo(() => positionCanvas(projection, positions), [projection, positions]);
   return <FlowCanvasView {...{ graph, onConnect, onSelectNode, onSelectEdge }}
+    onNodesChange={changes => setPositions(current => updateLayout(current, changes, projection))}
     canConnect={(source, target) => canConnectParticipants(document, source, target)} />;
 }
 
-export function FlowCanvasView({ graph, canConnect, onConnect, onSelectNode, onSelectEdge }:
+export function FlowCanvasView({ graph, onNodesChange, canConnect, onConnect, onSelectNode, onSelectEdge }:
   Pick<FlowCanvasProps, "onConnect" | "onSelectNode" | "onSelectEdge"> & {
-    graph: ReturnType<typeof canvasGraph>;
+    graph: ReturnType<typeof positionCanvas>;
+    onNodesChange: OnNodesChange;
     canConnect: (source: string, target: string) => boolean;
   }) {
-  const [positions, setPositions] = useState<Record<string, { position?: XYPosition; measured?: { width: number; height: number } }>>({});
-  const nodes = useMemo(() => graph.nodes.map((node) => ({ ...node, ...positions[node.id] })), [graph, positions]);
   return (
     <div data-flow-editor-canvas className="absolute inset-y-0 left-0 right-0 lg:right-[34rem]">
       <ReactFlow
-        nodes={nodes}
+        nodes={graph.nodes}
         edges={graph.edges}
         nodeTypes={nodeTypes}
-        onNodesChange={(changes) => setPositions((current) => {
-          let next = current;
-          for (const change of changes) {
-            if (change.type !== "position" && change.type !== "dimensions") continue;
-            const previous = current[change.id];
-            if (change.type === "position" && change.position && (previous?.position?.x !== change.position.x || previous?.position?.y !== change.position.y)) {
-              next = { ...next, [change.id]: { ...next[change.id], position: change.position } };
-            }
-            if (change.type === "dimensions" && change.dimensions && (previous?.measured?.width !== change.dimensions.width || previous?.measured?.height !== change.dimensions.height)) {
-              next = { ...next, [change.id]: { ...next[change.id], measured: change.dimensions } };
-            }
-          }
-          return next;
-        })}
+        edgeTypes={edgeTypes}
+        onNodesChange={onNodesChange}
         isValidConnection={({ source, target }) => canConnect(source, target)}
         onConnect={({ source, target }) => { if (canConnect(source, target)) onConnect(source, target); }}
         onNodeClick={(_, node) => onSelectNode(node.id)}
@@ -55,6 +48,7 @@ export function FlowCanvasView({ graph, canConnect, onConnect, onSelectNode, onS
         onPaneClick={() => onSelectNode(null)}
         deleteKeyCode={null}
         fitView
+        minZoom={flowFitViewOptions.minZoom}
         fitViewOptions={flowFitViewOptions}
       >
         <FitCanvasOnResize />
