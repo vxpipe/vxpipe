@@ -34,7 +34,9 @@ export function modelPrices(
     if (rate?.dated) dated = true;
     if (conversational && rate?.minute === undefined) incomplete = true;
     const models = catalog[kind]?.[provider];
-    const label = Array.isArray(models) && models.find(item => item.id === model)?.name;
+    const installed = Array.isArray(models) && models.find(item => item.id === model);
+    if (conversational && kind === "speech_to_text" && !installed) incomplete = true;
+    const label = installed && installed.name;
     const row: PriceRow = rows.get(id) ?? {
       id, kind, provider: Object.hasOwn(names, provider) ? names[provider] : provider,
       model: label || "Unknown", savedId: !label && model ? model : undefined,
@@ -61,8 +63,13 @@ export function modelPrices(
       const selected = selection("speech_to_speech");
       charges.push(addModel("speech_to_speech", selected, name));
       const models = selected && catalog.speech_to_speech?.[selected.provider];
-      needsLlm = Array.isArray(models) ? models.find(m => m.id === selected?.model)?.requires_llm : undefined;
-      if (needsLlm === undefined) incomplete = true;
+      const model = Array.isArray(models) ? models.find(m => m.id === selected?.model) : undefined;
+      needsLlm = model?.requires_llm;
+      if (needsLlm === undefined || model?.requires_output_stt === undefined) incomplete = true;
+      // The agent never inherits the caller's model for output transcription.
+      if (model?.requires_output_stt) {
+        charges.push(addModel("speech_to_text", participant.capabilities?.speech_to_text, name));
+      }
     }
     if (needsLlm) {
       charges.push(addModel("llm", selection("llm"), name));

@@ -2,8 +2,16 @@ defmodule Vxpipe.CallEngine.Speech.TwoWayOfferingLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
+  alias Vxpipe.CallEngine.PlanStartup.AgentTranscription
   alias Vxpipe.CallEngine.Speech.{Descriptor, NativeBinding, TwoWay}
   @moduletag :laws
+
+  # Room format and clip descriptor validation have already required mono signed PCM.
+  laws "post-playback recognition needs matching rates and cannot verify a fixed opening" do
+    law(matching(), expects: AgentTranscription.compatible?(:generated, 16_000, 16_000))
+    law(fixed(), expects: not AgentTranscription.compatible?(:fixed, 16_000, 16_000))
+    law(mismatch(), expects: not AgentTranscription.compatible?(:generated, 16_000, 48_000))
+  end
 
   laws "only a conversational descriptor can supply the two-way usage identity" do
     law(conversation(), expects: TwoWay.descriptor_kind?(:sts))

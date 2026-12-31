@@ -6,13 +6,14 @@ defmodule Vxpipe.CallEngine.Speech.Input do
     Allocation,
     CapabilityTree,
     Channel,
+    ClipPermit,
     EventQueue,
     FiniteInput,
     STSInput
   }
 
-  def start_link({allocation, _} = pair),
-    do: GenServer.start_link(__MODULE__, pair, name: address(allocation))
+  def start_link({allocation, _, _} = init),
+    do: GenServer.start_link(__MODULE__, init, name: address(allocation))
 
   def address(allocation), do: CapabilityTree.address({allocation.generation, :input})
 
@@ -91,17 +92,18 @@ defmodule Vxpipe.CallEngine.Speech.Input do
   end
 
   @impl true
-  def init({allocation, permit}) do
+  def init({allocation, permit, clip_permit}) do
+    if clip_permit, do: ClipPermit.attach(clip_permit)
     channel = GenServer.whereis(Channel.address(allocation))
-    {:ok, %{allocation: allocation, channel: channel, permit: permit}}
+    {:ok, %{allocation: allocation, channel: channel, permit: permit, clip_permit: clip_permit}}
   end
 
   @impl true
   def handle_cast(
         {:stt, permit, next, module, provider, command, audio},
-        %{permit: permit} = state
+        %{permit: permit, clip_permit: nil} = state
       ) do
-    result = deliver(state.allocation, module, provider, command, audio)
+    result = deliver(state.allocation, module, provider, command, audio, nil)
     GenServer.cast(state.channel, {:input_result, next, self(), result})
     {:noreply, %{state | permit: next}}
   end
@@ -109,7 +111,7 @@ defmodule Vxpipe.CallEngine.Speech.Input do
   def handle_cast({:stt, _, _, _, _, _, _}, state), do: {:noreply, state}
 
   def handle_cast({:input, command, audio}, state) do
-    result = execute(state.allocation, command, audio)
+    result = execute(state, command, audio)
     GenServer.cast(state.channel, {:input_result, command.ref, self(), result})
     {:noreply, state}
   end
@@ -123,13 +125,17 @@ defmodule Vxpipe.CallEngine.Speech.Input do
     |> Map.put(:log, [])
   end
 
-  defp execute(allocation, command, audio) do
+  defp execute(%{allocation: allocation, clip_permit: permit}, command, audio) do
     remaining = command.deadline - System.monotonic_time(:millisecond)
 
     with true <- remaining > 0 and Allocation.valid?(allocation),
          {:ok, module, provider} <-
            GenServer.call(Channel.address(allocation), {:claim_input, command.ref}, remaining) do
-      deliver(allocation, module, provider, command, audio)
+      if is_nil(permit) or ClipPermit.allowed?(permit, command.deadline) do
+        deliver(allocation, module, provider, command, audio, permit)
+      else
+        {:error, :session_failed}
+      end
     else
       _failure -> {:error, :session_failed}
     end
@@ -139,13 +145,13 @@ defmodule Vxpipe.CallEngine.Speech.Input do
     _kind, _reason -> {:error, :session_failed}
   end
 
-  defp deliver(allocation, module, provider, command, audio) do
+  defp deliver(allocation, module, provider, command, audio, permit) do
     if deliverable?(
          Allocation.valid?(allocation),
          command.deadline,
          System.monotonic_time(:millisecond)
        ),
-       do: execute_provider(module, provider, command, audio),
+       do: authorized(permit, module, provider, command, audio),
        else: {:error, :session_failed}
   rescue
     _error -> {:error, :session_failed}
@@ -159,6 +165,15 @@ defmodule Vxpipe.CallEngine.Speech.Input do
   defp accepted(:ok), do: :ok
   defp accepted({:error, :busy}), do: {:error, :busy}
   defp accepted(_failure), do: {:error, :session_failed}
+
+  defp authorized(nil, module, provider, command, audio),
+    do: execute_provider(module, provider, command, audio)
+
+  defp authorized(permit, module, provider, command, audio),
+    do:
+      ClipPermit.deliver(permit, audio, fn ->
+        execute_provider(module, provider, command, audio)
+      end)
 
   defp execute_provider(module, provider, %{operation: :finish_input}, _audio),
     do: accepted(module.finish_input(provider))

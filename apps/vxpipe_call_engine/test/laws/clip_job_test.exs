@@ -17,6 +17,14 @@ defmodule Vxpipe.CallEngine.Speech.ClipJobLawsTest do
     law(over_budget(), expects: not ClipJob.allowed?(2, 16_000, 5_001))
   end
 
+  # A retry uses the original absolute expiry, even if an earlier job is retiring.
+  laws "a reservation can wait only inside the original five seconds" do
+    law(last_ms(), expects: ClipJob.within_budget?(1))
+    law(whole_budget(), expects: ClipJob.within_budget?(5_000))
+    law(elapsed(), expects: not ClipJob.within_budget?(0))
+    law(expanded(), expects: not ClipJob.within_budget?(5_001))
+  end
+
   # The byte count includes the next segment and any separator.
   laws "an additional distinct final fits both memory limits" do
     law(last_final(), expects: ClipTranscript.fits?(63, 65_536))

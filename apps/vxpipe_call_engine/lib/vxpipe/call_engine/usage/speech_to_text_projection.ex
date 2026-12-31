@@ -23,6 +23,20 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextProjection do
     )
   end
 
+  def submitted_samples(%SpeechToTextSession{submitted_samples: 0}, _), do: []
+
+  def submitted_samples(%SpeechToTextSession{} = session, observed_at) do
+    amount =
+      measurement!(
+        "submitted_audio_samples",
+        :samples,
+        session.submitted_samples,
+        :locally_measured
+      )
+
+    build(session, "session", nil, amount, amount.component, :succeeded, observed_at)
+  end
+
   def window(session, sequence, ms, observed_at) do
     amount = measurement!("recognized_audio_duration", :milliseconds, ms, :provider_reported)
 

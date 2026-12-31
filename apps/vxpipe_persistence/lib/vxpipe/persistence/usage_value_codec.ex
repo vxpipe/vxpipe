@@ -103,16 +103,18 @@ defmodule Vxpipe.Persistence.UsageValueCodec do
   @spec encode_amount_unit(Measurement.unit()) :: {atom(), String.t() | nil}
   def encode_amount_unit({:currency, currency}), do: {:currency, currency}
 
-  def encode_amount_unit(unit) when unit in [:tokens, :characters, :milliseconds, :requests],
-    do: {unit, nil}
+  def encode_amount_unit(unit)
+      when unit in [:tokens, :characters, :milliseconds, :samples, :requests],
+      do: {unit, nil}
 
   @spec decode_amount_unit(atom(), String.t() | nil) ::
           {:ok, Measurement.unit()} | {:error, :invalid_unit}
   def decode_amount_unit(:currency, currency) when is_binary(currency),
     do: {:ok, {:currency, currency}}
 
-  def decode_amount_unit(unit, nil) when unit in [:tokens, :characters, :milliseconds, :requests],
-    do: {:ok, unit}
+  def decode_amount_unit(unit, nil)
+      when unit in [:tokens, :characters, :milliseconds, :samples, :requests],
+      do: {:ok, unit}
 
   def decode_amount_unit(_unit, _currency), do: {:error, :invalid_unit}
 
@@ -177,6 +179,7 @@ defmodule Vxpipe.Persistence.UsageValueCodec do
   defp decode_unit("tokens"), do: {:ok, :tokens}
   defp decode_unit("characters"), do: {:ok, :characters}
   defp decode_unit("milliseconds"), do: {:ok, :milliseconds}
+  defp decode_unit("samples"), do: {:ok, :samples}
   defp decode_unit("requests"), do: {:ok, :requests}
 
   defp decode_unit(%{"currency" => currency}) when is_binary(currency),

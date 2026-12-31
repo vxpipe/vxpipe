@@ -238,31 +238,32 @@ export function ServiceCredentialForm({
     setEditing(!editing);
   }
 
-  // Only provider and submission transitions reset the draft. Read the latest
-  // saved settings without clearing input on a metadata refresh.
-  const resetAfterSubmit = useEffectEvent(() => {
+  // The initial values are already in state. An input event can arrive before
+  // the first effect, so only reset a draft on an actual transition.
+  const previous = useRef({ initialProvider, status });
+  const resetDraft = useEffectEvent((reason: "provider" | "submission") => {
+    if (reason === "provider") {
+      setProvider(initialProvider);
+      setRegion(connection?.settings?.region ?? "");
+      setBaseUrl(savedOrigin);
+    }
     clearSecrets();
     setTestResult(null);
   });
-  const resetProvider = useEffectEvent((next: ServiceProvider) => {
-    setProvider(next);
-    setRegion(connection?.settings?.region ?? "");
-    setBaseUrl(savedOrigin);
-    clearSecrets();
-    setTestResult(null);
-  });
-  useEffect(() => { resetProvider(initialProvider); }, [initialProvider]);
-
   useEffect(() => {
-    if (
+    const prior = previous.current;
+    previous.current = { initialProvider, status };
+    if (prior.initialProvider !== initialProvider) {
+      resetDraft("provider");
+    } else if (prior.status !== status && (
       status === "success" ||
       status === "conflict" ||
       status === "validation" ||
       status === "error"
-    ) {
-      resetAfterSubmit();
+    )) {
+      resetDraft("submission");
     }
-  }, [status]);
+  }, [initialProvider, status]);
 
   const testUnavailable = !supportsCredentialTest || testResult?.status === "unsupported";
   const saving = status === "submitting";

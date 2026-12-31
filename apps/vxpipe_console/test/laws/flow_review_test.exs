@@ -26,6 +26,23 @@ defmodule Vxpipe.Console.FlowReviewLawsTest do
     law(block(recheck, warnings), expects: not can_publish(true, recheck, warnings))
   end
 
+  # One scenario prices one agent. Inputs are resolved selections with known rates.
+  # The same model in both roles still runs on two separate audio streams.
+  def streams(_caller, nil, _selection), do: :unknown
+  def streams(_caller, true, false), do: :unknown
+
+  def streams(caller, required, _selection),
+    do: if(caller, do: 1, else: 0) + if(required, do: 1, else: 0)
+
+  laws "a minute includes the shared caller and only the active agent's required stream" do
+    law(both(), expects: streams(true, true, true) == 2)
+    law(only_output(), expects: streams(false, true, true) == 1)
+    law(dormant(), expects: streams(true, false, true) == 1)
+    law(optional(), expects: streams(false, false, false) == 0)
+    law(no_inheritance(), expects: streams(true, true, false) == :unknown)
+    law(unresolved(), expects: streams(true, nil, true) == :unknown)
+  end
+
   # Model the applicability of a rate separately from its presence. A
   # priced speech request cannot borrow the number of Decisions requests.
   def priced(rates, applicable, requirements), do: rates and applicable and requirements

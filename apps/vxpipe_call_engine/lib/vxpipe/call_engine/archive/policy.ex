@@ -17,7 +17,17 @@ defmodule Vxpipe.CallEngine.Archive.Policy do
     :decisions_attempt
   ]
 
+  @doc false
+  def gap_reason(reason) when reason in ~w(unknown_playback revoked capacity timeout cancelled),
+    do: reason
+
+  def gap_reason(_), do: "unavailable"
+
   @spec filter_payload(atom(), map(), map()) :: map()
+  def filter_payload(:agent_transcript_unavailable, payload, _source_policy) do
+    %{"reason" => gap_reason(Map.get(payload, "reason"))}
+  end
+
   def filter_payload(kind, payload, %{"save_transcripts" => false})
       when kind in @transcript_kinds and is_map(payload) do
     drop_transcript_fields(payload)

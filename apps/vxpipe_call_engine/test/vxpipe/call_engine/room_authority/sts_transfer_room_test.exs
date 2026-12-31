@@ -691,6 +691,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
              CallEngine.Media.Ingress.push(ingress, %{frame | source_epoch: make_ref()})
   end
 
+  @tag :gap_recheck
+  test "a connecting recognizer is rechecked under the same transfer hold and deadline" do
+    verify_required_recognizer(true,
+      connect_during_read?: true,
+      media_policy: %{record_audio: true}
+    )
+  end
+
   for observed? <- [true, false] do
     @tag :gap_recheck
     test "a transfer to an LLM requires a fresh recognizer with connection observed #{observed?}" do
@@ -1736,6 +1744,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
   end
 
   defp verify_required_recognizer(observed?, options \\ []) do
+    {connect?, options} = Keyword.pop(options, :connect_during_read?, false)
+
     ctx =
       morse_room(
         %{
@@ -1752,9 +1762,12 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
 
     peer = :sys.get_state(ctx.authority).connections[ctx.command.connection_id].pid
     unless observed?, do: :ok = GenServer.call(peer, :defer_readiness)
+    if connect?, do: :ok = GenServer.call(peer, {:observe_speech_preparation, self()})
     task = transfer(ctx)
     assert_receive {:test_sts_source_hold, ^peer, hold}, 1_000
     acknowledge_hold(peer, hold)
+
+    if connect?, do: connect_during_transfer(ctx.authority, peer)
 
     unless observed? do
       assert_receive {:test_transfer_readiness_waiting, ^peer}, 3_000
@@ -1783,6 +1796,45 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
 
     assert latest.text_capability.participant_id == ctx.destination.participant_id
     ctx
+  end
+
+  defp connect_during_transfer(authority, peer) do
+    assert_receive {:test_speech_preparing, reader, ingress, provider, scope}, 2_000
+    assert %{owner: _, attempt_id: _, generation: _, deadline_ms: _} = scope
+    capability = provider.instance
+    generation = await_replacement(capability, scope.deadline_ms)
+    assert {:ok, binding} = CallEngine.Capability.SpeechToText.input_binding(capability, provider)
+    assert is_binary(provider.binding)
+    assert %{phase: :held, token: hold} = :sys.get_state(authority).source_cutover
+
+    # Replay the first generation notification between the ingress reads.
+    :ok = :sys.suspend(capability)
+    :erlang.trace(capability, true, [:receive])
+
+    try do
+      _ = :sys.replace_state(ingress, &%{&1 | native_generation: nil})
+      send(reader, :continue_speech_preparation)
+
+      assert_receive {:trace, ^capability, :receive,
+                      {:"$gen_call", {^reader, _}, {:input_binding, ^provider}}},
+                     1_000
+
+      assert :ok =
+               CallEngine.Media.Ingress.bind_native_generation(
+                 ingress,
+                 generation,
+                 binding.source_intervals
+               )
+    after
+      :erlang.trace(capability, false, [:receive])
+      :sys.resume(capability)
+    end
+
+    assert_receive {:test_speech_preparing, next, ^ingress, ^provider, ^scope}, 2_000
+    assert %{phase: :held, token: ^hold} = :sys.get_state(authority).source_cutover
+    :ok = GenServer.call(peer, {:observe_speech_preparation, nil})
+    refute_received {:test_sts_source_arm, ^peer, _}
+    send(next, :continue_speech_preparation)
   end
 
   for fault <- [:new_generation, :arm_rejected, :deadline] do

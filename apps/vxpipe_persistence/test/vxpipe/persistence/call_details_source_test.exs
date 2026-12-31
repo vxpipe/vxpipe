@@ -611,6 +611,55 @@ defmodule Vxpipe.Persistence.CallDetailsSourceTest do
     assert component_status(unconfigured, "recording") == :unconfigured
   end
 
+  test "call details distinguish an unavailable agent transcript from a spoken message",
+       context do
+    assistant = context.call.plan.participants["assistant"]
+    payload = %{"reason" => "unknown_playback"}
+
+    gap =
+      fact(context, 1, :agent_transcript_unavailable,
+        participant_id: assistant.participant_id,
+        activation_id: assistant.activation_id,
+        command_id: "agent-output",
+        public_sequence: nil,
+        source_policy: %{"revision" => 2, "save_transcripts" => true},
+        payload: payload
+      )
+
+    closure =
+      fact(context, 2, :archive_stream_closed,
+        occurred_at: @ended_at,
+        payload: %{"accepted" => 1, "incomplete" => false}
+      )
+
+    for item <- [gap, gap, closure] do
+      assert {:ok, ^item} = Calls.archive_call_fact(item, context.options)
+    end
+
+    # Rehydrate an older record with unexpected private text under a permissive policy.
+    assert %{num_rows: 1} =
+             Repo.query!(
+               """
+               UPDATE call_facts SET payload = payload || '{"text":"private"}'::jsonb
+               WHERE kind = 'agent_transcript_unavailable' AND public_id = $1
+               """,
+               [gap.id]
+             )
+
+    assert {:ok, history} = Calls.fetch_call_history(context.principal, @call_id, context.options)
+    assert history.transcript == []
+
+    assert {:ok, assessment} =
+             CallDetailsSource.read([repo: Repo, recording: :unconfigured], @tenant_key, @call_id)
+
+    assert [%{"kind" => "agent_transcript_unavailable", "payload" => ^payload} = item] =
+             assessment.source.transcript
+
+    assert item["command_id"] == "agent-output"
+    assert item["activation_id"] == assistant.activation_id
+    assert item["participant_id"] == assistant.participant_id
+  end
+
   test "call details expose recovery timing on the affected caller", context do
     caller = context.call.plan.participants["caller"]
     payload = %{"phase" => "hearing_completed", "elapsed_ms" => 1732}

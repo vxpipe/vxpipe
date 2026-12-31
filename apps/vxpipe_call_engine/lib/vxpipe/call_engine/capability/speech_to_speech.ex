@@ -14,19 +14,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
 
   alias Vxpipe.CallEngine.MediaPolicy.Snapshot
   alias Vxpipe.CallEngine.Readiness.Resource
-  alias Vxpipe.CallEngine.Speech.{Audio, Event, Session}
+  alias Vxpipe.CallEngine.Speech.{Audio, ClipRecognition, Event, Session}
 
   import Vxpipe.CallEngine.Capability.SpeechToSpeech.Output,
     only: [
-      admit_reply: 3,
-      admit_response: 4,
       handle_audio: 2,
       complete_playback: 3,
-      admit_next_pending: 1,
       fence_output: 1,
-      fence_output: 2,
-      drain_output: 1,
-      settle_fenced_output: 2,
       stop_unavailable: 2,
       audio_route_permitted?: 3
     ]
@@ -34,15 +28,16 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
   alias Vxpipe.CallEngine.Telemetry
 
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{
-    CallerEvents,
     DataEvents,
     Failure,
     HistoryBarrier,
+    Clips,
     Hold,
     Input,
     Opening,
     OutputTranscript,
     Policy,
+    ProviderEvents,
     ProviderUsage,
     ResponseOrigins,
     ToolEvents,
@@ -176,6 +171,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     owner = Keyword.fetch!(options, :owner)
     {provider, provider_options} = Keyword.fetch!(options, :provider)
     scope = Keyword.fetch!(options, :speech_scope)
+    recognition = Keyword.get(options, :agent_transcription)
 
     session_options = [
       owner: self(),
@@ -204,6 +200,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
           suppressed_activity: nil,
           human_id: Keyword.fetch!(options, :human_id),
           provider: provider,
+          agent_transcription: recognition && recognition.binding,
+          clip_jobs: Keyword.get(options, :clip_jobs),
+          clip_admission: Keyword.get(options, :clip_admission),
+          clips: %{},
           session: session,
           descriptor: nil,
           opening_started?: false,
@@ -414,21 +414,17 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
       ) do
     with :ok <- Session.ack(session, event),
          {:ok, descriptor} <- Session.describe(session) do
-      case validate_transcript_mode(descriptor, state) do
-        :ok ->
-          send(state.owner, {:vxpipe_sts_ready, self()})
-          {:noreply, %{state | descriptor: descriptor, readiness: :ready}}
-
-        {:error, reason} ->
-          stop_unavailable(reason, state)
-      end
+      complete_readiness(%{state | descriptor: descriptor})
     else
       _failure -> stop_unavailable(:provider_failed, state)
     end
   end
 
+  def handle_info(:check_clip_workers, %{readiness: :preparing, descriptor: descriptor} = state)
+      when not is_nil(descriptor), do: complete_readiness(state)
+
   def handle_info({:vxpipe_speech, %Event{session: session} = event}, %{session: session} = state) do
-    handle_event(event, state)
+    ProviderEvents.handle(event, state)
   end
 
   def handle_info(
@@ -552,6 +548,30 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     {:noreply, state}
   end
 
+  def handle_info({{:vxpipe_sts_clip_down, ref}, monitor, :process, task, _}, state),
+    do: {:noreply, Clips.down(state, ref, monitor, task)}
+
+  def handle_info({:vxpipe_sts_clip_settled, owner, ref}, %{owner: owner} = state),
+    do: {:noreply, Clips.cancel(state, ref)}
+
+  def handle_info(
+        {:vxpipe_sts_clip_reserved, server, ref, result},
+        state
+      ),
+      do: {:noreply, Clips.reserved(state, server, ref, result)}
+
+  def handle_info({:vxpipe_clip, job, result}, state),
+    do: {:noreply, Clips.finish(state, job, result)}
+
+  def handle_info({:vxpipe_sts_clip_timeout, ref}, state),
+    do: {:noreply, Clips.cancel(state, ref)}
+
+  def handle_info({:vxpipe_sts_clip_rejected, owner, ref}, %{owner: owner} = state),
+    do: {:noreply, Clips.cancel(state, ref)}
+
+  def handle_info({:vxpipe_sts_clip_granted, owner, ref, permit}, %{owner: owner} = state),
+    do: {:noreply, Clips.start(state, ref, permit)}
+
   def handle_info({:vxpipe_sts_capture_expired, turn}, state),
     do: {:noreply, Vxpipe.CallEngine.Capability.SpeechToSpeech.Playout.expire(state, turn)}
 
@@ -614,186 +634,29 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
 
   defp reportable_reason(_reason), do: :redacted
 
-  defp handle_event(%Event{kind: :speech_started} = event, state) do
-    with :ok <- Session.ack(state.session, event),
-         {:ok, state} <- Input.track_turn(state, event.turn_ref),
-         {:ok, state} <- CallerEvents.forward(state, event) do
-      state =
-        if state.held?, do: state, else: %{state | reply_only?: false, denial_window?: false}
+  defp complete_readiness(state) do
+    native? = state.descriptor.output_transcript?
+    recognition = state.agent_transcription
+    rate = state.room_format.sample_rate
 
-      send(
-        state.owner,
-        {:vxpipe_sts_speech_started, self(), state.agent_id, event.turn_ref}
-      )
+    workers? =
+      not is_nil(recognition) and is_pid(GenServer.whereis(state.clip_jobs)) and
+        is_pid(GenServer.whereis(state.clip_admission))
 
-      case state.active_output do
-        nil ->
-          {:noreply, state}
+    cond do
+      ClipRecognition.ready?(native?, recognition, rate, workers?) ->
+        send(state.owner, {:vxpipe_sts_ready, self()})
+        {:noreply, %{state | readiness: :ready}}
 
-        _active when is_map(state.descriptor) and state.descriptor.barge_in == :provider ->
-          # The provider owns barge-in: caller onset opens the caller turn but
-          # leaves output playing. The provider yields if it chooses to.
-          {:noreply, state}
-
-        _active ->
-          {_played, state} = fence_output(state)
-          {:noreply, state}
-      end
-    else
-      {:error, :pending_caller_overflow} -> stop_unavailable(:pending_caller_overflow, state)
-      _failure -> stop_unavailable(:provider_failed, state)
-    end
-  end
-
-  defp handle_event(%Event{kind: :input_transcript} = event, state) do
-    with :ok <- Session.ack(state.session, event),
-         {:ok, state} <- CallerEvents.forward(state, event) do
-      {:noreply, state}
-    else
-      _failure -> stop_unavailable(:provider_failed, state)
-    end
-  end
-
-  defp handle_event(%Event{kind: :turn_ended} = event, state) do
-    with :ok <- Session.ack(state.session, event),
-         {:ok, state} <- CallerEvents.forward(state, event) do
-      state = %{state | input_turns: MapSet.delete(state.input_turns, event.turn_ref)}
-
-      cond do
-        MapSet.member?(state.tool_turns, event.turn_ref) ->
-          {:noreply, state}
-
-        state.descriptor.response_start? ->
-          admit_next_pending(state)
-
-        state.held? ->
-          {:noreply, state}
-
-        true ->
-          admit_reply(event.turn_ref, event.sequence, state)
-      end
-    else
-      _failure -> stop_unavailable(:provider_failed, state)
-    end
-  end
-
-  defp handle_event(%Event{kind: kind} = event, state)
-       when kind in [:opening_started, :platform_started, :tool_reply_started] do
-    case Session.ack(state.session, event) do
-      :ok -> admit_reply(event.turn_ref, event.sequence, state)
-      {:error, _reason} -> stop_unavailable(:provider_failed, state)
-    end
-  end
-
-  defp handle_event(%Event{kind: :response_started} = event, state) do
-    case Session.ack(state.session, event) do
-      :ok -> admit_response(event.turn_ref, event.response_context, event.sequence, state)
-      {:error, _reason} -> stop_unavailable(:provider_failed, state)
-    end
-  end
-
-  defp handle_event(%Event{kind: :output_transcript} = event, state) do
-    with :ok <- Session.ack(state.session, event) do
-      if state.descriptor.llm_reply? and event.final and is_integer(event.audio_end_ms) do
-        send(
-          state.owner,
-          {:vxpipe_sts_llm_receipt, self(), event.turn_ref, event.text, event.audio_end_ms}
-        )
-      end
-
-      OutputTranscript.accept(event, state)
-    else
-      _failure -> stop_unavailable(:provider_failed, state)
-    end
-  end
-
-  defp handle_event(%Event{kind: :output_completed} = event, state) do
-    with :ok <- Session.ack(state.session, event) do
-      case state.active_output do
-        %{output: %{ref: ref}} when ref == event.request_ref ->
-          drain_output(state)
-
-        _fenced ->
-          # Fence-terminal marker for an already-fenced turn: release the
-          # channel slot with zero egress, publish nothing, then admit any
-          # queued turn whose policy still allows it.
-          _ = settle_fenced_output(state, event)
-          admit_next_pending(state)
-      end
-    else
-      _failure -> stop_unavailable(:provider_failed, state)
-    end
-  end
-
-  defp handle_event(%Event{kind: :interrupted} = event, state) do
-    with :ok <- Session.ack(state.session, event) do
-      if MapSet.member?(state.fenced_turns, event.turn_ref) do
-        {:noreply, %{state | fenced_turns: MapSet.delete(state.fenced_turns, event.turn_ref)}}
-      else
-        case state.active_output do
-          %{provider_turn: turn} when turn == event.turn_ref ->
-            {_played, state} = fence_output(state, :provider_reported)
-            {:noreply, state}
-
-          _other ->
-            send(
-              state.owner,
-              {:vxpipe_sts_interrupted, self(), state.agent_id, event.turn_ref, 0, :no_prefix,
-               event.sequence}
-            )
-
-            {:noreply, state}
-        end
-      end
-    else
-      _failure -> stop_unavailable(:provider_failed, state)
-    end
-  end
-
-  defp handle_event(%Event{kind: :input_submitted} = event, state) do
-    case Session.ack(state.session, event) do
-      :ok -> {:noreply, state}
-      {:error, _reason} -> stop_unavailable(:provider_failed, state)
-    end
-  end
-
-  defp handle_event(%Event{kind: :provider_usage} = event, state) do
-    case Session.ack(state.session, event) do
-      :ok ->
-        observations =
-          ProviderUsage.observations(
-            state.usage_context,
-            state.descriptor,
-            event.usage
-          )
-
-        unless observations == [] do
-          send(state.owner, {:vxpipe_usage_observations, self(), observations})
-        end
-
+      not is_nil(state.clip_jobs) and not is_nil(state.clip_admission) and
+          ClipRecognition.ready?(native?, recognition, rate, true) ->
+        # A registered worker may be between restarts when the provider
+        # accepts. The room still owns its original readiness deadline.
+        Process.send_after(self(), :check_clip_workers, 10)
         {:noreply, state}
 
-      _failure ->
-        stop_unavailable(:provider_failed, state)
+      true ->
+        stop_unavailable(:missing_output_transcript, state)
     end
   end
-
-  defp handle_event(%Event{kind: kind} = event, state)
-       when kind in [:tool_call, :tool_cancelled] do
-    with :ok <- Session.ack(state.session, event),
-         {:ok, state} <- ToolEvents.forward(state, event) do
-      {:noreply, state}
-    else
-      {:error, :pending_tool_overflow} -> stop_unavailable(:pending_tool_overflow, state)
-      {:error, :stale_tool_origin} -> stop_unavailable(:stale_tool_origin, state)
-      {:error, :tool_not_permitted} -> stop_unavailable(:tool_not_permitted, state)
-      _failure -> stop_unavailable(:provider_failed, state)
-    end
-  end
-
-  defp handle_event(_event, state), do: stop_unavailable(:invalid_provider_message, state)
-
-  defp validate_transcript_mode(%{output_transcript?: true}, _state), do: :ok
-
-  defp validate_transcript_mode(_descriptor, _state), do: {:error, :missing_output_transcript}
 end

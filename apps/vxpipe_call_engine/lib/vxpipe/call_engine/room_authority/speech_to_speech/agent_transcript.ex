@@ -33,46 +33,73 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.AgentTranscript do
       when is_binary(agent_id) and is_binary(text) and
              (is_binary(provider_turn) or is_reference(provider_turn)) and
              is_integer(played_ms) do
-    with true <- Evidence.current_agent?(state, capability, agent_id),
+    with false <- selected?(state.speech_to_speech_runtime),
+         true <- Evidence.current_agent?(state, capability, agent_id),
          {:ok, %{agent_id: ^agent_id, source_sequence: ^sequence, text_published?: false} = turn} <-
            Map.fetch(state.sts_turns, turn_key(provider_turn)),
          {connection_id, connection} <- agent_connection(state),
          true <- connection_id == turn.connection_id and connection.pid == turn.connection do
-      event = %TextOutput{
-        id: Id.generate(:event),
-        sequence: state.next_sequence,
-        tenant_id: state.snapshot.tenant_id,
-        room_id: state.snapshot.room_id,
-        incarnation_id: state.snapshot.incarnation_id,
-        participant_id: agent_id,
-        source_participant_id: agent_id,
-        connection_id: turn.connection_id,
-        command_id: turn.command_id,
-        correlation_id: turn.correlation_id,
-        text: text,
-        aggregated_by: :sentence,
-        will_be_spoken: will_be_spoken,
-        occurred_at: DateTime.utc_now(:millisecond)
-      }
-
-      {state, _policy, recipients} =
-        EventPublisher.publish_transcript_with_recipients(state, connection.pid, event,
-          media_policy_revision: interval
-        )
-
-      if text != "" and recipient?(recipients, connection.participant_id) do
-        send(capability, {:vxpipe_sts_published_history, self(), {:agent, text}})
-      end
+      {state, _} = emit(state, capability, turn, connection, text, interval, will_be_spoken)
 
       %{
         state
-        | next_sequence: state.next_sequence + 1,
-          sts_turns:
+        | sts_turns:
             Map.put(state.sts_turns, turn_key(provider_turn), %{turn | text_published?: true})
       }
     else
       _stale -> state
     end
+  end
+
+  defp selected?(%{agent_transcription: binding}), do: not is_nil(binding)
+  defp selected?(_), do: false
+
+  def recognized(state, capability, turn, text, interval) do
+    case agent_connection(state) do
+      {id, connection} when turn.connection_id == id and turn.connection == connection.pid ->
+        emit(state, capability, turn, connection, text, interval, true)
+
+      _ ->
+        {state, nil}
+    end
+  end
+
+  defp emit(state, capability, turn, connection, text, interval, will_be_spoken) do
+    event = %TextOutput{
+      id: Id.generate(:event),
+      sequence: state.next_sequence,
+      tenant_id: state.snapshot.tenant_id,
+      room_id: state.snapshot.room_id,
+      incarnation_id: state.snapshot.incarnation_id,
+      participant_id: turn.agent_id,
+      source_participant_id: turn.agent_id,
+      connection_id: turn.connection_id,
+      command_id: turn.command_id,
+      correlation_id: turn.correlation_id,
+      text: text,
+      aggregated_by: :sentence,
+      will_be_spoken: will_be_spoken,
+      occurred_at: DateTime.utc_now(:millisecond)
+    }
+
+    # Native providers retain only text delivered to the listener. For
+    # independent transcription the agent is a separate recipient. An
+    # archive or caller grant alone cannot send the result to a model.
+    agent = if selected?(state.speech_to_speech_runtime), do: turn.agent_id
+
+    {state, _policy, recipients} =
+      EventPublisher.publish_transcript_with_recipients(state, connection.pid, event,
+        media_policy_revision: interval,
+        virtual_recipient_participant_id: agent
+      )
+
+    history =
+      if text != "" and recipient?(recipients, agent || connection.participant_id) do
+        send(capability, {:vxpipe_sts_published_history, self(), {:agent, text}})
+        text
+      end
+
+    {%{state | next_sequence: state.next_sequence + 1}, history}
   end
 
   @spec publish_prefix(

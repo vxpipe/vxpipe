@@ -120,6 +120,7 @@ defmodule Vxpipe.Calls.UsageObservationProjection do
   defp unit("tokens"), do: {:ok, :tokens}
   defp unit("characters"), do: {:ok, :characters}
   defp unit("milliseconds"), do: {:ok, :milliseconds}
+  defp unit("samples"), do: {:ok, :samples}
   defp unit("requests"), do: {:ok, :requests}
   defp unit(%{"currency" => currency}) when is_binary(currency), do: {:ok, {:currency, currency}}
   defp unit(_unit), do: {:error, :invalid_unit}

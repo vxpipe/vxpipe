@@ -952,6 +952,13 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
       %{speech | component: "recognized_audio_duration", unit: :milliseconds, quantity: 1_000},
       %{
         speech
+        | component: "submitted_audio_samples",
+          unit: :samples,
+          quantity: 16_000,
+          provenance: :locally_measured
+      },
+      %{
+        speech
         | component: "recognized_text_characters",
           unit: :characters,
           quantity: 5,
@@ -993,6 +1000,7 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
              {"LLM", "tokens", 18, "fixture · Provider reported"},
              {"STT", "characters", 5, "fixture_flux · Locally measured"},
              {"STT", "milliseconds", 1_000, "fixture_flux · Provider reported"},
+             {"STT", "samples", 16_000, "fixture_flux · Locally measured"},
              {"TTS", "characters", 9, "synth · Provider reported"}
            ]
   end

@@ -21,9 +21,24 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognition do
 
   @enforce_keys [:provider, :private, :descriptor]
   @derive {Inspect, only: []}
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [permit: nil]
 
   @invalid {:error, :unsupported_clip_recognition}
+
+  @doc "Require one source at speech readiness, without starting an idle recognition session."
+  def ready?(true, nil, _, _), do: true
+
+  def ready?(
+        false,
+        %__MODULE__{
+          descriptor: %{kind: :stt, finite_input?: true, format: %{sample_rate: rate}}
+        },
+        rate,
+        true
+      ),
+      do: true
+
+  def ready?(_, _, _, _), do: false
 
   def eligible?(offer, adapter) do
     Offering.session?(adapter, STTProvider) and
@@ -65,6 +80,24 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognition do
 
   @doc false
   def permits?(buffered, finite, pcm), do: buffered == true and finite and pcm
+
+  @doc "Check the selected public configuration before resolving any credentials."
+  def describe(%CapabilitySelection{kind: :speech_to_text, vad: false} = selection) do
+    with :ok <- CapabilitySelection.validate(selection, []),
+         {:ok, adapter, offer, hints} <- Offerings.select(selection),
+         true <- eligible?(offer, adapter),
+         {:ok, options} <- options(offer, selection, hints),
+         {:ok, %Descriptor{finite_input?: true, kind: :stt} = descriptor} <-
+           adapter.configure(options),
+         :ok <- Descriptor.validate(descriptor),
+         true <- pcm?(descriptor.format) and matches?(offer, options, descriptor) do
+      {:ok, descriptor}
+    else
+      _ -> @invalid
+    end
+  end
+
+  def describe(_), do: @invalid
 
   def bind(
         %CapabilitySelection{kind: :speech_to_text, vad: false} = selection,

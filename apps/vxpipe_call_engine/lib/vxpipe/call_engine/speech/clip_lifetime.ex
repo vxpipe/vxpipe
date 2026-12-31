@@ -18,6 +18,8 @@ defmodule Vxpipe.CallEngine.Speech.ClipLifetime do
     {:ok, job}
   end
 
+  def cancel(job, token), do: GenServer.cast(address(job), {:cancel, token})
+
   defp address(job), do: CapabilityTree.address({job, __MODULE__})
 
   @impl true
@@ -36,6 +38,7 @@ defmodule Vxpipe.CallEngine.Speech.ClipLifetime do
     end
   end
 
+  def handle_cast({:cancel, token}, %{token: token} = state), do: {:stop, :normal, state}
   def handle_cast(_, state), do: {:noreply, state}
 
   @impl true

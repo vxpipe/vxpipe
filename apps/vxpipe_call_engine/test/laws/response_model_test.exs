@@ -3,6 +3,7 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
   use Lynx.Case
 
   alias Vxpipe.CallEngine.Flow.TranscriptRequirements
+  alias Vxpipe.CallEngine.PlanStartup.AgentTranscription
   alias Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources
   alias Vxpipe.CallEngine.RoomAuthority.SpeechReplies
   alias Vxpipe.CallEngine.Speech.{LLMReply, ResponsePath}
@@ -28,6 +29,24 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(direct(), expects: ResponsePath.caller_source(:human_stt, :provider, false) == :human_stt)
     law(pinned_native(), expects: ResponsePath.caller_source(:sts, :agent, true) == :sts)
     law(legacy(), expects: ResponsePath.caller_source(nil, :agent, true) == :sts)
+  end
+
+  # The compiler supplies the active selection, never an inherited caller default.
+  laws "only a required and pinned agent recognizer can consume output audio" do
+    law(selected(), expects: AgentTranscription.valid_source?(:agent_stt, true, true))
+    law(missing(), expects: not AgentTranscription.valid_source?(:agent_stt, true, false))
+    law(dormant(), expects: not AgentTranscription.valid_source?(:sts, false, true))
+    law(no_need(), expects: not AgentTranscription.valid_source?(:agent_stt, false, true))
+    law(no_pin(), expects: not AgentTranscription.valid_source?(nil, true, true))
+    law(native(), expects: AgentTranscription.valid_source?(:sts, false, false))
+    law(legacy(), expects: AgentTranscription.valid_source?(nil, false, false))
+  end
+
+  # Only the selected, authorized output recognizer can offer validated text.
+  laws "a played clip can contribute words and an unavailable clip cannot" do
+    law(heard(), expects: LLMReply.heard(20, "Heard.") == "Heard.")
+    law(silent(), expects: is_nil(LLMReply.heard(0, "Generated.")))
+    law(gap(), expects: is_nil(LLMReply.heard(20, nil)))
   end
 
   # The presenter receives a matching participant from a validated call.
@@ -83,6 +102,7 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(old(), expects: not LLMReply.writable?(false, :open, :speaker))
     law(tool(), expects: not LLMReply.writable?(true, :open, :tool))
     law(cancelled(), expects: not LLMReply.writable?(true, :cancelled, :speaker))
+    law(early_evidence(), expects: not LLMReply.writable?(true, :awaiting_playback, :speaker))
     law(sent(), expects: not LLMReply.writable?(true, :finished, :speaker))
   end
 end

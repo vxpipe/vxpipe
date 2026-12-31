@@ -155,20 +155,32 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
 
   defp check_binding(same, same, _provider, _selection, _purpose), do: :ok
 
-  # Connection can finish while readiness is reading the provider. Only
-  # accept installation of that very generation on the unchanged input.
+  # A transfer may pin the live recognizer without preparing a new policy.
+  # If that recognizer finishes connecting between reads, discard the sample
+  # and let the handoff owner recapture it under the original hold and deadline.
   defp check_binding(
          %{activity_agent_id: nil, controlled_intervals: intervals} = prior,
          %{native_generation: generation} = current,
-         %{status: :ready, allocation_generation: expected, source_intervals: intervals},
-         :current,
-         _purpose
+         %{
+           status: :ready,
+           allocation_generation: expected,
+           source_intervals: intervals,
+           resource: resource
+         } = provider,
+         selection,
+         purpose
        )
-       when is_reference(generation) and is_map(intervals) do
-    if installing?(prior.native_generation, generation, expected) and
-         current == %{prior | native_generation: generation},
-       do: :ok,
-       else: :changed
+       when is_reference(generation) and is_map(intervals) and
+              (selection == :current or (selection == resource and is_binary(resource.binding))) do
+    if current == %{prior | native_generation: generation} and
+         (selection == :current or
+            (resource.policy_interval == current.resource.policy_interval and
+               validate_provider(current, provider) == :ok)) do
+      inspection = if selection == :current, do: :current, else: purpose
+      installation(prior.native_generation, generation, expected, inspection)
+    else
+      :changed
+    end
   end
 
   # Recovery can collect the current graph while caller audio connects.
@@ -240,7 +252,9 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
   def matching_origin?(_, _, _, _), do: false
 
   @doc false
-  def installing?(prior, current, expected), do: is_nil(prior) and current == expected
+  def installation(nil, ref, ref, :current), do: :ok
+  def installation(nil, ref, ref, :resources), do: :recapture
+  def installation(_, _, _, _), do: :changed
 
   defp input_binding(binding, :current), do: SpeechToText.input_binding(binding.capability)
 

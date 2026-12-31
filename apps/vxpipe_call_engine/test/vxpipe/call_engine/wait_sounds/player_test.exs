@@ -158,6 +158,8 @@ defmodule Vxpipe.CallEngine.WaitSounds.PlayerTest do
     {_second, second_sink} = start_player(asset(<<2::little-signed-16>>), "second")
     assert_receive {:test_audio_output, ^first_sink, _}
     monitor = Process.monitor(first)
+    # Let the monitor reach the player before another process triggers its exit.
+    _ = :sys.get_state(first)
     Process.exit(first_sink, :kill)
     assert_receive {:vxpipe_wait_playback, ^first, "first", {:failed, :output_unavailable}}
     assert_receive {:DOWN, ^monitor, :process, ^first, :normal}

@@ -19,8 +19,9 @@ defmodule Vxpipe.CallEngine.Speech.ClipJob do
   @maximum_bytes 2_880_000
   @maximum_job_ms 5_000
 
-  def supervisor_spec do
-    Supervisor.child_spec({DynamicSupervisor, strategy: :one_for_one, max_children: 2},
+  def supervisor_spec(name \\ nil) do
+    Supervisor.child_spec(
+      {DynamicSupervisor, name: name, strategy: :one_for_one, max_children: 2},
       id: __MODULE__
     )
   end
@@ -31,7 +32,7 @@ defmodule Vxpipe.CallEngine.Speech.ClipJob do
     rate = binding.descriptor.format.sample_rate
 
     if allowed?(byte_size(pcm), rate, remaining) do
-      launch(supervisor, binding, pcm, deadline, remaining)
+      launch(supervisor, binding, pcm, deadline)
     else
       {:error, :invalid_clip}
     end
@@ -43,19 +44,36 @@ defmodule Vxpipe.CallEngine.Speech.ClipJob do
   def allowed?(bytes, rate, remaining) do
     bytes > 0 and bytes <= @maximum_bytes and rem(bytes, 2) == 0 and
       bytes <= rate * 2 * @maximum_duration_seconds and
-      remaining > 0 and remaining <= @maximum_job_ms
+      within_budget?(remaining)
   end
+
+  @doc false
+  def within_budget?(remaining), do: remaining > 0 and remaining <= @maximum_job_ms
 
   # Reserve a slot with only the owner and deadline. A delayed or rejected
   # request never leaves credentials or audio in the supervisor's mailbox.
-  defp launch(supervisor, binding, pcm, deadline, remaining) do
+  defp launch(supervisor, binding, pcm, deadline) do
     token = make_ref()
-    spec = {__MODULE__, {self(), deadline, token}}
 
-    case bounded(fn -> DynamicSupervisor.start_child(supervisor, spec) end, remaining) do
+    case reserve(supervisor, self(), token, deadline) do
       {:ok, job} -> ClipLifetime.submit(job, binding, pcm, token)
-      :ignore -> {:error, :timeout}
       error -> error
+    end
+  end
+
+  @doc false
+  def reserve(supervisor, owner, token, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if within_budget?(remaining) do
+      spec = {__MODULE__, {owner, deadline, token}}
+
+      case bounded(fn -> DynamicSupervisor.start_child(supervisor, spec) end, remaining) do
+        :ignore -> {:error, :timeout}
+        result -> result
+      end
+    else
+      {:error, :timeout}
     end
   end
 

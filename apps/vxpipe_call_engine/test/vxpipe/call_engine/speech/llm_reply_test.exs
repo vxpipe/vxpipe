@@ -13,6 +13,59 @@ defmodule Vxpipe.CallEngine.Speech.LLMReplyTest do
   defp admit(ctx, type, text),
     do: LLMReply.admit(ctx.state, ctx.generation, ctx.turn, ctx.context, type, text)
 
+  test "independent recognition permits punctuation differences only on the played reply", ctx do
+    assert {:ok, s, {:infer, reply, _, _}} = admit(ctx, :committed, "hello")
+    assert {:ok, s, _} = LLMReply.append(s, reply, 1, :speaker, "Hello world.")
+    assert {:ok, s, _} = LLMReply.finish(s, reply)
+
+    assert {:error, :invalid_receipt} =
+             LLMReply.receipt(s, reply, :completed, "Hello, world!", 100)
+
+    assert :ignored = LLMReply.recognized(s, make_ref(), "Wrong.")
+    assert {:ok, s, :waiting} = LLMReply.played(s, reply, 100)
+
+    assert {:ok, done, {:settle, ^reply, "Hello, world!"}} =
+             LLMReply.recognized(s, reply, "Hello, world!")
+
+    assert :ignored = LLMReply.recognized(done, reply, "Late.")
+
+    for invalid <- [nil, "  ", <<255>>, :binary.copy("a", 65_537)] do
+      assert {:ok, _, {:settle, ^reply, nil}} = LLMReply.recognized(s, reply, invalid)
+    end
+  end
+
+  test "early recognized words need positive playback and cannot be replaced by a native receipt",
+       ctx do
+    assert {:ok, s, {:infer, reply, _, _}} = admit(ctx, :committed, "hello")
+    assert {:ok, s, _} = LLMReply.append(s, reply, 1, :speaker, "Generated.")
+    assert {:ok, s, _} = LLMReply.finish(s, reply)
+    assert {:ok, s, :waiting} = LLMReply.recognized(s, reply, "Heard.")
+    assert :ignored = LLMReply.receipt(s, reply, :completed, "Generated.", 20)
+    assert {:ok, _, {:settle, ^reply, nil}} = LLMReply.played(s, reply, 0)
+    assert {:ok, _, {:settle, ^reply, "Heard."}} = LLMReply.played(s, reply, 20)
+  end
+
+  test "early evidence fences new speech but permits interruption before local settlement", ctx do
+    for words <- [nil, "Heard."] do
+      assert {:ok, s, {:infer, reply, _, _}} = admit(ctx, :committed, "hello")
+      assert {:ok, s, _} = LLMReply.append(s, reply, 1, :speaker, "Generated.")
+      assert {:ok, s, :waiting} = LLMReply.recognized(s, reply, words)
+      assert :ignored = LLMReply.recognized(s, reply, "late")
+      assert :ignored = LLMReply.append(s, reply, 2, :speaker, "Too late.")
+      assert :ignored = LLMReply.finish(s, reply)
+
+      assert {:error, :awaiting_settlement} =
+               admit(%{ctx | state: s, turn: make_ref()}, :committed, "next")
+
+      assert {:ok, stopped, {:cancel, ^reply}} = LLMReply.interrupt(s, reply)
+      assert {:ok, done, {:settle, ^reply, ^words}} = LLMReply.played(stopped, reply, 20)
+      assert :ignored = admit(%{ctx | state: done}, :committed, "hello")
+      assert {:ok, _, {:settle, ^reply, nil}} = LLMReply.played(stopped, reply, 0)
+      # A completed local output is terminal even if the provider stopped early.
+      assert {:ok, _, {:settle, ^reply, ^words}} = LLMReply.played(s, reply, 20)
+    end
+  end
+
   test "abandoning a failed inference releases its slot without admitting the same input again",
        ctx do
     assert {:ok, s, {:infer, reply, _, _}} = admit(ctx, :committed, "hello")

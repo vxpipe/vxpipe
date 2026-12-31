@@ -57,6 +57,44 @@ defmodule Vxpipe.CallEngine.RoomAuthority.UsageObservations do
 
   def record(%State{} = state, _capability, _observations), do: state
 
+  def record_clip(state, key, [_ | _] = observations) when is_list(observations) do
+    with {:ok, source} <- UsageSource.resolve_clip(state, key),
+         true <- Enum.all?(observations, &authorized_clip?(&1, source, state)) do
+      archive(state, observations)
+    else
+      _ -> state
+    end
+  end
+
+  def record_clip(state, _, _), do: state
+
+  defp authorized_clip?(%Observation{} = observation, source, state),
+    do: same_clip?(observation, source) and authorized?(observation, source, state)
+
+  defp authorized_clip?(_, _, _), do: false
+
+  # Request IDs may change as the provider reports each window. Its
+  # configured identity and the room's own attempt must remain unchanged.
+  @doc false
+  def same_clip?(
+        %{
+          capability: :speech_to_text,
+          call_id: call,
+          attempt_id: attempt,
+          attribution: %{service_interval_id: service},
+          provider: %{name: name, model: model, integration_id: integration}
+        },
+        %{
+          call_id: call,
+          attempt_id: attempt,
+          service_interval_id: service,
+          provider: %{name: name, model: model, integration_id: integration}
+        }
+      ),
+      do: true
+
+  def same_clip?(_, _), do: false
+
   @spec record_entry(State.t(), pid(), String.t(), pid(), [Observation.t()]) :: State.t()
   def record_entry(%State{} = state, run_pid, activation_id, capability_pid, observations)
       when is_pid(run_pid) and is_binary(activation_id) and is_pid(capability_pid) and

@@ -6,7 +6,10 @@
 
 - Speech adapter authors can [test finite audio clips](docs/en/development/speech-to-text-integration-checklist.md#recognize-a-finite-clip)
   with the built-in Morse recognizer and verify that all final segments
-  arrive before the stream closes.
+  arrive before the stream closes. With a private audio-only fixture,
+  [check which words enter history](docs/en/development/speech-runtime.md#output-credit-and-settlement)
+  when a caller interrupts an agent. Usage reports distinguish accepted
+  samples from provider-reported durations and charges.
 - Open [Review](docs/en/usage/flows/index.md#review-a-flow) in the flow editor
   to find errors and warnings, jump to the affected setting and see which
   agents use each model. Review explains when caller transcription is required,
@@ -15,6 +18,8 @@
   An open preview applies dated changes at midnight UTC and catches up after
   your device wakes. Its per-minute estimate includes peak and off-peak rates
   for standard calls, including offers that exclude batch jobs.
+  It counts caller and agent speech recognition separately, even when both
+  use the same model.
   When an estimate is unavailable, you can still see saved IDs, known prices
   and **Unknown** for missing prices or names.
 
@@ -40,6 +45,8 @@
 
 ### Fixed
 
+- A service connection keeps an API key entered as soon as the form opens.
+  You can test or save it without having to enter it twice.
 - Interrupting a speech agent as playback finishes now preserves the
   [confirmed local playback time](docs/en/development/speech-runtime.md#output-credit-and-settlement)
   for that listener. A final 20 ms packet can still count when its
@@ -57,8 +64,9 @@
 - Morse speech agents using external or hybrid turn detection can transfer
   callers between turns and resume the conversation if the destination
   is unavailable.
-- Transfers can complete or return the caller to the original agent when
-  caller recognition finishes connecting during the microphone check.
+- When the caller’s speech recognizer connects midway through a transfer,
+  Vxpipe rechecks the microphone so the call can reach the new agent or
+  return to the original agent if the destination is unavailable.
 - A new agent can hear the caller while the previous speech agent finishes
   its transfer. Calls stay connected when the previous agent shuts down.
 - Callers can keep speaking when recording permissions change or the last

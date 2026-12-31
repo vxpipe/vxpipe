@@ -12,7 +12,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
     TurnState
   }
 
-  alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Evidence
+  alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.{Evidence, HangupSource}
   alias Vxpipe.CallEngine.Speech.LLMReply
 
   @derive {Inspect, only: [:sequence]}
@@ -87,7 +87,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
         )
 
       if Map.has_key?(state.agent_turns, {connection_id, turn.correlation_id, turn.command_id}),
-        do: state,
+        do: HangupSource.caller(state, turn),
         else: release_unspoken(state, reply)
     else
       {:error, _} -> unavailable(state)
@@ -253,6 +253,25 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
     :exit, _ -> unavailable(state)
   end
 
+  def recognized(
+        %{
+          speech_to_speech_runtime: %{agent_transcription: binding},
+          speech_to_speech_capability: %{pid: owner},
+          speech_reply: %{ref: ref, owner: owner} = reply
+        } = state,
+        owner,
+        ref,
+        text
+      )
+      when not is_nil(binding) do
+    settle(state, reply, LLMReply.recognized(reply.reducer, ref, text))
+  end
+
+  def recognized(state, _, _, _), do: state
+
+  def receipt(%{speech_to_speech_runtime: %{agent_transcription: binding}} = state, _, _, _, _)
+      when not is_nil(binding), do: state
+
   def receipt(
         %{speech_to_speech_capability: %{pid: pid}, speech_reply: %{ref: ref, owner: pid} = reply} =
           state,
@@ -298,6 +317,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
 
     state
     |> interrupted(pid, ref, 0)
+    |> recognized(pid, ref, nil)
     |> receipt(pid, ref, "", 0)
   end
 
@@ -408,10 +428,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
     end
   end
 
-  defp authorized?(state, owner, %{source: :human_stt} = evidence),
+  def authorized?(state, owner, %{source: :human_stt} = evidence),
     do: CallerTranscript.authorized_final?(state, owner, evidence)
 
-  defp authorized?(state, owner, %{source: :sts} = evidence),
+  def authorized?(state, owner, %{source: :sts} = evidence),
     do:
       Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns.authorized_final?(
         state,

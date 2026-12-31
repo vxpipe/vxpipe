@@ -187,13 +187,21 @@ defmodule Vxpipe.CallEngine.ParticipantCapabilitySupervisor do
     provider = Keyword.fetch!(options, :provider)
     provider_private = Keyword.get(options, :provider_private, [])
 
-    with {:ok, private_init} <- PrivateInit.open(provider_private, 5_000) do
+    recognition = Keyword.get(options, :agent_transcription)
+
+    private =
+      if recognition,
+        do: [speech: provider_private, recognition: recognition],
+        else: provider_private
+
+    with {:ok, private_init} <- PrivateInit.open(private, 5_000) do
       tree_options =
         [
           owner: owner,
           agent_id: agent_id,
           provider: provider,
           provider_private: private_init,
+          transcribe_output?: not is_nil(recognition),
           incarnation_id: incarnation_id,
           name: speech_name(participant, agent_id, :sts)
         ] ++
@@ -210,6 +218,7 @@ defmodule Vxpipe.CallEngine.ParticipantCapabilitySupervisor do
             :sink,
             :policy,
             :policy_revision,
+            :room_history_barrier?,
             :caller_source,
             :frame_identity,
             :usage_context,

@@ -13,6 +13,26 @@ defmodule Vxpipe.CallEngine.RoomAuthority.UsageSource do
 
   @type source :: %{participant_id: String.t(), activation_id: String.t() | nil}
 
+  def resolve_clip(%State{} = state, key) when is_reference(key) do
+    case Enum.find(state.agent_clips, &(&1.permit.key == key)) do
+      %{usage: %{terminal?: false} = usage} ->
+        {:ok,
+         %{
+           call_id: usage.call_id,
+           activation_id: usage.activation_id,
+           participant_id: usage.identity.participant_id,
+           attempt_id: usage.attempt_id,
+           service_interval_id: usage.service_interval_id,
+           provider: usage.provider
+         }}
+
+      _ ->
+        {:error, :unauthorized}
+    end
+  end
+
+  def resolve_clip(_, _), do: {:error, :unauthorized}
+
   @spec resolve_entry(State.t(), pid(), String.t(), pid()) ::
           {:ok, source()} | {:error, :unauthorized}
   def resolve_entry(

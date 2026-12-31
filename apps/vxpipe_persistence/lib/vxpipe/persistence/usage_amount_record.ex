@@ -73,7 +73,7 @@ defmodule Vxpipe.Persistence.UsageAmountRecord do
   defp quantity({:currency, _currency}, %Decimal{} = quantity), do: quantity
 
   defp quantity(unit, %Decimal{} = quantity)
-       when unit in [:tokens, :characters, :milliseconds, :requests] do
+       when unit in [:tokens, :characters, :milliseconds, :samples, :requests] do
     if Decimal.equal?(quantity, Decimal.round(quantity, 0)),
       do: Decimal.to_integer(quantity),
       else: :invalid_scalar_quantity

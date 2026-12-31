@@ -7,7 +7,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Tree do
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{ToolCompletions, Usage}
   alias Vxpipe.CallEngine.Id
   alias Vxpipe.CallEngine.RemoteMCP.Activation, as: RemoteActivation
-  alias Vxpipe.CallEngine.Speech.{CapabilityTree, PrivateInit}
+  alias Vxpipe.CallEngine.Speech.{CapabilityTree, ClipSupervisor, PrivateInit}
   alias Vxpipe.CallEngine.Tool.{InvocationConfig, InvocationRegistry, InvocationSupervisor}
 
   def start_link(options), do: Supervisor.start_link(__MODULE__, options)
@@ -38,6 +38,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Tree do
     end
   end
 
+  def clip_supervisor(capability), do: child(capability, :clip_supervisor)
+  def clip_jobs(capability), do: child(capability, :clip_jobs)
   def invocation_registry(capability), do: child(capability, :invocation_registry)
   def invocation_supervisor(capability), do: child(capability, :invocation_supervisor)
   def tool_completions(capability), do: child(capability, :tool_completions)
@@ -69,6 +71,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Tree do
 
     children =
       children ++
+        clip_children(options) ++
         guardrail_children(options) ++
         remote_mcp_children(options) ++
         invocation_children(options) ++
@@ -82,6 +85,20 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Tree do
         ]
 
     Supervisor.init(children, strategy: :one_for_all, auto_shutdown: :any_significant)
+  end
+
+  defp clip_children(options) do
+    if Keyword.get(options, :transcribe_output?, false) do
+      scope =
+        {ClipSupervisor,
+         name: address(self(), :clip_supervisor),
+         jobs: address(self(), :clip_jobs),
+         admission: address(self(), :clip_admission)}
+
+      [Supervisor.child_spec(scope, restart: :temporary, significant: true)]
+    else
+      []
+    end
   end
 
   defp guardrail_children(options) do
@@ -183,7 +200,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Tree do
          {:ok, capability} <-
            options
            |> Keyword.put(:speech_scope, CapabilityTree.scope(scope_name))
-           |> Keyword.put(:provider_private, private)
+           |> with_private(private)
            |> Keyword.put(:remote_mcp_owner, remote_owner)
            |> SpeechToSpeech.start_link(),
          :ok <-
@@ -192,6 +209,18 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Tree do
              nil
            ) do
       {:ok, capability}
+    end
+  end
+
+  defp with_private(options, private) do
+    if Keyword.get(options, :transcribe_output?, false) do
+      options
+      |> Keyword.put(:provider_private, Keyword.fetch!(private, :speech))
+      |> Keyword.put(:agent_transcription, Keyword.fetch!(private, :recognition))
+      |> Keyword.put(:clip_admission, address(self(), :clip_admission))
+      |> Keyword.put(:clip_jobs, address(self(), :clip_jobs))
+    else
+      Keyword.put(options, :provider_private, private)
     end
   end
 

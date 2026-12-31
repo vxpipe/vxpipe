@@ -226,7 +226,9 @@ defmodule Vxpipe.CallEngine.Speech.ScopeControl do
       notified?: false
     }
 
-    public = Keyword.take(options, [:provider, :options, :call_timeout, :usage])
+    # Only the input worker receives a clip permit. Leave the provider-facing
+    # allocation and the provider's configuration free of room authority.
+    public = Keyword.take(options, [:provider, :options, :call_timeout, :usage, :clip_permit])
     Admission.submit(allocation, public)
 
     {:reply, {:ok, allocation, :starting}, put_entry(state, allocation, entry)}

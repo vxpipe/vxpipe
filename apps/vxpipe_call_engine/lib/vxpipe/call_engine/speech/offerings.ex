@@ -48,10 +48,13 @@ defmodule Vxpipe.CallEngine.Speech.Offerings do
 
   @doc false
   def recognizer(provider, model, languages) do
-    with {:ok, adapter, catalog} <- catalog(:stt, provider, :public),
+    with {:ok, adapter, catalog} <- catalog(:stt, provider, :selection),
          {id, hints} <- recognition_id(adapter, model, languages),
          {:ok, offer} <- fetch(catalog, :stt, provider, id) do
-      {:ok, adapter, offer, hints}
+      case offer do
+        %Offering{session: implementation} -> {:ok, implementation, offer, hints}
+        %STTOffering{} -> {:ok, adapter, offer, hints}
+      end
     else
       _ -> @unsupported
     end

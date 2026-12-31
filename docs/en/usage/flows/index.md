@@ -112,9 +112,12 @@ locally. Prices stay out of saved drafts, and neither source receives your flow.
 The low and high estimates assume the least or most expensive agent handles
 the conversation for a minute. Each estimate uses that agent’s full set of
 models, including a separate language model if the speech model needs one.
-Shared caller recognition counts once. If a required rate or usage assumption
-is missing, **Estimate unavailable** explains why. You can still see the other
-prices, grouped by capability, including **Speech-to-speech (STS)**.
+Shared caller recognition counts once. If the agent needs a separate
+transcript of its own speech, that stream counts too, even when both use
+the same model. Each agent needs its own selection for this purpose.
+If a required model, rate or usage assumption is missing, **Estimate
+unavailable** explains why. You can still see the other prices, grouped
+by capability, including **Speech-to-speech (STS)**.
 
 For language and Decisions models, check the **Price (USD)** column for
 changes by time or date. Each row pairs the input and output prices for

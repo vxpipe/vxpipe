@@ -9,7 +9,7 @@ defmodule Vxpipe.CallEngine.Usage.Measurement do
   @modes [:delta, :cumulative]
   @statuses [:estimate, :final, :correction]
   @provenances [:provider_reported, :locally_measured, :library_estimate, :billing_lookup]
-  @scalar_units [:tokens, :characters, :milliseconds, :requests]
+  @scalar_units [:tokens, :characters, :milliseconds, :samples, :requests]
 
   @enforce_keys [:component, :unit, :quantity, :mode, :status, :provenance]
   defstruct @enforce_keys ++ [included_in: nil]
@@ -20,7 +20,8 @@ defmodule Vxpipe.CallEngine.Usage.Measurement do
   @type provenance ::
           :provider_reported | :locally_measured | :library_estimate | :billing_lookup
 
-  @type unit :: :tokens | :characters | :milliseconds | :requests | {:currency, String.t()}
+  @type unit ::
+          :tokens | :characters | :milliseconds | :samples | :requests | {:currency, String.t()}
   @type quantity :: non_neg_integer() | Decimal.t()
 
   @type t :: %__MODULE__{

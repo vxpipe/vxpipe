@@ -7,6 +7,15 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Events do
 
   defguard is_event(message)
            when elem(message, 0) in [
+                  :vxpipe_sts_clip_input,
+                  :vxpipe_sts_clip_input_down,
+                  :vxpipe_sts_clip_released,
+                  :vxpipe_sts_clip_skipped,
+                  :vxpipe_sts_clip_request,
+                  :vxpipe_sts_clip_segment,
+                  :vxpipe_sts_clip_window,
+                  :vxpipe_sts_clip_result,
+                  :vxpipe_sts_clip_expired,
                   :vxpipe_sts_llm_receipt,
                   :vxpipe_sts_llm_played,
                   :vxpipe_sts_ready,
@@ -27,17 +36,39 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Events do
                   :vxpipe_sts_unavailable
                 ]
 
-  def handle(
-        {:vxpipe_sts_reseed_room_barrier, capability, reference},
-        %{speech_to_speech_capability: %{pid: capability}} = state
-      )
-      when is_reference(reference) do
-    send(capability, {:vxpipe_sts_reseed_room_ready, self(), reference})
-    {:noreply, state}
+  def handle({:vxpipe_sts_reseed_room_barrier, capability, reference}, state),
+    do: {:noreply, SpeechToSpeech.AgentClips.history_barrier(state, capability, reference)}
+
+  def handle({:vxpipe_sts_clip_input, key, pid}, state),
+    do: {:noreply, SpeechToSpeech.AgentClips.attach(state, key, pid)}
+
+  def handle({:vxpipe_sts_clip_input_down, monitor, :process, _, _}, state),
+    do: EndCall.settle_sts_hangup(SpeechToSpeech.AgentClips.input_down(state, monitor))
+
+  def handle({:vxpipe_sts_clip_released, key}, state),
+    do: EndCall.settle_sts_hangup(SpeechToSpeech.AgentClips.released(state, key))
+
+  def handle({:vxpipe_sts_clip_segment, key, seq, ms, request}, state),
+    do: {:noreply, SpeechToSpeech.ClipUsage.segment(state, key, seq, ms, request)}
+
+  def handle({:vxpipe_sts_clip_window, key, sequence, ms, request}, state),
+    do: {:noreply, SpeechToSpeech.ClipUsage.window(state, key, sequence, ms, request)}
+
+  def handle({:vxpipe_sts_clip_result, owner, ref, result}, state),
+    do: EndCall.settle_sts_hangup(SpeechToSpeech.AgentClips.result(state, owner, ref, result))
+
+  def handle({:vxpipe_sts_clip_expired, ref}, state),
+    do: EndCall.settle_sts_hangup(SpeechToSpeech.AgentClips.expire(state, ref))
+
+  def handle({:vxpipe_sts_clip_skipped, owner, turn, sequence, reason}, state) do
+    EndCall.settle_sts_hangup(
+      SpeechToSpeech.AgentClips.skip(state, owner, turn, sequence, reason)
+    )
   end
 
-  def handle({:vxpipe_sts_reseed_room_barrier, _capability, _reference}, state),
-    do: {:noreply, state}
+  def handle({:vxpipe_sts_clip_request, owner, grant}, state) do
+    EndCall.settle_sts_hangup(SpeechToSpeech.AgentClips.request(state, owner, grant))
+  end
 
   def handle({:vxpipe_sts_llm_receipt, pid, ref, text, ms}, state) do
     {:noreply, Vxpipe.CallEngine.RoomAuthority.SpeechReplies.receipt(state, pid, ref, text, ms)}

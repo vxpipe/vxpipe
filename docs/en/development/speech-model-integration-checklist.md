@@ -131,16 +131,21 @@ adapter.
   [origin and admission fixtures](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/speech/sts_input_context_test.exs)
 - **Transcript and playback evidence.** Declare the source for caller and
   agent text (`input_transcript?`, `output_transcript?` for native text)
-  independently of response control. Every supported STS provider returns
-  native transcripts of the agent's speech. Keep provider IDs private and retain
-  the original public turn association for delayed finals. Test missing,
-  late, revised and out-of-order text, including text that spans continuous
-  audio. Release the output slot after generation, transcript
-  settlement and local playout. Check remote audibility separately. Publish
-  spoken history using the settled response and playback evidence. On
-  interruption publish only text supported by the played duration, such as
-  an aligned prefix.
+  independently of response control. Keep provider IDs private and retain
+  the original turn association for delayed finals. Test missing, late,
+  revised and out-of-order text, including text that spans continuous
+  audio. With native agent text, wait for generation, transcript settlement
+  and local playout before releasing the output slot. On interruption
+  publish only words supported by the playback evidence. Check remote
+  audibility separately for every provider.
   [Transcript settlement](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/capability/sts_transcript_settlement_test.exs)
+- **Audio-only output.** Use a private fixture with an explicit
+  [finite recognizer](speech-to-text-integration-checklist.md#recognize-a-finite-clip)
+  on the agent. Confirm that a second reply can play while the first
+  transcript is pending. Check the exact audio prefix after interruption,
+  the saved words, the next model request and the separate caller and agent
+  usage attempts. Repeat after a transfer and verify that a late result
+  from the previous agent cannot be published.
 - **Interruption and duplex.** Test room-owned barge-in and provider-owned
   overlap as applicable. Include short backchannels and sustained overlap.
   Verify provider acknowledgement or local fencing, the played-duration

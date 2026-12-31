@@ -18,6 +18,27 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
     CallEngine.TestFishLiveRoom.install_model()
   end
 
+  alias Vxpipe.CallEngine.TestPlayedSpeechRoom, as: PlayedRoom
+
+  @tag :played_speech
+  test "recognized punctuation is the only spoken history for the next inference" do
+    ctx = PlayedRoom.room(:agent)
+    provider = PlayedRoom.answer_and_play(ctx)
+    PlayedRoom.ask(ctx, 1, "Then what?")
+    _ = :sys.get_state(ctx.capability)
+    _ = :sys.get_state(ctx.authority)
+    refute_receive {:test_agent_runtime_stream, _, _}, 100
+    PlayedRoom.complete(provider, "Hello, world!")
+    assert_receive {:vxpipe_event, %TextOutput{text: "Hello, world!"}}, 1_000
+    assert_receive {:test_agent_runtime_stream, _, request}, 2_000
+    assert List.last(request.messages).content =~ "Then what?"
+    spoken = Enum.filter(request.messages, &(&1.role == :assistant and is_binary(&1.content)))
+    assert Enum.count(spoken, &String.contains?(&1.content, "Hello, world!")) == 1
+    refute Enum.any?(spoken, &String.contains?(&1.content, "Hello world."))
+    refute_receive {:test_agent_runtime_stream, _, _}, 100
+    refute_received {:vxpipe_event, %TextOutput{}}
+  end
+
   test "one authorized final invokes the participant LLM and only heard speech becomes history" do
     {wire, sink} = start_room(%{mode: "wait_for_input"})
     Wire.deliver(wire, %{"type" => "turn.eager", "turn_id" => "one", "text" => "uncommitted"})

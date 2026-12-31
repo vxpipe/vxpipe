@@ -22,6 +22,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
 
   alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.{
     Allocation,
+    AgentClips,
     AgentTranscript,
     CallerTurns,
     Evidence,
@@ -79,6 +80,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
         speech_to_speech_ready?: false,
         sts_turns: %{},
         sts_hangup: nil,
+        sts_hangup_source: nil,
         sts_output_sequence: 0,
         sts_trigger: nil,
         sts_last_input: nil,
@@ -378,6 +380,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
   @spec handle_unavailable(State.t(), pid(), term()) :: State.t()
   def handle_unavailable(%State{} = state, capability, _reason) do
     if current?(state, capability) do
+      state = AgentClips.abort(state)
       # Drop the monitor so its DOWN cannot notify attached connections a second time.
       if state.speech_to_speech_monitor,
         do: Process.demonitor(state.speech_to_speech_monitor, [:flush])
@@ -392,6 +395,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
           speech_to_speech_ready?: false,
           sts_turns: %{},
           sts_hangup: nil,
+          sts_hangup_source: nil,
           sts_output_sequence: 0,
           sts_trigger: nil,
           sts_last_input: nil,
@@ -536,6 +540,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
   end
 
   def finish_usage(%State{speech_to_speech_capability: %{pid: pid}} = state) do
+    state = AgentClips.abort(state)
     observations = Capability.finish_usage(pid)
     Vxpipe.CallEngine.RoomAuthority.UsageObservations.record(state, pid, observations)
   end
@@ -588,6 +593,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech do
         speech_to_speech_recovery: nil,
         sts_turns: %{},
         sts_hangup: nil,
+        sts_hangup_source: nil,
         sts_output_sequence: 0,
         sts_trigger: nil,
         sts_last_input: nil,
