@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { transferPath } from "./flow-edge-routes";
-import { updateLayout } from "./flow-arrangement";
+import { type CanvasLayout, updateLayout } from "./flow-arrangement";
 import { editorFixture } from "./editorFixtures";
 import { canvasGraph, canConnectParticipants, positionCanvas } from "./flow-layout";
 
@@ -281,45 +281,98 @@ test("unequal card heights cannot put two transfer labels on top of each other",
   expect(label("b")).toBe(434);
 });
 
-function sideColumnTransfers(links: Record<string, string[]>) {
+function transferGeometry(links: Record<string, string[]>, layout?: CanvasLayout) {
   const doc = structuredClone(editorFixture);
-  for (const id of ["a", "b", "c", "d", "e", "f"]) {
-    doc.source.participants[id] = { type: "agent", prompt: "Reply.", transfers: links[id] ?? [] };
+  for (const [id, transfers] of Object.entries(links)) {
+    doc.source.participants[id] = { type: "agent", prompt: "Reply.", transfers };
   }
-  const { nodes, edges } = positionCanvas(canvasGraph(doc));
+  const { nodes, edges } = positionCanvas(canvasGraph(doc), layout);
   const card = (id: string) => nodes.find(node => node.id === id)!.position;
   const transfers = edges.filter(edge => links[edge.source]).map(({ source, target, data }) => {
     const from = card(source);
     const to = card(target);
     // The handles extend 14px beyond each 320 × 100 card.
-    const curve = transferPath({ data, sourceX: from.x + 160, sourceY: from.y + 114,
-      targetX: to.x + 160, targetY: to.y - 14 })!;
-    return { ...curve, viaX: data?.viaX };
+    const coords = { sourceX: from.x + 160, sourceY: from.y + 114, targetX: to.x + 160, targetY: to.y - 14 };
+    // A direct Bézier label sits at the midpoint between the handles.
+    const { labelX, labelY } = transferPath({ ...coords, data }) ?? {
+      labelX: (coords.sourceX + coords.targetX) / 2,
+      labelY: (coords.sourceY + coords.targetY) / 2,
+    };
+    return { source, target, labelX, labelY, viaX: data?.viaX };
   });
-  return { transfers, middle: card("c") };
+  return { transfers, card };
+}
+
+// Reserve 48 × 20 for each label, including its background.
+function expectSeparateLabels(labels: { labelX: number; labelY: number }[]) {
+  for (const [index, { labelX, labelY }] of labels.entries()) {
+    for (const other of labels.slice(index + 1)) {
+      expect(Math.abs(other.labelX - labelX) >= 48 || Math.abs(other.labelY - labelY) >= 20).toBe(true);
+    }
+  }
 }
 
 test("nested return arrows have separate paths and labels even without a forward transfer", () => {
-  const { transfers: [inner, outer], middle } = sideColumnTransfers({ e: ["a"], d: ["b"] });
-  expect(inner!.viaX).toBeGreaterThan(middle.x + 320);
+  const { transfers, card } = transferGeometry({ a: [], b: [], c: [], d: ["b"], e: ["a"] });
+  const [inner, outer] = transfers;
+  expect(inner!.viaX).toBeGreaterThan(card("c").x + 320);
   expect(outer!.viaX).toBeGreaterThan(inner!.viaX as number);
-  expect(inner!.labelY).not.toEqual(outer!.labelY);
+  expectSeparateLabels(transfers);
 });
 
 test.each([{ targets: ["d", "e"] }, { targets: ["d", "e", "f"] }])(
   "two senders sharing $targets keep labels off the middle card", ({ targets }) => {
-    const { transfers, middle } = sideColumnTransfers({ a: targets, b: targets });
+    const { transfers, card } = transferGeometry({ a: targets, b: targets, c: [], d: [], e: [], f: [] });
     expect(transfers).toHaveLength(2 * targets.length);
+    const middle = card("c");
     for (const { labelX, labelY } of transfers) {
-      // The transfer label occupies about 44 × 20 canvas pixels.
-      const overlaps = labelX + 22 > middle.x && labelX - 22 < middle.x + 320 &&
+      const overlaps = labelX + 24 > middle.x && labelX - 24 < middle.x + 320 &&
         labelY + 10 > middle.y && labelY - 10 < middle.y + 100;
       expect(overlaps).toBe(false);
     }
-    expect(new Set(transfers.map(t => t.labelY)).size).toBe(transfers.length);
+    expectSeparateLabels(transfers);
     expect(new Set(transfers.map(t => t.viaX)).size).toBe(transfers.length);
   },
 );
+
+test("return labels stay clear of both forward branches below their sender", () => {
+  const { transfers } = transferGeometry({ intake: ["x"], x: ["b"], b: ["c", "d", "x", "intake"], c: [], d: [] });
+  const outgoing = transfers.filter(edge => edge.source === "b");
+  expect(outgoing).toHaveLength(4);
+  expectSeparateLabels(outgoing);
+});
+
+test("distant diagonal branches leave the bends of nested returns available", () => {
+  const links = { a: [], b: [], c: [], d: ["b", "q"], e: ["a", "q"], p: ["a", "b"], q: [] };
+  const layout = new Map(Object.keys(links).map((id, row) => {
+    const position = id === "p" ? { x: 400, y: -800 } : id === "q" ? { x: 400, y: 1600 } : { x: 0, y: row * 200 };
+    return [id, { position, measured: { width: 320, height: 100 } }];
+  }));
+  const { transfers } = transferGeometry(links, layout);
+  const labels = transfers.filter(edge => edge.target !== "q" && edge.source !== "p");
+  expect(labels).toHaveLength(2);
+  expectSeparateLabels(labels);
+});
+
+test("two returns with occupied bends choose separate positions along their vertical segments", () => {
+  const links: Record<string, string[]> = { a: [], b: [], c: [], d: ["b"], e: ["a"] };
+  const layout: CanvasLayout = new Map(Object.keys(links).map((id, row) => [id, { position: { x: 0, y: row * 200 } }]));
+  // Four direct transfers cover the bends and one covers the common midpoint.
+  for (const [i, y] of [759, 141, 959, -59, 450].entries()) {
+    links["p" + i] = ["q" + i];
+    links["q" + i] = [];
+    layout.set("p" + i, { position: { x: -100, y: y - 2050 } });
+    layout.set("q" + i, { position: { x: 300, y: y + 1950 } });
+  }
+  const { transfers } = transferGeometry(links, layout);
+  expect(transfers).toHaveLength(7);
+  expectSeparateLabels(transfers);
+  for (const edge of transfers.filter(e => e.target === "a" || e.target === "b")) {
+    expect(edge.labelX).toBe(edge.viaX);
+    expect(edge.labelY).toBeGreaterThan(200);
+    expect(edge.labelY).toBeLessThan(700);
+  }
+});
 
 test("a same-row return respects its assigned receiver bend", () => {
   const edge = { sourceX: 160, sourceY: 114, targetX: 560, targetY: -14 };

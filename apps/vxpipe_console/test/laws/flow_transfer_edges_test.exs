@@ -76,6 +76,10 @@ defmodule Vxpipe.Console.FlowTransferEdgesTest do
 
   # Model the label decision after looking for a free bend. A movable
   # label has a path to another free bend. Vitest checks the graph search.
+  # Distances are absolute centre separations in canvas pixels.
+  def bend(dx, dy) when dx < 48 and dy < 20, do: :reserved
+  def bend(_, _), do: :free
+
   def label(:free, _, _), do: :source
   def label(_, :free, _), do: :target
   def label(_, _, :movable), do: :reassign
@@ -86,12 +90,23 @@ defmodule Vxpipe.Console.FlowTransferEdgesTest do
   def span(:middle), do: 32
   def span(_), do: 80
 
+  # Absolute distance from the midpoint must fit on the straight part.
+  # Clearance is the distance to the nearest label in the same gap.
+  def fits?(distance, room, clearance), do: distance <= room and clearance >= 20
+
   laws "a shared gap uses a free bend before placing a label between cards" do
     law(sender_bend(target, path), expects: label(:free, target, path) == :source)
     law(receiver_bend(path), expects: label(:taken, :free, path) == :target)
+    law(outgoing_branch(), expects: label(bend(7, 2), :free, :full) == :target)
+    law(incoming_branch(), expects: label(:taken, bend(7, 2), :full) == :middle)
+    law(distant_branch(), expects: label(bend(7, 300), :free, :full) == :source)
+    law(opposite_side(), expects: label(bend(100, 2), :free, :full) == :source)
     law(shared_ends(), expects: label(:taken, :taken, :movable) == :reassign)
     law(no_free_bend(), expects: label(:taken, :taken, :full) == :middle)
     law(label_room(), expects: span(label(:taken, :taken, :full)) + 44 <= 80)
+    law(occupied_middle(), expects: not fits?(0, 100, 0))
+    law(above_or_below(), expects: fits?(20, 100, 20))
+    law(on_curve(), expects: not fits?(20, 19, 20))
     law(full_width(), expects: span(label(:taken, :taken, :movable)) == 80)
   end
 end
