@@ -86,7 +86,8 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
 
     assert {:ok, _} = Authority.admit(authority, caller)
     assert {:ok, base} = Authority.admit(authority, agent)
-    {capability, transport} = start_capability([], agent)
+    transport_options = if change == :capacity, do: [send_mode: :manual], else: []
+    {capability, transport} = start_capability(transport_options, agent)
 
     ingress =
       start_ingress(capability,
@@ -147,7 +148,7 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     end
 
     result =
-      during_binding_read(ingress, capability, read, fn ->
+      during_binding_read(capability, read, fn ->
         bind_generation(ingress, live.allocation_generation, live)
 
         unless change == :generation,
@@ -162,6 +163,17 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
                    Ingress.push(ingress, audio_frame(2, <<1>>, source_epoch: epoch))
         end
       end)
+
+    if change == :capacity do
+      # Keep the only slot occupied through the second readiness read.
+      assert_receive {:test_stt_audio, ^transport, <<0>>}
+
+      assert {:error, :queue_full} =
+               Ingress.push(ingress, audio_frame(3, <<2>>, source_epoch: epoch))
+
+      TestSpeechToTextTransport.allow_audio(transport)
+      assert_receive {:vxpipe_media_ingress, ^ingress, {:delivered, 1}}
+    end
 
     if change in [:generation, :origin, :both] do
       assert {:error, :room_changed} = result
@@ -229,7 +241,7 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     end
 
     result =
-      during_binding_read(ingress, capability, read, fn ->
+      during_binding_read(capability, read, fn ->
         install_current_origin(ingress, binding, change, stale)
         if change == :epoch, do: :ok = Ingress.open(ingress, make_ref())
       end)
@@ -270,19 +282,26 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     assert :ok = Ingress.bind_native_generation(ingress, generation, live.source_intervals)
   end
 
-  defp during_binding_read(ingress, capability, read, change) do
+  defp during_binding_read(capability, read, change) do
     supervisor = start_supervised!({Task.Supervisor, []})
     :ok = :sys.suspend(capability)
-    :erlang.trace(ingress, true, [:send])
+    :erlang.trace(capability, true, [:receive])
 
     task =
       try do
         task = Task.Supervisor.async(supervisor, read)
-        assert_receive {:trace, ^ingress, :send, {_, {:ok, %{native_generation: _}}}, _}, 1_000
+        reader = task.pid
+
+        # Queue the lookup before any test audio. Otherwise a blocked send
+        # could cause a lookup timeout instead of a second ingress read.
+        assert_receive {:trace, ^capability, :receive, {:"$gen_call", {^reader, _}, query}}
+                       when query == :input_binding or elem(query, 0) == :input_binding,
+                       1_000
+
         change.()
         task
       after
-        :erlang.trace(ingress, false, [:send])
+        :erlang.trace(capability, false, [:receive])
         :sys.resume(capability)
       end
 
@@ -342,7 +361,7 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     end
 
     result =
-      during_binding_read(ingress, capability, read, fn ->
+      during_binding_read(capability, read, fn ->
         change_during_read(ingress, change, generation, audio_revision)
       end)
 
