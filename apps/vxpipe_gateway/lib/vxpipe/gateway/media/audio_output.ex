@@ -113,6 +113,23 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
     {:reply, {:error, :recording_already_bound}, state}
   end
 
+  # A shared interruption preserves the encoder and drains the in-flight
+  # frame, but only the owner of the matching turn can claim its duration.
+  def handle_call(
+        {:vxpipe_audio_output_interrupt, turn, callback, :shared},
+        {caller, _} = from,
+        state
+      )
+      when caller == callback do
+    case Validation.turn(turn, callback, state) do
+      :ok -> handle_call(:vxpipe_audio_output_clear, from, state)
+      error -> {:reply, error, state}
+    end
+  end
+
+  def handle_call({:vxpipe_audio_output_interrupt, _, _, :shared}, _from, state),
+    do: {:reply, {:error, :wrong_turn}, state}
+
   def handle_call(:vxpipe_audio_output_clear, from, %{pending_clear: nil} = state) do
     state = state |> RemotePlayback.cancel() |> reply_pending() |> discard_queued()
 

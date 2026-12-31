@@ -72,6 +72,14 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
 
   def readiness_resources(output), do: Readiness.resources(output)
 
+  @doc false
+  def interrupt_authorized?(caller, callback, producer),
+    do: caller == callback or caller == producer
+
+  @doc false
+  def interrupt_result(ms, _fallback) when is_integer(ms) and ms >= 0, do: {:ok, ms}
+  def interrupt_result(_, fallback), do: fallback
+
   @impl true
   def init(options) do
     native = Keyword.fetch!(options, :native_output)
@@ -252,9 +260,13 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
     end
   end
 
-  def handle_call({:vxpipe_audio_output_interrupt, turn, callback}, from, state) do
-    if current_turn?(state, turn, callback) && !state.clearing? do
-      {:noreply, clear(state, {:clear, from})}
+  def handle_call({:vxpipe_audio_output_interrupt, turn, callback}, {caller, _} = from, state) do
+    # TTS delegates the push and interrupt to its output worker, keeping
+    # the capability itself as the playback callback.
+    if current_turn?(state, turn, callback) && !state.clearing? &&
+         interrupt_authorized?(caller, callback, Map.get(state.current, :producer)) do
+      interrupt = %{token: state.current.token, from: from, completed_ms: nil}
+      {:noreply, clear(Map.put(state, :interrupt, interrupt), :interrupt)}
     else
       {:reply, {:error, :wrong_turn}, state}
     end
@@ -342,6 +354,16 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
         %{prepared_room: %{binding: %{token: token}}} = state
       ),
       do: {:noreply, PreparedRoom.cancel(state)}
+
+  # Completion may already be queued behind the interrupt when the
+  # native output releases its turn. Settle the interrupted caller once.
+  def handle_info(
+        {:vxpipe_audio_playback, native, token, {:completed, ms}},
+        %{native: native, interrupt: %{token: token, completed_ms: nil}} = state
+      )
+      when is_integer(ms) and ms >= 0 do
+    {:noreply, put_in(state.interrupt.completed_ms, ms)}
+  end
 
   def handle_info(
         {:vxpipe_audio_playback, native, token, event},
@@ -476,6 +498,14 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
     response(action, reply, state)
   end
 
+  defp response(:interrupt, {:error, :wrong_turn} = error, state),
+    do: interrupted(state, error)
+
+  defp response(:interrupt, {:ok, ms} = reply, state) when is_integer(ms) and ms >= 0,
+    do: interrupted(state, reply)
+
+  defp response(:interrupt, _, state), do: unavailable(state)
+
   defp response(action, {:ok, played}, state) do
     case action do
       {:clear, from} -> GenServer.reply(from, {:ok, played})
@@ -485,6 +515,18 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
       :discard -> :ok
     end
 
+    cleared(state)
+  end
+
+  defp response(_, _, state), do: unavailable(state)
+
+  defp interrupted(state, fallback) do
+    %{from: from, completed_ms: ms} = state.interrupt
+    GenServer.reply(from, interrupt_result(ms, fallback))
+    cleared(Map.delete(state, :interrupt))
+  end
+
+  defp cleared(state) do
     if state.pending_binding do
       {from, token} = state.pending_binding
       GenServer.reply(from, {:ok, token})
@@ -492,8 +534,6 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
 
     {:noreply, advance(%{state | clearing?: false, pending_binding: nil})}
   end
-
-  defp response(_, _, state), do: unavailable(state)
 
   defp room_allowed(binding, caller, frame, state) do
     cond do
@@ -570,6 +610,7 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
       state.current ||
         %{
           kind: :direct,
+          producer: elem(from, 0),
           audio_scope: frame.audio_scope,
           token: token(),
           turn: frame.correlation_id,
@@ -616,6 +657,11 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
       GenServer.reply(elem(state.pending_direct, 1), {:error, :interrupted})
     end
 
+    message =
+      if action == :interrupt,
+        do: {:vxpipe_audio_output_interrupt, state.interrupt.token, self(), :shared},
+        else: :vxpipe_audio_output_clear
+
     request(
       %{
         state
@@ -623,7 +669,7 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
           pending_direct: if(discard_pending?, do: nil, else: state.pending_direct),
           clearing?: true
       },
-      :vxpipe_audio_output_clear,
+      message,
       action
     )
   end
@@ -633,6 +679,13 @@ defmodule Vxpipe.Gateway.Media.OutputArbiter do
     timer = Process.send_after(self(), {:request_timeout, ref}, @timeout)
     id = :gen_server.send_request(state.native, message)
     %{state | requests: :gen_server.reqids_add(id, {action, timer, ref}, state.requests)}
+  end
+
+  # A failed connection still has to shut down. Preserve independent
+  # completion evidence delivered by the native output before it failed.
+  defp unavailable(%{interrupt: %{from: from, completed_ms: ms}} = state) when is_integer(ms) do
+    GenServer.reply(from, {:ok, ms})
+    OutputFailure.stop(state, :arbiter)
   end
 
   defp unavailable(state), do: OutputFailure.stop(state, :arbiter)

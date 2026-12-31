@@ -155,6 +155,23 @@ defmodule Vxpipe.Gateway.WebRTC.AudioEgress do
   def handle_call(:vxpipe_audio_output_drain, _from, state),
     do: {:reply, {:error, :output_not_drained}, state}
 
+  # A shared interruption preserves the encoder and drains the in-flight
+  # frame, but only the owner of the matching turn can claim its duration.
+  def handle_call(
+        {:vxpipe_audio_output_interrupt, turn, callback, :shared},
+        {caller, _} = from,
+        state
+      )
+      when caller == callback do
+    case validate_interrupt(turn, callback, state) do
+      :ok -> handle_call(:vxpipe_audio_output_clear, from, state)
+      error -> {:reply, error, state}
+    end
+  end
+
+  def handle_call({:vxpipe_audio_output_interrupt, _, _, :shared}, _from, state),
+    do: {:reply, {:error, :wrong_turn}, state}
+
   def handle_call(:vxpipe_audio_output_clear, from, %{pending_clear: nil} = state) do
     state = state |> reply_to_pending_calls() |> discard_queued()
 

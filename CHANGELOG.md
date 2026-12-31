@@ -32,6 +32,10 @@
 
 ### Fixed
 
+- Interrupting a speech agent as playback finishes now preserves the
+  [confirmed local playback time](docs/en/development/speech-runtime.md#output-credit-and-settlement)
+  for that listener. A final 20 ms packet can still count when its
+  completion arrives just before the interruption.
 - The Dialer and private previews now reject a draft replaced during
   preparation. The Dialer also checks your login again before starting audio.
 - Publishing a saved Flow rechecks its required models. A draft saved before a
