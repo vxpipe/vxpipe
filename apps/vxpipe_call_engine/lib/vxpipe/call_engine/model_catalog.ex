@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.ModelCatalog do
   @moduledoc "Installed provider and public model listings for flow capabilities."
 
-  alias Vxpipe.CallEngine.Speech.{CatalogLanguages, LocalBinding, Offerings}
+  alias Vxpipe.CallEngine.Speech.{CatalogLanguages, ClipRecognition, LocalBinding, Offerings}
   alias Vxpipe.Providers.Registry
 
   @capabilities %{
@@ -69,7 +69,7 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
   end
 
   defp installed?(provider, kind) when kind in [:stt, :tts, :sts],
-    do: match?({:ok, [_ | _]}, speech_catalog(provider, kind))
+    do: match?({:ok, _, [_ | _]}, speech_catalog(provider, kind))
 
   defp installed?(provider, kind),
     do: match?({:ok, _}, Registry.resolve_capability(provider, kind))
@@ -78,8 +78,9 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
   # the installed application before calling its speech code and preserve the
   # registry's distinct unknown, unsupported and unavailable errors.
   defp speech_catalog(provider, kind) when kind in [:stt, :tts, :sts] do
-    with {:ok, _} <- Registry.resolve_capability(provider, kind),
-         do: Offerings.installed(kind, provider)
+    with {:ok, adapter} <- Registry.resolve_capability(provider, kind),
+         {:ok, catalog} <- Offerings.installed(kind, provider),
+         do: {:ok, adapter, catalog}
   end
 
   defp speech_catalog(_, _), do: {:error, :unsupported_capability}
@@ -88,7 +89,7 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
   # local variant's exemption to a hosted sibling or a selection-only profile.
   def credential_required?(provider, capability) do
     with {:ok, kind} <- kind(capability),
-         {:ok, [_ | _] = catalog} <- speech_catalog(provider, kind) do
+         {:ok, _, [_ | _] = catalog} <- speech_catalog(provider, kind) do
       not Enum.all?(catalog, &LocalBinding.local?/1)
     else
       _ -> true
@@ -97,7 +98,7 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
 
   def credential_required?(provider, capability, id) do
     with {:ok, kind} <- kind(capability),
-         {:ok, catalog} <- speech_catalog(provider, kind),
+         {:ok, _, catalog} <- speech_catalog(provider, kind),
          {:ok, offer} <- Offerings.fetch(catalog, kind, provider, id) do
       not LocalBinding.local?(offer)
     else
@@ -131,18 +132,25 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
   end
 
   defp list_models(provider, kind) do
-    with {:ok, catalog} <- speech_catalog(provider, kind) do
+    with {:ok, adapter, catalog} <- speech_catalog(provider, kind) do
       source = CatalogLanguages.source(kind, provider)
 
       models =
-        Enum.map(
-          catalog,
-          &language_descriptor(Offerings.public_model(&1), kind, provider, source)
-        )
+        Enum.map(catalog, fn offer ->
+          offer
+          |> Offerings.public_model()
+          |> language_descriptor(kind, provider, source)
+          |> agent_transcription(offer, adapter)
+        end)
 
       {:ok, models}
     end
   end
+
+  defp agent_transcription(model, %{capability: :stt} = offer, adapter),
+    do: Map.put(model, :supports_agent_transcription, ClipRecognition.eligible?(offer, adapter))
+
+  defp agent_transcription(model, _, _), do: model
 
   defp language_descriptor(model, kind, provider, source) do
     case CatalogLanguages.describe(kind, provider, model.id, source) do

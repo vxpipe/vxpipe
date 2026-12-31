@@ -2,7 +2,14 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
   @moduledoc "Resolves model consumers to selections and their editable source paths."
 
   alias Vxpipe.CallEngine.{CapabilityCatalog, Flow}
-  alias Vxpipe.CallEngine.Flow.{Capabilities, Guardrails, TranscriptRequirements}
+
+  alias Vxpipe.CallEngine.Flow.{
+    Capabilities,
+    CapabilitySelection,
+    Guardrails,
+    TranscriptRequirements
+  }
+
   alias Vxpipe.CallEngine.Speech.ResponsePath
 
   def transcripts(%Flow{} = flow) do
@@ -19,21 +26,60 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     requirements =
       TranscriptRequirements.resolve(agents, flow.default_capabilities.speech_to_text)
 
-    if TranscriptRequirements.supported?(requirements) do
+    if TranscriptRequirements.resolved?(requirements) and
+         Enum.all?(requirements.outputs, &valid_output?(flow, &1)) do
       sources =
         Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources.new(flow.entry_caller, requirements)
 
-      {:ok, sources, Enum.all?(agents, &same_caller?(&1, requirements.caller))}
+      {:ok, sources, Enum.all?(agents, &same_sources?(&1, requirements))}
     else
       {:error, :invalid_transcript_sources}
     end
   end
 
-  defp same_caller?({_key, :llm, _}, _caller), do: true
+  defp valid_output?(_, {_, :sts}), do: true
 
-  defp same_caller?({_key, :speech_to_speech, speech}, caller) do
+  defp valid_output?(flow, {key, :agent_stt}) do
+    agent = Map.fetch!(flow.participants, key)
+    output_problem(agent, agent.capabilities.speech_to_text, []) == []
+  end
+
+  defp valid_output?(_, _), do: false
+
+  # Preserve the difference between an omitted field and an explicit false
+  # before normalized selections drop that distinction.
+  def validate_agent_fields(defaults, participants, inputs) do
+    for {key, :speech_to_speech, speech} <-
+          transcript_agents(Map.put(defaults, :participants, participants)),
+        TranscriptRequirements.requires_output?(speech),
+        reduce: :ok do
+      :ok ->
+        selection =
+          inputs |> Map.fetch!(key) |> fetch_cap(:capabilities) |> fetch_cap(:speech_to_text)
+
+        CapabilitySelection.validate_agent_transcription(selection, [
+          "participants",
+          key,
+          "capabilities",
+          "speech_to_text"
+        ])
+
+      error ->
+        error
+    end
+  end
+
+  defp same_sources?({_key, :llm, _}, _requirements), do: true
+
+  defp same_sources?({key, :speech_to_speech, speech}, requirements) do
     reply = :speech_to_speech |> ResponsePath.resolve(speech) |> ResponsePath.reply_source()
-    ResponsePath.caller_source(reply, caller == :human_stt) == caller
+    previous = ResponsePath.caller_source(reply, requirements.caller == :human_stt)
+
+    TranscriptRequirements.matches_legacy?(
+      previous,
+      requirements.caller,
+      Map.fetch!(requirements.outputs, key)
+    )
   end
 
   defp transcript_agents(flow) do
@@ -340,7 +386,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
       for %{status: :required, selection: nil, purpose: purpose} = use <-
             consumers(flow, requirements),
           purpose in @missing_purposes or
-            (purpose == :agent_transcription and policy == :agent_output) do
+            (purpose == :agent_transcription and policy == :selected) do
         {path, reason} =
           case purpose do
             :staff_briefing ->
@@ -373,7 +419,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     group_issues(issues) ++ output_issues(flow, requirements, policy)
   end
 
-  defp output_issues(flow, requirements, :agent_output) do
+  defp output_issues(flow, requirements, :selected) do
     for %{purpose: :agent_transcription, selection: selection, owner: agent, path: path} <-
           consumers(flow, requirements),
         not is_nil(selection),

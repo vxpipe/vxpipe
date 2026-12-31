@@ -1,6 +1,7 @@
 [
   {
     "provider": "assemblyai", "capability": "stt", "model": "assemblyai-stt-3-7-realtime-agent", "default": true,
+    "supports_agent_transcription": false,
     "hints": ["zh", "fr", "en", "es"],
     "name": "AssemblyAI Realtime Agent", "options": {},
     "session": "Vxpipe.Providers.AssemblyAI.STTSession", "omitted": "assemblyai-stt-3-7-realtime-agent",
@@ -23,6 +24,7 @@
   },
   {
     "provider": "cartesia", "capability": "stt", "model": "ink-2", "default": true,
+    "supports_agent_transcription": false,
     "hints": [],
     "name": "Ink 2", "options": {},
     "session": "Vxpipe.Providers.Cartesia.STTSession", "omitted": "ink-2",
@@ -34,6 +36,7 @@
   },
   {
     "provider": "cartesia", "capability": "stt", "model": "ink-preview", "default": false,
+    "supports_agent_transcription": false,
     "hints": ["zh", "fr", "en", "es"],
     "name": "Ink Preview", "options": {},
     "session": "Vxpipe.Providers.Cartesia.STTSession", "omitted": "ink-2",
@@ -89,6 +92,7 @@
   },
   {
     "provider": "deepgram", "capability": "stt", "model": "flux-general-en", "default": false,
+    "supports_agent_transcription": false,
     "hints": [],
     "name": "Flux General English", "options": {"encoding": "linear16", "sample_rate": 16000},
     "session": "Vxpipe.Providers.Deepgram.STTSession", "omitted": "flux-general-en",
@@ -100,6 +104,7 @@
   },
   {
     "provider": "deepgram", "capability": "stt", "model": "flux-general-multi", "default": true,
+    "supports_agent_transcription": false,
     "hints": ["fr", "en", "es"],
     "name": "Flux General Multilingual", "options": {"encoding": "linear16", "sample_rate": 16000},
     "session": "Vxpipe.Providers.Deepgram.STTSession", "omitted": "flux-general-en",
@@ -144,6 +149,7 @@
   },
   {
     "provider": "elevenlabs", "capability": "stt", "model": "scribe_v2_realtime", "default": true,
+    "supports_agent_transcription": false,
     "hints": ["zh", "fr", "en", "es"],
     "name": "Scribe v2 Realtime", "options": {},
     "session": "Vxpipe.Providers.ElevenLabs.STTSession", "omitted": "scribe_v2_realtime",
@@ -155,6 +161,7 @@
   },
   {
     "provider": "elevenlabs", "capability": "stt", "model": "scribe_v3_live", "default": false,
+    "supports_agent_transcription": false,
     "hints": ["zh", "fr", "en", "es"],
     "name": "Scribe v3 Live", "options": {},
     "session": "Vxpipe.Providers.ElevenLabs.STTSession", "omitted": "scribe_v2_realtime",
@@ -210,6 +217,7 @@
   },
   {
     "provider": "fish_audio", "capability": "stt", "model": "transcribe-stream-1", "default": true,
+    "supports_agent_transcription": false,
     "hints": [],
     "name": "Transcribe Stream 1 (preview, automatic language detection)", "options": {},
     "session": "Vxpipe.Providers.FishAudio.STTSession", "omitted": "transcribe-stream-1",
@@ -276,6 +284,7 @@
   },
   {
     "provider": "google", "capability": "stt", "model": "gemini-3.5-transcribe-live", "default": true,
+    "supports_agent_transcription": false,
     "hints": ["cmn-Hans-CN"],
     "name": "Gemini 3.5 Transcribe Live", "options": {},
     "session": "Vxpipe.Providers.Google.STTSession", "omitted": "gemini-3.5-transcribe-live",
@@ -298,6 +307,7 @@
   },
   {
     "provider": "inworld", "capability": "stt", "model": "inworld/inworld-stt-1", "default": true,
+    "supports_agent_transcription": false,
     "hints": ["zh"],
     "name": "Inworld STT-1", "options": {},
     "session": "Vxpipe.Providers.Inworld.STTSession", "omitted": "inworld/inworld-stt-1",
@@ -331,6 +341,7 @@
   },
   {
     "provider": "mistral", "capability": "stt", "model": "voxtral-mini-transcribe-realtime-3-0", "default": true,
+    "supports_agent_transcription": false,
     "hints": ["fr"],
     "name": "Voxtral Mini Transcribe Realtime 3 (preview)", "options": {},
     "session": "Vxpipe.Providers.Mistral.STTSession", "omitted": "voxtral-mini-transcribe-realtime-3-0",
@@ -364,6 +375,7 @@
   },
   {
     "provider": "morse_code", "capability": "stt", "model": "morse", "default": true,
+    "supports_agent_transcription": true,
     "hints": [],
     "name": "Morse", "options": {},
     "session": "Vxpipe.Providers.MorseCode.STTSession", "omitted": "morse_code",
@@ -386,6 +398,7 @@
   },
   {
     "provider": "morse_code_api", "capability": "stt", "model": "morse_stt_v1", "default": true,
+    "supports_agent_transcription": false,
     "hints": [],
     "name": "MorseCodeApiSTT", "options": {},
     "session": "Vxpipe.Providers.MorseCode.Remote.STTSession", "omitted": "morse_stt_v1",
@@ -452,6 +465,7 @@
   },
   {
     "provider": "sarvam", "capability": "stt", "model": "saaras:v4", "default": true,
+    "supports_agent_transcription": false,
     "hints": ["en-IN"],
     "name": "Saaras v4", "options": {},
     "session": "Vxpipe.Providers.Sarvam.STTSession", "omitted": "saaras:v4",
@@ -474,6 +488,7 @@
   },
   {
     "provider": "soniox", "capability": "stt", "model": "stt-rt-v6", "default": true,
+    "supports_agent_transcription": false,
     "hints": ["zh", "fr", "en", "es"],
     "name": "Soniox STT v6", "options": {},
     "session": "Vxpipe.Providers.Soniox.STTSession", "omitted": "stt-rt-v6",

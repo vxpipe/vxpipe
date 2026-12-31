@@ -5,7 +5,7 @@
 ### Added
 
 - Speech adapter authors can [test finite audio clips](docs/en/development/speech-to-text-integration-checklist.md#recognize-a-finite-clip)
-  with the built-in Morse recognizer and verify that all final segments
+  with the built-in Morse model and verify that all final segments
   arrive before the stream closes. With a private audio-only fixture,
   [check which words enter history](docs/en/development/speech-runtime.md#output-credit-and-settlement)
   when a caller interrupts an agent. Usage reports distinguish accepted
@@ -13,7 +13,7 @@
 - Open [Review](docs/en/usage/flows/index.md#review-a-flow) in the flow editor
   to find errors and warnings, jump to the affected setting and see which
   agents use each model. Review explains when caller transcription is required,
-  keeps your selected recognizer and lists any staff who share it.
+  keeps your selected speech-to-text model and lists any staff who share it.
   Cost Preview checks prices daily and shows peak hours and holiday exceptions.
   An open preview applies dated changes at midnight UTC and catches up after
   your device wakes. Its per-minute estimate includes peak and off-peak rates
@@ -25,9 +25,13 @@
 
 - Authorized call inspections now identify the caller and agent transcript
   sources for each speech-to-speech agent, including transfer destinations.
-- Check whether a speech-to-speech model needs a separate caller or agent
-  recognizer with `requires_input_stt` and `requires_output_stt` in the
+- Check whether a speech-to-speech model needs a separate speech-to-text model
+  for the caller or agent with `requires_input_stt` and `requires_output_stt` in the
   [model catalog](docs/en/usage/platform-api.md#tenants-flows-and-provider-catalogs).
+  When a model needs help transcribing agent audio, [set speech-to-text on
+  that agent](docs/en/usage/flows/telephony-and-models.md#agent-transcripts).
+  Choose a model with `supports_agent_transcription`. The caller and agent can
+  use the same model independently. Each published version keeps its choices.
 
 ### Changed
 
@@ -35,10 +39,10 @@
   arranges agents below Entry and shows transfers as curved arrows. Select an
   agent to see solid blue incoming transfers and dotted outgoing transfers.
   Click empty space to see the whole flow again.
-- Fish Live 3 uses the Flow’s chosen caller recognizer to trigger replies.
+- Fish Live 3 uses the Flow’s caller speech-to-text model to trigger replies.
   Test a saved draft in the Dialer and publish it when you’re ready to
   switch new calls. Embedded and trusted Gateway calls use the selection
-  immediately. Existing calls keep their original recognizer.
+  immediately. Existing calls keep their original model.
 - Flow validation groups missing models by editable field and lists the agents
   that require caller recognition, including transfer and fallback destinations.
   The publish command reports every current validation issue with its field path.
@@ -54,7 +58,7 @@
 - The Dialer and private previews now reject a draft replaced during
   preparation. The Dialer also checks your login again before starting audio.
 - Publishing a saved Flow rechecks its required models. A draft saved before a
-  recognizer became mandatory stays unpublished until you select one.
+  speech-to-text model became mandatory stays unpublished until you select one.
 - Starting a call during a Flow update can no longer combine a route from
   one publication with settings from another. Retrying with the same
   idempotency key keeps any call that was already created.
@@ -64,7 +68,7 @@
 - Morse speech agents using external or hybrid turn detection can transfer
   callers between turns and resume the conversation if the destination
   is unavailable.
-- When the caller’s speech recognizer connects midway through a transfer,
+- When caller speech-to-text connects midway through a transfer,
   Vxpipe rechecks the microphone so the call can reach the new agent or
   return to the original agent if the destination is unavailable.
 - A new agent can hear the caller while the previous speech agent finishes
@@ -74,12 +78,12 @@
 - Transfers to staff and agents now wait for the caller's microphone to
   reconnect before reporting success.
 - Calls can resume after a transfer to a speech agent that handles turn
-  detection itself, even when the optional caller recognizer is idle or
+  detection itself, even when the optional caller speech-to-text model is idle or
   has stopped sending transcripts.
 - A question queued during a greeting can no longer reach a replacement
   agent or a new caller connection.
-- When caller recognition restarts during a turn, speech agents that rely
-  on the recognizer for turn boundaries can hear the repeated question.
+- If caller speech-to-text restarts during a turn, agents that use it to
+  detect turn boundaries can hear the repeated question.
 
 ## 0.9.0-rc.1 - 2026-12-30
 

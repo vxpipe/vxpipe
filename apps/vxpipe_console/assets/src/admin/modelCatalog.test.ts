@@ -9,6 +9,13 @@ test("parses the backend model and separate voice contract", () => {
   expect(parseModelCatalog(catalog)).toEqual(catalog);
 });
 
+test("agent transcription eligibility is optional on old catalogs and strictly boolean when present", () => {
+  const recognition = (value: unknown) => ({ speech_to_text: { example: [{ ...model, supports_agent_transcription: value }] } });
+  expect(parseModelCatalog(recognition(undefined))).toEqual(recognition(undefined));
+  for (const eligible of [true, false]) expect(parseModelCatalog(recognition(eligible))).toEqual(recognition(eligible));
+  expect(() => parseModelCatalog(recognition("false"))).toThrow();
+});
+
 test.each(["requires_llm", "requires_input_stt", "requires_output_stt"])("the optional speech model %s must be a boolean", (field) => {
   const speech = (value: unknown) => ({ speech_to_speech: { example: [{ ...model, [field]: value }] } });
   for (const required of [true, false]) expect(parseModelCatalog(speech(required))).toEqual(speech(required));

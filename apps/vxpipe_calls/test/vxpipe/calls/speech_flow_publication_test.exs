@@ -18,6 +18,210 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
     [tenant: tenant, options: options]
   end
 
+  test "the latest audio-only draft and its published WebRTC route bind both sources", c do
+    alias Vxpipe.Calls.Dialer.Draft
+    alias Vxpipe.Calls.FlowPublication
+
+    actor = editor(c.tenant.key)
+    {TestMemoryRepository, repo} = c.options[:flow_repository]
+    opts = Keyword.put(c.options, :call_repository, TestMemoryRepository.call_repository(repo))
+    stt = %{provider: "morse_code", model: "morse"}
+    source = audio_source(stt)
+    tenant = c.tenant.key
+    assert {:ok, draft} = Flows.save(tenant, source, opts)
+    assert draft.validation_errors == []
+    id = draft.flow_id
+    assert {:ok, check} = Draft.check(actor, tenant, id, 1, opts)
+    assert {:ok, private} = Draft.build(actor, check, opts)
+    assert private.plan.origin == :flow_editor_dialer
+
+    assert %{caller: :human_stt, outputs: %{"assistant" => :agent_stt}} =
+             private.plan.transcript_sources
+
+    assert Agent.get(repo, &(map_size(&1.calls) == 0 and map_size(&1.tokens) == 0))
+
+    assert {:ok, live} = Flows.publish(tenant, id, 1, opts)
+
+    assert live.publication.transcript_sources ==
+             FlowPublication.encode(private.plan.transcript_sources)
+
+    assert {:ok, reopened} = Flows.fetch(tenant, id, 1, opts)
+    assert reopened.source == draft.source
+    assert {:ok, published} = TestMemoryRepository.fetch_published_revision(repo, tenant, id)
+    assert published.publication == live.publication
+    assert public_plan(tenant, live, opts).transcript_sources == private.plan.transcript_sources
+
+    edits = Keyword.put(opts, :flow_id, id)
+    cleared = update_in(source, [:participants, "assistant"], &Map.delete(&1, :capabilities))
+    assert {:ok, invalid} = Flows.save(tenant, cleared, edits)
+
+    assert [
+             %{
+               "details" => %{
+                 "path" => ["participants", "assistant", "capabilities", "speech_to_text"]
+               }
+             }
+           ] = invalid.validation_errors
+
+    assert {:error, :stale_revision} = Draft.build(actor, check, opts)
+    assert {:error, :invalid_draft} = Draft.check(actor, tenant, id, 2, opts)
+    assert {:error, {:flow_not_publishable, issues}} = Flows.publish(tenant, id, 2, opts)
+    assert issues == invalid.validation_errors
+    assert {:ok, active} = TestMemoryRepository.fetch_published_revision(repo, tenant, id)
+    assert active.revision == 1
+    assert active.source == draft.source
+    assert active.publication.version == published.publication.version
+    assert active.publication.transcript_sources == published.publication.transcript_sources
+    assert active.publication.unpublished_changes
+    assert public_plan(tenant, live, opts).transcript_sources == private.plan.transcript_sources
+
+    native =
+      put_in(source, [:defaults, :capabilities, :speech_to_speech, :model], "gemini-live-1")
+
+    assert {:ok, changed} = Flows.save(tenant, native, edits)
+    assert changed.validation_errors == []
+    assert {:ok, next} = Flows.publish(tenant, id, 3, opts)
+    assert next.publication.transcript_sources["outputs"] == %{"assistant" => "sts"}
+    assert public_plan(tenant, next, opts).transcript_sources.outputs == %{"assistant" => :sts}
+
+    assert {:ok, restored} = Flows.save(tenant, source, edits)
+    assert restored.validation_errors == []
+    assert {:ok, active} = Flows.publish(tenant, id, 4, opts)
+    assert active.publication.transcript_sources == live.publication.transcript_sources
+    assert public_plan(tenant, active, opts).transcript_sources == private.plan.transcript_sources
+  end
+
+  test "an active output credential is required at check, start and publication, but dormant choices stay editable",
+       c do
+    alias Vxpipe.Calls.Dialer.Draft
+
+    actor = editor(c.tenant.key)
+    tenant = c.tenant.key
+
+    stt = %{
+      provider: "google",
+      model: "test-buffered",
+      languages: ["en"],
+      credential_name: "output"
+    }
+
+    raw = audio_source(stt)
+    {TestMemoryRepository, repo} = c.options[:flow_repository]
+    options = Keyword.put(c.options, :call_repository, TestMemoryRepository.call_repository(repo))
+    opts = inventory(options, tenant, "old-output")
+    assert {:ok, saved} = Flows.save(tenant, raw, opts)
+    assert saved.validation_errors == []
+    id = saved.flow_id
+    assert {:ok, check} = Draft.check(actor, tenant, id, 1, opts)
+    assert {:ok, active} = Draft.build(actor, check, opts)
+    assert %{"id" => "old-output"} = active.plan.credential_bindings[{"google", "output"}]
+
+    replaced = inventory(options, tenant, "new-output")
+    assert {:error, :stale_bindings} = Draft.build(actor, check, replaced)
+    missing = inventory(options, tenant, :missing)
+    field = ["participants", "assistant", "capabilities", "speech_to_text"]
+
+    assert {:error, %{code: :provider_credential_unavailable, details: %{"path" => ^field}}} =
+             Draft.check(actor, tenant, id, 1, missing)
+
+    assert {:error, %{code: :provider_credential_unavailable}} =
+             Draft.build(actor, check, missing)
+
+    assert {:error, %{code: :provider_credential_unavailable}} =
+             Flows.publish(tenant, id, 1, missing)
+
+    native = put_in(raw, [:defaults, :capabilities, :speech_to_speech, :model], "gemini-live-1")
+    assert {:ok, dormant} = Flows.save(tenant, native, Keyword.put(missing, :flow_id, id))
+    assert dormant.validation_errors == []
+
+    assert %{"credential_name" => "output", "model" => "test-buffered"} =
+             get_in(saved.source, field)
+
+    assert get_in(dormant.source, field) == get_in(saved.source, field)
+    assert {:ok, check} = Draft.check(actor, tenant, id, 2, missing)
+    assert {:ok, native} = Draft.build(actor, check, missing)
+    refute Map.has_key?(native.plan.credential_bindings, {"google", "output"})
+    assert {:ok, previous} = Flows.publish(tenant, id, 2, missing)
+    assert {:ok, available} = Draft.check(actor, tenant, id, 2, replaced)
+    assert {:ok, unused} = Draft.build(actor, available, replaced)
+    refute Map.has_key?(unused.plan.credential_bindings, {"google", "output"})
+
+    refute Map.has_key?(
+             public_plan(tenant, previous, replaced).credential_bindings,
+             {"google", "output"}
+           )
+
+    assert {:error, %{code: :provider_credential_unavailable, details: %{"path" => ^field}}} =
+             Flows.save(tenant, raw, Keyword.put(missing, :flow_id, id))
+
+    assert {:ok, _} = Draft.build(actor, check, missing)
+    assert {:ok, valid} = Flows.save(tenant, raw, Keyword.put(replaced, :flow_id, id))
+    assert valid.validation_errors == []
+    assert {:ok, check} = Draft.check(actor, tenant, id, valid.revision, replaced)
+    assert {:ok, restored} = Draft.build(actor, check, replaced)
+    assert %{"id" => "new-output"} = restored.plan.credential_bindings[{"google", "output"}]
+    refute inspect(restored.plan) =~ "fixture-output-value"
+
+    # Resolution still succeeds when authorization is withdrawn at publication.
+    revoked = inventory(options, tenant, :revoked)
+    assert {:ok, _} = Draft.build(actor, check, revoked)
+
+    assert {:error, %{code: :provider_credential_unavailable, details: %{"path" => ^field}}} =
+             Flows.publish(tenant, id, valid.revision, revoked)
+
+    assert {:ok, current} = TestMemoryRepository.fetch_published_revision(repo, tenant, id)
+    assert current.publication.version == previous.publication.version
+    assert current.revision == previous.revision
+
+    assert {:ok, published} = Flows.publish(tenant, id, valid.revision, replaced)
+    plan = public_plan(tenant, published, replaced)
+    assert plan.transcript_sources == restored.plan.transcript_sources
+    assert %{"id" => "new-output"} = plan.credential_bindings[{"google", "output"}]
+  end
+
+  defp public_plan(tenant, published, options) do
+    api = %Vxpipe.Calls.Principal{
+      tenant_key: tenant,
+      api_key_id: "reader",
+      scopes: MapSet.new([:calls])
+    }
+
+    [route] = published.routes
+    assert {:ok, public, _token} = Vxpipe.Calls.prepare_call(api, route.key, %{}, options)
+    refute public.plan.origin == :flow_editor_dialer
+    public.plan
+  end
+
+  defp inventory(options, tenant, state),
+    do:
+      Keyword.put(
+        options,
+        :provider_credential_repository,
+        {__MODULE__, {:output, tenant, state}}
+      )
+
+  defp editor(tenant) do
+    %Vxpipe.Identity.Principal{
+      user_public_id: "author",
+      session_public_id: "editor",
+      account_kind: :member,
+      grants: MapSet.new(["flows.read", "flows.write"]),
+      assigned_tenants: %{tenant => :read_write},
+      all_tenant_actions: MapSet.new()
+    }
+  end
+
+  defp audio_source(stt) do
+    speech_flow(:speech_to_speech, %{provider: "google", model: "test-audio-only"}, %{
+      requires_llm: false
+    })
+    |> put_in([:defaults, :capabilities, :speech_to_text], %{
+      provider: "morse_code",
+      model: "morse"
+    })
+    |> put_in([:participants, "assistant", :capabilities], %{speech_to_text: stt})
+  end
+
   test "a caller recognizer survives becoming optional and drives the next publication", c do
     recognizer = %{
       provider: "deepgram",
@@ -377,6 +581,20 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
   defp speech_flow(kind, selection, _model),
     do: put_in(flow_input(), [:defaults, :capabilities, kind], selection)
 
+  def resolve({:output, tenant, _}, tenant, provider, "default"),
+    do: resolve(:speech_inventory, tenant, provider, "default")
+
+  def resolve({:output, tenant, :missing}, tenant, "google", "output"), do: {:error, :not_found}
+
+  def resolve({:output, tenant, :revoked}, tenant, "google", "output"),
+    do: resolve({:output, tenant, "new-output"}, tenant, "google", "output")
+
+  def resolve({:output, tenant, id}, tenant, "google", "output") do
+    {:ok, base} = resolve(:speech_inventory, tenant, "google", "default")
+    credential = %{base.credential | id: id, name: "output"}
+    {:ok, %{base | credential: credential, payload: %{"api_key" => "fixture-output-value"}}}
+  end
+
   def resolve(:speech_inventory, tenant_key, provider, "default") do
     payload =
       case provider do
@@ -396,6 +614,19 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
        },
        payload: payload
      }}
+  end
+
+  def with_active({:output, tenant, state}, tenant, requirements, operation) do
+    case Enum.find(requirements, &(&1.name == "output")) do
+      nil ->
+        operation.()
+
+      %{provider: "google", path: path} when state in [:missing, :revoked] ->
+        {:error, {:provider_credential_unavailable, path}}
+
+      %{provider: "google"} ->
+        operation.()
+    end
   end
 
   def with_active(:speech_inventory, _tenant_key, _requirements, operation), do: operation.()

@@ -38,6 +38,20 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
     %{endpoint: endpoint, tenant: tenant, calls_options: calls_options}
   end
 
+  test "model discovery distinguishes agent transcription from human-only recognition", ctx do
+    call = tools(ctx)
+
+    for {provider, id, eligible} <- [
+          {"morse_code", "morse", true},
+          {"deepgram", "flux-general-en", false}
+        ] do
+      result = call.("list_provider_models", %{provider: provider, capability: "speech_to_text"})
+
+      assert %{"supports_agent_transcription" => ^eligible} =
+               Enum.find(result["items"], &(&1["id"] == id))
+    end
+  end
+
   test "update with a fresh base appends, stale base conflicts without silent retry", ctx do
     session = initialize(ctx.endpoint)
 

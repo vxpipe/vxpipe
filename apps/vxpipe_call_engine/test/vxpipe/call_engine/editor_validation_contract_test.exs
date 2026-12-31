@@ -23,7 +23,16 @@ defmodule Vxpipe.CallEngine.EditorValidationContractTest do
 
       case @scenario["expected_path"] do
         nil ->
-          assert {:ok, _spec} = result
+          assert {:ok, spec} = result
+
+          if expected = @scenario["expected_issues"] do
+            issues =
+              for error <- Flow.model_issues(spec) do
+                %{"code" => Atom.to_string(error.code), "path" => error.details["path"]}
+              end
+
+            assert Enum.sort(issues) == Enum.sort(expected)
+          end
 
         path ->
           assert {:error, error} = result

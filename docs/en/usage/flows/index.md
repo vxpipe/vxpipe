@@ -42,8 +42,8 @@ display labels and need not be unique. Every lookup remains tenant-scoped.
 
 Saving updates the working draft without changing the published version number.
 **Publish** checks the saved revision against the current model requirements.
-For example, an older draft might need a caller recognizer after you add a
-transfer to an agent that requires one. If a model is missing, choose it and
+For example, an older draft might need a caller speech-to-text model after
+you add a transfer to an agent that requires one. If a model is missing, choose it and
 save the draft again. The current live version keeps serving calls.
 
 Publishing a change creates the next version and updates its incoming routes.
@@ -199,16 +199,18 @@ by external services can remain.
 Select the Entry card to open **Call settings → Connection**. Set the handler,
 connection and opening here. For outgoing calls, this tab also sets the ring
 timeout. The caller or callee remains a human participant in the source.
-Choose its recognizer in **Call settings → Models → Speech-to-Text**.
-Every flow with an LLM agent or an agent using external or hybrid speech turn
-control needs this model before publication. Provider-controlled speech agents
-can use native caller transcripts when the call has no recognizer. A staff
-participant can inherit the call recognizer or select one in its **Models** tab.
+Choose the caller’s model in **Call settings → Models → Speech-to-Text**.
+A Flow needs this model if any agent uses LLM and text-to-speech, controls
+turns in external or hybrid mode, or requires separate caller text. Otherwise,
+the speech model can supply the caller transcript. Staff can inherit the
+caller’s model or choose their own in **Models**. Each agent that needs
+[separate speech-to-text for its own audio](telephony-and-models.md#agent-transcripts)
+must have its own selection in the Flow JSON.
 
 Your choice applies across speech agents, including Fish Live 3. A caller
 utterance triggers one reply even if the speech model also hears it.
 You can try the saved draft in the Dialer while the live version continues
-to use its original recognizer. Publish when you want new calls to switch.
+to use its original model. Publish when you want new calls to switch.
 If the behavior changes, publishing creates a new version even when you
 haven’t edited the Flow. Publishing again leaves the version unchanged.
 

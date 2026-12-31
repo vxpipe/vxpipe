@@ -37,6 +37,97 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
     [tenant: tenant, options: options]
   end
 
+  test "publishing and later replacing an agent binding preserves the original choice", c do
+    alias Vxpipe.Persistence.{CredentialKeyring, FlowPublications, ProviderCredentialStore}
+
+    tenant = c.tenant.key
+    {:ok, ring} = CredentialKeyring.new("test", %{"test" => :crypto.strong_rand_bytes(32)})
+
+    options =
+      Keyword.put(
+        c.options,
+        :provider_credential_repository,
+        {ProviderCredentialStore, [repo: Repo, keyring: ring]}
+      )
+
+    assert {:ok, _} =
+             Vxpipe.Calls.ProviderCredentials.provision(
+               tenant,
+               "google",
+               "default",
+               "api_key",
+               %{"api_key" => "offline"},
+               options
+             )
+
+    stt = %{provider: "morse_code", model: "morse"}
+
+    source =
+      flow_input()
+      |> put_in([:defaults], %{
+        model_type: "speech_to_speech",
+        capabilities: %{
+          speech_to_speech: %{provider: "google", model: "test-audio-only"},
+          speech_to_text: stt
+        }
+      })
+      |> put_in([:participants, "assistant", :capabilities], %{speech_to_text: stt})
+
+    assert {:ok, first} = Flows.save(tenant, source, options)
+    assert first.validation_errors == []
+    id = first.flow_id
+    key = String.to_integer(id)
+
+    assert {:ok, saved} = Flows.fetch(tenant, id, first.revision, options)
+    expected = %{"provider" => "morse_code", "model" => "morse"}
+    assert get_in(saved.source, ["defaults", "capabilities", "speech_to_text"]) == expected
+
+    assert get_in(saved.source, ["participants", "assistant", "capabilities", "speech_to_text"]) ==
+             expected
+
+    assert {:ok, live} = Flows.publish(tenant, id, first.revision, options)
+
+    assert live.publication.transcript_sources == %{
+             "entry_caller" => "caller",
+             "caller" => "human_stt",
+             "outputs" => %{"assistant" => "agent_stt"}
+           }
+
+    refute FlowPublications.read(Repo, key, :selected).unpublished_changes
+    assert {:ok, same} = Flows.publish(tenant, id, first.revision, options)
+    assert same.publication.version == live.publication.version
+
+    native =
+      put_in(source, [:defaults, :capabilities, :speech_to_speech, :model], "gemini-live-1")
+
+    assert {:ok, second} = Flows.save(tenant, native, Keyword.put(options, :flow_id, id))
+    assert second.validation_errors == []
+
+    assert {:error, :publication_downgrade} =
+             FlowStore.publish_revision(
+               Repo,
+               tenant,
+               id,
+               second.revision,
+               DateTime.utc_now(),
+               :legacy
+             )
+
+    assert {:ok, restored} = Flows.publish(tenant, id, second.revision, options)
+
+    assert restored.publication.transcript_sources == %{
+             "entry_caller" => "caller",
+             "caller" => "human_stt",
+             "outputs" => %{"assistant" => "sts"}
+           }
+
+    assert %{rows: [[1, true, "agent_stt"], [2, true, "sts"]]} =
+             Repo.query!(
+               "SELECT version, agent_transcript_writer, transcript_sources #>> '{outputs,assistant}' FROM flow_publications WHERE flow_id = $1 ORDER BY version",
+               [key]
+             )
+  end
+
   test "draft checks read the newest saved revision, even if it is invalid or unpublished", c do
     tenant = c.tenant.key
     assert {:ok, first} = Flows.save(tenant, flow_input(), c.options)

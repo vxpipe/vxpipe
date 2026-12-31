@@ -11,6 +11,19 @@ defmodule Vxpipe.CallEngine.Speech.CatalogResolutionTest do
   @kinds %{"stt" => :stt, "tts" => :tts, "sts" => :sts}
   @fields %{stt: "speech_to_text", tts: "text_to_speech", sts: "speech_to_speech"}
 
+  test "only speech-to-text models for finite audio offer agent transcription" do
+    for %{"capability" => "stt", "provider" => provider, "model" => id} = item <- @inventory do
+      assert {:ok, models} = ModelCatalog.models(provider, "speech_to_text")
+      assert %{supports_agent_transcription: supported} = Enum.find(models, &(&1.id == id))
+      assert supported == Map.fetch!(item, "supports_agent_transcription")
+    end
+
+    valid = %{provider: "morse_code", model: "morse"}
+    assert {:ok, _} = CapabilitySelection.new(valid, :speech_to_text, ["speech_to_text"])
+    claimed = Map.put(valid, :supports_agent_transcription, true)
+    assert {:error, _} = CapabilitySelection.new(claimed, :speech_to_text, ["speech_to_text"])
+  end
+
   test "each exact public key yields the installed adapter descriptor and authoring selection" do
     for {{provider, capability}, items} <-
           Enum.group_by(@inventory, &{&1["provider"], &1["capability"]}) do
@@ -18,6 +31,9 @@ defmodule Vxpipe.CallEngine.Speech.CatalogResolutionTest do
       field = Map.fetch!(@fields, kind)
       assert {:ok, adapter} = Registry.resolve_capability(provider, kind)
       assert {:ok, listed} = ModelCatalog.models(provider, field)
+
+      if kind != :stt,
+        do: refute(Enum.any?(listed, &Map.has_key?(&1, :supports_agent_transcription)))
 
       resolved =
         for item <- items do

@@ -202,10 +202,12 @@ The provider declares whether an explicit final or the generation boundary
 settles the transcript. Partial text stays pending until that boundary,
 even after audio has drained.
 
-Independent agent transcription is currently limited to private audio-only
-fixtures. Select a separate
-[finite speech recognizer](speech-to-text-integration-checklist.md#recognize-a-finite-clip)
-on the agent. The room validates it before accepting media and starts a
+For a speech session without native output text, select a separate
+[speech-to-text model for finite clips](speech-to-text-integration-checklist.md#recognize-a-finite-clip)
+on the [agent](../usage/flows/telephony-and-models.md#agent-transcripts).
+All currently installed public speech-to-speech models supply agent text.
+Use a private audio-only fixture to exercise the separate path. The room
+validates the speech-to-text model before accepting media and starts a
 session only when an authorized recipient, saved transcript or conversation
 history needs the words. A silent output needs no job.
 
@@ -220,7 +222,7 @@ output. If an interruption races a completed 20 ms packet, the packet still
 counts when its completion was confirmed. A successful queue operation or a
 clear acknowledgement alone gives no playback duration.
 
-When testing a finite output recognizer, retain only the agent's converted
+When testing agent speech-to-text, retain only the agent’s converted
 PCM sent to the listener before mixing. At 16 kHz, a 2 s receipt for 10 s
 of audio selects the first 32,000 mono samples. Exclude padding and keep the
 resampler tail only if it played. Discard clips with missing frames, an

@@ -30,14 +30,14 @@ adapter.
   the requested streams. Reject options that disable a promised stream.
   Only use `:transcript_end` when the session supplies native output text.
 - **Verify transcript ownership before startup.** Use the exact saved STS
-  offering, including selection-only sessions. Resolve saved recognizer aliases
+  offering, including selection-only sessions. Resolve saved speech-to-text aliases
   with their language hints. Exercise inherited model choices, transfer targets
   and phone fallback in the [compiler tests](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/flow/model_consumers_test.exs).
   Check that historical calls keep their original bytes and that a missing or
   inconsistent source pin fails [stored plan checks](../../../apps/vxpipe_persistence/test/vxpipe/persistence/entry_opening_codec_test.exs).
-- **Test independent caller recognition.** Compile a private plan with
-  `transcript_policy: :selected`. Send conflicting text from the caller
-  recognizer and the speech session in both orders. Check that the selected
+- **Test independent caller speech-to-text.** Compile a private plan with
+  `transcript_policy: :selected`. Send conflicting text from the caller’s
+  speech-to-text model and the speech session in both orders. Check that the selected
   turn reaches authorized recipients once, including after a greeting. A
   transfer, hold or permission change must invalidate pending inference.
   Leave provider interruption and native transcription settings intact.
@@ -139,9 +139,12 @@ adapter.
   publish only words supported by the playback evidence. Check remote
   audibility separately for every provider.
   [Transcript settlement](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/capability/sts_transcript_settlement_test.exs)
-- **Audio-only output.** Use a private fixture with an explicit
-  [finite recognizer](speech-to-text-integration-checklist.md#recognize-a-finite-clip)
-  on the agent. Confirm that a second reply can play while the first
+- **Audio-only output.** Run the [selection matrix](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/flow/transcript_selection_test.exs)
+  with and without separate caller and agent speech-to-text. Save a private
+  fixture with an explicit [model for finite clips](speech-to-text-integration-checklist.md#recognize-a-finite-clip)
+  on the agent. Dial the saved Flow, then publish and reopen it. Check the
+  pinned model after a transfer and after switching to native transcripts.
+  Confirm that a second reply can play while the first
   transcript is pending. Check the exact audio prefix after interruption,
   the saved words, the next model request and the separate caller and agent
   usage attempts. Repeat after a transfer and verify that a late result

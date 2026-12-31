@@ -59,15 +59,35 @@ requirements. The MCP tool `list_provider_models` returns the same fields.
 | Field | When true |
 | --- | --- |
 | `requires_llm` | Vxpipe supplies a language model to write the reply. |
-| `requires_input_stt` | The session needs a separate recognizer for caller speech. |
-| `requires_output_stt` | The session needs a separate recognizer for the agent’s speech. |
+| `requires_input_stt` | Select a separate speech-to-text model for the caller. |
+| `requires_output_stt` | Select a separate speech-to-text model for the agent’s played audio. |
 
 For example, Fish Live 3 needs a language model and supplies both transcripts.
 Its two STT flags are false. Another agent or the Flow’s turn controls can
 still require caller STT. Read these flags from the catalog and omit them
-from the Flow definition. If you select a caller recognizer, it supplies
-Live 3’s caller turns. The published
-version records this choice. There is no separate API field to set.
+from the Flow definition. If you select caller speech-to-text, it supplies
+Live 3’s caller turns. The published version records this choice.
+
+For `capability=speech_to_text`, check `supports_agent_transcription` before
+choosing a model for an agent. The same field appears in MCP
+`list_provider_models`. A value of `true` means that the model can process a
+finite clip of played audio. For example, the built-in Morse speech-to-text
+model supports this for test calls. A model that only listens for live caller
+turns will report `false`. This field describes the model. Credentials,
+language options and the room’s audio format are checked separately.
+
+Use these [Flow fields](flows/telephony-and-models.md#agent-transcripts)
+when a speech model requires a separate transcript.
+
+| Model requirement | Field in the saved Flow |
+| --- | --- |
+| `requires_input_stt` | `defaults.capabilities.speech_to_text` |
+| `requires_output_stt` | `participants.<agent>.capabilities.speech_to_text` |
+
+If both are required and missing, validation reports both paths. Include
+the provider and model at each path. The agent cannot inherit this choice
+from the caller. Omit `vad` on the agent and keep the catalog flags out of
+the source. A published version records both choices for new calls.
 
 Tenant discovery accepts all three key types. Flow/catalog reads and writes need
 Full Tenant or Full Platform access, or the equivalent browser permission.

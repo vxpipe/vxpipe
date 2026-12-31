@@ -42,14 +42,18 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
   ]
 
   test "a private host can omit either native transcript independently of the model's reply owner" do
-    for {session, input, output} <- [
-          {AlternateTwoWay.InputOnly, false, true},
-          {AlternateTwoWay.OutputOnly, true, false},
-          {AlternateTwoWay.AudioOnly, true, true}
+    for {session, input, output, llm} <- [
+          {AlternateTwoWay.InputOnly, false, true, false},
+          {AlternateTwoWay.OutputOnly, true, false, false},
+          {AlternateTwoWay.AudioOnly, true, true, false},
+          {AlternateTwoWay.Assisted, false, false, true},
+          {AlternateTwoWay.AssistedInput, false, true, true},
+          {AlternateTwoWay.AssistedOutput, true, false, true},
+          {AlternateTwoWay.AssistedAudio, true, true, true}
         ] do
       assert {:ok, [offer]} = session.offerings()
 
-      assert %{requires_input_stt: ^input, requires_output_stt: ^output, requires_llm: false} =
+      assert %{requires_input_stt: ^input, requires_output_stt: ^output, requires_llm: ^llm} =
                Offerings.public_model(offer)
 
       assert {:ok, descriptor} = session.configure(model: offer.id)
@@ -97,9 +101,10 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
   end
 
   test "a configured descriptor must match its promised streams before connecting" do
-    tree = start_supervised!({CapabilityTree, owner: self()})
-
     for side <- [:input_transcript?, :output_transcript?, nil] do
+      # A close notification can precede release of the scope's two slots.
+      tree = start_supervised!({CapabilityTree, owner: self()}, id: {CapabilityTree, side})
+
       assert {:ok, allocation, :starting} =
                Session.start(CapabilityTree.scope(tree),
                  provider: __MODULE__,

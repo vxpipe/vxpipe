@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import fixture from "../../../../../../examples/contracts/flow-editor-validation.json";
 import { validateSource } from "./validation";
+import { voiceSelectionIssues } from "./voice-validation";
+import type { FlowSource } from "./types";
 
 type Change = { path: string[]; value?: unknown; delete?: boolean; repeat?: number };
 function changed(base: unknown, changes: Change[]) {
@@ -20,7 +22,12 @@ for (const scenario of fixture.cases) {
     const source = changed(fixture.bases[scenario.base as keyof typeof fixture.bases], scenario.changes);
     const original = structuredClone(source);
     const issues = validateSource(source);
-    if (scenario.expected_path === null) expect(issues).toEqual([]);
+    if (scenario.base === "transcripts") {
+      issues.push(...voiceSelectionIssues(source as FlowSource, fixture.transcript_catalog));
+    }
+    if ("expected_issues" in scenario) {
+      expect(issues.map(({code, path}) => ({code, path}))).toEqual(scenario.expected_issues);
+    } else if (scenario.expected_path === null) expect(issues).toEqual([]);
     else expect(issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: "invalid_flow", path: scenario.expected_path })]));
     expect(source).toEqual(original);
   });

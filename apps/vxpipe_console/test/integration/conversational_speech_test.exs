@@ -13,9 +13,298 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
 
   alias Vxpipe.Console.Test.FlowDialer, as: Editor
   alias Vxpipe.Gateway.Dialer
+  alias Vxpipe.Gateway.MCP.CallTools
 
   @moduletag :capture_log
   @moduletag timeout: 100_000
+
+  @tag :integration
+  @tag :published_audio_only
+  test "a published WebRTC call saves both transcripts when the session supplies only audio" do
+    ctx = alternate_editor()
+    :ok = Vxpipe.CallEngine.Speech.AlternateTwoWay.observe(ctx.tenant)
+    mode = {"human_stt", "agent_stt"}
+    source = Map.put(mixed_source(), :media_policy, %{save_transcripts: true})
+
+    assert {:ok, saved} = Calls.save_flow(ctx.tenant, source, ctx.options)
+    assert saved.validation_errors == []
+    assert {:ok, _} = Calls.publish_flow(ctx.tenant, saved.flow_id, saved.revision, ctx.options)
+    active = start_call(Map.put(ctx, :spec, saved.flow_id))
+    {peer, channel} = connect(active.session_id, chat: true)
+    Web.send_rtvi(peer, channel, "client-ready", %{version: "2.1.0"})
+    assert_receive {:alternate_setup, provider, wire, _}, 5_000
+    send(provider, {:accepted, wire})
+    [%{receiver: %{track: %{id: track}}}] = PeerConnection.get_transceivers(peer)
+
+    assert :ok =
+             Vxpipe.Gateway.TestRTVIReadiness.assert_ready(peer, channel, track, "client-ready")
+
+    alternate_turn(peer, provider, mode)
+    assert {:ok, actor} = Calls.authenticate(ctx.tenant, ctx.secret, :calls, ctx.options)
+    caller = active.call.plan.participants["caller"].participant_id
+    agent = active.call.plan.participants["assistant"].participant_id
+    messages = [{caller, "HI"}, {agent, "OK"}]
+    fetch = fn -> public_messages(actor, active.call.id, ctx.options) end
+
+    assert ^messages =
+             Editor.wait_until(
+               fetch,
+               fn entries -> if length(entries) >= 2, do: entries end,
+               System.monotonic_time(:millisecond) + 8_000
+             )
+
+    Web.finish(ctx, active)
+    assert ^messages = fetch.()
+  end
+
+  defp public_messages(actor, id, options) do
+    alias Vxpipe.Console.{CallInspectionPresenter, CallInspectionQuery, CallsInspectionBackend}
+
+    assert {:ok, details} =
+             CallInspectionQuery.run(actor, id, backend: {CallsInspectionBackend, options})
+
+    messages(CallInspectionPresenter.present(details))
+  end
+
+  @tag :integration
+  @tag :mixed_transcripts
+  test "a mixed route reopens with the played model and keeps old inspections on a native switch" do
+    alias Vxpipe.Console.{CallInspectionPresenter, CallInspectionQuery, CallsInspectionBackend}
+
+    ctx = alternate_editor()
+    {:ok, actor} = Calls.authenticate(ctx.tenant, ctx.secret, :calls, ctx.options)
+
+    mixed = mixed_source()
+
+    assert {:ok, saved} = Calls.save_flow(ctx.tenant, mixed, ctx.options)
+    assert saved.validation_errors == []
+    id = saved.flow_id
+    assert {:ok, %{routes: [route]}} = Calls.publish_flow(ctx.tenant, id, 1, ctx.options)
+    assert {:ok, old, _} = Calls.prepare_call(actor, route.key, %{}, ctx.options)
+    assert {:ok, reopened} = Calls.fetch_flow(ctx.tenant, id, 1, ctx.options)
+    assert reopened.source == saved.source
+
+    native = put_in(mixed, [:defaults, :capabilities, :speech_to_speech, :model], "gemini-live-1")
+
+    assert {:ok, new} =
+             Calls.save_flow(ctx.tenant, native, Keyword.put(ctx.options, :flow_id, id))
+
+    assert new.validation_errors == []
+    assert {:ok, %{routes: [next]}} = Calls.publish_flow(ctx.tenant, id, 2, ctx.options)
+    assert {:error, :route_unavailable} = Calls.prepare_call(actor, route.key, %{}, ctx.options)
+    assert {:ok, current, _} = Calls.prepare_call(actor, next.key, %{}, ctx.options)
+    assert {:ok, reopened} = Calls.fetch_flow(ctx.tenant, id, 2, ctx.options)
+    assert reopened.source == new.source
+
+    for {call, expected, model} <- [
+          {old, "agent_stt", "test-audio-only"},
+          {current, "sts", "gemini-live-1"}
+        ] do
+      assert {:ok, details} =
+               CallInspectionQuery.run(actor, call.id,
+                 backend: {CallsInspectionBackend, ctx.options}
+               )
+
+      page = CallInspectionPresenter.present(details)
+
+      agent = inspected_agent(page, call, "assistant")
+      specialist = inspected_agent(page, call, "specialist")
+
+      assert agent["transcript_sources"] == %{"caller" => "human_stt", "output" => expected}
+      assert specialist["transcript_sources"] == %{"caller" => "human_stt", "output" => "sts"}
+      assert Enum.any?(agent["capabilities"], &(&1["model"] == model))
+
+      assert Enum.any?(agent["capabilities"], &(&1["model"] == "morse" and &1["name"] == "STT")) ==
+               (expected == "agent_stt")
+
+      refute JSON.encode!(page) =~ "guest-key"
+    end
+
+    assert request(
+             ctx.secret,
+             :post,
+             "/api/tenants/#{ctx.tenant}/calls/#{current.id}/join-tokens",
+             %{}
+           ).status == 201
+
+    args = %{"tenant_key" => ctx.tenant, "call_id" => old.id}
+    assert {:ok, valid} = CallTools.authorize(actor, "create_join_token", args)
+
+    assert {:ok, _} =
+             CallTools.call(actor, "create_join_token", valid, ctx.options)
+  end
+
+  # The audio spells HI and OK. Distinct session text exposes a source mix-up.
+  for {model, caller, output, heard, spoken} <- [
+        {"test-input-only", "sts", "agent_stt", "Native greeting", "OK"},
+        {"test-output-only", "human_stt", "sts", "HI", "Native reply"},
+        {"test-audio-only", "human_stt", "agent_stt", "HI", "OK"}
+      ] do
+    @tag :integration
+    @tag :audio_only_draft
+    test "a saved #{model} draft fills only missing transcripts over private WebRTC" do
+      ctx = alternate_editor()
+      :ok = Vxpipe.CallEngine.Speech.AlternateTwoWay.observe(ctx.tenant)
+      mode = {unquote(caller), unquote(output)}
+      expected = {unquote(heard), unquote(spoken)}
+      ctx = Editor.saved(ctx, alternate_source(unquote(model), mode))
+      assert {:ok, draft} = Calls.fetch_flow(ctx.tenant, ctx.scope.flow_id, 1, ctx.options)
+      assert draft.validation_errors == []
+      %{run: run} = Editor.ready(ctx)
+      {peer, channel, offer} = Editor.make_offer()
+      assert {:ok, answer} = Dialer.offer(ctx.scope, run.id, offer, ctx.options)
+      Editor.join_caller(peer, channel, answer)
+      assert_receive {:alternate_setup, provider, wire, _}, 5_000
+      send(provider, {:accepted, wire})
+      # The private channel must suppress even transfer progress.
+      assert_receive {:ex_webrtc, ^peer, {:data, ^channel, payload}}, 8_000
+      assert %{"id" => "setup-ready", "type" => "bot-ready"} = JSON.decode!(payload)
+      Editor.await(ctx, run.id, :connected)
+      alternate_turn(peer, provider, mode)
+      assert_private_messages(ctx, run, expected, mode)
+      assert_private_only(ctx, run.run_id)
+      assert {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
+      Editor.await(ctx, run.id, :ended)
+      assert_private_messages(ctx, run, expected, mode)
+      assert_private_only(ctx, run.run_id)
+      # Close synchronously so the peer has delivered its queued data.
+      assert :ok = PeerConnection.close(peer)
+      refute_received {:ex_webrtc, ^peer, {:data, ^channel, _}}
+      refute_received {:test_agent_runtime_stream, _, _}
+    end
+  end
+
+  defp inspected_agent(page, call, key) do
+    id = Map.fetch!(call.plan.participants, key).participant_id
+
+    assert %{"value" => %{"role" => "agent"} = agent} =
+             Enum.find(page["participants"], &(&1["id"] == id))
+
+    agent
+  end
+
+  defp assert_private_only(ctx, id) do
+    assert {:ok, actor} = Calls.authenticate(ctx.tenant, ctx.secret, :calls, ctx.options)
+    assert {:ok, %{calls: []}} = Calls.list_calls(actor, ctx.options)
+    assert {:error, :not_found} = Calls.fetch_call(ctx.tenant, id, ctx.options)
+
+    assert request(ctx.secret, :post, "/api/tenants/#{ctx.tenant}/calls/#{id}/join-tokens", %{}).status ==
+             404
+
+    args = %{"tenant_key" => ctx.tenant, "call_id" => id}
+    assert {:ok, valid} = CallTools.authorize(actor, "create_join_token", args)
+    assert {:error, :not_found} = CallTools.call(actor, "create_join_token", valid, ctx.options)
+  end
+
+  defp speech_options do
+    {:ok, keyring} = CredentialKeyring.new("test", %{"test" => :crypto.strong_rand_bytes(32)})
+
+    credentials = [
+      inspection_repository: {Vxpipe.Persistence.InspectionStore, Repo},
+      artifact_repository: {Vxpipe.Persistence.ArtifactStore, Repo},
+      usage_repository: {Vxpipe.Persistence.UsageStore, Repo},
+      provider_credential_repository: {ProviderCredentialStore, [repo: Repo, keyring: keyring]}
+    ]
+
+    configure(
+      Keyword.put(credentials, :credential_source, {ProviderCredentialSource, credentials})
+    )
+  end
+
+  defp alternate_editor do
+    options = speech_options()
+    {:ok, tenant, key} = Calls.bootstrap_tenant("Speech fixture", [:calls], options)
+
+    assert {:ok, _} =
+             ProviderCredentials.provision(
+               tenant.key,
+               "google",
+               "default",
+               "api_key",
+               %{"api_key" => "guest-key"},
+               options
+             )
+
+    Editor.with_editor(%{tenant: tenant.key, secret: key.secret, options: options})
+  end
+
+  defp mixed_source do
+    alternate_source("test-audio-only", {"human_stt", "agent_stt"})
+    |> put_in([:participants, "assistant", :transfers], ["specialist"])
+    |> put_in([:participants, "specialist"], %{
+      type: "agent",
+      prompt: "Help with billing.",
+      capabilities: %{speech_to_speech: %{provider: "morse_code", model: "morse"}}
+    })
+  end
+
+  defp alternate_source(model, {caller, output}) do
+    stt = %{provider: "morse_code", model: "morse", options: settings("morse_code")}
+
+    raw =
+      put_in(
+        source("morse_code", "morse", :clock),
+        [:defaults, :capabilities, :speech_to_speech],
+        %{provider: "google", model: model}
+      )
+
+    raw =
+      if caller == "human_stt",
+        do: put_in(raw, [:defaults, :capabilities, :speech_to_text], stt),
+        else: raw
+
+    if output == "agent_stt",
+      do: put_in(raw, [:participants, "assistant", :capabilities], %{speech_to_text: stt}),
+      else: raw
+  end
+
+  defp alternate_turn(peer, provider, {caller, output}) do
+    {task, decoder} = microphone(peer, sample("morse_code", "hi"))
+    assert_receive {:alternate_input, ^provider, context, _pcm}, 4_000
+    turn = make_ref()
+    assert :ok = GenServer.call(provider, {:emit, :speech_started, [turn_ref: turn]})
+    assert Task.await(task, 10_000) > 0
+    input = if caller == "sts", do: "Native greeting", else: ""
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :turn_ended,
+                [turn_ref: turn, text: input, endpointing: :provider_semantic]}
+             )
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :response_started,
+                [turn_ref: turn, response_index: 1, response_context: context]}
+             )
+
+    assert_receive {:sts_output_permitted, ^provider, _, ^turn, request}, 2_000
+    {:ok, config} = Config.new(sample_rate: 24_000, unit_duration_ms: 40)
+    {:ok, reply} = Encoder.encode(config, "OK")
+
+    for <<frame::binary-size(960) <- reply>> do
+      assert {:ok, _} = GenServer.call(provider, {:output, request, frame})
+      assert_receive {:vxpipe_speech_credit, _, ^request, _, :ok}, 2_000
+    end
+
+    if output == "sts" do
+      assert :ok =
+               GenServer.call(
+                 provider,
+                 {:emit, :output_transcript, [turn_ref: turn, text: "Native reply", final: true]}
+               )
+    end
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :output_completed, [turn_ref: turn, request_ref: request]}
+             )
+
+    assert_morse_reply(peer, decoder, "OK")
+  end
 
   @tag :integration
   test "the saved-call probe verifies microphone audio, a spoken response and hangup without a hosted model" do
@@ -489,30 +778,30 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       assert %{loud: loud} = await_turn(peer, channel, decoder, :private)
       assert loud >= 480
     else
-      assert_private_audio(peer, decoder, reply)
+      assert_morse_reply(peer, decoder, reply)
     end
 
     assert Task.await(task, 10_000) > 0
-    assert_private_messages(ctx, run, reply, scenario)
+    assert_private_messages(ctx, run, {"HI", reply}, scenario)
     assert {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
     Editor.await(ctx, run.id, :ended)
-    assert_private_messages(ctx, run, reply, scenario)
+    assert_private_messages(ctx, run, {"HI", reply}, scenario)
     refute_received {:ex_webrtc, ^peer, {:data, ^channel, _}}
     refute_received {:test_agent_runtime_stream, _, _}
     refute Repo.get_by(Vxpipe.Persistence.Schema.Call, public_id: run.run_id)
   end
 
-  defp assert_private_audio(peer, decoder, reply) do
+  defp assert_morse_reply(peer, decoder, reply) do
     options = Map.put(settings("morse_code"), :sample_rate, 48_000)
     assert {:ok, config} = Config.new(Map.to_list(options))
     assert {:ok, receiver} = Decoder.new(config)
     deadline = System.monotonic_time(:millisecond) + 10_000
-    assert private_audio(peer, decoder, receiver, deadline) == reply
+    assert receive_morse_reply(peer, decoder, receiver, deadline) == reply
   end
 
-  defp private_audio(peer, decoder, receiver, deadline) do
+  defp receive_morse_reply(peer, decoder, receiver, deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
-    if remaining <= 0, do: flunk("Private Morse reply did not finish in time")
+    if remaining <= 0, do: flunk("Morse reply did not finish in time")
 
     receive do
       {:ex_webrtc, ^peer, {:rtp, _, _, packet}} ->
@@ -520,12 +809,12 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
 
         # Ignore the connection cue until the first Morse tone.
         if receiver.current_kind == nil and not Vxpipe.Gateway.TestAudioTone.tone?(pcm, 700) do
-          private_audio(peer, decoder, receiver, deadline)
+          receive_morse_reply(peer, decoder, receiver, deadline)
         else
           assert {:ok, next, events} = Decoder.push(receiver, pcm)
 
           case for({:final, text} <- events, do: text) do
-            [] -> private_audio(peer, decoder, next, deadline)
+            [] -> receive_morse_reply(peer, decoder, next, deadline)
             [text] -> text
           end
         end
@@ -536,7 +825,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     end
   end
 
-  defp assert_private_messages(ctx, run, reply, scenario) do
+  defp assert_private_messages(ctx, run, {heard, reply}, scenario) do
     panel =
       Editor.wait_until(
         fn ->
@@ -552,19 +841,27 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     [agent] = for %{"value" => %{"role" => "agent"} = v} <- panel["participants"], do: v
     [caller] = for %{"value" => %{"role" => "caller"} = v} <- panel["participants"], do: v
 
-    if scenario == :native do
-      assert agent["transcript_sources"] == %{"caller" => "sts", "output" => "sts"}
+    {input, output} =
+      case scenario do
+        :native -> {"sts", "sts"}
+        mode when mode in [:local, :fish] -> {"human_stt", "sts"}
+        {_, _} = mode -> mode
+      end
+
+    assert agent["transcript_sources"] == %{"caller" => input, "output" => output}
+
+    if input == "sts" do
       assert caller["capabilities"] == []
     else
-      assert agent["transcript_sources"] == %{"caller" => "human_stt", "output" => "sts"}
       assert Enum.any?(caller["capabilities"], &(&1["model"] == "morse"))
     end
 
-    messages =
-      for %{"kind" => "message", "value" => v} <- panel["timeline"],
-          do: {v["participant_id"], v["text"]}
+    assert messages(panel) == [{caller["id"], heard}, {agent["id"], reply}]
+  end
 
-    assert messages == [{caller["id"], "HI"}, {agent["id"], reply}]
+  defp messages(view) do
+    for %{"kind" => "message", "value" => v} <- view["timeline"],
+        do: {v["participant_id"], v["text"]}
   end
 
   defp microphone(peer, pcm) do
@@ -593,20 +890,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
   end
 
   defp published(provider, model, fetch, scenario \\ :clock) do
-    {:ok, keyring} = CredentialKeyring.new("test", %{"test" => :crypto.strong_rand_bytes(32)})
-
-    credentials = [
-      inspection_repository: {Vxpipe.Persistence.InspectionStore, Repo},
-      artifact_repository: {Vxpipe.Persistence.ArtifactStore, Repo},
-      usage_repository: {Vxpipe.Persistence.UsageStore, Repo},
-      provider_credential_repository: {ProviderCredentialStore, [repo: Repo, keyring: keyring]}
-    ]
-
-    options =
-      configure(
-        Keyword.put(credentials, :credential_source, {ProviderCredentialSource, credentials})
-      )
-
+    options = speech_options()
     {:ok, tenant, key} = Calls.bootstrap_tenant("Speech probe", [:calls], options)
 
     keys =

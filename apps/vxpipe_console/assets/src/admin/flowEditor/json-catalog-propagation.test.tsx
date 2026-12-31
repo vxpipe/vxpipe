@@ -134,3 +134,43 @@ test("a pending catalog lookup cannot overwrite a newer document", async () => {
   await waitFor(() => expect(screen.queryByRole("button", {name: "Applying…"})).not.toBeInTheDocument());
   expect(onChange).not.toHaveBeenCalled();
 });
+
+test.each([
+  { speechLoaded: true, eligible: true },
+  { speechLoaded: false, eligible: true },
+  { speechLoaded: true, eligible: false },
+  { speechLoaded: false, eligible: false },
+  { speechLoaded: true, eligible: false, unavailable: true },
+  { speechLoaded: false, eligible: false, unavailable: true },
+])("JSON checks the agent speech-to-text model when the speech catalog is loaded=$speechLoaded, eligible=$eligible, unavailable=$unavailable", async ({ speechLoaded, eligible, unavailable }) => {
+  const client = mockClient();
+  const speech = { id: "audio", name: "Audio", default: true, voices: null, requires_output_stt: true };
+  const agentStt = { id: "clip", name: "Clip", default: true, voices: null, supports_agent_transcription: eligible };
+  client.providers.mockResolvedValue(unavailable ? [{ id: "session" }] : [{ id: "session" }, { id: "recognition" }]);
+  client.models.mockImplementation(async provider => provider === "session" ? [speech] : provider === "recognition" ? [agentStt] : []);
+  const catalog: ModelCatalog = speechLoaded ? { speech_to_speech: { session: [speech] } } : {};
+  const next = structuredClone(editorFixture.source);
+  if (next.participants.intake?.type !== "agent") throw new Error("Missing intake agent");
+  next.participants.intake = {
+    ...next.participants.intake, model_type: "speech_to_speech",
+    capabilities: {
+      speech_to_speech: { provider: "session", model: "audio" },
+      speech_to_text: { provider: "recognition", model: "clip" },
+    },
+  };
+  const onChange = vi.fn();
+  render(<ModelCatalogClientContext value={client as unknown as ModelCatalogClient}>
+    <SourceView open onOpenChange={vi.fn()} source={editorFixture.source} catalog={catalog} onChange={onChange} onFeedback={vi.fn()} />
+  </ModelCatalogClientContext>);
+  fireEvent.change(screen.getByRole("textbox", { name: "Flow JSON" }), { target: { value: JSON.stringify(next) } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply JSON" }));
+  if (eligible) await waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+  else {
+    await waitFor(() => expect(client.providers).toHaveBeenCalledWith("speech_to_text"));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(await screen.findByText(/buffered agent audio/)).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  }
+  if (unavailable) expect(client.models).not.toHaveBeenCalledWith("recognition", "speech_to_text");
+  else expect(client.models).toHaveBeenCalledWith("recognition", "speech_to_text");
+});

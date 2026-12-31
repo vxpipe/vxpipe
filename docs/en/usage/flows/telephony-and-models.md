@@ -147,14 +147,15 @@ Open **Call settings → Models** to configure the defaults for this flow.
 | Text-to-Speech (TTS) | The voice that speaks an LLM agent’s reply. |
 | LLM | The model that generates the text of an LLM agent’s reply. |
 | Speech-to-Speech (STS) | The native speech model for an agent on the STS path. |
-| Speech-to-Text (STT) | The recognizer for human speech. |
+| Speech-to-Text (STT) | The model that transcribes the caller and any staff who inherit it. |
 | Decisions | The model that evaluates enabled [guardrail](guardrails.md) questions. |
 
 Every flow sets `defaults.model_type` to `llm` or `speech_to_speech`. On an
 agent’s **Models** tab, **Inherit from call settings** follows that choice.
 You can also select a type just for that agent. Within the selected path, an
-agent uses each call selection unless it has its own override. An override
-replaces the full selection, including its provider, model, credential and voice.
+agent inherits the call’s reply models unless it has its own override. An
+override replaces the full selection, including its provider, model,
+credential and voice. Agent speech-to-text is always a separate choice.
 
 In a Flow definition, set `defaults.capabilities.llm` to choose the language
 model for the call. Set `participants.<agent>.capabilities.llm` to choose a
@@ -171,6 +172,36 @@ on the text path. STS is required on the native path. When a selected TTS model
 requires a voice, choose one before saving, even if its path is inactive.
 Use `credential_name` to refer to a saved provider connection.
 
+### Agent transcripts
+
+Check the [speech model’s catalog entry](../platform-api.md#tenants-flows-and-provider-catalogs).
+When `requires_output_stt` is true, the model speaks without returning the
+words it spoke. Set `participants.<agent>.capabilities.speech_to_text`
+in the Flow JSON for each affected agent, including transfer destinations.
+Choose a speech-to-text model with `supports_agent_transcription: true`.
+
+For example, to test an adapter that plays Morse audio, add this selection
+inside the agent’s existing `capabilities` object.
+
+```json
+{
+  "speech_to_text": {"provider": "morse_code", "model": "morse"}
+}
+```
+
+If `requires_input_stt` is also true, set
+`defaults.capabilities.speech_to_text` for the caller. Even if you use the
+same model for both, specify it in both places. Each stream has its own
+session and usage. Omit `vad` from the agent selection, including `vad: false`.
+Voice activity detection applies to human speech.
+
+A model such as Fish Live 3 supplies its own agent text. Switching to it
+keeps any separate agent selection in the draft without using its credentials.
+Switching back checks that selection again. A missing required choice blocks
+calling and publishing until you supply it. For audio transcribed after
+playback, use a generated greeting or let the caller speak first. A fixed
+greeting requires a model that can verify its words before playback.
+
 ### Conversation languages
 
 In **Call settings → Models**, choose conversation languages in priority order. The flow stores the complete selection at the top level.
@@ -185,19 +216,19 @@ Choose **Automatic** to clear the list and use each provider’s default behavio
 
 ### Caller turns
 
-Human STT starts on its first nonempty transcript by default, and the
-recognizer decides when the caller's turn ends. JSON authors can set
+By default, the first nonempty transcript starts a caller turn and the
+speech-to-text model decides when it ends. JSON authors can set
 `speech_to_text.vad: true` beside the provider/model fields to let local voice
 activity detection decide both instead. The turn starts when local speech is
 detected. It ends after about 0.8 seconds of local silence. If the caller speaks
 again within that window, the same turn continues.
 
-When the turn ends, Vxpipe asks the recognizer to finalize its text. ElevenLabs
+When the turn ends, Vxpipe asks the model to finalize its text. ElevenLabs
 Scribe, AssemblyAI Realtime Agent, Deepgram Flux, Gemini Transcribe Live and Fish Audio Transcribe Stream 1
 support this. Cartesia Ink and Morse have no finalize command, so Vxpipe waits
 a short, bounded time for their final text and otherwise ends the turn with the
 latest text it received. Pauses shorter than the silence window stay in one
-turn, even when the recognizer splits them into segments.
+turn, even when the model splits them into segments.
 
 There is no Console VAD toggle, and the setting does not apply to native
 speech-to-speech models.
@@ -241,7 +272,7 @@ the voice when the call starts.
 ### Cartesia
 
 The Cartesia connection uses one API key for recognition and synthesis. Ink 2
-(`ink-2`), the default recognizer, automatically detects English, French, Hindi,
+(`ink-2`), the default speech-to-text model, automatically detects English, French, Hindi,
 Japanese and Spanish. Ink Preview (`ink-preview`) supports 44 languages and
 accepts up to six hints. Set **Conversation languages** in priority order.
 For Ink Preview, Vxpipe selects supported base codes, removes duplicates and
@@ -279,10 +310,10 @@ Both speech-to-speech models use `realtime:write`. To browse the Fish Audio libr
 
 **Live 3** (`live-3`) handles caller speech and speaks replies from your agent’s language model. On the agent’s **Models** tab, choose **Speech-to-Speech**, **Fish Audio** and **Live 3**. The language model selector appears below the speech selection. Set the default `llm` under **Call settings → LLM** or override it on the agent. Connect both providers before publishing. The language model handles tools. Live 3 supplies both transcripts and needs no separate synthesis selection.
 
-If you choose a [caller recognizer](index.md#direction-and-entry-participant),
-it supplies the text that triggers the language model. Without a recognizer, Live 3 supplies
-the caller text. A different agent or the Flow’s turn controls can still
-require a caller recognizer.
+If you choose a [caller speech-to-text model](index.md#direction-and-entry-participant),
+its text triggers the language model. Otherwise, Live 3 supplies the caller
+text. A different agent or the Flow’s turn controls can still require
+separate caller speech-to-text.
 
 For example, use the following Flow defaults with the default Fish Audio and OpenAI connections.
 
@@ -306,7 +337,7 @@ Select **S2.1-Pro** for text to speech. The voice picker searches public voices 
 
 Conversation languages select the first supported normalization locale. Mexican Spanish and Taiwanese Mandarin use their own normalization rules. Empty preferences and unsupported locales use automatic normalization. This setting controls how numbers, dates and units are read. The voice determines the sound.
 
-**Transcribe Stream 1 (preview)** requires preview access. It accepts 16 kHz mono PCM, detects language automatically and revises partial transcripts until the server commits the turn. The upstream recognizer uses silence-based turn detection. No language hint is sent.
+**Transcribe Stream 1 (preview)** requires preview access. It accepts 16 kHz mono PCM, detects language automatically and revises partial transcripts until the server commits the turn. The model uses silence-based turn detection. No language hint is sent.
 
 [Fish Audio key scopes](https://docs.fish.audio/developer-guide/getting-started/api-keys-and-scopes) · [Duplex Converse](https://docs.fish.audio/features/duplex-api) · [Realtime](https://docs.fish.audio/api-reference/endpoint/websocket/realtime) · [Streaming synthesis](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live) · [Preview transcription](https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime)
 

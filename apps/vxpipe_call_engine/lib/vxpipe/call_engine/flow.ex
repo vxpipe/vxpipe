@@ -153,6 +153,12 @@ defmodule Vxpipe.CallEngine.Flow do
          :ok <- unique_participant_names(participants),
          :ok <- Direction.validate(direction, participants),
          model_defaults = %{default_capabilities: defaults, default_model_type: model_type},
+         :ok <-
+           CapabilityRequirements.validate_agent_fields(
+             model_defaults,
+             participants,
+             participants_input
+           ),
          :ok <- validate_event_modes(model_defaults, participants, code, message),
          :ok <-
            Vxpipe.CallEngine.Flow.KeypadAction.validate(parsed, call_variables.sections),
