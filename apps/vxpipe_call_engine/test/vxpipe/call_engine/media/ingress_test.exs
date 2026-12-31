@@ -177,6 +177,95 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     assert {:error, :unavailable} = Ingress.readiness_resources(ingress, provider)
   end
 
+  for change <- [
+        :origin,
+        :both,
+        :pending,
+        :wrong_interval,
+        :uncontrolled,
+        :stale,
+        :rebound,
+        :replacement,
+        :epoch,
+        :explicit,
+        :probe
+      ] do
+    @tag :current_origin
+    test "a selected caller binds its first audio origin during inspection (#{change})" do
+      verify_concurrent_origin(unquote(change))
+    end
+  end
+
+  defp verify_concurrent_origin(change) do
+    agent = "part-agent"
+    {capability, transport} = start_capability([], agent)
+    ingress = start_ingress(capability, input_admission: :closed, activity_agent_id: agent)
+    policy = snapshot(0, ["part-human", agent], %{}, true)
+    assert :ok = Enforcer.apply(capability, policy, 500)
+    assert :ok = Enforcer.apply(ingress, policy, 500)
+    unless change == :uncontrolled, do: :ok = Ingress.enable_source_cutover(ingress)
+    if change == :pending, do: :ok = Ingress.close(ingress)
+    assert :ok = Ingress.prepare_track(ingress, @track)
+    connect_transport(capability, transport)
+    assert {:ok, binding} = SpeechToText.input_binding(capability)
+    stale = %{binding.audio_origin | allocation_generation: make_ref()}
+
+    case change do
+      :both -> :ok
+      :replacement -> bind_generation(ingress, make_ref(), binding)
+      _ -> bind_generation(ingress, binding.allocation_generation, binding)
+    end
+
+    if change == :rebound, do: :ok = Ingress.bind_audio_origin(ingress, stale)
+    assert {:ok, [input, _] = resources} = Ingress.readiness_resources(ingress)
+    assert {:ok, ^input, :preparing} = Ingress.readiness(ingress)
+
+    read = fn ->
+      case change do
+        :explicit -> Ingress.readiness_resources(ingress, binding.resource)
+        :probe -> Ingress.readiness(ingress)
+        _ -> Ingress.readiness_resources(ingress)
+      end
+    end
+
+    result =
+      during_binding_read(ingress, capability, read, fn ->
+        install_current_origin(ingress, binding, change, stale)
+        if change == :epoch, do: :ok = Ingress.open(ingress, make_ref())
+      end)
+
+    if change in [:origin, :both] do
+      assert {:ok, ^resources} = result
+      assert {:ok, ^input, :ready} = Ingress.readiness(ingress)
+      assert :ok = Ingress.confirm_source_hold(ingress)
+    else
+      assert {:error, :unavailable} = result
+    end
+  end
+
+  defp install_current_origin(ingress, binding, :both, _) do
+    assert :ok =
+             Ingress.bind_native_generation(
+               ingress,
+               binding.allocation_generation,
+               binding.source_intervals,
+               binding.audio_origin
+             )
+  end
+
+  defp install_current_origin(ingress, binding, change, stale) do
+    bind_generation(ingress, binding.allocation_generation, binding)
+
+    origin =
+      case change do
+        :stale -> stale
+        :wrong_interval -> %{binding.audio_origin | audio_input_interval: 4}
+        _ -> binding.audio_origin
+      end
+
+    assert :ok = Ingress.bind_audio_origin(ingress, origin)
+  end
+
   defp bind_generation(ingress, generation, live) do
     assert :ok = Ingress.bind_native_generation(ingress, generation, live.source_intervals)
   end

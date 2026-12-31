@@ -112,24 +112,30 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STTAudioAdmission do
              incarnation_id: state.snapshot.incarnation_id,
              participant_id: connection.participant_id,
              connection_id: connection_id
-           },
-         :ok <-
-           Ingress.bind_native_generation(
-             ingress,
-             binding.allocation_generation,
-             binding.source_intervals
-           ) do
-      bind_origin(ingress, binding.audio_origin, agent)
+           } do
+      bind_source(ingress, binding, agent)
     else
-      {:error, _} = error -> error
       _unready_or_changed -> {:error, :source_origin_unavailable}
     end
   end
 
-  defp bind_origin(_ingress, _origin, nil), do: :ok
+  defp bind_source(ingress, binding, nil),
+    do:
+      Ingress.bind_native_generation(
+        ingress,
+        binding.allocation_generation,
+        binding.source_intervals
+      )
 
-  defp bind_origin(ingress, origin, agent) do
+  defp bind_source(ingress, binding, agent) do
+    origin = binding.audio_origin
     origin = if is_map(origin) and Map.get(origin, :agent_id) == agent, do: origin
-    Ingress.bind_audio_origin(ingress, origin)
+
+    Ingress.bind_native_generation(
+      ingress,
+      binding.allocation_generation,
+      binding.source_intervals,
+      origin
+    )
   end
 end

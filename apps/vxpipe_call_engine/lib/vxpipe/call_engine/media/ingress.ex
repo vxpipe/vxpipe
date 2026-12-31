@@ -114,13 +114,9 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
     :exit, _reason -> {:error, :unavailable}
   end
 
-  def bind_native_generation(ingress, generation, interval)
+  def bind_native_generation(ingress, generation, intervals, origin \\ :unchanged)
       when is_pid(ingress) and (is_reference(generation) or is_nil(generation)) do
-    try do
-      GenServer.call(ingress, {:bind_native_generation, generation, interval}, @call_timeout)
-    catch
-      :exit, _reason -> {:error, :unavailable}
-    end
+    source_request(ingress, {:bind_native_generation, generation, intervals, origin})
   end
 
   @spec close(pid()) :: :ok | {:error, :unavailable}
@@ -286,45 +282,29 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
      }}
   end
 
-  def handle_call({:bind_native_generation, generation, expected}, _from, state) do
+  # A readiness read may interleave with admission. Publish the selected
+  # generation and its audio origin together or keep the entire old binding.
+  def handle_call({:bind_native_generation, generation, expected, origin}, _from, state) do
     interval = stt_interval(state)
 
-    if current_intervals?(state, expected, interval) do
-      overflow = Overflow.bind(state.on_overflow, generation, interval)
-      {:reply, :ok, %{state | native_generation: generation, on_overflow: overflow}}
-    else
-      {:reply, {:error, :stale_policy}, state}
+    cond do
+      not current_intervals?(state, expected, interval) ->
+        {:reply, {:error, :stale_policy}, state}
+
+      not valid_origin?(origin, generation, state.activity_agent_id) ->
+        {:reply, {:error, :invalid_audio_origin}, state}
+
+      true ->
+        overflow = Overflow.bind(state.on_overflow, generation, interval)
+        state = %{state | native_generation: generation, on_overflow: overflow}
+        {:reply, :ok, install_origin(state, origin)}
     end
   end
 
   def handle_call({:bind_audio_origin, origin}, _from, state) do
-    if AudioOrigin.valid?(origin, state.activity_agent_id) do
-      state =
-        if state.audio_origin == origin do
-          state
-        else
-          state = finish_barrier(state)
-
-          cutoff =
-            if is_map(origin),
-              do: later_cutoff(state.source_cutoff_at, state.clock.()),
-              else: state.source_cutoff_at
-
-          %{
-            state
-            | audio_origin: origin,
-              queue: :queue.new(),
-              gap: %WaitGap{},
-              in_flight: nil,
-              total_bytes: 0,
-              source_cutoff_at: cutoff
-          }
-        end
-
-      {:reply, :ok, state}
-    else
-      {:reply, {:error, :invalid_audio_origin}, state}
-    end
+    if AudioOrigin.valid?(origin, state.activity_agent_id),
+      do: {:reply, :ok, install_origin(state, origin)},
+      else: {:reply, {:error, :invalid_audio_origin}, state}
   end
 
   def handle_call({:set_sts_target, target}, _from, state)
@@ -656,6 +636,34 @@ defmodule Vxpipe.CallEngine.Media.Ingress do
         state.identity.participant_id,
         state.activity_agent_id
       )
+  end
+
+  defp valid_origin?(:unchanged, _, _), do: true
+  defp valid_origin?(nil, _, _), do: true
+
+  defp valid_origin?(origin, generation, agent),
+    do: AudioOrigin.valid?(origin, agent) and origin.allocation_generation == generation
+
+  defp install_origin(state, :unchanged), do: state
+  defp install_origin(%{audio_origin: origin} = state, origin), do: state
+
+  defp install_origin(state, origin) do
+    state = finish_barrier(state)
+
+    cutoff =
+      if is_map(origin),
+        do: later_cutoff(state.source_cutoff_at, state.clock.()),
+        else: state.source_cutoff_at
+
+    %{
+      state
+      | audio_origin: origin,
+        queue: :queue.new(),
+        gap: %WaitGap{},
+        in_flight: nil,
+        total_bytes: 0,
+        source_cutoff_at: cutoff
+    }
   end
 
   # An uncontrolled reporter can retain its generation across audio-only
