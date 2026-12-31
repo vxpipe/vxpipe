@@ -219,3 +219,10 @@ test("removing a destination in participant JSON clears its saved requirement", 
   const next = applyJson(doc, JSON.stringify(participant), "assistant");
   expect(agent(next.source, "assistant").tools?.data_request?.settings?.protected_transfers).toEqual(["human"]);
 });
+
+test("adding and renaming an agent cannot reuse a live agent key", () => {
+  const flow = document();
+  expect(() => addParticipant(flow, "assistant", "agent")).toThrow("That agent key already exists.");
+  expect(() => renameParticipant(flow, "observer", "assistant")).toThrow("That agent key already exists.");
+  expect(flow).toEqual(document());
+});

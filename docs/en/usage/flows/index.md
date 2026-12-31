@@ -72,6 +72,12 @@ text-call starting point; supply the selected provider credential before saving.
 The [Platform API](../platform-api.md#tenants-flows-and-provider-catalogs) and
 [Platform MCP](../platform-mcp.md) save and publish the same source.
 
+Give each agent its own key under `participants`. If you paste two
+`billing` entries, **Apply JSON** points to the second one, even if the
+entries are identical. The text stays available to edit. Correct the key or
+remove the extra entry before saving or publishing. **Discard JSON changes**
+returns to the current draft.
+
 ## Review a flow
 
 Open **Review** beside **Dialer**. The error and warning counts open their

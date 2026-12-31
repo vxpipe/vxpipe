@@ -1,3 +1,4 @@
+import { visit } from "jsonc-parser";
 import { rewriteTransferRequirement } from "./participants";
 import { editSource, editableSchemaVersions } from "./editSource";
 import type { ModelCatalog } from "../modelCatalog";
@@ -9,8 +10,24 @@ import { voiceSelectionIssues } from "./voice-validation";
 
 export const draftIssueCodes: readonly string[] = DRAFT_ISSUE_CODES;
 
+// lossless-json merges equal values before reporting duplicate keys.
+// Inspect decoded names while each object still has all its entries.
+function checkUniqueKeys(text: string) {
+  const objects: Set<string>[] = [];
+  visit(text, {
+    onObjectBegin() { objects.push(new Set()); },
+    onObjectProperty(key, _offset, _length, line) {
+      const keys = objects.at(-1)!;
+      if (keys.has(key)) throw new Error(`Duplicate JSON key “${key}” on line ${line + 1}. Choose a different key or remove the extra entry.`);
+      keys.add(key);
+    },
+    onObjectEnd() { objects.pop(); },
+  });
+}
+
 export function applyJson(document: SourceDocument, text: string, participantKey?: string, catalog?: ModelCatalog): SourceDocument {
   if (document.readOnly || !editableSchemaVersions.includes(document.source.schema_version)) throw new Error("This flow is read-only.");
+  checkUniqueKeys(text);
   let next: SourceDocument;
   if (participantKey === undefined) {
     next = { ...document, ...parseSource(text) };

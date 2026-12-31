@@ -64,6 +64,9 @@
   when its readiness confirmation takes longer than one second. The original
   startup deadline still applies. After a keypad transfer, staff see the
   call become active only once caller input opens.
+- The [flow editor](docs/en/usage/flows/index.md) flags repeated JSON keys
+  and shows the line to correct before saving. Two identical entries for
+  the same agent can no longer collapse into one without a warning.
 - A service connection keeps an API key entered as soon as the form opens.
   You can test or save it without having to enter it twice.
 - Interrupting a speech agent as playback finishes now preserves the
