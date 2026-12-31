@@ -50,6 +50,78 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
     [call: call, options: options, principal: principal]
   end
 
+  test "private clip usage keeps local samples, reported windows and charges separate on replay",
+       context do
+    {:ok, provider} = ProviderContext.new(name: "fixture", model: "finite")
+
+    {:ok, attribution} =
+      Attribution.new(
+        room_id: @room_id,
+        incarnation_id: @incarnation_id,
+        participant_id: "participant-agent",
+        activation_id: "activation-agent",
+        service_interval_id: "agent-job-1"
+      )
+
+    events = [
+      {"submitted_audio_samples", :samples, :locally_measured, 16_333},
+      {"recognized_audio_duration", :milliseconds, :provider_reported, 400},
+      {"cost", {:currency, "USD"}, :billing_lookup, Decimal.new("0.0012")}
+    ]
+
+    for {{component, unit, source, quantity}, seq} <- Enum.with_index(events, 1) do
+      assert {:ok, measurement} =
+               Measurement.new(
+                 component: component,
+                 unit: unit,
+                 quantity: quantity,
+                 mode: :delta,
+                 status: :final,
+                 provenance: source
+               )
+
+      {:ok, event} =
+        Observation.new(
+          id: "speech-job-#{seq}",
+          tenant_id: @tenant_key,
+          call_id: @call_id,
+          attempt_id: "agent-clip-1",
+          capability: :speech_to_text,
+          provider: provider,
+          attribution: attribution,
+          measurement: measurement,
+          outcome: :succeeded,
+          observed_at: DateTime.add(@observed_at, seq, :second)
+        )
+
+      fact = engine_fact(event, seq)
+      assert :ok = EctoStorage.write(context.options, fact)
+      assert :ok = EctoStorage.write(context.options, fact)
+    end
+
+    # The migration checks this JSON path even when projection has not run yet.
+    assert %{rows: [[1]]} =
+             Repo.query!("""
+             SELECT count(*) FROM call_facts
+             WHERE kind = 'usage_observed' AND payload #>> '{measurement,unit}' = 'samples'
+             """)
+
+    assert {:ok, report} =
+             Vxpipe.Calls.fetch_usage_report(context.principal, @call_id, context.options)
+
+    assert length(report.amounts) == 3
+    assert length(report.totals) == 3
+    amounts = Map.new(report.amounts, &{&1.unit, &1})
+    assert amounts.samples.component == "submitted_audio_samples"
+    assert amounts.samples.provenance == :locally_measured
+    assert amounts.samples.quantity == 16_333
+    assert amounts.milliseconds.provenance == :provider_reported
+    assert amounts.milliseconds.quantity == 400
+    assert Decimal.equal?(amounts[{:currency, "USD"}].quantity, Decimal.new("0.0012"))
+    assert Enum.all?(report.amounts, &(&1.attribution.activation_id == "activation-agent"))
+    assert Enum.all?(report.totals, &(&1.amount_count == 1 and &1.capability == :speech_to_text))
+  end
+
   test "immutable usage retry accepts database timestamp precision without accepting changed content",
        context do
     source = %{

@@ -6,7 +6,8 @@
 
 - Speech adapter authors can [test finite audio clips](docs/en/development/speech-to-text-integration-checklist.md#recognize-a-finite-clip)
   with the built-in Morse recognizer and verify that all final segments
-  arrive before the stream closes.
+  arrive before the stream closes. Usage reports can read sample counts
+  separately from provider-reported durations and charges.
 - Open [Review](docs/en/usage/flows/index.md#review-a-flow) in the flow editor
   to find errors and warnings, jump to the affected setting and see which
   agents use each model. Review also explains when caller transcription is

@@ -26,7 +26,9 @@ defmodule Vxpipe.Persistence.Schema.UsageAmount do
     field(:attribution, :map)
     field(:component, :string)
 
-    field(:unit, Ecto.Enum, values: [:tokens, :characters, :milliseconds, :requests, :currency])
+    field(:unit, Ecto.Enum,
+      values: [:tokens, :characters, :milliseconds, :samples, :requests, :currency]
+    )
 
     field(:currency, :string)
     field(:quantity, :decimal)

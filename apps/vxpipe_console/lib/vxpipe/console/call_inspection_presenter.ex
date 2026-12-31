@@ -36,7 +36,7 @@ defmodule Vxpipe.Console.CallInspectionPresenter do
     :tool_call_failed,
     :tool_call_cancelled
   ]
-  @scalar_units [:tokens, :characters, :milliseconds, :requests]
+  @scalar_units [:tokens, :characters, :milliseconds, :samples, :requests]
 
   @spec present(CallInspectionResult.t()) :: map()
   def present(%CallInspectionResult{} = result) do

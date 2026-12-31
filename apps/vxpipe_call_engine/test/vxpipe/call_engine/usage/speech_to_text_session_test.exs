@@ -6,6 +6,70 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSessionTest do
 
   @observed_at ~U[2026-09-12 01:30:00.123Z]
 
+  test "a cancelled clip reports the exact accepted samples separately from native windows" do
+    alias Vxpipe.CallEngine.Usage.Settlement
+
+    attempt = session()
+
+    attempt = %{
+      attempt
+      | identity: %{attempt.identity | participant_id: "agent"},
+        activation_id: "activation-agent"
+    }
+
+    {attempt, [started]} = SpeechToTextSession.accept_samples(attempt, 16_000, @observed_at)
+    {attempt, []} = SpeechToTextSession.accept_samples(attempt, 16_333, @observed_at)
+    {attempt, [window]} = SpeechToTextSession.observe_window(attempt, 4, 400, "id", @observed_at)
+    {^attempt, []} = SpeechToTextSession.observe_window(attempt, 4, 400, "id", @observed_at)
+    {ended, [samples, terminal]} = SpeechToTextSession.finish(attempt, :cancelled, @observed_at)
+
+    assert started.outcome == :in_progress
+    assert samples.attempt_id == window.attempt_id
+    assert samples.attribution.participant_id == "agent"
+    assert samples.attribution.activation_id == "activation-agent"
+    assert samples.attribution.service_interval_id == "service-interval-1"
+
+    assert %{
+             component: "submitted_audio_samples",
+             unit: :samples,
+             quantity: 16_333,
+             provenance: :locally_measured
+           } = samples.measurement
+
+    assert %{
+             component: "recognized_audio_duration",
+             unit: :milliseconds,
+             quantity: 400,
+             provenance: :provider_reported
+           } = window.measurement
+
+    assert terminal.outcome == :cancelled
+    assert terminal.measurement == nil
+
+    assert {:ok, settlement} = Settlement.derive([started, window, samples, terminal])
+    assert {:ok, 16_333} = Settlement.total(settlement, :samples)
+    assert {:ok, 400} = Settlement.total(settlement, :milliseconds)
+
+    assert {^ended, []} = SpeechToTextSession.accept_samples(ended, 16_338, @observed_at)
+    assert {^ended, []} = SpeechToTextSession.finish(ended, :succeeded, @observed_at)
+  end
+
+  test "replayed and stale sample totals cannot inflate a failed clip without provider evidence" do
+    {attempt, [_]} = SpeechToTextSession.accept_samples(session(), 320, @observed_at)
+    assert {^attempt, []} = SpeechToTextSession.accept_samples(attempt, 320, @observed_at)
+    assert {^attempt, []} = SpeechToTextSession.accept_samples(attempt, 160, @observed_at)
+    assert {_, [samples, terminal]} = SpeechToTextSession.finish(attempt, :failed, @observed_at)
+    assert %{quantity: 320, unit: :samples} = samples.measurement
+    assert terminal.measurement == nil
+    assert terminal.outcome == :failed
+  end
+
+  test "a silent job with no submitted audio cannot fabricate an attempt or billable amount" do
+    attempt = session()
+    assert {^attempt, []} = SpeechToTextSession.accept_samples(attempt, 0, @observed_at)
+    assert {_, []} = SpeechToTextSession.finish(attempt, :failed, @observed_at)
+  end
+
   test "window delivery is idempotent and cannot revive an ended allocation" do
     {session, [_, measured]} =
       SpeechToTextSession.observe_window(session(), 4, 400, "id", @observed_at)

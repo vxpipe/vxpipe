@@ -90,6 +90,21 @@ cannot meet this guarantee for a 30-second clip.
   expiry during startup and cancellation during a blocked input call.
   Keep the combined text within 64 segments and 65,536 bytes including
   separators.
+- For agent playback, count only the mono samples the recognizer accepts.
+  The usage report records `submitted_audio_samples` once per attempt in
+  `samples`, even if recognition is then cancelled. For example, two seconds
+  at 16 kHz gives 32,000 samples. Keep provider-reported millisecond windows
+  and charges separate. A refused chunk contributes nothing until accepted.
+  Report the cumulative accepted count for each attempt. Repeating the same
+  total is safe. Record the count at the selected rate. Calls can use
+  different rates, so never infer a billable duration from this total.
+
+Migrate the database and upgrade all readers before starting any writer that
+records samples. Older readers reject this unit. Once a sample
+measurement exists in a call fact, usage observation or amount, the migration
+refuses to roll back. Keep a reader that understands `samples` for these calls.
+Before a downgrade, stop sample writers and drain queued writes. Keep those
+writers stopped until you restore support for samples.
 
 ## Serve an existing model through another provider
 

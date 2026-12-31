@@ -30,7 +30,8 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
     :terminal?,
     :finalized_turns
   ]
-  defstruct @enforce_keys ++ [request_id_conflict?: false, last_window_sequence: -1]
+  defstruct @enforce_keys ++
+              [request_id_conflict?: false, last_window_sequence: -1, submitted_samples: 0]
 
   @type t :: %__MODULE__{
           identity: map(),
@@ -42,6 +43,7 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
           provider_evidence?: boolean(),
           request_id_conflict?: boolean(),
           last_window_sequence: integer(),
+          submitted_samples: non_neg_integer(),
           started_at: DateTime.t() | nil,
           started_source_sequence: non_neg_integer() | nil,
           start_emitted?: boolean(),
@@ -92,6 +94,28 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
   end
 
   def accept_input(%__MODULE__{} = session, %DateTime{}), do: {session, []}
+
+  @doc "Record the cumulative count of accepted, unpadded mono samples for this attempt."
+  def accept_samples(
+        %__MODULE__{submitted_samples: previous} = session,
+        count,
+        %DateTime{} = observed_at
+      ) do
+    case submitted_total(session.terminal?, previous, count) do
+      ^previous ->
+        {session, []}
+
+      total ->
+        {session, started} = accept_input(session, observed_at)
+        {%{session | submitted_samples: total}, started}
+    end
+  end
+
+  @doc false
+  def submitted_total(false, previous, count) when is_integer(count) and count > previous,
+    do: count
+
+  def submitted_total(_, previous, _), do: previous
 
   def observe_window(%__MODULE__{terminal?: false} = session, sequence, ms, id, observed_at)
       when is_integer(sequence) and sequence > session.last_window_sequence and is_integer(ms) and
@@ -156,7 +180,10 @@ defmodule Vxpipe.CallEngine.Usage.SpeechToTextSession do
       when outcome in [:succeeded, :failed, :cancelled] and is_struct(observed_at, DateTime) do
     {session, started} = emit_start(session)
     session = %{session | terminal?: true}
-    {session, started ++ SpeechToTextProjection.terminal(session, outcome, observed_at)}
+    samples = SpeechToTextProjection.submitted_samples(session, observed_at)
+
+    {session,
+     started ++ samples ++ SpeechToTextProjection.terminal(session, outcome, observed_at)}
   end
 
   def finish(%__MODULE__{terminal?: false} = session, outcome, %DateTime{})
