@@ -121,10 +121,22 @@ defmodule Vxpipe.CallEngine.Speech.LLMReply do
 
   @spec interrupt(t(), reference()) :: result()
   def interrupt(%{reply: reply, phase: phase} = state, reply)
-      when phase in [:open, :fixed, :finished],
+      when phase in [:open, :fixed, :finished, :awaiting_playback],
       do: {:ok, %{state | phase: :cancelled}, {:cancel, reply}}
 
   def interrupt(_, _), do: :ignored
+
+  @doc "Settle an independent transcript or gap for exactly this reply."
+  @spec recognized(t(), reference(), String.t() | nil) :: result()
+  def recognized(%{reply: reply, receipt: nil} = state, reply, text) when is_reference(reply) do
+    # Stop accepting new text, but let the room interrupt a still-streaming
+    # inference before reporting the terminal playback observation.
+    words = if valid_text?(text), do: text
+    phase = if state.phase in [:open, :fixed], do: :awaiting_playback, else: state.phase
+    settle(%{state | receipt: {:recognized, words}, phase: phase})
+  end
+
+  def recognized(_, _, _), do: :ignored
 
   @spec receipt(t(), reference(), atom(), String.t(), non_neg_integer()) :: result()
   def receipt(%{reply: reply, receipt: nil} = state, reply, status, prefix, end_ms)
@@ -149,11 +161,22 @@ defmodule Vxpipe.CallEngine.Speech.LLMReply do
 
   def played(_, _, _), do: :ignored
 
+  @doc false
+  def heard(ms, words) when is_integer(ms) and ms > 0, do: words
+  def heard(_, _), do: nil
+
+  defp settle(%{receipt: {:recognized, words}, played: ms} = state) when is_integer(ms),
+    do: complete(state, heard(ms, words))
+
   defp settle(%{receipt: {prefix, end_ms}, played: ms} = state) when is_integer(ms) do
     heard = if end_ms > 0 and ms >= end_ms and prefix != "", do: prefix
-    next = %{new(state.generation) | turns: state.turns}
-    {:ok, next, {:settle, state.reply, heard}}
+    complete(state, heard)
   end
 
   defp settle(state), do: {:ok, state, :waiting}
+
+  defp complete(state, words) do
+    next = %{new(state.generation) | turns: state.turns}
+    {:ok, next, {:settle, state.reply, words}}
+  end
 end

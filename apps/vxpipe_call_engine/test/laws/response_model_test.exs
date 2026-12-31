@@ -42,6 +42,13 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(legacy(), expects: AgentTranscription.valid_source?(nil, false, false))
   end
 
+  # Only the selected, authorized output recognizer can offer validated text.
+  laws "a played clip can contribute words and an unavailable clip cannot" do
+    law(heard(), expects: LLMReply.heard(20, "Heard.") == "Heard.")
+    law(silent(), expects: is_nil(LLMReply.heard(0, "Generated.")))
+    law(gap(), expects: is_nil(LLMReply.heard(20, nil)))
+  end
+
   # The presenter receives a matching participant from a validated call.
   laws "inspection discloses only complete speaker labels" do
     law(label_native(), expects: TranscriptSources.inspection_pair(:sts, :sts) == {:sts, :sts})
@@ -95,6 +102,7 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(old(), expects: not LLMReply.writable?(false, :open, :speaker))
     law(tool(), expects: not LLMReply.writable?(true, :open, :tool))
     law(cancelled(), expects: not LLMReply.writable?(true, :cancelled, :speaker))
+    law(early_evidence(), expects: not LLMReply.writable?(true, :awaiting_playback, :speaker))
     law(sent(), expects: not LLMReply.writable?(true, :finished, :speaker))
   end
 end
