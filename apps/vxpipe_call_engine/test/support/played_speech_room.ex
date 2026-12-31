@@ -34,11 +34,71 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     {provider, wire, attempt}
   end
 
+  def agent_hangup(ctx) do
+    state = :sys.get_state(ctx.authority)
+    command = state.speech_reply.command
+
+    context = %{
+      hangup_context(ctx, :caller)
+      | attachment: command.attachment,
+        activation_id: state.text_capability.activation_id,
+        command_id: command.id,
+        correlation_id: command.correlation_id
+    }
+
+    {:vxpipe_platform_effect, GenServer.whereis(state.text_capability.pid), context, :hangup}
+  end
+
+  def hangup_context(ctx, origin) do
+    human = ctx.command.participant_id
+
+    %CallEngine.Tool.Context{
+      tenant_id: ctx.plan.tenant_id,
+      room_id: ctx.plan.room_id,
+      incarnation_id: ctx.opened.incarnation_id,
+      agent_participant_id: ctx.agent.participant_id,
+      source_participant_id: human,
+      connection_id: ctx.command.connection_id,
+      command_id: "hangup",
+      correlation_id: "tool",
+      request_origin: origin
+    }
+  end
+
+  def hangup(ctx) do
+    state = :sys.get_state(ctx.authority)
+    source = state.speech_to_speech_capability
+    snapshot = CallEngine.MediaPolicy.Authority.snapshot(state.media_policy_authority)
+    human = ctx.command.participant_id
+
+    evidence = %{
+      identity: source.input_handle.identity,
+      epoch: source.input_epoch,
+      audio_interval: CallEngine.MediaPolicy.Snapshot.interval(snapshot, :audio_input, human)
+    }
+
+    context = hangup_context(ctx, :sts)
+    scope = %{source: source, evidence: evidence, context: context}
+
+    assert CallEngine.RoomAuthority.SpeechToSpeech.Tools.platform_effect_current?(
+             state,
+             ctx.capability,
+             scope
+           )
+
+    send(ctx.authority, {:vxpipe_sts_platform_effect, ctx.capability, scope, :hangup})
+    :sys.get_state(ctx.authority).sts_hangup.timer
+  end
+
   def answer_and_play(ctx), do: play_queued(ctx, queue_reply(ctx))
 
   def queue_reply(ctx) do
     ask(ctx, 0, "Say hello?")
     assert_receive {:test_agent_runtime_stream, model, _}, 2_000
+    reply(ctx, model)
+  end
+
+  def reply(ctx, model) do
     CallEngine.TestFishLiveRoom.answer(model, "Hello world.")
     provider = ctx.provider
     assert_receive {:alternate_reply, ^provider, origin, {:speak, reply, "Hello world."}}, 2_000
@@ -187,7 +247,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     }
 
     input =
-      if mode == :agent do
+      if mode in [:agent, :tool] do
         put_in(input, [:defaults, :capabilities], %{
           llm: %{provider: "fixture", model: "echo"},
           speech_to_speech: %{provider: "google", model: "test-assisted-input"}
@@ -221,6 +281,19 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
         input
       end
 
+    input =
+      if mode == :tool do
+        put_in(input, [:participants, "assistant", :tools], %{
+          "submitted_host_tool" => %{
+            type: "host",
+            tool: "submitted_host_tool",
+            conversation_mode: "blocking"
+          }
+        })
+      else
+        input
+      end
+
     assert {:ok, flow} = Flow.new(input, resource_id: "flow", revision: 1)
 
     assert {:ok, invocation} =
@@ -230,7 +303,10 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
              )
 
     assert {:ok, plan} =
-             FlowCompiler.compile(flow, invocation, %{host_tools: %{}},
+             FlowCompiler.compile(
+               flow,
+               invocation,
+               %{host_tools: %{"submitted_host_tool" => CallEngine.TestSubmittedHostTool}},
                transcript_policy: :agent_output
              )
 

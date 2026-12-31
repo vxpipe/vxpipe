@@ -12,7 +12,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
     TurnState
   }
 
-  alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Evidence
+  alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.{Evidence, HangupSource}
   alias Vxpipe.CallEngine.Speech.LLMReply
 
   @derive {Inspect, only: [:sequence]}
@@ -87,7 +87,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
         )
 
       if Map.has_key?(state.agent_turns, {connection_id, turn.correlation_id, turn.command_id}),
-        do: state,
+        do: HangupSource.caller(state, turn),
         else: release_unspoken(state, reply)
     else
       {:error, _} -> unavailable(state)
@@ -428,10 +428,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
     end
   end
 
-  defp authorized?(state, owner, %{source: :human_stt} = evidence),
+  def authorized?(state, owner, %{source: :human_stt} = evidence),
     do: CallerTranscript.authorized_final?(state, owner, evidence)
 
-  defp authorized?(state, owner, %{source: :sts} = evidence),
+  def authorized?(state, owner, %{source: :sts} = evidence),
     do:
       Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.CallerTurns.authorized_final?(
         state,

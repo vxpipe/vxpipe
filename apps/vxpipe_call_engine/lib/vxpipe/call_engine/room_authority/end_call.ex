@@ -14,6 +14,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.EndCall do
     UsageObservations
   }
 
+  alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.HangupSource
   alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Tools, as: STSTools
   alias Vxpipe.CallEngine.Tool.Context
 
@@ -64,15 +65,37 @@ defmodule Vxpipe.CallEngine.RoomAuthority.EndCall do
       not is_nil(state.sts_hangup) ->
         {:noreply, state}
 
-      map_size(state.sts_turns) == 0 ->
-        tool_hangup(capability, scope.context, state)
-
       true ->
-        timer = :erlang.start_timer(@playback_limit_ms, self(), :sts_hangup)
-        turns = Map.new(state.sts_turns, fn {id, turn} -> {id, turn.source_sequence} end)
-        pending = %{timer: timer, capability: capability, scope: scope, turns: turns}
-        {:noreply, %{state | sts_hangup: pending}}
+        wait_for_speech(capability, scope, state)
     end
+  end
+
+  defp wait_for_speech(capability, scope, state) do
+    turns = unfinished(state)
+    reply = pending_reply(state)
+
+    if MapSet.size(turns) == 0 and is_nil(reply) do
+      finish_authorized(capability, scope.context, state)
+    else
+      timer = :erlang.start_timer(@playback_limit_ms, self(), :sts_hangup)
+      pending = %{timer: timer, capability: capability, scope: scope, turns: turns, reply: reply}
+      {:noreply, %{state | sts_hangup: pending}}
+    end
+  end
+
+  # A retiring output can hand its exact sequence to a finite clip. It
+  # keeps the original timer and cannot authorize a later output to wait.
+  defp pending_reply(%{speech_reply: %{command: command, ref: ref}})
+       when not is_nil(command), do: ref
+
+  defp pending_reply(_), do: nil
+
+  defp unfinished(state) do
+    turns = MapSet.new(state.sts_turns, fn {id, turn} -> {id, turn.source_sequence} end)
+
+    Enum.reduce(state.agent_clips, turns, fn entry, set ->
+      MapSet.put(set, {entry.turn.provider_turn, entry.turn.source_sequence})
+    end)
   end
 
   @doc false
@@ -82,7 +105,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.EndCall do
   defp discard_retired_hangup(%{sts_hangup: nil} = state), do: state
 
   defp discard_retired_hangup(%{sts_hangup: pending} = state) do
-    if STSTools.platform_effect_current?(state, pending.capability, pending.scope) do
+    if effect_current?(state, pending.capability, pending.scope) do
       state
     else
       Process.cancel_timer(pending.timer)
@@ -93,12 +116,18 @@ defmodule Vxpipe.CallEngine.RoomAuthority.EndCall do
   def settle_sts_hangup(%{sts_hangup: nil} = state), do: {:noreply, state}
 
   def settle_sts_hangup(state) do
-    playing? =
-      Enum.any?(state.sts_hangup.turns, fn {id, sequence} ->
-        protected_turn?(Map.get(state.sts_turns, id), sequence)
-      end)
+    reply = state.sts_hangup.reply
 
-    unless playing? do
+    waiting? =
+      (is_reference(reply) and pending_reply(state) == reply) or
+        Enum.any?(state.sts_hangup.turns, fn {id, sequence} ->
+          protected_turn?(Map.get(state.sts_turns, id), sequence) or
+            Enum.any?(state.agent_clips, fn %{turn: turn} ->
+              turn.provider_turn == id and protected_turn?(turn, sequence)
+            end)
+        end)
+
+    if not waiting? do
       Process.cancel_timer(state.sts_hangup.timer)
       expire_sts_hangup(state.sts_hangup.timer, state)
     else
@@ -112,8 +141,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.EndCall do
       ) do
     state = %{state | sts_hangup: nil}
 
-    if STSTools.platform_effect_current?(state, pid, scope),
-      do: tool_hangup(pid, scope.context, state),
+    if effect_current?(state, pid, scope),
+      do: finish_authorized(pid, scope.context, state),
       else: {:noreply, state}
   end
 
@@ -122,7 +151,36 @@ defmodule Vxpipe.CallEngine.RoomAuthority.EndCall do
   def tool_hangup(_capability, _context, %{action_announcement: pending} = state)
       when not is_nil(pending), do: {:noreply, state}
 
-  def tool_hangup(capability, context, state) do
+  def tool_hangup(
+        capability,
+        context,
+        %{speech_to_speech_runtime: %{reply_source: :agent, agent_transcription: binding}} = state
+      )
+      when not is_nil(binding) do
+    state = discard_retired_hangup(state)
+    scope = %{context: context, coordinator_source: state.sts_hangup_source}
+
+    if is_nil(state.sts_hangup) and effect_current?(state, capability, scope) do
+      wait_for_speech(capability, scope, state)
+    else
+      {:noreply, state}
+    end
+  end
+
+  def tool_hangup(capability, context, state), do: finish_authorized(capability, context, state)
+
+  defp effect_current?(state, pid, %{coordinator_source: source, context: context}) do
+    HangupSource.current?(state, context, source) and TextCapability.current?(state, pid) and
+      authorize(pid, context, state) == :ok
+  end
+
+  defp effect_current?(state, pid, scope),
+    do: STSTools.platform_effect_current?(state, pid, scope)
+
+  defp finish_authorized(_capability, _context, %{action_announcement: pending} = state)
+       when not is_nil(pending), do: {:noreply, state}
+
+  defp finish_authorized(capability, context, state) do
     case authorize(capability, context, state) do
       :ok ->
         {:stop, {:shutdown, :agent_hangup}, complete(state, :agent_hangup)}

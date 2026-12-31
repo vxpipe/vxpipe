@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.TurnState do
   @moduledoc false
 
   alias Vxpipe.CallEngine.Command.{ContinueAgent, SendText}
+  alias Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.HangupSource
   alias Vxpipe.CallEngine.RoomAuthority.State
   alias Vxpipe.CallEngine.TextToSpeechRequest
   alias Vxpipe.CallEngine.Tool.Context
@@ -21,7 +22,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.TurnState do
       pending_speech: 0
     }
 
-    state = clear_recent(state, command.connection_id)
+    state = state |> clear_recent(command.connection_id) |> HangupSource.record(command)
     %{state | agent_turns: Map.put(state.agent_turns, key(command), turn)}
   end
 
