@@ -96,6 +96,39 @@ defmodule Vxpipe.Persistence.PublishedAdmissionTest do
     assert {:ok, _} = CallStore.claim_call(Repo, prepared, fn -> {:ok, :authorized} end)
   end
 
+  test "a rejected publication leaves the previous route and caller policy usable", c do
+    [route] = c.legacy.routes
+    id = c.legacy.flow_id
+
+    incomplete =
+      source(false)
+      |> update_in([:defaults, :capabilities], &Map.delete(&1, :speech_to_text))
+      |> put_in([:participants, "assistant", :transfers], ["billing"])
+      |> put_in([:participants, "billing"], %{
+        type: "agent",
+        model_type: "llm",
+        prompt: "Help with billing.",
+        capabilities: %{text_to_speech: %{provider: "morse_code", model: "morse"}}
+      })
+
+    assert {:ok, %{revision: 2, validation_errors: [issue]}} =
+             Calls.save_flow(c.tenant, incomplete, Keyword.put(c.options, :flow_id, id))
+
+    assert %{
+             "code" => "missing_model_selection",
+             "details" => %{"path" => ~w(defaults capabilities speech_to_text)}
+           } = issue
+
+    assert {:error, {:flow_not_publishable, [^issue]}} =
+             Calls.publish_flow(c.tenant, id, 2, c.options)
+
+    assert {:ok, call, _} = Calls.prepare_call(c.actor, route.key, %{}, c.options)
+    assert call.flow_revision == 1
+    assert call.flow_publication_version == 1
+    assert is_nil(call.plan.transcript_policy)
+    assert is_nil(call.plan.transcript_sources)
+  end
+
   test "published calls retain their original source and a private preview follows the new policy",
        c do
     [route] = c.legacy.routes
