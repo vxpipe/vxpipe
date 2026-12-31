@@ -427,6 +427,22 @@ export const ReviewCostAnalysis: Story = {
     await expect(review.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Scheduling, Support");
   },
 };
+
+async function checkPricePairs(canvas: HTMLElement) {
+  const page = within(canvas);
+  const periods = page.getAllByRole("term");
+  const prices = page.getAllByRole("definition");
+  await expect(prices).toHaveLength(periods.length);
+  for (const [i, period] of periods.entries()) {
+    const label = period.getBoundingClientRect();
+    const price = prices[i].getBoundingClientRect();
+    await expect(price.top).toBeCloseTo(label.top, 0);
+    await expect(price.left).toBeGreaterThan(label.right);
+    await expect(price.left - label.right).toBeLessThanOrEqual(18);
+  }
+  await expect(canvas.scrollWidth).toBeLessThanOrEqual(canvas.clientWidth);
+}
+
 export const ReviewPeakPrices: Story = {
   ...reviewStory("peak"),
   play: async ({ canvasElement }) => {
@@ -434,9 +450,12 @@ export const ReviewPeakPrices: Story = {
     const row = await page.findByRole("row", { name: /DeepSeek/ });
     await expect(page.getByText("$0.19 - $0.25/min")).toBeVisible();
     await expect(page.getByText("Lower when Billing speaks most, higher when Scheduling does.")).toBeVisible();
+    await expect(page.getByText("Off-peak rate")).toBeVisible();
+    await expect(page.getByText("Peak rate")).toBeVisible();
     await expect(row).toHaveTextContent("$0.30 in · $1.20 out");
     await expect(row).toHaveTextContent("Mon–Fri 01:00–04:00 and 06:00–10:00 UTC");
     await expect(row).toHaveTextContent("Except public holidays in China");
+    await checkPricePairs(canvasElement);
   },
 };
 export const ReviewDatedPrices: Story = {
@@ -445,6 +464,7 @@ export const ReviewDatedPrices: Story = {
     const page = within(canvasElement);
     await expect(await page.findByRole("row", { name: /Gemini/ })).toHaveTextContent("Before Jan 1, 2027");
     await expect(page.getByRole("row", { name: /Jev/ })).toHaveTextContent("From Jan 1, 2027");
+    await checkPricePairs(canvasElement);
   },
 };
 export const ReviewEffectivePrices: Story = {
@@ -461,6 +481,7 @@ export const ReviewMonthlyPrices: Story = {
   ...reviewStory("monthly"),
   play: async ({ canvasElement }) => {
     await expect(await within(canvasElement).findByText(/1st and 15th of each month/)).toBeVisible();
+    await checkPricePairs(canvasElement);
   },
 };
 export const ReviewVariablePrices: Story = {

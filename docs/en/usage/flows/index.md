@@ -118,7 +118,7 @@ For language and Decisions models, check the **Price (USD)** column for
 changes by time or date. Each row pairs the input and output prices for
 one million tokens. All times and date changes use UTC.
 
-- **Peak** and **Off-peak** show the two rates. For example, a weekday peak
+- **Off-peak rate** and **Peak rate** show the two prices. A weekday peak
   might run from 01:00 to 04:00 and 06:00 to 10:00, except on public holidays
   in China. The estimate includes minutes at both rates.
 - **Before** and **From** show an upcoming change. The estimate uses today’s

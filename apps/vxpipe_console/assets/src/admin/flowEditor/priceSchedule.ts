@@ -56,7 +56,7 @@ export function scheduleDetails(period: PricePeriod, base: string, other: string
     };
   }
   return {
-    lines: [line(peak ? "Off-peak" : "Standard", base), line(peak ? "Peak" : "Scheduled", other)],
+    lines: [line(peak ? "Off-peak rate" : "Standard", base), line(peak ? "Peak rate" : "Scheduled", other)],
     timing: recurringTime(period, peak),
   };
 }

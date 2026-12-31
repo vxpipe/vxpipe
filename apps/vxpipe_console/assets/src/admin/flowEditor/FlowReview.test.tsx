@@ -53,8 +53,8 @@ test("shows both token prices with the weekday windows and holiday exception", (
   expect(screen.getByText("Lower when Billing speaks most, higher when Scheduling does.")).toBeVisible();
   const row = screen.getByRole("row", { name: /DeepSeek/ });
   expect(row).toHaveTextContent("Billing, Support");
-  expect(row).toHaveTextContent(/Off-peak\s*\$0.15 in · \$0.60 out/);
-  expect(row).toHaveTextContent(/Peak\s*\$0.30 in · \$1.20 out/);
+  expect(row).toHaveTextContent(/Off-peak rate\s*\$0.15 in · \$0.60 out/);
+  expect(row).toHaveTextContent(/Peak rate\s*\$0.30 in · \$1.20 out/);
   expect(row).toHaveTextContent(/per 1M tokens/i);
   expect(row).toHaveTextContent("Peak hours · Mon–Fri 01:00–04:00 and 06:00–10:00 UTC");
   expect(row).toHaveTextContent("Except public holidays in China");
@@ -97,6 +97,7 @@ test("after a price change, only current rates remain in the table and explanati
 
 test("a recurring day of the month reads as a schedule, not a calendar date", () => {
   render(<Example scenario="monthly" />);
+  expect(screen.getAllByRole("term").map(term => term.textContent)).toEqual(["Off-peak rate", "Peak rate"]);
   expect(screen.getByRole("row", { name: /Gemini/ })).toHaveTextContent("1st and 15th of each month");
   expect(screen.getByRole("row", { name: /Gemini/ })).toHaveTextContent("UTC");
 });
