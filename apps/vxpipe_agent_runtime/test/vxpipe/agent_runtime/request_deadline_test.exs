@@ -30,18 +30,34 @@ defmodule Vxpipe.AgentRuntime.RequestDeadlineTest do
 
   test "defers an expired deadline until a submitted tool exchange commits" do
     descriptor = tool_descriptor({:await_release, {:accepted, :non_blocking}})
-    session = start_session([descriptor], request_timeout_ms: 500)
-    caller = request(session, "Check my balance", "req_timeout_tool_1")
+    session = start_session([descriptor], [])
+    # Receive the reply directly so the session state barrier also orders any premature reply.
+    request =
+      :gen_server.send_request(
+        session,
+        {:request, :caller, "Check my balance", %{request_id: "req_timeout_tool_1"}}
+      )
+
     release_pending_context("req_timeout_tool_1")
 
     assert_receive {:model_provider_process, provider, _request}
     reply_with_tool(provider)
     assert_receive {:tool_submitted, executor, :balance, _arguments, _context, "tool_call_1"}
 
-    assert Task.yield(caller, 750) == nil
+    # Deliver the deadline only after the executor has entered the submission barrier.
+    %{active_token: token, request_timer: timer} = :sys.get_state(session)
+    assert is_reference(token)
+    assert is_integer(Process.cancel_timer(timer))
+    send(session, {:agent_runtime_request_timeout, token})
+
+    assert %{submission_phase: :submitting, termination_reason: :request_timeout} =
+             :sys.get_state(session)
+
+    assert :timeout = :gen_server.wait_response(request, 0)
     send(executor, :release_submission)
 
-    assert {:ok, %Result{status: :failed, reason: :request_timeout}} = Task.await(caller)
+    assert {:reply, {:ok, %Result{status: :failed, reason: :request_timeout}}} =
+             :gen_server.wait_response(request, 5_000)
 
     next_caller = request(session, "What are the card rules?", "req_timeout_tool_2")
     release_pending_context("req_timeout_tool_2")

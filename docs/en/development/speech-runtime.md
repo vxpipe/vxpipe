@@ -18,6 +18,13 @@ Each participant has a `ParticipantCapabilitySupervisor` beneath its
 participant stops those trees. A speech worker failure does not by itself
 restart the participant.
 
+If a bound speech provider explicitly rejects initialization, the session
+closes with `:initialization_failed` even if its supervisor stops immediately.
+Startup ends when the speech channel confirms that the provider started.
+A queued event alone cannot establish that. After confirmation, the same
+exit reason counts as a session failure. The session owner receives only
+one close notification.
+
 Delayed starts and cancellations carry the participant generation that
 authorized them. A new attachment also gets its own token, even when the
 subscriber reconnects with the same ID. The [Call Engine laws](testing.md#formal-verification)

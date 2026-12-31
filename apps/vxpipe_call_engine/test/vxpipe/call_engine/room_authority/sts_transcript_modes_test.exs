@@ -636,9 +636,25 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
     )
 
     push_selected_stt(%{ctx | pcm: binary_part(ctx.pcm, 0, 6_400)})
-    assert_receive {:vxpipe_event, %ParticipantTurnStarted{}}, 2_000
+
+    assert_receive {:vxpipe_event,
+                    %ParticipantTurnStarted{connection_id: ^id, correlation_id: turn_id}},
+                   2_000
+
+    # The first partial can follow the onset. Settle this turn before replaying stale events.
+    assert_receive {:vxpipe_event,
+                    %ParticipantTranscription{
+                      connection_id: ^id,
+                      correlation_id: ^turn_id,
+                      text: "H",
+                      final: false
+                    }},
+                   2_000
+
     fresh = :sys.get_state(ctx.authority).connections[id].speech_to_text.turn
+    assert fresh.id == turn_id
     assert fresh.allocation_generation == generation
+    assert fresh.last_text == "H"
 
     send(
       ctx.authority,

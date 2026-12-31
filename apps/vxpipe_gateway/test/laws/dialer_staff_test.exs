@@ -13,6 +13,19 @@ defmodule Vxpipe.Gateway.DialerStaffLawsTest do
     law(unmetered(), expects: not Staff.dispatch?(true, true, false))
   end
 
+  # A dispatched private leg has reached expiry without a terminal event.
+  # The atom stands for the single observer. OutgoingLegTest checks the
+  # actual worker identity and termination under the supervised task.
+  laws "a cutoff preserves the queued hangup without starting a second one" do
+    law(queued(ref, drained, accepted),
+      expects: Staff.cutoff_end({:observer, ref}, drained, accepted) == {:finish, :observer}
+    )
+
+    law(idle(), expects: Staff.cutoff_end(nil, true, false) == :send)
+    law(accepted(), expects: Staff.cutoff_end(nil, true, true) == :skip)
+    law(uncertain(accepted), expects: Staff.cutoff_end(nil, false, accepted) == :skip)
+  end
+
   # The room PID and server deadline come from the admitted private leg.
   # The carrier control process can still be awaiting terminal evidence.
   laws "a surviving staff leg grants no media after room exit or the cutoff" do
