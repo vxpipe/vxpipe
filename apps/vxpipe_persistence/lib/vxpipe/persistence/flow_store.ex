@@ -9,7 +9,7 @@ defmodule Vxpipe.Persistence.FlowStore do
   alias Ecto.Multi
   alias Vxpipe.Calls.FlowVoiceSummaries
   alias Vxpipe.Persistence.FlowRevisionRecord
-  alias Vxpipe.Persistence.Schema.{Flow, Tenant}
+  alias Vxpipe.Persistence.Schema.{Flow, FlowPublication, Tenant}
   alias Vxpipe.Persistence.Schema.FlowRevision, as: StoredRevision
   alias Vxpipe.Persistence.Schema.FlowVoiceSummary, as: StoredVoiceSummary
   alias Vxpipe.Persistence.Schema.ParticipantRoute, as: StoredRoute
@@ -454,14 +454,7 @@ defmodule Vxpipe.Persistence.FlowStore do
       DataDestinationRetirement.reconcile(repo, flow.tenant_id)
     end)
     |> Multi.run(:publication, fn repo, %{flow: flow} ->
-      repo.insert(%Vxpipe.Persistence.Schema.FlowPublication{
-        flow_id: flow.id,
-        flow_revision_id: revision.id,
-        version: flow.published_version,
-        transcript_policy: pins.transcript_policy,
-        transcript_sources: pins.transcript_sources,
-        published_at: published_at
-      })
+      repo.insert(FlowPublication.for_flow(flow, pins))
     end)
   end
 
