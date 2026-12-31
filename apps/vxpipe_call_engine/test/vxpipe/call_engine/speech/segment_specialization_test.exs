@@ -4,12 +4,15 @@ defmodule Vxpipe.CallEngine.Speech.SegmentSpecializationTest do
 
   alias Vxpipe.CallEngine.Speech.{
     CapabilityTree,
+    Channel,
     CompleteSegmentProtocol,
+    Event,
     MultiSegmentProtocol,
     RecognitionFixture,
     SegmentProtocol,
     SegmentSTT,
     Session,
+    SessionTree,
     STTOffering
   }
 
@@ -60,14 +63,33 @@ defmodule Vxpipe.CallEngine.Speech.SegmentSpecializationTest do
   end
 
   test "an initialization failure closes once without trying the host default" do
+    assert_startup_rejection(:concurrent)
+  end
+
+  test "the initializer can report rejection before the channel resumes" do
+    assert_startup_rejection(:initializer_first)
+  end
+
+  test "the channel can report rejection before the initializer resumes" do
+    assert_startup_rejection(:reject)
+  end
+
+  test "an event queued before startup cannot delay an explicit rejection" do
+    assert_startup_rejection(:queued)
+  end
+
+  test "a provider must survive until the channel confirms startup" do
+    assert_startup_rejection(:before_confirmation)
+  end
+
+  test "a provider exit after startup still reports a session failure" do
     tree = start_supervised!({CapabilityTree, owner: self()})
     assert {:ok, [_, multi]} = SegmentSTT.offerings()
-    {session, wire, first} = connect(tree, multi, ["es", "en"], __MODULE__)
-    assert first == %{"model" => "multi", "language" => "es"}
-    assert_receive {:test_stt_transport_closed, ^wire}, 2_000
-    assert_receive {:vxpipe_speech_closed, ^session, :initialization_failed}, 2_000
-    refute_received {:test_stt_control, _, _}
-    refute_received {:test_stt_transport_started, _, _}
+    {session, _wire, _first} = connect(tree, multi, ["es", "en"])
+    assert_receive {:vxpipe_speech, %{session: ^session, kind: :ready} = ready}, 2_000
+    assert :ok = Session.ack(session, ready)
+    Process.exit(Session.provider(session), :initialization_failed)
+    assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 2_000
   end
 
   test "automatic-only Multi has no hint control or outgoing language" do
@@ -126,6 +148,89 @@ defmodule Vxpipe.CallEngine.Speech.SegmentSpecializationTest do
     assert_receive {:test_stt_transport_closed, ^wire}, 2_000
   end
 
+  defp assert_startup_rejection(mode) do
+    tree = start_supervised!({CapabilityTree, owner: self()})
+    assert {:ok, [_, multi]} = SegmentSTT.offerings()
+    {session, wire, first} = connect(tree, multi, ["es", "en"], __MODULE__)
+    assert first == %{"model" => "multi", "language" => "es"}
+
+    released = watch_release(session)
+
+    during_startup(mode, session, fn failure ->
+      reject_provider(failure, session, wire)
+      assert_receive {:vxpipe_speech_closed, ^session, :initialization_failed}, 2_000
+    end)
+
+    assert_receive ^released, 2_000
+    refute_received {:vxpipe_speech_closed, ^session, _}
+    refute_received {:vxpipe_speech, %{session: ^session}}
+    refute_received {:test_stt_control, _, _}
+    refute_received {:test_stt_transport_started, _, _}
+  end
+
+  # The scope must process its own tree monitor before we check for a duplicate close.
+  defp watch_release(session) do
+    parent = self()
+    generation = session.generation
+    released = make_ref()
+
+    observe = fn
+      ^released, {:noreply, %{entries: entries}}, _ when not is_map_key(entries, generation) ->
+        send(parent, released)
+        :done
+
+      token, _, _ ->
+        token
+    end
+
+    :ok = :sys.install(session.scope.control, {observe, released})
+    released
+  end
+
+  defp during_startup(:concurrent, _session, reject), do: reject.(:reject)
+
+  defp during_startup(:initializer_first, session, reject) do
+    channel = Channel.address(session)
+    :ok = :sys.suspend(channel)
+
+    try do
+      reject.(:reject)
+    after
+      :sys.resume(channel)
+    end
+  end
+
+  defp during_startup(mode, session, reject) do
+    # Let the channel see provider death before start_child returns to the initializer.
+    [initializer] = Task.Supervisor.children(SessionTree.commands(session))
+    true = :erlang.suspend_process(initializer)
+
+    try do
+      reject.(mode)
+    after
+      try do
+        :erlang.resume_process(initializer)
+      rescue
+        ArgumentError -> :ok
+      end
+    end
+  end
+
+  defp reject_provider(:before_confirmation, session, _wire) do
+    provider = Session.provider(session)
+    send(provider, :accept)
+    # The supervisor has accepted the child but Channel.started/2 has yet to run.
+    assert [{_, ^provider, _, _}] =
+             DynamicSupervisor.which_children(SessionTree.providers(session))
+
+    Process.exit(provider, :initialization_failed)
+  end
+
+  defp reject_provider(mode, session, wire) do
+    send(Session.provider(session), {mode, Channel.address(session)})
+    assert_receive {:test_stt_transport_closed, ^wire}, 2_000
+  end
+
   defp wire do
     {:ok,
      start_supervised!(
@@ -164,6 +269,19 @@ defmodule Vxpipe.CallEngine.Speech.SegmentSpecializationTest do
 
   def begin_stream(wire, payload) do
     :ok = Wire.begin_stream(wire, payload)
-    {:error, :rejected}
+
+    receive do
+      :accept ->
+        :ok
+
+      {:reject, _channel} ->
+        {:error, :rejected}
+
+      {:queued, channel} ->
+        :ok = Event.emit(channel, :recognition_window, audio_duration_ms: 20)
+        {:error, :rejected}
+    after
+      5_000 -> exit(:rejection_not_requested)
+    end
   end
 end

@@ -134,6 +134,16 @@ defmodule Vxpipe.Gateway.TestTelephonyAdapter do
 
   @impl true
   def end_leg(options, request) do
+    if gate = Keyword.get(options, :end_gate) do
+      send(gate, {:test_telephony_end_waiting, self()})
+
+      receive do
+        :release_test_telephony_end -> :ok
+      after
+        2_000 -> raise "test did not release carrier hangup"
+      end
+    end
+
     report_owner_monitors(options, :end)
     send(observer(options), {:test_telephony_end_leg, request})
 

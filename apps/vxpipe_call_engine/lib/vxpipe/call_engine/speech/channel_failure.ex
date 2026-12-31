@@ -90,16 +90,30 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
       )
       when is_sts_shutdown(reason), do: provider_shutdown(state, reason)
 
-  def producer_down(state, _reason) do
+  def producer_down(state, reason) do
     state = %{state | producer: nil, producer_monitor: nil, producer_down?: true}
 
-    if awaiting_stt_ack?(state) or drainable_stt_failure?(state) or drainable_sts_usage?(state) do
-      {:noreply, begin_producer_failure_drain(state)}
-    else
-      retire(state.allocation)
-      {:stop, :normal, state}
+    drain? =
+      awaiting_stt_ack?(state) or drainable_stt_failure?(state) or drainable_sts_usage?(state)
+
+    case producer_exit(state.started?, reason, drain?) do
+      {:report, failure} ->
+        stop_with_reason(state, failure)
+
+      :drain ->
+        {:noreply, begin_producer_failure_drain(state)}
+
+      :retire ->
+        retire(state.allocation)
+        {:stop, :normal, state}
     end
   end
+
+  # Before Channel.started/2, queued events cannot reach the consumer. Stopping
+  # the channel also stops the initializer, so report its rejection here first.
+  def producer_exit(false, :initialization_failed, _drain?), do: {:report, :initialization_failed}
+  def producer_exit(_started?, _reason, true), do: :drain
+  def producer_exit(_started?, _reason, false), do: :retire
 
   # A provider may close before the consumer acknowledges its delivered ready event.
   # Only drain evidence already dispatched, never activate a prepared allocation.
@@ -131,10 +145,14 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
     if drainable_sts_usage?(state) do
       {:noreply, begin_producer_failure_drain(state, reason)}
     else
-      retire(state.allocation)
-      ScopeControl.failed(state.allocation, reason)
-      {:stop, :normal, state}
+      stop_with_reason(state, reason)
     end
+  end
+
+  defp stop_with_reason(state, reason) do
+    retire(state.allocation)
+    ScopeControl.failed(state.allocation, reason)
+    {:stop, :normal, state}
   end
 
   defp settle_draining_input(%{input: nil} = state), do: state

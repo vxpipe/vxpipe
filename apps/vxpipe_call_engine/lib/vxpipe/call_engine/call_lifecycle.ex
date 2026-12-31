@@ -54,6 +54,13 @@ defmodule Vxpipe.CallEngine.CallLifecycle do
     end
   end
 
+  # Let the room process a queued disconnect or input failure before the reply.
+  @spec request_ready(pid()) :: reference()
+  def request_ready(lifecycle) when is_pid(lifecycle),
+    do: :gen_server.send_request(lifecycle, :ready)
+
+  def before_readiness_deadline?(now, deadline), do: now < deadline
+
   @spec waiting(pid()) :: :ok | {:error, :unavailable}
   def waiting(lifecycle) when is_pid(lifecycle) do
     case safe_call(lifecycle, :waiting) do
@@ -190,8 +197,15 @@ defmodule Vxpipe.CallEngine.CallLifecycle do
   def handle_call({:startup_progress, _source, _blockers}, _from, state), do: {:reply, :ok, state}
 
   def handle_call(:ready, _from, %{readiness: :pending} = state) do
-    startup_stop(state, :ready)
-    {:reply, :ok, state |> cancel(:readiness) |> Map.put(:readiness, :ready)}
+    if before_readiness_deadline?(
+         System.monotonic_time(:millisecond),
+         state.readiness_deadline_ms
+       ) do
+      startup_stop(state, :ready)
+      {:reply, :ok, state |> cancel(:readiness) |> Map.put(:readiness, :ready)}
+    else
+      {:reply, {:error, :unavailable}, fire(:readiness, nil, cancel(state, :readiness))}
+    end
   end
 
   def handle_call(:ready, _from, %{readiness: :ready} = state), do: {:reply, :ok, state}

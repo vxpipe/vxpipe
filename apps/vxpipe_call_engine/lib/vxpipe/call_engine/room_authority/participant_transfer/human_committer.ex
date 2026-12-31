@@ -16,7 +16,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanCommitter do
     FirstMessage,
     ParticipantLifecycle,
     SpeechToSpeech,
-    Startup
+    Startup,
+    StartupReadiness
   }
 
   def commit_ready(pending, ready, state) do
@@ -163,9 +164,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantTransfer.HumanCommitter do
 
     state = Completion.finish(pending, Completion.result(request), state)
 
-    Enum.each(ready.receipts, fn {id, _receipt} ->
-      send(Map.fetch!(state.connections, id).pid, {:vxpipe_transfer_active, pending.attempt_id})
-    end)
+    state = StartupReadiness.staff_active(state, ready.receipts, pending.attempt_id)
 
     _ = Startup.discard_text_to_speech(preparation.text_to_speech, state)
     _ = Startup.discard_text_to_speech(source_tts, state)

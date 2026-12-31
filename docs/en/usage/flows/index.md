@@ -196,8 +196,10 @@ The usual flow and tenant duration settings apply. Vxpipe ends any remaining
 call and deletes its private data one hour after the test was created,
 including time spent connecting. For example, a test created at 12:00 and
 ended at 12:05 expires at 13:00. That deadline also applies if you're still
-talking. Deletion leaves your saved draft intact. Charges and copies held
-by external services can remain.
+talking. If a staff phone is ringing or connected, Vxpipe requests a hangup
+and clears the test call without waiting for the carrier to reply. Deletion
+leaves your saved draft intact. Charges and copies held by external services
+can remain.
 
 ## Direction and entry participant
 

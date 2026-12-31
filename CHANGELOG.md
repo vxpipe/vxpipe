@@ -53,6 +53,16 @@
 
 ### Fixed
 
+- If a [Dialer test call](docs/en/usage/flows/index.md#test-an-incoming-draft)
+  expires just as a phone hangup starts, the Dialer gives the pending
+  request up to one second to finish without sending a second one.
+- A speech provider that rejects initialization now reports
+  [a startup failure](docs/en/development/speech-runtime.md#ownership-and-startup)
+  even when its session stops immediately.
+- A call can now [finish starting](docs/en/development/call-runtime.md#readiness)
+  when its readiness confirmation takes longer than one second. The original
+  startup deadline still applies. After a keypad transfer, staff see the
+  call become active only once caller input opens.
 - A service connection keeps an API key entered as soon as the form opens.
   You can test or save it without having to enter it twice.
 - Interrupting a speech agent as playback finishes now preserves the
