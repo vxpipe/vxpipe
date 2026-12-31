@@ -834,15 +834,24 @@ defmodule Vxpipe.Gateway.HTTP.HumanOnlyWebRTCTest do
     receiver = Map.fetch!(plan.participants, plan.entry_receiver)
     monitor = Map.fetch!(plan.participants, "monitor")
 
-    caller_client = connect(issue_session(plan, room, caller.participant_id).session_id)
-    receiver_client = connect(issue_session(plan, room, receiver.participant_id).session_id)
+    # This routing check sends one packet per source. Buffer one frame for
+    # jitter to leave time for scheduling within the 300 ms mixer window.
+    endpoint = Endpoint.init(cors: [], webrtc: [audio_jitter_latency_ms: 20])
+
+    join_client = fn participant ->
+      session = issue_session(plan, room, participant.participant_id)
+      connect(session.session_id, endpoint: endpoint)
+    end
+
+    caller_client = join_client.(caller)
+    receiver_client = join_client.(receiver)
     Vxpipe.CallEngine.TestCallStartup.await_open(plan)
     refute_audio(receiver_client, 40)
 
     assert {:ok, command} = join_command(plan, monitor.participant_id, :monitor)
     assert {:ok, _participant} = CallEngine.join_participant(command)
 
-    monitor_client = connect(issue_session(plan, room, monitor.participant_id).session_id)
+    monitor_client = join_client.(monitor)
 
     :ok = send_audio(caller_client, 1, 960, 8_000)
     assert receiver_client |> await_audio(5_000) |> decodable_pcm_size() == 1_920
@@ -1102,6 +1111,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanOnlyWebRTCTest do
   end
 
   defp connect(session_id, options \\ []) do
+    endpoint = Keyword.get(options, :endpoint, @endpoint_options)
     client_id = unique_id("client")
     child_spec = Supervisor.child_spec({PeerConnection, []}, id: {PeerConnection, client_id})
     client = start_supervised!(child_spec)
@@ -1130,7 +1140,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanOnlyWebRTCTest do
         })
       )
       |> put_req_header("content-type", "application/json")
-      |> Endpoint.call(@endpoint_options)
+      |> Endpoint.call(endpoint)
 
     assert response.status == 200
 
@@ -1146,7 +1156,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanOnlyWebRTCTest do
       )
 
     assert_receive {:ex_webrtc, ^client, {:ice_candidate, %ICECandidate{} = candidate}}, 5_000
-    patch_candidate(connection_id, candidate)
+    patch_candidate(connection_id, candidate, endpoint)
     assert_receive {:ex_webrtc, ^client, {:connection_state_change, :connected}}, 5_000
 
     assert_receive {:ex_webrtc, ^client,
@@ -1161,7 +1171,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanOnlyWebRTCTest do
     }
   end
 
-  defp patch_candidate(connection_id, candidate) do
+  defp patch_candidate(connection_id, candidate, endpoint) do
     response =
       :patch
       |> conn(
@@ -1178,7 +1188,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanOnlyWebRTCTest do
         })
       )
       |> put_req_header("content-type", "application/json")
-      |> Endpoint.call(@endpoint_options)
+      |> Endpoint.call(endpoint)
 
     assert response.status == 200
   end
