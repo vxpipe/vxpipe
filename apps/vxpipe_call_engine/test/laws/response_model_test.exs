@@ -22,6 +22,7 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
   end
 
   laws "a valid plan pin outranks runtime availability for both reply owners" do
+    law(new_plan(), expects: Vxpipe.CallEngine.transcript_policy() == :selected)
     law(selected(), expects: ResponsePath.caller_source(:human_stt, :agent, true) == :human_stt)
     law(gap(), expects: ResponsePath.caller_source(:human_stt, :agent, false) == :human_stt)
     law(direct(), expects: ResponsePath.caller_source(:human_stt, :provider, false) == :human_stt)

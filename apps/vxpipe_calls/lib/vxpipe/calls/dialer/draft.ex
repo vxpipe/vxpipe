@@ -235,13 +235,7 @@ defmodule Vxpipe.Calls.Dialer.Draft do
       {bindings, plan.credential_bindings, plan.agent_protocol, plan.tenant_timezone,
        plan.data_requests}
 
-    # Preserve outstanding legacy checks byte for byte while writes are disabled.
-    stable =
-      case plan.transcript_policy do
-        nil -> fields
-        :selected -> {fields, :selected, plan.transcript_sources}
-      end
-
+    stable = {fields, plan.transcript_policy, plan.transcript_sources}
     :crypto.hash(:sha256, :erlang.term_to_binary(stable, [:deterministic]))
   end
 end

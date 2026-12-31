@@ -3,6 +3,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
 
   import Plug.Conn
   import Plug.Test
+  import Vxpipe.Gateway.TestAudioTone
 
   alias Vxpipe.AgentRuntime.TestDialogue
   alias ExRTP.Packet
@@ -127,6 +128,114 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
 
   test "a WebRTC caller speaks to the transferred speech agent through the same microphone" do
     transferred_microphone(false)
+  end
+
+  @tag :integration
+  @tag morse: true
+  test "a WebRTC caller keeps the selected recognizer across an LLM to speech transfer" do
+    billing = %{
+      type: "agent",
+      model_type: "speech_to_speech",
+      prompt: "Handle billing.",
+      first_message: %{mode: "wait_for_input"},
+      capabilities: %{
+        speech_to_speech: %{
+          provider: "morse_code",
+          model: "morse",
+          options: Map.new(Keyword.put(@morse_options, :sample_rate, 16_000))
+        }
+      },
+      tools: %{},
+      transfers: []
+    }
+
+    plan =
+      compile_plan(
+        morse: true,
+        transcript_policy: CallEngine.transcript_policy(),
+        agent_destination: true,
+        wait_sounds: nil,
+        extra_participants: %{"billing" => billing}
+      )
+
+    assert %{caller: :human_stt, outputs: %{"billing" => :sts}} = plan.transcript_sources
+
+    assert {:ok, room} =
+             CallEngine.TestCallStartup.start_call_raw(plan,
+               archive: [
+                 enabled: true,
+                 writer: {CallEngine.TestCollectingArchiveWriter, self()},
+                 maximum_pending_facts: 128,
+                 retry_delay_ms: 5,
+                 drain_timeout_ms: 1_000
+               ],
+               speech_runtime: [
+                 speech_to_speech: [
+                   providers: %{Vxpipe.Providers.MorseCode.STSSession => [enabled: true]}
+                 ]
+               ]
+             )
+
+    stop_room_on_exit(plan)
+    caller = Map.fetch!(plan.participants, "caller")
+
+    client =
+      plan
+      |> issue_session(room, caller.participant_id)
+      |> then(&connect(&1.session_id, "chat", false))
+      |> await_call_ready()
+      |> Map.put(:morse_opus, Decoder.Native.create(48_000, 1))
+
+    client = send_morse(client, "E")
+    assert_transcript(client, caller.participant_id, "E")
+    {source, _} = await_native_model_request("Route callers safely.", "E")
+    assert {:ok, reply} = ModelResponse.new(text: TestDialogue.speaker("OK"))
+    send(source, {:test_agent_runtime_response, {:ok, reply}})
+    assert_morse(client, "OK")
+    await_sideband(client, "bot-stopped-speaking", 2_000)
+    refute_received {:test_agent_runtime_stream, _, _}
+
+    client = send_morse(client, "ET")
+    assert_transcript(client, caller.participant_id, "ET")
+    {source, _} = await_native_model_request("Route callers safely.", "ET")
+
+    assert {:ok, transfer} =
+             ToolCall.new(
+               id: "route-to-speech",
+               name: "transfer",
+               arguments: %{"destination" => "billing"}
+             )
+
+    assert {:ok, response} = ModelResponse.new(text: "", tool_calls: [transfer])
+    send(source, {:test_agent_runtime_response, {:ok, response}})
+    await_transfer_progress(client, "completed", nil, System.monotonic_time(:millisecond) + 5_000)
+    drain_audio(client)
+
+    client = send_morse(client, "T")
+    assert_transcript(client, caller.participant_id, "T")
+    assert_morse(client, "RECEIVED T", 10_000)
+    await_sideband(client, "bot-stopped-speaking", 2_000)
+    assert :ok = CallEngine.end_call(plan.tenant_id, plan.room_id, room.incarnation_id)
+    assert_receive {:test_archive_fact, %{kind: :archive_stream_closed}}, 2_000
+    refute_received {:test_agent_runtime_stream, _, _}
+
+    # The independent STT and STS sessions may finish in either order. The
+    # closed archive must have exactly the expected messages for each speaker.
+    reception = Map.fetch!(plan.participants, "reception")
+    billing = Map.fetch!(plan.participants, "billing")
+
+    for {id, kind, texts} <- [
+          {caller.participant_id, :participant_transcription_final, ["E", "ET", "T"]},
+          {reception.participant_id, :agent_output_generated, ["OK"]},
+          {billing.participant_id, :agent_output_generated, ["RECEIVED T"]}
+        ],
+        expected <- texts do
+      assert_received {:test_archive_fact, %{kind: ^kind, participant_id: ^id, payload: payload}}
+      assert %{text: ^expected} = CallEngine.Archive.MessagePayload.project(kind, payload, id)
+    end
+
+    refute_received {:test_archive_fact, %{kind: :participant_transcription_final}}
+    refute_received {:test_archive_fact, %{kind: :agent_output_generated}}
   end
 
   @tag :gap_handoff
@@ -5539,7 +5648,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
     end
   end
 
-  defp assert_morse(connection, expected) do
+  defp assert_morse(connection, expected, timeout_ms \\ 5_000) do
     assert {:ok, config} = MorseCodeConfig.new(@morse_options)
     assert {:ok, morse} = MorseDecoder.new(config)
 
@@ -5548,7 +5657,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
       expected,
       connection.morse_opus,
       morse,
-      System.monotonic_time(:millisecond) + 5_000
+      System.monotonic_time(:millisecond) + timeout_ms
     )
   end
 
@@ -5792,23 +5901,6 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
         remaining -> :ok
       end
     end
-  end
-
-  defp tone?(pcm, frequency, sample_rate \\ 48_000) do
-    samples = for <<sample::little-signed-16 <- pcm>>, do: sample
-
-    {sine, cosine, energy} =
-      samples
-      |> Enum.with_index()
-      |> Enum.reduce({0.0, 0.0, 0}, fn {sample, index}, {sine, cosine, energy} ->
-        angle = 2 * :math.pi() * frequency * index / sample_rate
-
-        {sine + sample * :math.sin(angle), cosine + sample * :math.cos(angle),
-         energy + sample * sample}
-      end)
-
-    energy > length(samples) * 1_000_000 and
-      2 * (sine * sine + cosine * cosine) > 0.7 * length(samples) * energy
   end
 
   defp await_audio(connection, timeout_ms) do

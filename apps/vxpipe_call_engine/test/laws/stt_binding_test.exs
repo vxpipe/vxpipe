@@ -22,6 +22,39 @@ defmodule Vxpipe.CallEngine.Speech.STTBindingLawsTest do
     law(replaced(), expects: not Readiness.installing?(:first, :second, :second))
   end
 
+  # References stand for complete recognizer lifetimes. Runtime tests bind
+  # the selected agent and the full set of permission intervals.
+  laws "a first caller origin must belong to the ready recognizer" do
+    law(current(),
+      expects:
+        Readiness.matching_origin?(:a, :a, %{allocation_generation: :a}, %{
+          allocation_generation: :a
+        })
+    )
+
+    law(wrong_provider(),
+      expects:
+        not Readiness.matching_origin?(:a, :b, %{allocation_generation: :a}, %{
+          allocation_generation: :a
+        })
+    )
+
+    law(stale_origin(),
+      expects:
+        not Readiness.matching_origin?(:a, :a, %{allocation_generation: :b}, %{
+          allocation_generation: :b
+        })
+    )
+
+    law(changed_interval(),
+      expects:
+        not Readiness.matching_origin?(:a, :a, %{allocation_generation: :a, input: 0}, %{
+          allocation_generation: :a,
+          input: 1
+        })
+    )
+  end
+
   # Only an initial installation can invalidate a candidate for another
   # sample. An authority, token, or track change fails the runtime checks.
   laws "recapture requires an installation without replacing either live binding" do

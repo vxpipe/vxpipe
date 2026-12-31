@@ -13,13 +13,14 @@ defmodule Vxpipe.Calls.Dialer.DraftLawsTest do
     law(other(), expects: not Draft.current?(2, 1, 3, true))
   end
 
-  # The compiler validates sources separately. A change to the server's writer
-  # setting invalidates the plan even if the draft's revision did not move.
-  laws "a private plan uses the current server policy at the final check" do
-    law(legacy(), expects: SavedDraft.matches?(:legacy, nil))
-    law(selected(), expects: SavedDraft.matches?(:selected, :selected))
-    law(enabled(), expects: not SavedDraft.matches?(:selected, nil))
-    law(rollback(), expects: not SavedDraft.matches?(:legacy, :selected))
-    law(unknown(), expects: not SavedDraft.matches?(:unknown, nil))
+  # Source validity is checked by the compiler. The final read supplies the
+  # latest tenant timezone, which can change without a new draft revision.
+  laws "a private plan needs the selected policy and current tenant timezone" do
+    law(selected(), expects: SavedDraft.matches?(:selected, :selected, "UTC", "UTC"))
+    law(legacy(), expects: not SavedDraft.matches?(:selected, nil, "UTC", "UTC"))
+
+    law(stale_zone(),
+      expects: not SavedDraft.matches?(:selected, :selected, "UTC", "Asia/Kolkata")
+    )
   end
 end

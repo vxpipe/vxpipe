@@ -677,6 +677,94 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTranscriptModesTest do
     refute_received {:vxpipe_event, %ParticipantTurnCompleted{}}
   end
 
+  @tag :atomic_success
+  test "a readiness reader never sees the new caller generation without its origin" do
+    alias Vxpipe.CallEngine.Media.Ingress
+    ctx = room(true, %{}, :morse, "external", false, true, transcript_policy: :selected)
+    state = :sys.get_state(ctx.authority)
+    command = ctx.command
+    id = command.connection_id
+    %{ingress: ingress, capability: capability} = state.connections[id].speech_to_text
+    assert {:ok, binding} = SpeechToText.input_binding(capability)
+    %{allocation_generation: generation, audio_origin: origin} = binding
+    assert is_reference(generation) and is_map(origin)
+    assert :ok = Ingress.bind_audio_origin(ingress, nil)
+    assert :ok = Ingress.bind_native_generation(ingress, nil, binding.source_intervals)
+    supervisor = start_supervised!({Task.Supervisor, []})
+    token = make_ref()
+    owner = self()
+
+    observe = fn data, event, _ ->
+      case event do
+        {:out, {:ok, %{native_generation: nil}}, _, _} ->
+          send(owner, {token, :read})
+
+        {:out, :ok, _, %{native_generation: ^generation, audio_origin: installed}} ->
+          send(owner, {token, :installed, installed})
+
+        _ ->
+          :ok
+      end
+
+      data
+    end
+
+    :ok = :sys.install(ingress, {token, observe, nil})
+    :ok = :sys.suspend(capability)
+
+    task =
+      try do
+        task = Task.Supervisor.async(supervisor, fn -> Ingress.readiness_resources(ingress) end)
+        assert_receive {^token, :read}, 1_000
+
+        assert :ok =
+                 CallEngine.RoomAuthority.STTAudioAdmission.bind_observed(
+                   state,
+                   id,
+                   capability,
+                   binding
+                 )
+
+        assert_receive {^token, :installed, first}, 1_000
+        assert first == origin
+        task
+      after
+        :sys.remove(ingress, token)
+        :sys.resume(capability)
+      end
+
+    assert {:ok, [input, provider]} = Task.await(task)
+    assert provider == binding.resource
+    assert {:ok, ^input, :ready} = Ingress.readiness(ingress)
+    assert :ok = CallEngine.end_call(command.tenant_id, command.room_id, command.incarnation_id)
+  end
+
+  @tag :atomic_admission
+  test "a mismatched activity origin cannot partially rebind the caller microphone" do
+    ctx = room(true, %{}, :morse, "external", false, true, transcript_policy: :selected)
+    state = :sys.get_state(ctx.authority)
+    command = ctx.command
+    id = command.connection_id
+    input = state.connections[id].speech_to_text
+    assert {:ok, binding} = SpeechToText.input_binding(input.capability)
+    assert is_map(binding.audio_origin)
+    prior = :sys.get_state(input.ingress)
+    assert prior.native_generation == binding.allocation_generation
+
+    assert {:error, :invalid_audio_origin} =
+             CallEngine.RoomAuthority.STTAudioAdmission.bind_observed(
+               state,
+               id,
+               input.capability,
+               %{binding | allocation_generation: make_ref()}
+             )
+
+    current = :sys.get_state(input.ingress)
+    assert current.native_generation == prior.native_generation
+    assert current.audio_origin == prior.audio_origin
+    assert :ok = CallEngine.end_call(command.tenant_id, command.room_id, command.incarnation_id)
+  end
+
   @tag :gap_audio_policy
   test "an uncontrolled transcript reporter can bind while the audio-only policy is being installed" do
     ctx = room(true, %{}, :morse, "provider", true, false, transcript_policy: :selected)

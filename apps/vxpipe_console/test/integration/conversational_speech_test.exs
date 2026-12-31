@@ -7,7 +7,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
   alias Vxpipe.Calls.{ProviderCredentials, ProviderCredentialSource}
   alias Vxpipe.Persistence.{CredentialKeyring, ProviderCredentialStore, Repo}
   alias ExWebRTC.{PeerConnection, MediaStreamTrack}
-  alias Vxpipe.CallEngine.Provider.MorseCode.{Config, Encoder}
+  alias Vxpipe.CallEngine.Provider.MorseCode.{Config, Decoder, Encoder}
   alias Membrane.Opus.Encoder.Native, as: OpusEncoder
   alias Membrane.Opus.Decoder.Native, as: OpusDecoder
 
@@ -81,6 +81,12 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
       assert Enum.any?(caller["capabilities"], &(&1["model"] == "morse"))
       refute JSON.encode!(page) =~ "test-key"
     end
+  end
+
+  @tag :integration
+  test "a native-only saved draft uses its speech session for both transcripts over WebRTC" do
+    ctx = Editor.setup_editor() |> Editor.saved(source("morse_code", "morse", :clock))
+    private_turn(ctx, :native)
   end
 
   @tag :integration
@@ -317,7 +323,6 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
   @tag :integration
   test "the legacy sound check and the independent HI stay distinct after Opus" do
     alias Vxpipe.CallEngine.Media.PCMResampler
-    alias Vxpipe.CallEngine.Provider.MorseCode.Decoder
 
     for lane <- [:legacy, :morse] do
       encoder = OpusEncoder.create(48_000, 1, 2_048, 64_000, 3_001)
@@ -472,7 +477,7 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
 
     reply =
       case scenario do
-        :local ->
+        mode when mode in [:local, :native] ->
           "RECEIVED HI"
 
         :fish ->
@@ -480,19 +485,58 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
           "Hello there."
       end
 
-    assert %{loud: loud} = await_turn(peer, channel, decoder, :private)
-    assert loud >= 480
+    if scenario == :fish do
+      assert %{loud: loud} = await_turn(peer, channel, decoder, :private)
+      assert loud >= 480
+    else
+      assert_private_audio(peer, decoder, reply)
+    end
+
     assert Task.await(task, 10_000) > 0
-    assert_private_messages(ctx, run, reply)
+    assert_private_messages(ctx, run, reply, scenario)
     assert {:ok, _} = Dialer.stop(ctx.scope, run.id, :hangup, ctx.options)
     Editor.await(ctx, run.id, :ended)
-    assert_private_messages(ctx, run, reply)
+    assert_private_messages(ctx, run, reply, scenario)
     refute_received {:ex_webrtc, ^peer, {:data, ^channel, _}}
     refute_received {:test_agent_runtime_stream, _, _}
     refute Repo.get_by(Vxpipe.Persistence.Schema.Call, public_id: run.run_id)
   end
 
-  defp assert_private_messages(ctx, run, reply) do
+  defp assert_private_audio(peer, decoder, reply) do
+    options = Map.put(settings("morse_code"), :sample_rate, 48_000)
+    assert {:ok, config} = Config.new(Map.to_list(options))
+    assert {:ok, receiver} = Decoder.new(config)
+    deadline = System.monotonic_time(:millisecond) + 10_000
+    assert private_audio(peer, decoder, receiver, deadline) == reply
+  end
+
+  defp private_audio(peer, decoder, receiver, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+    if remaining <= 0, do: flunk("Private Morse reply did not finish in time")
+
+    receive do
+      {:ex_webrtc, ^peer, {:rtp, _, _, packet}} ->
+        pcm = OpusDecoder.decode_packet(decoder, packet.payload)
+
+        # Ignore the connection cue until the first Morse tone.
+        if receiver.current_kind == nil and not Vxpipe.Gateway.TestAudioTone.tone?(pcm, 700) do
+          private_audio(peer, decoder, receiver, deadline)
+        else
+          assert {:ok, next, events} = Decoder.push(receiver, pcm)
+
+          case for({:final, text} <- events, do: text) do
+            [] -> private_audio(peer, decoder, next, deadline)
+            [text] -> text
+          end
+        end
+    after
+      remaining ->
+        assert {:ok, _, [{:final, text}]} = Decoder.flush(receiver)
+        text
+    end
+  end
+
+  defp assert_private_messages(ctx, run, reply, scenario) do
     panel =
       Editor.wait_until(
         fn ->
@@ -507,8 +551,14 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
 
     [agent] = for %{"value" => %{"role" => "agent"} = v} <- panel["participants"], do: v
     [caller] = for %{"value" => %{"role" => "caller"} = v} <- panel["participants"], do: v
-    assert agent["transcript_sources"] == %{"caller" => "human_stt", "output" => "sts"}
-    assert Enum.any?(caller["capabilities"], &(&1["model"] == "morse"))
+
+    if scenario == :native do
+      assert agent["transcript_sources"] == %{"caller" => "sts", "output" => "sts"}
+      assert caller["capabilities"] == []
+    else
+      assert agent["transcript_sources"] == %{"caller" => "human_stt", "output" => "sts"}
+      assert Enum.any?(caller["capabilities"], &(&1["model"] == "morse"))
+    end
 
     messages =
       for %{"kind" => "message", "value" => v} <- panel["timeline"],
@@ -607,6 +657,15 @@ defmodule Vxpipe.Console.Integration.ConversationalSpeechTest do
     active = start_call(c)
     agent = Map.fetch!(active.call.plan.participants, "assistant")
     assert agent.capabilities.speech_to_speech.model == model
+
+    if provider == "morse_code" do
+      assert %{caller: :sts, outputs: %{"assistant" => :sts}} =
+               active.call.plan.transcript_sources
+
+      assert is_nil(
+               Map.fetch!(active.call.plan.participants, "caller").capabilities.speech_to_text
+             )
+    end
 
     if model == "live-3" do
       assert agent.capabilities.llm.model == LiveModels.llm("openai").model

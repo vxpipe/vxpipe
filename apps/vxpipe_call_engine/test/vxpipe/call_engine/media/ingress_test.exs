@@ -86,7 +86,8 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
 
     assert {:ok, _} = Authority.admit(authority, caller)
     assert {:ok, base} = Authority.admit(authority, agent)
-    {capability, transport} = start_capability([], agent)
+    transport_options = if change == :capacity, do: [send_mode: :manual], else: []
+    {capability, transport} = start_capability(transport_options, agent)
 
     ingress =
       start_ingress(capability,
@@ -147,7 +148,7 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     end
 
     result =
-      during_binding_read(ingress, capability, read, fn ->
+      during_binding_read(capability, read, fn ->
         bind_generation(ingress, live.allocation_generation, live)
 
         unless change == :generation,
@@ -163,6 +164,17 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
         end
       end)
 
+    if change == :capacity do
+      # Keep the only slot occupied through the second readiness read.
+      assert_receive {:test_stt_audio, ^transport, <<0>>}
+
+      assert {:error, :queue_full} =
+               Ingress.push(ingress, audio_frame(3, <<2>>, source_epoch: epoch))
+
+      TestSpeechToTextTransport.allow_audio(transport)
+      assert_receive {:vxpipe_media_ingress, ^ingress, {:delivered, 1}}
+    end
+
     if change in [:generation, :origin, :both] do
       assert {:error, :room_changed} = result
       assert {:ok, ^lease} = SpeechToText.prepare_policy(capability, candidate, options)
@@ -177,23 +189,119 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     assert {:error, :unavailable} = Ingress.readiness_resources(ingress, provider)
   end
 
+  for change <- [
+        :origin,
+        :both,
+        :pending,
+        :wrong_interval,
+        :uncontrolled,
+        :stale,
+        :rebound,
+        :replacement,
+        :epoch,
+        :explicit,
+        :probe
+      ] do
+    @tag :current_origin
+    test "a selected caller binds its first audio origin during inspection (#{change})" do
+      verify_concurrent_origin(unquote(change))
+    end
+  end
+
+  defp verify_concurrent_origin(change) do
+    agent = "part-agent"
+    {capability, transport} = start_capability([], agent)
+    ingress = start_ingress(capability, input_admission: :closed, activity_agent_id: agent)
+    policy = snapshot(0, ["part-human", agent], %{}, true)
+    assert :ok = Enforcer.apply(capability, policy, 500)
+    assert :ok = Enforcer.apply(ingress, policy, 500)
+    unless change == :uncontrolled, do: :ok = Ingress.enable_source_cutover(ingress)
+    if change == :pending, do: :ok = Ingress.close(ingress)
+    assert :ok = Ingress.prepare_track(ingress, @track)
+    connect_transport(capability, transport)
+    assert {:ok, binding} = SpeechToText.input_binding(capability)
+    stale = %{binding.audio_origin | allocation_generation: make_ref()}
+
+    case change do
+      :both -> :ok
+      :replacement -> bind_generation(ingress, make_ref(), binding)
+      _ -> bind_generation(ingress, binding.allocation_generation, binding)
+    end
+
+    if change == :rebound, do: :ok = Ingress.bind_audio_origin(ingress, stale)
+    assert {:ok, [input, _] = resources} = Ingress.readiness_resources(ingress)
+    assert {:ok, ^input, :preparing} = Ingress.readiness(ingress)
+
+    read = fn ->
+      case change do
+        :explicit -> Ingress.readiness_resources(ingress, binding.resource)
+        :probe -> Ingress.readiness(ingress)
+        _ -> Ingress.readiness_resources(ingress)
+      end
+    end
+
+    result =
+      during_binding_read(capability, read, fn ->
+        install_current_origin(ingress, binding, change, stale)
+        if change == :epoch, do: :ok = Ingress.open(ingress, make_ref())
+      end)
+
+    if change in [:origin, :both] do
+      assert {:ok, ^resources} = result
+      assert {:ok, ^input, :ready} = Ingress.readiness(ingress)
+      assert :ok = Ingress.confirm_source_hold(ingress)
+    else
+      assert {:error, :unavailable} = result
+    end
+  end
+
+  defp install_current_origin(ingress, binding, :both, _) do
+    assert :ok =
+             Ingress.bind_native_generation(
+               ingress,
+               binding.allocation_generation,
+               binding.source_intervals,
+               binding.audio_origin
+             )
+  end
+
+  defp install_current_origin(ingress, binding, change, stale) do
+    bind_generation(ingress, binding.allocation_generation, binding)
+
+    origin =
+      case change do
+        :stale -> stale
+        :wrong_interval -> %{binding.audio_origin | audio_input_interval: 4}
+        _ -> binding.audio_origin
+      end
+
+    assert :ok = Ingress.bind_audio_origin(ingress, origin)
+  end
+
   defp bind_generation(ingress, generation, live) do
     assert :ok = Ingress.bind_native_generation(ingress, generation, live.source_intervals)
   end
 
-  defp during_binding_read(ingress, capability, read, change) do
+  defp during_binding_read(capability, read, change) do
     supervisor = start_supervised!({Task.Supervisor, []})
     :ok = :sys.suspend(capability)
-    :erlang.trace(ingress, true, [:send])
+    :erlang.trace(capability, true, [:receive])
 
     task =
       try do
         task = Task.Supervisor.async(supervisor, read)
-        assert_receive {:trace, ^ingress, :send, {_, {:ok, %{native_generation: _}}}, _}, 1_000
+        reader = task.pid
+
+        # Queue the lookup before any test audio. Otherwise a blocked send
+        # could cause a lookup timeout instead of a second ingress read.
+        assert_receive {:trace, ^capability, :receive, {:"$gen_call", {^reader, _}, query}}
+                       when query == :input_binding or elem(query, 0) == :input_binding,
+                       1_000
+
         change.()
         task
       after
-        :erlang.trace(ingress, false, [:send])
+        :erlang.trace(capability, false, [:receive])
         :sys.resume(capability)
       end
 
@@ -253,7 +361,7 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     end
 
     result =
-      during_binding_read(ingress, capability, read, fn ->
+      during_binding_read(capability, read, fn ->
         change_during_read(ingress, change, generation, audio_revision)
       end)
 
