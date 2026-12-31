@@ -87,6 +87,15 @@ defmodule Vxpipe.CallEngine.ClipTestProvider do
   def init(options) do
     channel = Keyword.fetch!(options, :channel)
     observer = Keyword.fetch!(Keyword.fetch!(options, :private), :observer)
+
+    if Keyword.get(Keyword.fetch!(options, :private), :stall_start) do
+      send(observer, {:initializing, self()})
+
+      receive do
+        :initialize -> :ok
+      end
+    end
+
     :ok = Channel.bind(channel)
     :ok = Event.emit(channel, :ready, readiness: :initialized)
     send(observer, {:allocated, self(), Keyword.fetch!(options, :allocation)})

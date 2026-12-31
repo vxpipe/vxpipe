@@ -8,7 +8,7 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeSTT.Session do
   alias Vxpipe.Providers.MorseCode.STT
 
   @derive {Inspect, only: [:turn_ref]}
-  defstruct [:decoder, :channel, :turn_ref, finished?: false]
+  defstruct [:decoder, :channel, :turn_ref, clip?: false, finished?: false]
 
   defdelegate offerings(), to: STT
 
@@ -41,10 +41,16 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeSTT.Session do
     descriptor = Keyword.fetch!(options, :descriptor)
     channel = Keyword.fetch!(options, :channel)
 
+    clip? =
+      match?(
+        %{finite_input_deadline: deadline} when is_integer(deadline),
+        Keyword.get(options, :allocation)
+      )
+
     with {:ok, decoder} <- Decoder.new(descriptor.settings),
          :ok <- Channel.bind(channel),
          :ok <- Event.emit(channel, :ready, readiness: descriptor.readiness) do
-      {:ok, %__MODULE__{decoder: decoder, channel: channel}}
+      {:ok, %__MODULE__{decoder: decoder, channel: channel, clip?: clip?}}
     else
       _error -> {:stop, :initialization_failed}
     end
@@ -68,7 +74,10 @@ defmodule Vxpipe.CallEngine.Provider.MorseCodeSTT.Session do
   def handle_call(:finish_input, _from, %{finished?: true} = state), do: {:reply, :ok, state}
 
   def handle_call(:finish_input, _from, state) do
-    case Decoder.flush(state.decoder) do
+    result =
+      if state.clip?, do: Decoder.flush_clip(state.decoder), else: Decoder.flush(state.decoder)
+
+    case result do
       {:ok, decoder, events} ->
         with {:ok, state} <- publish(events, %{state | decoder: decoder}),
              :ok <- Event.emit(state.channel, :input_finished) do
