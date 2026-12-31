@@ -21,7 +21,7 @@
       "live-3": { "speech_to_speech": { "per_minute": 0.18 } }
     } },
     "jev": { "models": {
-      "jev-1.14.0": { "decisions": { "per_request": 0.0025 } }
+      "jev-1.14.0": { "decisions": { "input_per_million_tokens": 0.042, "output_per_million_tokens": 0 } }
     } }
   }
 }

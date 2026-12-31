@@ -1,3 +1,4 @@
+import type { PriceCatalog } from "./priceCatalog";
 import type { ModelCatalog } from "../modelCatalog";
 import { missingModelMessage, providerDetail, recognitionWarning } from "./reviewModelMessages";
 import { isPublishBlockingIssue } from "./draft-issues";
@@ -28,7 +29,7 @@ export function reviewSummary(issues: SourceIssue[], warnings: ReviewFinding[]):
 }
 
 export function reviewReport(source: FlowSource, catalog: ModelCatalog, issues: SourceIssue[],
-  validationWarnings: ValidationWarning[] = []): ReviewReport {
+  validationWarnings: ValidationWarning[] = [], prices?: PriceCatalog): ReviewReport {
   const errors = issues.map(issue => errorFinding(source, catalog, issue));
   const recognition = recognitionWarning(source, catalog, issues);
   const warnings = recognition ? [recognition] : [];
@@ -39,7 +40,7 @@ export function reviewReport(source: FlowSource, catalog: ModelCatalog, issues: 
     path: ["media_policy", "record_audio"], location: "Call settings › Media", action: "Show recording settings",
   });
   return {
-    errors, warnings, summary: reviewSummary(issues, warnings), cost: modelPrices(source, catalog),
+    errors, warnings, summary: reviewSummary(issues, warnings), cost: modelPrices(source, catalog, prices),
     initialTab: "all", initialOpen: false, status: "ready", onRetry: () => {},
   };
 }

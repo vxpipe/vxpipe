@@ -606,6 +606,79 @@ defmodule Vxpipe.Console.AdminFlowsEndpointTest do
       assert json_response(response, 400)["error"]["code"] == "invalid_request"
     end
 
+    test "authorized editor lookups share cached prices across capabilities and read-only users",
+         %{tenant: tenant, authenticated: auth} do
+      alias Vxpipe.Console.ModelPricing
+
+      configure_editor_lookups()
+
+      path = "/admin/api/tenants/#{tenant.key}/flow-editor-lookups"
+      cold = auth |> recycle() |> https_get(path) |> json_response(200)
+
+      assert cold["model_prices"] == %{
+               "schema_version" => 1,
+               "currency" => "USD",
+               "providers" => %{}
+             }
+
+      owner = self()
+      tokens = %{"input_per_million_tokens" => 0.1, "output_per_million_tokens" => 0.5}
+      speech = %{"per_minute" => 0.04}
+
+      fetch = fn source, nil ->
+        send(owner, {:fetched, source})
+
+        prices =
+          case source do
+            :models_dev ->
+              %{
+                {"openai", "gpt-6-luna", "llm"} => tokens,
+                {"openai", "gpt-6-luna", "decisions"} => tokens
+              }
+
+            :directory ->
+              %{
+                {"openai", "live/model", "speech_to_speech"} => speech,
+                {"morse_code_api", "hidden", "text_to_speech"} => speech
+              }
+          end
+
+        {:ok, prices, ~s("private-cache-tag")}
+      end
+
+      for {worker, options} <- ModelPricing.pollers() do
+        cache = start_supervised!({worker, Keyword.put(options, :fetch, fetch)})
+        _ = :sys.get_state(cache)
+      end
+
+      assert_received {:fetched, :models_dev}
+      assert_received {:fetched, :directory}
+      response = auth |> recycle() |> https_get(path)
+      prices = json_response(response, 200)["model_prices"]
+
+      assert prices["providers"]["openai"]["models"] == %{
+               "gpt-6-luna" => %{"llm" => tokens, "decisions" => tokens},
+               "live/model" => %{"speech_to_speech" => speech}
+             }
+
+      refute Map.has_key?(prices["providers"], "morse_code_api")
+      refute response.resp_body =~ "private-cache-tag"
+
+      grants = MapSet.new(["flows.read"])
+      reader = %{FakeUserIdentity.principal() | grants: grants, all_tenant_actions: grants}
+
+      read_only =
+        Plug.Test.conn(:get, path)
+        |> Plug.Conn.assign(:user_principal, reader)
+        |> Vxpipe.Console.AdminFlowLookupsController.index(%{"tenant_key" => tenant.key})
+        |> json_response(200)
+
+      assert read_only["can_edit"] == false
+      assert read_only["model_prices"] == prices
+      refute_received {:fetched, _}
+      refute Map.has_key?(json_response(https_get(path), 401), "model_prices")
+    end
+
     test "editor lookups return only effective credential names and tenant application choices",
          %{tenant: tenant, other: other, authenticated: auth} do
       alias Vxpipe.Calls.{
@@ -614,29 +687,7 @@ defmodule Vxpipe.Console.AdminFlowsEndpointTest do
         ProviderCredentials
       }
 
-      alias Vxpipe.Persistence.{
-        AdminStore,
-        CredentialKeyring,
-        ProviderCredentialStore,
-        Repo,
-        TelephonyServiceStore
-      }
-
-      {:ok, keyring} =
-        CredentialKeyring.new("editor", %{"editor" => :crypto.strong_rand_bytes(32)})
-
-      settings = Application.fetch_env!(:vxpipe_calls, Vxpipe.Calls)
-
-      Application.put_env(
-        :vxpipe_calls,
-        Vxpipe.Calls,
-        Keyword.merge(settings,
-          provider_credential_repository:
-            {ProviderCredentialStore, [repo: Repo, keyring: keyring]},
-          admin_repository: {AdminStore, Repo},
-          telephony_service_repository: {TelephonyServiceStore, [repo: Repo, keyring: keyring]}
-        )
-      )
+      configure_editor_lookups()
 
       for {owner, name} <- [
             {:platform, "shared"},
@@ -927,4 +978,29 @@ defmodule Vxpipe.Console.AdminFlowsEndpointTest do
   end
 
   defp https_get(conn \\ build_conn(), path), do: get(conn, "https://localhost#{path}")
+
+  defp configure_editor_lookups do
+    alias Vxpipe.Persistence.{
+      AdminStore,
+      CredentialKeyring,
+      ProviderCredentialStore,
+      Repo,
+      TelephonyServiceStore
+    }
+
+    {:ok, keyring} =
+      CredentialKeyring.new("editor", %{"editor" => :crypto.strong_rand_bytes(32)})
+
+    settings = Application.fetch_env!(:vxpipe_calls, Vxpipe.Calls)
+
+    Application.put_env(
+      :vxpipe_calls,
+      Vxpipe.Calls,
+      Keyword.merge(settings,
+        provider_credential_repository: {ProviderCredentialStore, [repo: Repo, keyring: keyring]},
+        admin_repository: {AdminStore, Repo},
+        telephony_service_repository: {TelephonyServiceStore, [repo: Repo, keyring: keyring]}
+      )
+    )
+  end
 end

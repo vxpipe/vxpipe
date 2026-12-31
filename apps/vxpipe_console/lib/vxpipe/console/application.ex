@@ -5,6 +5,7 @@ defmodule Vxpipe.Console.Application do
 
   alias Vxpipe.Console.Endpoint
   alias Vxpipe.Console.LiveMountLog
+  alias Vxpipe.Console.ModelPricing
   alias Vxpipe.Console.ReleaseUpdates
   alias Vxpipe.Console.TelemetryReporter
   alias Vxpipe.Gateway.CallAdmission
@@ -24,7 +25,7 @@ defmodule Vxpipe.Console.Application do
         Vxpipe.Console.IntegrationsDirectory.Supervisor,
         {TelemetryReporter, max_pending_events: Keyword.fetch!(diagnostics, :max_pending_events)}
       ] ++
-        release_updates() ++
+        server_pollers() ++
         [{Endpoint, gateway_mount: gateway_mount(gateway, storage_configured?)}]
 
     Supervisor.start_link(children,
@@ -33,9 +34,9 @@ defmodule Vxpipe.Console.Application do
     )
   end
 
-  defp release_updates do
+  defp server_pollers do
     if Keyword.get(Application.fetch_env!(:vxpipe_console, Endpoint), :server) do
-      [ReleaseUpdates]
+      [ReleaseUpdates | ModelPricing.pollers()]
     else
       []
     end

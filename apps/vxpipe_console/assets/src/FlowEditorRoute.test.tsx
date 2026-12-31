@@ -606,3 +606,50 @@ test("an invalid inline projection falls back once and a null batch result ends 
   expect(fetch.mock.calls.filter(([url]) => String(url).includes("/voice-summaries?"))).toHaveLength(1);
   expect(fetch.mock.calls.some(([url]) => String(url).includes("/voices/"))).toBe(false);
 });
+
+test("uses lookup prices for a speech model with a separate LLM, without fetching on Review or saving prices", async () => {
+  const flow = structuredClone(stored);
+  flow.flow_definition.defaults = {
+    model_type: "speech_to_speech",
+    capabilities: {
+      speech_to_speech: { provider: "fish_audio", model: "live-3" },
+      llm: { provider: "google", model: "gemini-2.5-flash" },
+      speech_to_text: { provider: "deepgram", model: "flux-general-en" },
+    },
+  };
+  const providers = {
+    fish_audio: { models: { "live-3": { speech_to_speech: { per_minute: 0.37 } } } },
+    google: { models: { "gemini-2.5-flash": { llm: { input_per_million_tokens: 1, output_per_million_tokens: 8 } } } },
+    deepgram: { models: { "flux-general-en": { speech_to_text: { per_minute: 0.02 } } } },
+  };
+  const fallback = transport();
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await fallback(input, init);
+    if (String(input).endsWith("/flow-editor-lookups")) {
+      return reply({ ...await response.json(), model_prices: { schema_version: 1, currency: "USD", providers } });
+    }
+    if (!init?.method && String(input).endsWith("/" + stored.flow_id)) return reply({ flow });
+    return response;
+  });
+
+  window.history.replaceState({}, "", `/admin/tenants/AAAAAAAAAAAAAAAA/flows/${stored.flow_id}`);
+  render(<App csrfToken="csrf" fetchImpl={fetch} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Cost Preview" }), { button: 0 });
+  expect(await screen.findByText("$0.40/min")).toBeVisible();
+  expect(screen.getByRole("row", { name: /Live 3/ })).toHaveTextContent("$0.37 / min");
+  expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("$1.00 in");
+  expect(screen.getAllByRole("row")).toHaveLength(4);
+
+  fireEvent.click(screen.getByRole("button", { name: "Editor" }));
+  rename("Speech reception");
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  expect(screen.getByText("$0.40/min")).toBeVisible();
+  expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/flow-editor-lookups"))).toHaveLength(1);
+  expect(fetch.mock.calls.every(([url]) => !/models\.dev|directory\.vxpipe\.com|pricing\.json/.test(String(url)))).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Editor" }));
+  saveDraft();
+  await screen.findByText("Draft saved");
+  const save = fetch.mock.calls.find(([, init]) => init?.method === "PUT");
+  expect(save?.[1]?.body).not.toMatch(/model_prices|per_minute|per_million_tokens/);
+});

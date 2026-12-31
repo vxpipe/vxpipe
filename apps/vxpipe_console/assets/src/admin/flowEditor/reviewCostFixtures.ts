@@ -1,9 +1,30 @@
 import { modelCatalogFixture } from "../modelCatalogFixtures";
 import { modelPrices } from "./modelPrices";
+import type { PriceCatalog } from "./priceCatalog";
+import type { ReviewScenario } from "./reviewDocument";
 import pricing from "./reviewPricing.json";
 import type { FlowSource } from "./types";
 
-export function previewCost(source: FlowSource, partial = false) {
-  const snapshot = partial ? { ...pricing, providers: { ...pricing.providers, elevenlabs: { models: {} } } } : pricing;
-  return { ...modelPrices(source, modelCatalogFixture, snapshot), illustrative: true };
+function examplePrices(scenario?: ReviewScenario): PriceCatalog {
+  const { providers } = pricing;
+  switch (scenario) {
+    case "partial":
+      return { ...pricing, providers: {
+        ...providers, elevenlabs: { models: {} },
+        jev: { models: { "jev-1.14.0": { decisions: { input_per_million_tokens: 0.042 } } } },
+      } };
+    case "noSpeechPrices":
+      return { ...pricing, providers: { google: providers.google, openai: providers.openai, jev: providers.jev } };
+    case "free":
+      return { ...pricing, providers: {
+        deepgram: { models: { "flux-general-en": { speech_to_text: { per_minute: 0 } } } },
+        fish_audio: { models: { "realtime-1-mini": { speech_to_speech: { per_minute: 0 } } } },
+      } };
+    default:
+      return pricing;
+  }
+}
+
+export function previewCost(source: FlowSource, scenario?: ReviewScenario) {
+  return { ...modelPrices(source, modelCatalogFixture, examplePrices(scenario)), illustrative: true };
 }
