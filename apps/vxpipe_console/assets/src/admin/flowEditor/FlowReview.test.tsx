@@ -47,6 +47,12 @@ test("shows the range for real agent combinations and groups shared models by ca
   expect(prices.getByRole("row", { name: /Jev 1.14.0/ })).toHaveTextContent("Billing");
 });
 
+test("names staff separately when they share the caller recognizer", () => {
+  render(<Example scenario="overview" />);
+  fireEvent.click(screen.getByRole("button", { name: "View model prices" }));
+  expect(screen.getByRole("row", { name: /Flux General English/ })).toHaveTextContent("Entire call · Front desk");
+});
+
 test("shows both token prices with the weekday windows and holiday exception", () => {
   render(<Example scenario="peak" />);
   expect(screen.getByText("$0.19 - $0.25/min")).toBeVisible();
@@ -357,9 +363,8 @@ test("transfer advice follows the staff member's display name", () => {
 test("keeps an unavailable model's exact ID, provider and users beside Unknown", () => {
   render(<Example scenario="unknown" />);
   const row = screen.getByRole("row", { name: /retired\/scheduler-v1/ });
-  expect(row).toHaveTextContent("OpenAI");
   expect(row).toHaveTextContent("Scheduling");
-  expect(within(row).getByRole("cell", { name: /^Unknown .*retired/ })).toBeVisible();
+  expect(within(row).getByRole("cell", { name: "Unknown OpenAI retired/scheduler-v1" })).toBeVisible();
   expect(within(row).getByRole("cell", { name: "Unknown" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
 });

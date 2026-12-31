@@ -133,9 +133,11 @@
 .review-pricing tr { border-bottom: 1px solid var(--admin-line); }
 .review-pricing th[scope="rowgroup"] { width: 23%; font-weight: 600; border-bottom: 1px solid var(--admin-line); }
 .review-pricing tbody tr + tr td:first-child { padding-inline-start: 12px; }
-.review-pricing td span { color: var(--admin-muted); font-size: 13px; margin-inline-start: 4px; }
+.review-model b { margin-inline-end: 4px; }
+.review-model :is(span, small), .review-price span { color: var(--admin-muted); font-size: 13px; }
+.review-model span { display: inline-block; max-width: 100%; }
+.review-model small { display: block; }
 .review-pricing tr > :last-child { text-align: end; padding-inline-end: 0; font-variant-numeric: tabular-nums; }
-.review-price span { color: var(--admin-amber); }
 .review-schedule { display: grid; gap: 5px; max-width: 24rem; margin-inline-start: auto; }
 .review-schedule small { font-size: 13px; line-height: 1.5; color: var(--admin-muted); white-space: pre-line; text-wrap: balance; }
 .review-schedule dl { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); justify-content: end; gap: 4px 14px; margin: 0; }
@@ -143,6 +145,8 @@
 .review-schedule dt { color: var(--admin-muted); }
 .review-schedule dd { margin: 0; text-wrap: balance; }
 @media (min-width: 861px) {
+  .review-model { width: 25%; }
+  .review-price { min-width: 15rem; }
   .review-schedule dl { min-width: 18rem; }
 }
 @media (max-width: 860px) {
@@ -157,7 +161,7 @@
   .review-pricing th[scope="rowgroup"] { width: auto; grid-column: 1/-1; margin-block: 6px; border: none; font-size: 15px; }
   .review-pricing .review-users { grid-column: 1; color: var(--admin-muted); font-size: 13px; }
   .review-pricing .review-price { grid-column: 2; grid-row: span 2; align-self: center; }
-  .review-pricing td:has(b) { grid-column: 1; }
+  .review-model { grid-column: 1; }
   .review-pricing .review-users { order: 1; }
 }
 @media (min-width: 621px) and (max-width: 860px) {
@@ -170,9 +174,7 @@
   .review-pricing tr > .review-price { grid-column: 1; grid-row: auto; order: 2; text-align: start; }
   .review-schedule { margin: 5px 0 0; max-width: none; }
   .review-schedule dl { justify-content: start; }
-  .review-pricing .review-users::before { content: "Used by "; }
-  .review-pricing td span { margin-inline-start: 0; }
-  .review-pricing td b { margin-inline-end: 4px; }
+  .review-users span::before { content: "Used by "; }
 }
 @media (max-width: 540px) {
   .review-header { gap: 6px; padding: 4px; }

@@ -6,7 +6,8 @@
 
 - Open [Review](docs/en/usage/flows/index.md#review-a-flow) in the flow editor
   to find errors and warnings, jump to the affected setting and see which
-  agents use each model. Review also explains when caller transcription is
+  agents use each model. Cost Preview lists the caller’s speech-to-text model
+  alongside any staff who share it. Review explains when caller transcription is
   required and keeps your selected recognizer. Cost Preview checks prices
   daily and shows peak hours, holiday exceptions and upcoming price changes in UTC.
   Its per-minute estimate includes peak and off-peak rates when every required

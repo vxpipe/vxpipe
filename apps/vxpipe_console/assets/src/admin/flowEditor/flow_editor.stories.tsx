@@ -455,6 +455,9 @@ export const ReviewPeakPrices: Story = {
     await expect(row).toHaveTextContent("$0.30 in · $1.20 out");
     await expect(row).toHaveTextContent("Mon–Fri 01:00–04:00 and 06:00–10:00 UTC");
     await expect(row).toHaveTextContent("Except public holidays in China");
+    const provider = canvasElement.ownerDocument.createRange();
+    provider.selectNodeContents(page.getByText("Fish Audio"));
+    await expect(provider.getClientRects()).toHaveLength(1);
     await checkPricePairs(canvasElement);
   },
 };
@@ -508,6 +511,7 @@ export const ReviewUnknownModel: Story = {
   play: async ({ canvasElement }) => {
     const row = await within(canvasElement).findByRole("row", { name: /retired\/scheduler-v1/ });
     await expect(row).toHaveTextContent("Scheduling");
+    await expect(within(row).getByRole("cell", { name: "Unknown OpenAI retired/scheduler-v1" })).toBeVisible();
     await expect(within(row).getByRole("cell", { name: "Unknown" })).toBeVisible();
   },
 };

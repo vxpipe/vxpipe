@@ -23,6 +23,17 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(priced_minute(), expects: cost_heading(19) == :estimated_ai_cost)
   end
 
+  # A model row may represent a caller stream, named users, or both.
+  def usage(true, true), do: :both
+  def usage(true, false), do: :entire_call
+  def usage(false, true), do: :named_users
+
+  laws "a shared recognizer retains the caller scope independently of participant names" do
+    law(caller_only(), expects: usage(true, false) == :entire_call)
+    law(named_only(), expects: usage(false, true) == :named_users)
+    law(caller_and_staff(), expects: usage(true, true) == :both)
+  end
+
   # Each flag means a rate is present, including an explicit zero.
   def token_minute(input, output, assumed, covered),
     do: input and output and assumed and covered

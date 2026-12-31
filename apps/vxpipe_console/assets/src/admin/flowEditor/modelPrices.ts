@@ -26,7 +26,7 @@ export function modelPrices(
   const { key: callerKey, selection: recognizer } = callerSelection(source);
   let incomplete = !recognizer && requirement !== "Optional";
   let dated = false;
-  function addModel(kind: CatalogCapability, selection: CapabilitySelection | undefined, agent: string, conversational = true) {
+  function addModel(kind: CatalogCapability, selection: CapabilitySelection | undefined, agent: string | null, conversational = true) {
     const { provider = "", model = "" } = selection ?? {};
     const id = JSON.stringify([kind, provider, model]);
     const rates = providers?.[provider]?.models?.[model]?.[kind];
@@ -35,18 +35,19 @@ export function modelPrices(
     if (conversational && rate?.minute === undefined) incomplete = true;
     const models = catalog[kind]?.[provider];
     const label = Array.isArray(models) && models.find(item => item.id === model)?.name;
-    const row = rows.get(id) ?? {
+    const row: PriceRow = rows.get(id) ?? {
       id, kind, provider: Object.hasOwn(names, provider) ? names[provider] : provider,
       model: label || "Unknown", savedId: !label && model ? model : undefined,
-      agents: [] as string[], rate: rate?.text, schedule: rate?.schedule,
+      agents: [], rate: rate?.text, schedule: rate?.schedule,
     };
-    row.agents.push(agent);
+    if (agent === null) row.entireCall = true;
+    else row.agents.push(agent);
     rows.set(id, row);
     return rate;
   }
 
   // Each end represents one complete agent configuration plus the same caller stream.
-  const caller = recognizer || requirement === "Required" ? addModel("speech_to_text", recognizer, "Entire call") : undefined;
+  const caller = recognizer || requirement === "Required" ? addModel("speech_to_text", recognizer, null) : undefined;
   const totals: { name: string; minute: number }[] = [];
   let recurring = false;
   for (const { key, name } of agents) {

@@ -92,7 +92,9 @@ even during a test call.
   needs it. Warnings are for information only. They won’t prevent you from
   saving or publishing this flow.
 - **Cost Preview** lists models by capability and shows who uses each one.
-  A shared model appears once per capability. **Unknown** marks a missing
+  A shared model appears once per capability. **Entire call** marks the
+  caller’s speech-to-text model. If staff use it too, their names appear
+  alongside that label. **Unknown** marks a missing
   price or model name. If a saved model is no longer listed, its provider and
   ID stay visible. If no prices are available yet, the list still shows all
   the models. A price of $0.00 means the published rate is zero.

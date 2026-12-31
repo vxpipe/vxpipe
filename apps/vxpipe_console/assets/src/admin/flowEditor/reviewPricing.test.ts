@@ -106,6 +106,19 @@ test("Entry speech, staff briefings and staff recognizers are visible separately
   expect(estimate.range).toBe("$0.22/min");
 });
 
+test("the entire call is a usage scope, even when an agent has that name", () => {
+  const { source } = reviewDocument("overview");
+  source.participants.intake.name = "Entire call";
+  const estimate = modelPrices(source, catalog, pricing);
+  const rows = estimate.groups.flatMap(group => group.models);
+  expect(rows.filter(row => row.kind === "speech_to_text"))
+    .toMatchObject([{ entireCall: true, agents: ["Front desk"] }]);
+  const agent = rows.find(row => row.kind === "speech_to_speech");
+  expect(agent?.agents).toEqual(["Entire call"]);
+  expect(agent?.entireCall).toBeFalsy();
+  expect(estimate.range).toBe("$0.20 - $0.25/min");
+});
+
 test("the active caller selection wins, with no second charge for an inherited recognizer", () => {
   const { source } = reviewDocument("optional");
   source.participants.caller.capabilities = { speech_to_text: { provider: "morse_code", model: "morse" } };

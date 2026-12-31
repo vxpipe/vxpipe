@@ -9,6 +9,7 @@ export type PriceRow = {
   model: string;
   savedId?: string;
   provider: string;
+  entireCall?: boolean;
   agents: string[];
   rate?: string;
   schedule?: ScheduleDetails;
@@ -70,8 +71,15 @@ export function ModelPricing({ cost }: { cost: CostPreview }) {
         {cost.groups.map(group => <tbody key={group.label}>
           {group.models.map((row, i) => <tr key={row.id}>
             {i === 0 && <th scope="rowgroup" rowSpan={group.models.length}>{group.label}</th>}
-            <td><b>{row.model}</b> {row.savedId && <span>{row.savedId}</span>} {row.provider && <span>{row.savedId && "· "}{row.provider}</span>}</td>
-            <td className="review-users">{row.agents.join(", ")}</td>
+            <td className="review-model">
+              <b>{row.model}</b> {row.provider && <span>{row.provider}</span>}{" "}
+              {row.savedId && <small>{row.savedId}</small>}
+            </td>
+            <td className="review-users">
+              {row.entireCall && "Entire call"}
+              {row.entireCall && row.agents.length > 0 && " · "}
+              {row.agents.length > 0 && <span>{row.agents.join(", ")}</span>}
+            </td>
             <td className="review-price"><Price row={row} /></td>
           </tr>)}
         </tbody>)}
