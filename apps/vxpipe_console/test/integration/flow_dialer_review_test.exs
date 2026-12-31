@@ -11,15 +11,7 @@ defmodule Vxpipe.Console.Integration.FlowDialerReviewTest do
   @moduletag timeout: 100_000, capture_log: true
 
   test "save, edit during a call, cancel a redial and replace the previous result" do
-    prompt =
-      "Ask what the caller needs. Confirm the request before changing their appointment and explain the next steps."
-
-    draft =
-      menu()
-      |> put_in([:participants, "agent", :prompt], prompt)
-      |> put_in([:participants, "billing", :prompt], prompt)
-
-    ctx = setup_editor() |> saved(draft)
+    ctx = setup_editor() |> saved(menu())
 
     run_browser(ctx, fn browser ->
       name = String.duplicate("Reception and appointments ", 7) <> "desk"
