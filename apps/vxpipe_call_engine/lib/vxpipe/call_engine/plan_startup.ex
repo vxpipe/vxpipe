@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
   alias Vxpipe.CallEngine.Flow.CapabilityRequirements
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Flow.ConnectionIntent
-  alias Vxpipe.CallEngine.PlanStartup.{EntryOpening, SpeechProviderResolution}
+  alias Vxpipe.CallEngine.PlanStartup.{EntryOpening, InlineSelections, SpeechProviderResolution}
   alias Vxpipe.CallEngine.Command.JoinParticipant
   alias Vxpipe.CallEngine.PlanStartup.AgentActivation, as: AgentActivationOptions
   alias Vxpipe.CallEngine.PlanStartup.{AgentDestination, EntryConnection, HumanDestination}
@@ -730,37 +730,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
   end
 
   defp validate_planned_selections(plan) do
-    selections =
-      Enum.flat_map(ResolvedCallPlan.room_participants(plan), fn {ref, participant} ->
-        for kind <- [
-              :speech_to_text,
-              :llm,
-              :text_to_speech,
-              :speech_to_speech
-            ] do
-          {Map.fetch!(participant.capabilities, kind), kind,
-           ["participants", ref, "capabilities", Atom.to_string(kind)]}
-        end
-      end)
-
-    # Room participants exclude Entry, so its opening voice is validated here
-    # at the recorded authored path.
-    opening =
-      case Map.get(plan.participants, "__entry__") do
-        %{capabilities: %{text_to_speech: selection}} = entry when not is_nil(selection) ->
-          [{selection, :text_to_speech, EntryOpening.voice_path(entry)}]
-
-        _none ->
-          []
-      end
-
-    decisions =
-      case Map.get(plan, :decisions) do
-        nil -> []
-        selection -> [{selection, :decisions, ["defaults", "capabilities", "decisions"]}]
-      end
-
-    Enum.reduce_while(selections ++ opening ++ decisions, :ok, fn {selection, kind, path}, :ok ->
+    Enum.reduce_while(InlineSelections.all(plan), :ok, fn {selection, kind, path}, :ok ->
       case valid_planned_selection(selection, kind, path) do
         :ok -> {:cont, :ok}
         error -> {:halt, error}
