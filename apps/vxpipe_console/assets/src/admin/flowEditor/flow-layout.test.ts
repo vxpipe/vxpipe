@@ -283,7 +283,7 @@ test("unequal card heights cannot put two transfer labels on top of each other",
 
 function sideColumnTransfers(links: Record<string, string[]>) {
   const doc = structuredClone(editorFixture);
-  for (const id of ["a", "b", "c", "d", "e"]) {
+  for (const id of ["a", "b", "c", "d", "e", "f"]) {
     doc.source.participants[id] = { type: "agent", prompt: "Reply.", transfers: links[id] ?? [] };
   }
   const { nodes, edges } = positionCanvas(canvasGraph(doc));
@@ -306,16 +306,28 @@ test("nested return arrows have separate paths and labels even without a forward
   expect(inner!.labelY).not.toEqual(outer!.labelY);
 });
 
-test("sharing both senders and receivers leaves all four labels clear of the middle card", () => {
-  const { transfers, middle } = sideColumnTransfers({ a: ["d", "e"], b: ["d", "e"] });
-  expect(transfers).toHaveLength(4);
-  for (const { labelX, labelY } of transfers) {
-    // The Transfer label occupies 44 × 20 canvas pixels.
-    const overlaps = labelX + 22 > middle.x && labelX - 22 < middle.x + 320 &&
-      labelY + 10 > middle.y && labelY - 10 < middle.y + 100;
-    expect(overlaps).toBe(false);
-  }
-  expect(new Set(transfers.map(t => t.labelY)).size).toBe(4);
+test.each([{ targets: ["d", "e"] }, { targets: ["d", "e", "f"] }])(
+  "two senders sharing $targets keep labels off the middle card", ({ targets }) => {
+    const { transfers, middle } = sideColumnTransfers({ a: targets, b: targets });
+    expect(transfers).toHaveLength(2 * targets.length);
+    for (const { labelX, labelY } of transfers) {
+      // The transfer label occupies about 44 × 20 canvas pixels.
+      const overlaps = labelX + 22 > middle.x && labelX - 22 < middle.x + 320 &&
+        labelY + 10 > middle.y && labelY - 10 < middle.y + 100;
+      expect(overlaps).toBe(false);
+    }
+    expect(new Set(transfers.map(t => t.labelY)).size).toBe(transfers.length);
+    expect(new Set(transfers.map(t => t.viaX)).size).toBe(transfers.length);
+  },
+);
+
+test("a same-row return respects its assigned receiver bend", () => {
+  const edge = { sourceX: 160, sourceY: 114, targetX: 560, targetY: -14 };
+  const automatic = transferPath({ ...edge, data: undefined })!;
+  const assigned = transferPath({ ...edge, data: { viaX: 360, labelAt: "target" } })!;
+  expect(automatic.labelY).toBeGreaterThan(edge.sourceY);
+  expect(assigned.labelY).toBeLessThan(edge.targetY);
+  expect(assigned.path).toBe(automatic.path);
 });
 
 test("restoring a key ignores its late drag after another card moves into the old slot", () => {

@@ -2,6 +2,8 @@ import type { Edge, EdgeProps, Node } from "@xyflow/react";
 import { COLUMN_GAP, FLOW_NODE_WIDTH } from "./flow-arrangement";
 
 const PITCH = FLOW_NODE_WIDTH + COLUMN_GAP;
+// The unselected “transfer” label including its background is just over 44px.
+const TRANSFER_LABEL_SPACE = 48;
 
 function returnLane(sourceX: number, targetX: number) {
   const column = Math.abs(targetX - sourceX) >= PITCH ? targetX : sourceX;
@@ -65,8 +67,11 @@ export function routeTransfers(nodes: Node[], edges: Edge[]): Edge[] {
     // Leave returns on the left and keep nested forward transfers in order.
     group.sort((a, b) => Number(a.start < a.end) - Number(b.start < b.end) || a.start - b.start || b.end - a.end);
     const labels = labelBends(group);
+    // When there are more arrows than free bends, a label must sit on
+    // a vertical segment. Leave room on both sides without reordering paths.
+    const width = labels.size < group.length ? COLUMN_GAP - TRANSFER_LABEL_SPACE : COLUMN_GAP;
     group.forEach(({ edge }, index) => {
-      const viaX = center + COLUMN_GAP * ((index + 1) / (group.length + 1) - 0.5);
+      const viaX = center + width * ((index + 1) / (group.length + 1) - 0.5);
       const labelAt = labels.get(edge);
       routes.set(edge, { ...edge, data: { ...edge.data, viaX, labelAt } });
     });

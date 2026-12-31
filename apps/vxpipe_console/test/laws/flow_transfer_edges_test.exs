@@ -81,10 +81,17 @@ defmodule Vxpipe.Console.FlowTransferEdgesTest do
   def label(_, _, :movable), do: :reassign
   def label(_, _, :full), do: :middle
 
+  # The 80px column gap leaves 24px either side of the tracks when
+  # the 44px overview label needs to sit on a vertical segment.
+  def span(:middle), do: 32
+  def span(_), do: 80
+
   laws "a shared gap uses a free bend before placing a label between cards" do
     law(sender_bend(target, path), expects: label(:free, target, path) == :source)
     law(receiver_bend(path), expects: label(:taken, :free, path) == :target)
     law(shared_ends(), expects: label(:taken, :taken, :movable) == :reassign)
     law(no_free_bend(), expects: label(:taken, :taken, :full) == :middle)
+    law(label_room(), expects: span(label(:taken, :taken, :full)) + 44 <= 80)
+    law(full_width(), expects: span(label(:taken, :taken, :movable)) == 80)
   end
 end
