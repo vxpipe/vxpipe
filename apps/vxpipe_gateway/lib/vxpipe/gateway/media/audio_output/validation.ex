@@ -1,7 +1,7 @@
 defmodule Vxpipe.Gateway.Media.AudioOutput.Validation do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.Media.AudioOutputFrame
+  alias Vxpipe.CallEngine.Media.{AudioOutputFrame, PlayoutClock}
   alias Vxpipe.Gateway.Media.AudioOutput.State
 
   @spec frame(AudioOutputFrame.t(), State.t()) :: :ok | {:error, atom()}
@@ -50,7 +50,10 @@ defmodule Vxpipe.Gateway.Media.AudioOutput.Validation do
 
   @spec establish_turn(AudioOutputFrame.t(), State.t()) :: {:ok, State.t()} | {:error, :busy}
   def establish_turn(%AudioOutputFrame{} = frame, %State{current: nil} = state) do
+    :ok = PlayoutClock.accept(frame.playout_clock, true)
+
     current = %{
+      playout_clock: frame.playout_clock,
       callback: frame.reply_to,
       audio_scope: frame.audio_scope,
       origin: Map.get(frame, :origin, :participant),
@@ -84,6 +87,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutput.Validation do
          current.callback == frame.reply_to and current.tenant_id == frame.tenant_id and
          current.room_id == frame.room_id and current.incarnation_id == frame.incarnation_id and
          current.source_participant_id == frame.participant_id and not current.finished? do
+      :ok = PlayoutClock.continue(current.playout_clock, frame.playout_clock)
       {:ok, state}
     else
       {:error, :busy}

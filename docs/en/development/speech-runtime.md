@@ -201,6 +201,19 @@ Each STS provider supplies the agent transcript and declares whether an explicit
 transcript final or the generation boundary settles it. Partial text stays pending
 until the declared boundary, including after audio has drained.
 
+For interrupted speech, use the local receipt for the same listener and
+output. If an interruption races a completed 20 ms packet, the packet still
+counts when its completion was confirmed. A successful queue operation or a
+clear acknowledgement alone gives no playback duration.
+
+When testing a finite output recognizer, retain only the agent's converted
+PCM sent to the listener before mixing. At 16 kHz, a 2 s receipt for 10 s
+of audio selects the first 32,000 mono samples. Exclude padding and keep the
+resampler tail only if it played. Discard clips with missing frames, an
+unknown receipt, a restarted playback clock or changed permissions. This
+measures local playback. It cannot confirm what a person heard over the
+network.
+
 Room publication matches the current capability/source and output association.
 Scalar sequence watermarks reject retired owner messages without an unbounded
 set of old IDs. They do not replace upstream event deduplication in the adapter.

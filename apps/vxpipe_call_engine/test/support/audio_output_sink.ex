@@ -149,6 +149,9 @@ defmodule Vxpipe.CallEngine.TestAudioOutputSink do
       do: {:reply, :ok, %{state | block_output: blocked?}}
 
   def handle_call({:vxpipe_audio_output, frame}, from, state) do
+    starting? = state.callback != {frame.reply_to, frame.correlation_id}
+    Vxpipe.CallEngine.Media.PlayoutClock.accept(Map.get(frame, :playout_clock), starting?)
+
     send(state.observer, {:test_audio_output, self(), frame})
 
     automatic =

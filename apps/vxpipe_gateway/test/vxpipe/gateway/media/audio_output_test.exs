@@ -9,6 +9,66 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
   alias Vxpipe.CallEngine.{RoomMixer, RoomRecording, TestRecordingWriter}
   alias Vxpipe.Gateway.Media.{AudioOutput, PlaybackFrame}
 
+  alias Vxpipe.CallEngine.Media.PlayoutClock
+
+  for kind <- [:missing, :different], phase <- ["during playback", "after a clear"] do
+    test "a #{kind} clock #{phase} invalidates this turn's clip without interrupting playback" do
+      clock = PlayoutClock.new()
+      {output, connection} = start_output(maximum_frames: 4)
+      assert_receive {:test_audio_output_pipeline_started, id, _pipeline, ^output}
+      send(output, {:vxpipe_audio_output_pipeline_ready, id})
+      audio = %{frame(<<1, 0>>, connection) | playout_clock: clock}
+      assert :ok = OutputSink.push(output, audio)
+      assert PlayoutClock.continuous?(clock)
+
+      if unquote(phase) == "after a clear" do
+        assert {:ok, 0} = OutputSink.clear(output)
+        refute PlayoutClock.continuous?(clock)
+      end
+
+      other = if unquote(kind) == :different, do: PlayoutClock.new()
+      assert :ok = OutputSink.push(output, %{audio | playout_clock: other})
+      refute PlayoutClock.continuous?(clock)
+      second = PlayoutClock.next(clock)
+      assert :ok = OutputSink.push(output, %{audio | playout_clock: second})
+      refute PlayoutClock.continuous?(second)
+    end
+  end
+
+  test "a matching interruption preserves the clock for a confirmed zero" do
+    clock = PlayoutClock.new()
+    {output, connection} = start_output(maximum_frames: 4)
+    assert_receive {:test_audio_output_pipeline_started, id, _pipeline, ^output}
+    send(output, {:vxpipe_audio_output_pipeline_ready, id})
+    audio = %{frame(<<1, 0>>, connection) | playout_clock: clock}
+    refute PlayoutClock.continuous?(clock)
+    assert :ok = OutputSink.push(output, audio)
+    assert PlayoutClock.continuous?(clock)
+    second = PlayoutClock.next(clock)
+    assert :ok = OutputSink.push(output, %{audio | playout_clock: second})
+    assert PlayoutClock.continuous?(second)
+    assert {:ok, 0} = OutputSink.interrupt(output, audio.correlation_id, self())
+    assert PlayoutClock.continuous?(second)
+  end
+
+  test "clearing and accepting a suffix creates a separate playback clock" do
+    clock = PlayoutClock.new()
+    {output, connection} = start_output(maximum_frames: 4)
+    assert_receive {:test_audio_output_pipeline_started, id, _pipeline, ^output}
+    send(output, {:vxpipe_audio_output_pipeline_ready, id})
+    audio = %{frame(<<1, 0>>, connection) | playout_clock: clock}
+    refute PlayoutClock.continuous?(clock)
+    assert :ok = OutputSink.push(output, audio)
+    assert PlayoutClock.continuous?(clock)
+    second = PlayoutClock.next(clock)
+    assert :ok = OutputSink.push(output, %{audio | playout_clock: second})
+    assert PlayoutClock.continuous?(second)
+    assert {:ok, 0} = OutputSink.clear(output)
+    suffix = PlayoutClock.next(second)
+    assert :ok = OutputSink.push(output, %{audio | playout_clock: suffix})
+    refute PlayoutClock.continuous?(suffix)
+  end
+
   test "an output created before mixer registration uses the configured default room frame" do
     incarnation = unique_id("new-room")
     config = Application.fetch_env!(:vxpipe_call_engine, Vxpipe.CallEngine.Application)
@@ -57,7 +117,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
 
   test "a 16 kHz room emits consecutive 320-sample playback frames" do
     {output, connection} =
-      start_output(room_format: %{sample_rate: 16_000, channels: 1, frame_samples: 320})
+      start_paced_output(room_format: %{sample_rate: 16_000, channels: 1, frame_samples: 320})
 
     assert_receive {:test_audio_output_pipeline_started, id, _pipeline, ^output}
     send(output, {:vxpipe_audio_output_pipeline_ready, id})
@@ -68,7 +128,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
                     %PlaybackFrame{timestamp: 0, sample_rate: 16_000, payload: first}}
 
     assert byte_size(first) == 640
-    send(output, {:vxpipe_audio_output_pipeline_sent, id, 0})
+    acknowledge_frame(output, id, 0)
     assert_receive {:test_audio_output_pipeline_push, ^id, %PlaybackFrame{timestamp: 320}}
   end
 
@@ -189,7 +249,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
   end
 
   test "frames streamed PCM and reports only transport-acknowledged playout" do
-    {output, connection_id} = start_output(maximum_frames: 4, progress_interval_frames: 1)
+    {output, connection_id} = start_paced_output(maximum_frames: 4, progress_interval_frames: 1)
     assert_receive {:test_audio_output_pipeline_started, pipeline_id, _pipeline, ^output}
     send(output, {:vxpipe_audio_output_pipeline_ready, pipeline_id})
     assert :ok = AudioOutput.await_ready(output)
@@ -205,7 +265,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     assert byte_size(pcm) == 1_920
     refute_receive {:vxpipe_audio_playback, ^output, "turn-test", :started}
 
-    send(output, {:vxpipe_audio_output_pipeline_sent, pipeline_id, 0})
+    acknowledge_frame(output, pipeline_id, 0)
     assert_receive {:vxpipe_audio_playback, ^output, "turn-test", :started}
 
     assert :ok = push(output, connection_id, <<1, 0, 2, 0>>)
@@ -218,7 +278,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     assert binary_part(final_pcm, 0, 4) == <<1, 0, 2, 0>>
     refute_receive {:vxpipe_audio_playback, ^output, "turn-test", {:completed, _duration}}
 
-    send(output, {:vxpipe_audio_output_pipeline_sent, pipeline_id, 960})
+    acknowledge_frame(output, pipeline_id, 960)
     assert_receive {:vxpipe_audio_playback, ^output, "turn-test", {:completed, 40}}
 
     assert :ok = push(output, connection_id, :binary.copy(<<2>>, 1_920))
@@ -228,7 +288,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
   end
 
   test "backpressures a provider burst until acknowledged frames free bounded capacity" do
-    {output, connection_id} = start_output(maximum_frames: 1)
+    {output, connection_id} = start_paced_output(maximum_frames: 1)
     assert_receive {:test_audio_output_pipeline_started, pipeline_id, _pipeline, ^output}
     send(output, {:vxpipe_audio_output_pipeline_ready, pipeline_id})
 
@@ -237,13 +297,13 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     assert_receive {:test_audio_output_pipeline_push, ^pipeline_id, %PlaybackFrame{timestamp: 0}}
 
     assert Task.yield(push, 0) == nil
-    send(output, {:vxpipe_audio_output_pipeline_sent, pipeline_id, 0})
+    acknowledge_frame(output, pipeline_id, 0)
 
     assert_receive {:test_audio_output_pipeline_push, ^pipeline_id,
                     %PlaybackFrame{timestamp: 960}}
 
     assert Task.yield(push, 0) == nil
-    send(output, {:vxpipe_audio_output_pipeline_sent, pipeline_id, 960})
+    acknowledge_frame(output, pipeline_id, 960)
 
     assert_receive {:test_audio_output_pipeline_push, ^pipeline_id,
                     %PlaybackFrame{timestamp: 1_920}}
@@ -252,13 +312,13 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
   end
 
   test "interrupt replaces the pipeline, drops queued audio, and returns confirmed duration" do
-    {output, connection_id} = start_output(maximum_frames: 4)
+    {output, connection_id} = start_paced_output(maximum_frames: 4)
     assert_receive {:test_audio_output_pipeline_started, first_id, _pipeline, ^output}
     send(output, {:vxpipe_audio_output_pipeline_ready, first_id})
 
     assert :ok = push(output, connection_id, :binary.copy(<<0>>, 3 * 1_920))
     assert_receive {:test_audio_output_pipeline_push, ^first_id, %PlaybackFrame{timestamp: 0}}
-    send(output, {:vxpipe_audio_output_pipeline_sent, first_id, 0})
+    acknowledge_frame(output, first_id, 0)
 
     assert_receive {:test_audio_output_pipeline_push, ^first_id, %PlaybackFrame{timestamp: 960}}
 
@@ -279,7 +339,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
 
   test "offers acknowledged 16 kHz audio to a recorder at its actual sample rate" do
     {output, connection} =
-      start_output(room_format: %{sample_rate: 16_000, channels: 1, frame_samples: 320})
+      start_paced_output(room_format: %{sample_rate: 16_000, channels: 1, frame_samples: 320})
 
     assert_receive {:test_audio_output_pipeline_started, id, _, ^output}
     send(output, {:vxpipe_audio_output_pipeline_ready, id})
@@ -288,14 +348,14 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     pcm = :binary.copy(<<1000::little-16>>, 320)
     assert :ok = AudioOutput.push(output, %{frame(pcm, connection) | sample_rate: 16_000})
     assert_receive {:test_audio_output_pipeline_push, ^id, %PlaybackFrame{timestamp: 0}}
-    send(output, {:vxpipe_audio_output_pipeline_sent, id, 0})
+    acknowledge_frame(output, id, 0)
 
     assert_receive {:vxpipe_recording_egress, ^handoff,
                     %NormalizedFrame{sample_rate: 16_000, payload: ^pcm}}
   end
 
   test "records only PCM acknowledged by the telephony output pipeline" do
-    {output, connection_id} = start_output(maximum_frames: 4)
+    {output, connection_id} = start_paced_output(maximum_frames: 4)
     assert_receive {:test_audio_output_pipeline_started, pipeline_id, _pipeline, ^output}
     send(output, {:vxpipe_audio_output_pipeline_ready, pipeline_id})
 
@@ -315,7 +375,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     assert_receive {:test_audio_output_pipeline_push, ^pipeline_id, %PlaybackFrame{timestamp: 0}}
 
     refute_receive {:vxpipe_recording_egress, ^handoff, %NormalizedFrame{}}
-    send(output, {:vxpipe_audio_output_pipeline_sent, pipeline_id, 0})
+    acknowledge_frame(output, pipeline_id, 0)
 
     assert_receive {:vxpipe_recording_egress, ^handoff,
                     %NormalizedFrame{
@@ -356,7 +416,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
   end
 
   test "private wait audio plays without entering the telephony recording handoff" do
-    {output, connection} = start_output(maximum_frames: 4)
+    {output, connection} = start_paced_output(maximum_frames: 4)
     assert_receive {:test_audio_output_pipeline_started, pipeline_id, _pipeline, ^output}
     send(output, {:vxpipe_audio_output_pipeline_ready, pipeline_id})
     handoff = recording_handoff(connection)
@@ -365,9 +425,93 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     assert :ok = AudioOutput.push(output, private)
     assert :ok = finish(output)
     assert_receive {:test_audio_output_pipeline_push, ^pipeline_id, %PlaybackFrame{timestamp: 0}}
-    send(output, {:vxpipe_audio_output_pipeline_sent, pipeline_id, 0})
+    acknowledge_frame(output, pipeline_id, 0)
     assert_receive {:vxpipe_audio_playback, ^output, "turn-test", {:completed, 20}}
     refute_receive {:vxpipe_recording_egress, ^handoff, _}
+  end
+
+  test "shared interruption before phone readiness drops the queue without inventing a frame" do
+    {output, connection} = start_output(maximum_frames: 4)
+    assert_receive {:test_audio_output_pipeline_started, id, _pipeline, ^output}
+    assert :ok = push(output, connection, :binary.copy(<<1, 0>>, 960))
+
+    assert {:ok, 0} =
+             GenServer.call(
+               output,
+               {:vxpipe_audio_output_interrupt, "turn-test", self(), :shared}
+             )
+
+    send(output, {:vxpipe_audio_output_pipeline_ready, id})
+    assert is_nil(:sys.get_state(output).current)
+    refute_received {:test_audio_output_pipeline_push, ^id, _}
+  end
+
+  test "a shared interrupt matches the exact phone turn and counts only local playout" do
+    {output, connection} = start_paced_output(maximum_frames: 4)
+    assert_receive {:test_audio_output_pipeline_started, id, pipeline, ^output}
+    send(output, {:vxpipe_audio_output_pipeline_ready, id})
+    clock = PlayoutClock.new()
+    audio = %{frame(:binary.copy(<<1, 0>>, 3 * 960), connection) | playout_clock: clock}
+    assert :ok = OutputSink.push(output, audio)
+    assert_receive {:test_audio_output_pipeline_push, ^id, %PlaybackFrame{timestamp: 0}}
+
+    assert {:error, :wrong_turn} =
+             GenServer.call(output, {:vxpipe_audio_output_interrupt, "other", self(), :shared})
+
+    assert {:error, :wrong_turn} =
+             GenServer.call(
+               output,
+               {:vxpipe_audio_output_interrupt, "turn-test", pipeline, :shared}
+             )
+
+    tasks = start_supervised!({Task.Supervisor, []})
+    callback = self()
+
+    other =
+      Task.Supervisor.async(tasks, fn ->
+        GenServer.call(
+          output,
+          {:vxpipe_audio_output_interrupt, "turn-test", callback, :shared},
+          300
+        )
+      end)
+
+    assert {:error, :wrong_turn} = Task.await(other)
+
+    unrelated =
+      Task.Supervisor.async(tasks, fn ->
+        GenServer.call(
+          output,
+          {:vxpipe_audio_output_interrupt, "turn-test", self(), :shared},
+          500
+        )
+      end)
+
+    assert {:error, :wrong_turn} = Task.await(unrelated)
+
+    request =
+      :gen_server.send_request(
+        output,
+        {:vxpipe_audio_output_interrupt, "turn-test", self(), :shared}
+      )
+
+    assert :sys.get_state(output).pending_clear != nil
+    assert :timeout = :gen_server.wait_response(request, 0)
+    assert {:error, :clearing} = OutputSink.clear(output)
+    assert PlayoutClock.continuous?(clock)
+    assert {:error, :busy} = push(output, connection, :binary.copy(<<2, 0>>, 960))
+    acknowledge_frame(output, id, 0)
+    assert {:reply, {:ok, 20}} = :gen_server.wait_response(request, 1_000)
+    assert PlayoutClock.continuous?(clock)
+    assert_receive {:test_remote_playback_cleared, _}
+    assert :sys.get_state(output).pipeline_pid == pipeline
+    refute_received {:test_audio_output_pipeline_push, ^id, _}
+
+    assert {:error, :wrong_turn} =
+             GenServer.call(
+               output,
+               {:vxpipe_audio_output_interrupt, "turn-test", self(), :shared}
+             )
   end
 
   test "phase clearing drains the in-flight frame and preserves the codec and output clock" do
@@ -395,13 +539,13 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
 
   test "remote drain waits for the exact provider mark and a clear supersedes it" do
     {output, connection} =
-      start_output(playback_control: %{socket_owner: self(), stream_id: "stream"})
+      start_paced_output(playback_control: %{socket_owner: self(), stream_id: "stream"})
 
     assert_receive {:test_audio_output_pipeline_started, pipeline_id, _, ^output}
     send(output, {:vxpipe_audio_output_pipeline_ready, pipeline_id})
     assert :ok = push(output, connection, :binary.copy(<<1, 0>>, 960))
     assert :ok = finish(output)
-    send(output, {:vxpipe_audio_output_pipeline_sent, pipeline_id, 0})
+    acknowledge_frame(output, pipeline_id, 0)
     assert_receive {:vxpipe_audio_playback, ^output, "turn-test", {:completed, 20}}
     drain = :gen_server.send_request(output, :vxpipe_audio_output_drain)
     assert_receive {:vxpipe_playback_command, "stream", :drain, ^output, mark}
@@ -530,6 +674,34 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     Agent.update(clock, fn _ -> 20_024 end)
     send(output, {:vxpipe_audio_output_pipeline_sent, pipeline_id, 1920})
     assert_receive {:paced, ^output, _third_tick, 16}
+  end
+
+  # Transport acknowledgement starts a playback window. Deliver its
+  # scheduled tick explicitly so the assertion and the send belong to
+  # the same window even when the host pauses the test process.
+  defp start_paced_output(options) do
+    observer = self()
+
+    start_output(
+      Keyword.put(options, :schedule, fn target, tick, _delay ->
+        send(observer, {:test_playback_tick, target, tick})
+        make_ref()
+      end)
+    )
+  end
+
+  defp acknowledge_frame(output, pipeline_id, timestamp) do
+    _ = :sys.get_state(output)
+    refute_received {:test_playback_tick, ^output, _}
+
+    send(output, {:vxpipe_audio_output_pipeline_sent, pipeline_id, timestamp})
+    assert_receive {:test_playback_tick, ^output, {:vxpipe_audio_output_paced, ref} = tick}, 1_000
+    assert :sys.get_state(output).pace_ref == ref
+    refute_received {:test_playback_tick, ^output, _}
+
+    send(output, tick)
+    _ = :sys.get_state(output)
+    :ok
   end
 
   defp start_output(options) do

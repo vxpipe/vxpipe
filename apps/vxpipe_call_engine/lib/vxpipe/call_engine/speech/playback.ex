@@ -3,4 +3,8 @@ defmodule Vxpipe.CallEngine.Speech.Playback do
   @enforce_keys [:request_ref, :request_played_ms, :session_played_ms]
   defstruct @enforce_keys
   @type t :: %__MODULE__{}
+
+  @doc "Keep confirmed zero distinct from a missing terminal playback measurement."
+  def receipt(ms) when is_integer(ms) and ms >= 0, do: {:ok, ms}
+  def receipt(_), do: :unknown
 end

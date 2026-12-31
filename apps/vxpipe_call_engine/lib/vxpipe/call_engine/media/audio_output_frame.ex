@@ -21,7 +21,8 @@ defmodule Vxpipe.CallEngine.Media.AudioOutputFrame do
                 audio_scope: :conversation,
                 origin: :participant,
                 output_generation: 0,
-                source_frame: nil
+                source_frame: nil,
+                playout_clock: nil
               ]
 
   # Private to the output path. A listener can join partway through a cue.
@@ -44,6 +45,7 @@ defmodule Vxpipe.CallEngine.Media.AudioOutputFrame do
           origin: :participant | :room,
           output_generation: non_neg_integer(),
           source_frame: nil | source_frame(),
+          playout_clock: nil | Vxpipe.CallEngine.Media.PlayoutClock.t(),
           reply_to: pid()
         }
 end
