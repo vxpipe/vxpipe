@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Speech.ClipWorker do
   @moduledoc "Consumes one finite recognition allocation until its ordered terminal or deadline."
   use GenServer
 
-  alias Vxpipe.CallEngine.Speech.{CapabilityTree, ClipTranscript, Event, Session}
+  alias Vxpipe.CallEngine.Speech.{CapabilityTree, ClipPermit, ClipTranscript, Event, Session}
 
   @chunk_bytes 4_096
   @backoff_ms 5
@@ -25,6 +25,7 @@ defmodule Vxpipe.CallEngine.Speech.ClipWorker do
       token: token,
       deadline: deadline,
       descriptor: binding.descriptor,
+      permit: binding.permit,
       pcm: pcm,
       session: nil,
       phase: :starting,
@@ -50,7 +51,8 @@ defmodule Vxpipe.CallEngine.Speech.ClipWorker do
              private: binding.private,
              start_timeout: remaining,
              call_timeout: remaining,
-             finite_input_deadline: state.deadline
+             finite_input_deadline: state.deadline,
+             clip_permit: binding.permit
            ) do
       {:noreply, %{state | session: session}}
     else
@@ -82,10 +84,22 @@ defmodule Vxpipe.CallEngine.Speech.ClipWorker do
       else: complete(state, {:error, :descriptor_mismatch})
   end
 
-  defp consume(%Event{kind: :turn_ended, turn_ref: ref, text: text}, state) do
+  defp consume(%Event{kind: :recognition_window} = event, state) do
+    ClipPermit.window(state.permit, event)
+    {:noreply, state}
+  end
+
+  defp consume(%Event{kind: :turn_ended, turn_ref: ref, text: text} = event, state) do
     case ClipTranscript.append(state.transcript, ref, text) do
-      {:ok, transcript} -> {:noreply, %{state | transcript: transcript}}
-      error -> complete(state, error)
+      {:ok, transcript} ->
+        if transcript.bytes > state.transcript.bytes do
+          ClipPermit.segment(state.permit, event)
+        end
+
+        {:noreply, %{state | transcript: transcript}}
+
+      error ->
+        complete(state, error)
     end
   end
 
