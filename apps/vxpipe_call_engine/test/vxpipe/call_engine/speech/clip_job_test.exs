@@ -83,6 +83,9 @@ defmodule Vxpipe.CallEngine.Speech.ClipJobTest do
   test "only an unaccepted final chunk or finish can be retried", %{supervisor: supervisor} do
     pcm = :binary.copy(<<1, 0>>, 2_049)
     {job, provider, allocation} = start_clip(supervisor, pcm)
+    tree = Session.tree(allocation)
+    tree_monitor = Process.monitor(tree)
+    job_monitor = Process.monitor(job)
     monitor = Process.monitor(provider)
     assert_receive {:clip_command, ^provider, {:audio, first}, accept}, 1_000
     GenServer.reply(accept, :ok)
@@ -110,9 +113,10 @@ defmodule Vxpipe.CallEngine.Speech.ClipJobTest do
     GenServer.reply(finish, :ok)
     assert_receive {:vxpipe_clip, ^job, {:ok, "prior same same tail"}}, 1_000
     assert_receive {:DOWN, ^monitor, :process, ^provider, _}, 1_000
+    assert_receive {:DOWN, ^tree_monitor, :process, ^tree, _}, 1_000
+    assert_receive {:DOWN, ^job_monitor, :process, ^job, _}, 1_000
     refute_received {:clip_command, ^provider, _, _}
     refute_received {:vxpipe_clip, ^job, _}
-    assert Session.tree(allocation) == nil or Session.provider(allocation) == nil
   end
 
   test "a final from a rejected first chunk cannot complete a later retry", %{
