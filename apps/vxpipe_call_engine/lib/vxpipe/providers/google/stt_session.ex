@@ -37,6 +37,10 @@ defmodule Vxpipe.Providers.Google.STTSession do
   @impl true
   defdelegate models(), to: Vxpipe.Providers.Google.STT
 
+  if module = Application.compile_env(:vxpipe_call_engine, :google_test_sessions) do
+    defdelegate selection_only(), to: module, as: :recognizers
+  end
+
   defdelegate offerings(), to: STT
   def wire_contract, do: [start_link: 1, send_audio: 2, send_control: 2, close: 1]
 

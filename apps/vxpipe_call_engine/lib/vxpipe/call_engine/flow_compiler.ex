@@ -106,7 +106,7 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
         :legacy ->
           {:ok, plan}
 
-        :selected ->
+        policy when policy in [:selected, :agent_output] ->
           sources = TranscriptSources.new(plan.entry_caller, requirements)
           {:ok, %{plan | transcript_policy: :selected, transcript_sources: sources}}
 
@@ -506,7 +506,11 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
          Keyword.get(options, :transcript_policy, :legacy) == :legacy do
       :ok
     else
-      case Flow.model_issues(flow, requirements) do
+      case Flow.model_issues(
+             flow,
+             requirements,
+             Keyword.get(options, :transcript_policy, :legacy)
+           ) do
         [] -> :ok
         [error | _] -> {:error, error}
       end

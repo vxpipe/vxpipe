@@ -191,7 +191,17 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
   def runtimes(participant, flow, requirements \\ nil)
 
-  def runtimes(%{kind: :agent} = agent, flow, _requirements), do: responses(agent, flow)
+  def runtimes(%{kind: :agent, flow_key: key} = agent, flow, requirements) do
+    active = responses(agent, flow)
+
+    if Map.get((requirements || transcripts(flow)).outputs, key) == :agent_stt do
+      path = ["participants", key, "capabilities", "speech_to_text"]
+      selection = agent.capabilities.speech_to_text
+      active ++ [use_for(key, :agent_transcription, :speech_to_text, :required, selection, path)]
+    else
+      active
+    end
+  end
 
   def runtimes(%{kind: :human, flow_key: key} = human, %{entry_caller: key} = flow, requirements) do
     required? = (requirements || transcripts(flow)).required_by != []
@@ -299,7 +309,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
   end
 
   @missing_purposes [:agent_reply, :guardrails, :caller_recognition, :staff_briefing, :opening]
-  @saved_purposes Enum.map(@missing_purposes, &Atom.to_string/1)
+  @saved_purposes Enum.map([:agent_transcription | @missing_purposes], &Atom.to_string/1)
   @missing_model "A required model is missing."
   @blocked_output "This model requires agent speech recognition, which is not yet available."
 
@@ -323,13 +333,14 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
   def stored_model_issue?(_), do: false
 
-  def missing_models(flow, requirements \\ nil) do
+  def missing_models(flow, requirements \\ nil, policy \\ :selected) do
     requirements = requirements || transcripts(flow)
 
     issues =
       for %{status: :required, selection: nil, purpose: purpose} = use <-
             consumers(flow, requirements),
-          purpose in @missing_purposes do
+          purpose in @missing_purposes or
+            (purpose == :agent_transcription and policy == :agent_output) do
         {path, reason} =
           case purpose do
             :staff_briefing ->
@@ -342,6 +353,9 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
             :guardrails ->
               {use.path, "#{use.owner} requires #{use.kind} for guardrails."}
+
+            :agent_transcription ->
+              {use.path, "#{use.owner} needs its own speech-to-text model for played audio."}
 
             :agent_reply ->
               {use.path, "#{use.owner} requires #{use.kind} for agent replies."}
@@ -356,7 +370,39 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
         )
       end
 
-    group_issues(issues) ++ blocked_outputs(requirements.outputs)
+    group_issues(issues) ++ output_issues(flow, requirements, policy)
+  end
+
+  defp output_issues(flow, requirements, :agent_output) do
+    for %{purpose: :agent_transcription, selection: selection, owner: agent, path: path} <-
+          consumers(flow, requirements),
+        not is_nil(selection),
+        {path, reason} <- output_problem(flow.participants[agent], selection, path) do
+      Vxpipe.CallEngine.Error.new(:unsupported_call_plan, reason,
+        details: %{
+          "consumer" => agent,
+          "path" => path,
+          "purpose" => "agent_transcription",
+          "reason" => reason
+        }
+      )
+    end
+  end
+
+  defp output_issues(_, requirements, _), do: blocked_outputs(requirements.outputs)
+
+  defp output_problem(%{first_message: :fixed, flow_key: key}, _, _) do
+    [
+      {["participants", key, "first_message", "mode"],
+       "Played speech cannot verify a fixed greeting before playback."}
+    ]
+  end
+
+  defp output_problem(_, selection, path) do
+    case Vxpipe.CallEngine.Speech.ClipRecognition.describe(selection) do
+      {:ok, _} -> []
+      _ -> [{path, "Choose a speech-to-text model for buffered agent audio without caller VAD."}]
+    end
   end
 
   defp group_issues(issues) do

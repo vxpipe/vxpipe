@@ -26,9 +26,23 @@ defmodule Vxpipe.CallEngine.Flow.TranscriptRequirements do
 
   @doc "Only complete choices supported by the installed transcript pipeline can be pinned."
   def supported?(requirements) do
-    requirements.caller in [:human_stt, :sts, :none] and requirements.unresolved == [] and
+    resolved?(requirements) and
       Enum.all?(requirements.outputs, fn {_, source} -> source == :sts end)
   end
+
+  def resolved?(requirements),
+    do: requirements.caller in [:human_stt, :sts, :none] and requirements.unresolved == []
+
+  # Unknown retired models remain readable on historical plans. The startup
+  # path still validates the actual speech session before accepting a new call.
+  def requires_output?(%{provider: provider, model: id}) do
+    case Offerings.for_selection(:sts, provider, id) do
+      {:ok, offer} -> Offerings.public_model(offer).requires_output_stt
+      _ -> false
+    end
+  end
+
+  def requires_output?(_), do: false
 
   defp agent({key, :llm, _}, requirements), do: require_input(requirements, key, :llm_tts)
 

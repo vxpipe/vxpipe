@@ -3,6 +3,7 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
   use Lynx.Case
 
   alias Vxpipe.CallEngine.Flow.TranscriptRequirements
+  alias Vxpipe.CallEngine.PlanStartup.AgentTranscription
   alias Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources
   alias Vxpipe.CallEngine.RoomAuthority.SpeechReplies
   alias Vxpipe.CallEngine.Speech.{LLMReply, ResponsePath}
@@ -28,6 +29,17 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(direct(), expects: ResponsePath.caller_source(:human_stt, :provider, false) == :human_stt)
     law(pinned_native(), expects: ResponsePath.caller_source(:sts, :agent, true) == :sts)
     law(legacy(), expects: ResponsePath.caller_source(nil, :agent, true) == :sts)
+  end
+
+  # The compiler supplies the active selection, never an inherited caller default.
+  laws "only a required and pinned agent recognizer can consume output audio" do
+    law(selected(), expects: AgentTranscription.valid_source?(:agent_stt, true, true))
+    law(missing(), expects: not AgentTranscription.valid_source?(:agent_stt, true, false))
+    law(dormant(), expects: not AgentTranscription.valid_source?(:sts, false, true))
+    law(no_need(), expects: not AgentTranscription.valid_source?(:agent_stt, false, true))
+    law(no_pin(), expects: not AgentTranscription.valid_source?(nil, true, true))
+    law(native(), expects: AgentTranscription.valid_source?(:sts, false, false))
+    law(legacy(), expects: AgentTranscription.valid_source?(nil, false, false))
   end
 
   # The presenter receives a matching participant from a validated call.

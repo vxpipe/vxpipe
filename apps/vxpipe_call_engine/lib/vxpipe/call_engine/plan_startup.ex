@@ -4,7 +4,14 @@ defmodule Vxpipe.CallEngine.PlanStartup do
   alias Vxpipe.CallEngine.Flow.CapabilityRequirements
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.CallEngine.Flow.ConnectionIntent
-  alias Vxpipe.CallEngine.PlanStartup.{EntryOpening, InlineSelections, SpeechProviderResolution}
+
+  alias Vxpipe.CallEngine.PlanStartup.{
+    AgentTranscription,
+    EntryOpening,
+    InlineSelections,
+    SpeechProviderResolution
+  }
+
   alias Vxpipe.CallEngine.Command.JoinParticipant
   alias Vxpipe.CallEngine.PlanStartup.AgentActivation, as: AgentActivationOptions
   alias Vxpipe.CallEngine.PlanStartup.{AgentDestination, EntryConnection, HumanDestination}
@@ -442,6 +449,10 @@ defmodule Vxpipe.CallEngine.PlanStartup do
     speech_to_text_runtime(plan, participant, :open, options)
   end
 
+  # Only human inputs have microphone sessions. An output binding belongs
+  # to the agent's speech-to-speech runtime and starts no idle recognizer.
+  defp speech_to_text_runtime(_plan, %{kind: :agent}, _admission, _options), do: {:ok, nil}
+
   defp speech_to_text_runtime(plan, participant, admission, options) do
     case resolve_provider(
            participant.capabilities.speech_to_text,
@@ -521,6 +532,8 @@ defmodule Vxpipe.CallEngine.PlanStartup do
                  participant,
                  credential_options(plan, options)
                ),
+             {:ok, agent_transcription} <-
+               AgentTranscription.prepare(plan, participant, credential_options(plan, options)),
              {:ok, activation, tool_registry, remote_mcp} <-
                SpeechToSpeechActivation.prepare(plan, participant, options),
              {:ok, {^provider_module, runtime_options} = runtime_provider, provider_private} <-
@@ -533,6 +546,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
                ) do
           {:ok,
            %SpeechToSpeechRuntime{
+             agent_transcription: agent_transcription,
              reply_source: Vxpipe.CallEngine.Speech.ResponsePath.reply_source(activation),
              call_id: plan.call_id,
              participant_id: participant.participant_id,
@@ -639,7 +653,7 @@ defmodule Vxpipe.CallEngine.PlanStartup do
       with :ok <- validate_planned_selections(plan),
            :ok <- validate_transcripts(plan, options),
            :ok <- validate_requests(plan),
-           do: validate_response_paths(plan)
+           do: validate_response_paths(plan, options)
     else
       unsupported(["schema_version"], "must use the current inline capability schema")
     end
@@ -664,10 +678,10 @@ defmodule Vxpipe.CallEngine.PlanStartup do
       else: unsupported(["participants"], "requires complete published data request bindings")
   end
 
-  defp validate_response_paths(plan) do
+  defp validate_response_paths(plan, options) do
     Enum.reduce_while(ResolvedCallPlan.room_participants(plan), :ok, fn
       {_key, %{kind: :agent} = agent}, :ok ->
-        case validate_agent_path(agent, plan.decisions) do
+        case validate_agent_path(agent, plan, options) do
           :ok -> {:cont, :ok}
           error -> {:halt, error}
         end
@@ -694,7 +708,12 @@ defmodule Vxpipe.CallEngine.PlanStartup do
     end)
   end
 
-  defp validate_agent_path(agent, decisions) do
+  defp validate_agent_path(agent, plan, options) do
+    with :ok <- AgentTranscription.validate(plan, agent, options),
+         do: validate_response_bindings(agent, plan.decisions)
+  end
+
+  defp validate_response_bindings(agent, decisions) do
     mode = CapabilityRequirements.planned_model_type(agent)
     kinds = CapabilityRequirements.response_kinds(mode, agent.capabilities.speech_to_speech)
     missing = Enum.find(kinds, &is_nil(Map.fetch!(agent.capabilities, &1)))

@@ -25,7 +25,9 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
 
   @doc "Legacy plans omit both pins. A selected plan must describe the exact active participants."
   def valid?(plan, context \\ :startup)
-  def valid?(%{transcript_policy: nil, transcript_sources: nil}, _context), do: true
+
+  def valid?(%{transcript_policy: nil, transcript_sources: nil} = plan, _context),
+    do: legacy?(plan)
 
   def valid?(
         %{
@@ -46,7 +48,8 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
          true <- valid_bindings?(plan, context) do
       requirements = requirements(participants, caller)
 
-      TranscriptRequirements.supported?(requirements) and
+      TranscriptRequirements.resolved?(requirements) and
+        Enum.all?(participants, &valid_output?(&1, requirements.outputs)) and
         sources == new(entry, requirements)
     else
       _ -> false
@@ -54,7 +57,27 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
   end
 
   def valid?(plan, _context),
-    do: not Map.has_key?(plan, :transcript_policy) and not Map.has_key?(plan, :transcript_sources)
+    do:
+      not Map.has_key?(plan, :transcript_policy) and not Map.has_key?(plan, :transcript_sources) and
+        legacy?(plan)
+
+  # Legacy writers never compiled a microphone selection on an agent.
+  # The retired output_speech_to_text field is upgraded separately.
+  defp legacy?(%{participants: participants}) when is_map(participants) do
+    Enum.all?(participants, fn
+      {_, %{kind: :agent, capabilities: capabilities}} when is_map(capabilities) ->
+        is_nil(Map.get(capabilities, :speech_to_text)) and
+          not TranscriptRequirements.requires_output?(Map.get(capabilities, :speech_to_speech))
+
+      {_, %{kind: :agent}} ->
+        false
+
+      _ ->
+        true
+    end)
+  end
+
+  defp legacy?(_), do: true
 
   @doc "Effective caller and output labels for one speech agent in an authorized inspection."
   def for_agent(plan, key) do
@@ -167,13 +190,25 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
 
   defp valid_binding?(_, _), do: false
 
+  defp valid_output?({key, %Participant{kind: :agent, capabilities: caps}}, outputs) do
+    case Map.get(outputs, key) do
+      :agent_stt ->
+        match?({:ok, _}, Vxpipe.CallEngine.Speech.ClipRecognition.describe(caps.speech_to_text))
+
+      _ ->
+        is_nil(caps.speech_to_text)
+    end
+  end
+
+  defp valid_output?(_, _), do: true
+
   defp valid_participant?(
          {key,
           %Participant{
             flow_key: key,
             kind: :agent,
             model_type: mode,
-            capabilities: %Capabilities{speech_to_text: nil, speech_to_speech: sts}
+            capabilities: %Capabilities{speech_to_speech: sts}
           }}
        )
        when mode in [:llm, :speech_to_speech] do

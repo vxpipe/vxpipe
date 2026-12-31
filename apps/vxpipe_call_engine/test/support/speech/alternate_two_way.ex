@@ -65,8 +65,11 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
     {__MODULE__.InputOnly, "test-input-only", Models.GeminiLive, :live_1},
     {__MODULE__.OutputOnly, "test-output-only", Models.GeminiLive, :live_1},
     {__MODULE__.AudioOnly, "test-audio-only", Models.GeminiLive, :live_1},
+    {__MODULE__.AssistedInput, "test-assisted-input", Models.FishLive, :live_3},
     {__MODULE__.Assisted, "test-assisted", Models.FishLive, :live_3}
   ]
+
+  defdelegate recognizers(), to: Vxpipe.CallEngine.Speech.BufferedRecognition, as: :offerings
 
   def selection_only do
     {:ok,
@@ -140,7 +143,28 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
     {:noreply, state}
   end
 
+  def handle_info({:vxpipe_speech_output, channel, turn, ref}, state) do
+    send(state.observer, {:sts_output_permitted, self(), channel, turn, ref})
+    {:noreply, state}
+  end
+
+  def handle_info({:vxpipe_speech_output_settled, _, _, _, _} = message, state) do
+    send(state.observer, message)
+    {:noreply, state}
+  end
+
+  def handle_info({:vxpipe_speech_credit, _, _, _, _} = message, state) do
+    send(state.observer, message)
+    {:noreply, state}
+  end
+
   @impl true
+  def handle_call({:emit, kind, fields}, _from, state),
+    do: {:reply, Event.emit(state.channel, kind, fields), state}
+
+  def handle_call({:output, reference, pcm}, _from, state),
+    do: {:reply, Channel.submit(state.channel, reference, pcm), state}
+
   def handle_call({:input, ctx, {:activity, boundary}}, _, %{control: "external"} = state),
     do: notify(state, :alternate_activity, ctx, boundary)
 
@@ -151,8 +175,9 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
       when protocol in [Turns, Delegated, NarrowRealtime, Realtime],
       do: notify(state, :alternate_notice, ctx, event.event)
 
-  def handle_call({:input, ctx, {:llm_reply, action}}, _, %{protocol: Reply} = state),
-    do: notify(state, :alternate_reply, ctx, action)
+  def handle_call({:input, ctx, {:llm_reply, action}}, _, %{protocol: protocol} = state)
+      when protocol in [Reply, __MODULE__.AssistedInput],
+      do: notify(state, :alternate_reply, ctx, action)
 
   def handle_call({:input, ctx, {:audio, pcm}}, _, state),
     do: notify(state, :alternate_input, ctx, pcm)
