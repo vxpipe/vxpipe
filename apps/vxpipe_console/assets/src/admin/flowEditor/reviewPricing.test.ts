@@ -95,6 +95,13 @@ test("Entry speech, staff briefings and staff recognizers are visible separately
   expect(rows.find(row => row.provider === "ElevenLabs")?.agents).toEqual(["Front desk"]);
   expect(rows.find(row => row.provider === "morse_code")?.agents).toEqual(["Front desk"]);
   expect(estimate.range).toBe("$0.22/min");
+
+  const removed = structuredClone(catalog);
+  removed.speech_to_text!.morse_code = [];
+  const cached = { ...pricing, providers: { ...pricing.providers, morse_code: {
+    models: { morse: { speech_to_text: { per_minute: 0.04 } } },
+  } } };
+  expect(modelPrices(source, removed, cached).range).toBe("$0.22/min");
 });
 
 test("the active caller selection wins, with no second charge for an inherited recognizer", () => {
@@ -104,6 +111,78 @@ test("the active caller selection wins, with no second charge for an inherited r
   expect(estimate.groups.flatMap(group => group.models).filter(row => row.kind === "speech_to_text"))
     .toMatchObject([{ provider: "morse_code" }]);
   expect(estimate.range).toBeUndefined();
+});
+
+test("price the agent's own played audio and the shared caller separately even with one STT model", () => {
+  const { source } = reviewDocument("optional");
+  const local = structuredClone(catalog);
+  const models = local.speech_to_speech!.fish_audio;
+  models.push({ ...models[0], id: "private-played", requires_output_stt: true });
+  const rates = { ...pricing, providers: { ...pricing.providers, fish_audio: { models: {
+    ...pricing.providers.fish_audio.models,
+    "private-played": { speech_to_speech: { per_minute: 0.18 } },
+  } } } };
+  const intake = source.participants.intake;
+  intake.capabilities = { speech_to_speech: { provider: "fish_audio", model: "private-played" } };
+  // No agent selection. The caller default cannot satisfy the output requirement.
+  expect(modelPrices(source, local, rates).range).toBeUndefined();
+
+  const stt = source.defaults!.capabilities!.speech_to_text!;
+  intake.capabilities.speech_to_text = stt;
+  source.participants.billing.capabilities = { speech_to_text: stt };
+  const estimate = modelPrices(source, local, rates);
+  // Reception is $0.18 + $0.01 caller + $0.01 output. Billing has native output.
+  expect(estimate.range).toBe("$0.20–$0.22/min");
+  expect(estimate.groups.flatMap(group => group.models).filter(row => row.kind === "speech_to_text"))
+    .toMatchObject([{ agents: ["Entire call", "Reception"] }]);
+  delete source.defaults!.capabilities!.speech_to_text;
+  expect(modelPrices(source, local, rates).range).toBe("$0.19–$0.21/min");
+  intake.capabilities.speech_to_text = { provider: "morse_code", model: "morse" };
+  expect(modelPrices(source, local, rates).range).toBeUndefined();
+});
+
+test("two agents sharing a recognizer each use one output stream in their own minute", () => {
+  const { source } = reviewDocument("optional");
+  const shared = structuredClone(catalog);
+  shared.speech_to_speech!.fish_audio[0].requires_output_stt = true;
+  const stt = source.defaults!.capabilities!.speech_to_text!;
+  for (const key of ["intake", "billing"]) source.participants[key].capabilities = { speech_to_text: stt };
+  const estimate = modelPrices(source, shared, pricing);
+  expect(estimate.range).toBe("$0.23/min");
+  expect(estimate.groups.flatMap(group => group.models).filter(row => row.kind === "speech_to_text"))
+    .toMatchObject([{ agents: ["Entire call", "Reception", "Billing"] }]);
+
+  // A stale price does not make a removed output model selectable.
+  shared.speech_to_text!.deepgram = [];
+  delete source.defaults!.capabilities!.speech_to_text;
+  const missing = modelPrices(source, shared, pricing);
+  expect(missing.range).toBeUndefined();
+  expect(missing.groups.flatMap(group => group.models).find(row => row.kind === "speech_to_speech")?.rate)
+    .toBe("$0.21 / min");
+});
+
+test("the caller and output recognizers use their respective prices", () => {
+  const { source } = reviewDocument("optional");
+  const mixed = structuredClone(catalog);
+  mixed.speech_to_speech!.fish_audio[0].requires_output_stt = true;
+  const rates = { ...pricing, providers: { ...pricing.providers, morse_code: {
+    models: { morse: { speech_to_text: { per_minute: 0.04 } } },
+  } } };
+  for (const key of ["intake", "billing"]) {
+    source.participants[key].capabilities = { speech_to_text: { provider: "morse_code", model: "morse" } };
+  }
+  expect(modelPrices(source, mixed, rates).range).toBe("$0.26/min");
+  mixed.speech_to_text!.deepgram = [];
+  expect(modelPrices(source, mixed, rates).range).toBeUndefined();
+  mixed.speech_to_speech!.fish_audio[0].requires_output_stt = false;
+  expect(modelPrices(source, mixed, rates).range).toBeUndefined();
+});
+
+test("incomplete agent output requirements cannot produce a complete minute estimate", () => {
+  const { source } = reviewDocument("optional");
+  const partial = structuredClone(catalog);
+  delete partial.speech_to_speech!.fish_audio[0].requires_output_stt;
+  expect(modelPrices(source, partial, pricing).range).toBeUndefined();
 });
 
 test("prices two illustrative Decisions checks by input and output tokens for the agent using them", () => {

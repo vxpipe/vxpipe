@@ -109,8 +109,11 @@ locally. Prices stay out of saved drafts, and neither source receives your flow.
 The low and high estimates assume the least or most expensive agent handles
 the conversation for a minute. Each estimate uses that agent’s full set of
 models, including a separate language model if the speech model needs one.
-Shared caller recognition counts once. If a required rate or usage assumption
-is missing, you can still see the other prices.
+Shared caller recognition counts once. If the agent needs a separate
+transcript of its own speech, that stream counts too, even when both use
+the same model. Each agent needs its own selection for this purpose.
+If a required model, rate or usage assumption is missing, you can still see
+the other prices.
 
 Where applicable, the estimate uses one minute per speech stream, 500 spoken
 characters for text-to-speech, 4,000 input and 250 output tokens for the
