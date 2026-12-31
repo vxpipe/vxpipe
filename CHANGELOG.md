@@ -19,12 +19,13 @@
 
 ### Changed
 
-- After your operator [enables caller transcript selection](docs/en/usage/operations.md#deployment-settings),
-  Fish Live 3 uses the Flow’s chosen caller recognizer to trigger replies.
+- Fish Live 3 uses the Flow’s chosen caller recognizer to trigger replies.
   Test a saved draft in the Dialer and publish it when you’re ready to
-  switch new calls. Existing calls keep their original recognizer.
+  switch new calls. Embedded and trusted Gateway calls use the selection
+  immediately. Existing calls keep their original recognizer.
 - Flow validation groups missing models by editable field and lists the agents
   that require caller recognition, including transfer and fallback destinations.
+  The publish command reports every current validation issue with its field path.
 
 ### Fixed
 
@@ -41,8 +42,8 @@
 - Morse speech agents using external or hybrid turn detection can transfer
   callers between turns and resume the conversation if the destination
   is unavailable.
-- Transfers no longer fail when caller recognition finishes connecting during
-  the microphone check.
+- Transfers can complete or return the caller to the original agent when
+  caller recognition finishes connecting during the microphone check.
 - A new agent can hear the caller while the previous speech agent finishes
   its transfer. Calls stay connected when the previous agent shuts down.
 - Callers can keep speaking when recording permissions change or the last

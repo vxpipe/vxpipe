@@ -1217,7 +1217,12 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
   for owner <- [:speech, :text] do
     @tag :retry_while_held
     test "a second failed transfer from #{owner} waits for the original recognizer replacement" do
-      retry_while_held(unquote(owner))
+      retry_while_held(unquote(owner), :early)
+    end
+
+    @tag :retry_while_held
+    test "a late permission change fences the first arm after a retry from #{owner}" do
+      retry_while_held(unquote(owner), :late)
     end
   end
 
@@ -1310,7 +1315,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
              CallEngine.Capability.SpeechToText.input_binding(replacement.capability)
   end
 
-  defp retry_while_held(owner) do
+  defp retry_while_held(owner, order) do
     ctx = retry_source(owner)
     id = ctx.command.connection_id
     before = :sys.get_state(ctx.authority)
@@ -1320,7 +1325,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     :ok = GenServer.call(peer, :defer_readiness)
     task = transfer(ctx)
     assert_receive {:test_sts_source_hold, ^peer, hold}, 1_000
-    acknowledge_hold(peer, hold)
+    receipt = acknowledge_hold(peer, hold)
     assert_receive {:test_transfer_readiness_waiting, ^peer}, 3_000
     installing = :sys.get_state(ctx.authority)
     replacement = installing.connections[id].speech_to_text
@@ -1355,24 +1360,82 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
 
     assert retry.connections[id].speech_to_text.capability == replacement.capability
 
-    assert {:ok, _} =
-             CallEngine.MediaPolicy.Authority.admit(
-               retry.media_policy_authority,
-               ctx.plan.participants["privacy"].participant_id
-             )
-
+    ingress = replacement.ingress
+    notice = install_recording_policy(ctx, retry.media_policy_authority, ingress, order)
     assert_receive {:test_sts_source_arm, ^peer, arm}, 2_000
-    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+    assert arm.token == hold.token
+    assert arm.receipt == receipt
+    if order == :late, do: send(ctx.authority, notice)
+    epoch = finish_retry_arm(ctx.authority, peer, ingress, arm, order)
     current = :sys.get_state(ctx.authority)
     assert is_nil(current.source_cutover)
-    replacement = current.connections[id].speech_to_text
-    refute replacement.capability == initial.capability
-    assert :sys.get_state(replacement.ingress).source_epoch == arm.active_epoch
-    send_caller_word(ctx, arm.active_epoch)
+    assert current.connections[id].speech_to_text.capability == replacement.capability
+    assert current.connections[id].speech_to_text.ingress == ingress
+    assert :sys.get_state(ingress).source_epoch == epoch
+    send_caller_word(ctx, epoch)
 
     assert_receive {:vxpipe_event,
                     %CallEngine.Event.ParticipantTranscription{final: true, text: "HI"}},
                    2_000
+  end
+
+  # Both enforcers apply the policy before the room observes their messages.
+  # Run the real ingress notice before the pending provider events, or deliver
+  # it after the first arm. The enforcers may run in either order.
+  defp install_recording_policy(ctx, policy, ingress, order) do
+    observer = self()
+    :sys.suspend(ctx.authority)
+    :sys.replace_state(ingress, &%{&1 | origin_notifier: observer})
+
+    try do
+      privacy = ctx.plan.participants["privacy"].participant_id
+      assert {:ok, _} = CallEngine.MediaPolicy.Authority.admit(policy, privacy)
+
+      assert_receive {:vxpipe_stt_source_origin_invalidated, ^ingress, identity, origin, _,
+                      previous} = notice
+
+      if order == :early do
+        :sys.replace_state(ctx.authority, fn state ->
+          RoomAuthority.STSSourceCutover.origin_invalidated(
+            state,
+            ingress,
+            identity,
+            origin,
+            previous
+          )
+        end)
+      end
+
+      notice
+    after
+      :sys.replace_state(ingress, &%{&1 | origin_notifier: ctx.authority})
+      :sys.resume(ctx.authority)
+    end
+  end
+
+  # An invalidation can reach the room after the replacement has connected.
+  # Only that explicit revocation allows a second hold under a new token.
+  defp finish_retry_arm(authority, peer, ingress, arm, order) do
+    cutover = :sys.get_state(authority).source_cutover
+    assert cutover.phase == :arming and cutover.active_epoch == arm.active_epoch
+    assert cutover.restart_policy? == (order == :late)
+    :ok = TestTransferConnection.complete_source_arm(peer, {:ok, arm.active_epoch})
+
+    if cutover.restart_policy? do
+      assert_receive {:test_sts_source_hold, ^peer, renewed}, 1_000
+      refute renewed.token == arm.token
+      assert :ok = CallEngine.Media.Ingress.confirm_source_hold(ingress)
+      assert is_nil(:sys.get_state(ingress).source_epoch)
+      receipt = acknowledge_hold(peer, renewed)
+      assert_receive {:test_sts_source_arm, ^peer, refreshed}, 2_000
+      assert refreshed.token == renewed.token
+      assert refreshed.receipt == receipt
+      refute refreshed.active_epoch == arm.active_epoch
+      :ok = TestTransferConnection.complete_source_arm(peer, {:ok, refreshed.active_epoch})
+      refreshed.active_epoch
+    else
+      arm.active_epoch
+    end
   end
 
   defp await_replacement(capability, deadline) do
@@ -1774,6 +1837,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     }
 
     :ok = TestTransferConnection.complete_source_hold(peer, {:ok, receipt})
+    receipt
   end
 
   defp close_reporter(capability, session) do

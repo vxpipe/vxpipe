@@ -13,6 +13,10 @@ We rejected overwriting revision rows: calls, prepared capabilities and integrat
 
 Publishing rechecks the saved revision against current model requirements. The check refreshes model findings, preserves unrelated errors and leaves the saved source intact. A failed check leaves the published version and routes in place.
 
+If `mix vxpipe.flow.publish` fails with `flow_not_publishable`, read the
+`validation_errors` JSON that follows the code. Each issue includes the
+field path and a reason. Correct the draft before publishing again.
+
 The publication transaction serializes version allocation with live-pointer and route updates. It compares the canonical Flow definition and the effective transcript sources. If both match, the live version, routes and publication timestamp stay the same. A successful response can therefore describe a requested draft revision newer than the live revision. Use the publication summary to identify the live version.
 
 ## Starting a call
@@ -21,25 +25,24 @@ The server selects a route, source revision and publication version together and
 
 Joining or resuming a prepared call uses its stored plan. Calls created before version tracking retain their existing plans even when their original publication version is unknown.
 
-## Caller transcript rollout
+## Caller transcripts
 
-1. Apply the publication and call version migrations. Upgrade every process
-   that reads, prepares, publishes or starts calls. Leave
-   `VXPIPE_WRITE_CALLER_TRANSCRIPT_SOURCES` unset while older readers remain.
-2. Verify each serving node can start a prepared call with stored transcript
-   sources and each publishing node refuses a downgrade. Set
-   `VXPIPE_WRITE_CALLER_TRANSCRIPT_SOURCES=true` consistently and restart the
-   processes. The same choice governs draft validation, the Dialer, isolated
-   previews, embedded compilation and trusted Gateway calls.
-3. For an existing Live 3 Flow with a caller recognizer, test the saved draft.
-   Existing publications keep their original caller source. Explicitly
-   publish to change new calls. Repeating the publish keeps the version,
-   routes and publication date.
-4. To stop new writes, unset the variable and restart the processes. Keep
-   the schema and readers that understand both formats. They can still
-   serve an adopted publication. A writer using the old policy refuses
-   changes that would downgrade it. Re-enable the setting before publishing
-   changes to that Flow.
+New drafts and publications use the chosen caller recognizer automatically.
+A private call in the Dialer uses the saved draft’s selection. It leaves the
+live Flow unchanged. For example, an older Live 3 publication can still use
+Fish caller text even though the draft uses a separate recognizer.
+
+Publish to switch new calls. If the effective source changes, publishing
+advances the version once even when the saved definition is identical.
+Existing calls keep the source they started with. An older writer cannot
+replace a publication that already records its transcript choices.
+
+Embedded calls and trusted Gateway calls use the selection as soon as
+they compile. On an existing installation, migrate the database and stop
+older processes before starting new publishers. Every serving process
+must be able to read transcript choices before the first new publication.
+Keep serving and publishing processes on the same draft policy. Retain
+compatible readers if you roll back.
 
 ## History
 

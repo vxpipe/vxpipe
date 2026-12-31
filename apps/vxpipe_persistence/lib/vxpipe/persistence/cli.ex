@@ -118,6 +118,11 @@ defmodule Vxpipe.Persistence.CLI do
     end
   end
 
+  defp format_reason({:flow_not_publishable, issues}) do
+    projected = Vxpipe.Calls.FlowErrors.validation_errors(issues)
+    "flow_not_publishable " <> JSON.encode!(%{validation_errors: projected})
+  end
+
   defp format_reason(reason) when is_atom(reason), do: Atom.to_string(reason)
   defp format_reason({reason, _details}) when is_atom(reason), do: Atom.to_string(reason)
   defp format_reason(_reason), do: "unexpected failure"

@@ -25,12 +25,8 @@ defmodule Vxpipe.CallEngine do
   alias Vxpipe.CallEngine.RoomMixer.Subscription
 
   @doc "Server policy for new drafts, publications and embedded calls."
-  @spec transcript_policy() :: :legacy | :selected
-  def transcript_policy do
-    if Application.get_env(:vxpipe_call_engine, :write_caller_transcript_sources, false),
-      do: :selected,
-      else: :legacy
-  end
+  @spec transcript_policy() :: :selected
+  def transcript_policy, do: :selected
 
   @spec compile_flow(Flow.t(), CallInvocation.t(), map(), keyword()) ::
           {:ok, ResolvedCallPlan.t()} | {:error, Error.t()}

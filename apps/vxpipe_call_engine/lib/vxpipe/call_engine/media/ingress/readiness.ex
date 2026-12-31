@@ -171,6 +171,29 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
        else: :changed
   end
 
+  # Recovery can collect the current graph while caller audio connects.
+  # Accept only the first complete binding for this exact recognizer.
+  defp check_binding(
+         %{activity_agent_id: agent, controlled_intervals: intervals, audio_origin: nil} = prior,
+         %{available?: true, native_generation: generation, audio_origin: origin} = current,
+         %{
+           status: :ready,
+           allocation_generation: expected,
+           source_intervals: intervals,
+           audio_origin: expected_origin,
+           resource: resource
+         },
+         :current,
+         :resources
+       )
+       when is_binary(agent) and is_map(intervals) and is_reference(generation) and is_map(origin) do
+    if initial_installation?(prior, current) and
+         resource.policy_interval == current.resource.policy_interval and
+         matching_origin?(generation, expected, origin, expected_origin),
+       do: :ok,
+       else: :changed
+  end
+
   # The live recognizer can finish connecting while a separate candidate
   # is preparing. Reject this sample. Only the handoff owner can recapture
   # the graph under the original hold, lease and deadline.
@@ -211,6 +234,10 @@ defmodule Vxpipe.CallEngine.Media.Ingress.Readiness do
     (is_nil(generation) or generation == next) and (is_nil(origin) or origin == observed) and
       (generation != next or origin != observed)
   end
+
+  @doc false
+  def matching_origin?(ref, ref, %{allocation_generation: ref} = origin, origin), do: true
+  def matching_origin?(_, _, _, _), do: false
 
   @doc false
   def installing?(prior, current, expected), do: is_nil(prior) and current == expected

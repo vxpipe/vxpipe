@@ -28,6 +28,7 @@ defmodule Vxpipe.Calls.FlowRepository do
                  flow_id: String.t(),
                  revision: pos_integer(),
                  source_digest: String.t(),
+                 tenant_timezone: String.t(),
                  validation_errors: [map()]
                }}
               | {:error, term()}

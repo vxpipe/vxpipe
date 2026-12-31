@@ -106,6 +106,7 @@ defmodule Vxpipe.Persistence.FlowStore do
           flow_id: type(flow.id, :string),
           revision: revision.revision,
           source_digest: revision.source_digest,
+          tenant_timezone: coalesce(tenant.timezone, "UTC"),
           validation_errors: revision.validation_errors
         }
       )

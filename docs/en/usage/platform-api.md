@@ -65,9 +65,8 @@ requirements. The MCP tool `list_provider_models` returns the same fields.
 For example, Fish Live 3 needs a language model and supplies both transcripts.
 Its two STT flags are false. Another agent or the Flow’s turn controls can
 still require caller STT. Read these flags from the catalog and omit them
-from the Flow definition. On installations with
-[caller transcript selection enabled](operations.md#deployment-settings),
-a selected caller recognizer supplies Live 3’s caller turns. The published
+from the Flow definition. If you select a caller recognizer, it supplies
+Live 3’s caller turns. The published
 version records this choice. There is no separate API field to set.
 
 Tenant discovery accepts all three key types. Flow/catalog reads and writes need
