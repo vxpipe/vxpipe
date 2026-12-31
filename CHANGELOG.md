@@ -6,14 +6,13 @@
 
 - Open [Review](docs/en/usage/flows/index.md#review-a-flow) in the flow editor
   to find errors and warnings, jump to the affected setting and see which
-  agents use each model. Cost Preview lists the caller’s speech-to-text model
-  alongside any staff who share it. Review explains when caller transcription is
-  required and keeps your selected recognizer. Cost Preview checks prices
-  daily and shows peak hours, holiday exceptions and upcoming price changes in UTC.
-  Its per-minute estimate includes peak and off-peak rates when every required
-  model has a known price and schedule.
-  It explains why an estimate is unavailable, marks missing prices and
-  names as **Unknown** and keeps saved IDs visible.
+  agents use each model. Review explains when caller transcription is required,
+  keeps your selected recognizer and lists any staff who share it.
+  Cost Preview checks prices daily, shows peak hours and holiday exceptions,
+  and applies scheduled price changes at midnight UTC even while the flow
+  stays open. Its per-minute estimate includes peak and off-peak rates.
+  When an estimate is unavailable, you can still see saved IDs, known prices
+  and **Unknown** for missing prices or names.
 
 - Authorized call inspections now identify the caller and agent transcript
   sources for each speech-to-speech agent, including transfer destinations.

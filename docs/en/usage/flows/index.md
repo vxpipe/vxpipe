@@ -94,8 +94,8 @@ even during a test call.
 - **Cost Preview** lists models by capability and shows who uses each one.
   A shared model appears once per capability. **Entire call** marks the
   caller’s speech-to-text model. If staff use it too, their names appear
-  alongside that label. **Unknown** marks a missing
-  price or model name. If a saved model is no longer listed, its provider and
+  alongside that label. **Unknown** marks a missing price or model name.
+  If a saved model is no longer listed, its provider and
   ID stay visible. If no prices are available yet, the list still shows all
   the models. A price of $0.00 means the published rate is zero.
   Missing prices do not affect saving, testing or publishing. A missing
@@ -125,7 +125,8 @@ one million tokens. All times and date changes use UTC.
   in China. The estimate includes minutes at both rates.
 - **Before** and **From** show an upcoming change. The estimate uses today’s
   rate. For a January 1 change, only the new price appears from 00:00 UTC
-  on January 1.
+  on January 1. An open preview updates automatically, including when you
+  return to a tab that was asleep.
 - **Price varies** means the schedule could not be determined. You can still
   see the base rate when available. The estimate is unavailable if a required
   schedule is unclear or two schedules for one agent cannot be combined.

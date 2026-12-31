@@ -29,7 +29,7 @@ export function reviewSummary(issues: SourceIssue[], warnings: ReviewFinding[]):
 }
 
 export function reviewReport(source: FlowSource, catalog: ModelCatalog, issues: SourceIssue[],
-  validationWarnings: ValidationWarning[] = [], prices?: PriceCatalog): ReviewReport {
+  validationWarnings: ValidationWarning[] = [], prices?: PriceCatalog, today?: string): ReviewReport {
   const errors = issues.map(issue => errorFinding(source, catalog, issue));
   const recognition = recognitionWarning(source, catalog, issues);
   const warnings = recognition ? [recognition] : [];
@@ -40,7 +40,7 @@ export function reviewReport(source: FlowSource, catalog: ModelCatalog, issues: 
     path: ["media_policy", "record_audio"], location: "Call settings › Media", action: "Show recording settings",
   });
   return {
-    errors, warnings, summary: reviewSummary(issues, warnings), cost: modelPrices(source, catalog, prices),
+    errors, warnings, summary: reviewSummary(issues, warnings), cost: modelPrices(source, catalog, prices, today),
     initialTab: "all", initialOpen: false, status: "ready", onRetry: () => {},
   };
 }

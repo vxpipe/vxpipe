@@ -252,3 +252,52 @@ test("uses a common period for two scheduled services and avoids combining unrel
   decisions.schedule.period = { hours: [["13:00", "18:00"]] };
   expect(modelPrices(source, catalog, snapshot).range).toBeUndefined();
 });
+
+test("keeps price periods through lookups and confines unreadable schedules to their own rows", () => {
+  const tokens = { input_per_million_tokens: 0.15, output_per_million_tokens: 0.60 };
+  const rates = { input_per_million_tokens: 0.30, output_per_million_tokens: 1.20 };
+  const period = { weekdays: ["mon", "fri"], hours: [["01:00", "04:00"], ["06:00", "10:00"]], except_holiday: "CN" };
+  const scheduled = { ...tokens, schedule: { period, rates } };
+  const variable = { ...tokens, schedule: "variable" };
+  const dated = { ...tokens, schedule: { period: { from: "2027-01-01" }, rates } };
+  const monthly = { ...tokens, schedule: { period: { month_days: [1, 15] }, rates } };
+  const invalid = [
+    null, {}, { period, rates: { per_minute: 1 } }, { period, rates: { ...rates, input_per_million_tokens: -1 } },
+    { period: { from: "2027-02-29" }, rates }, { period: { from: "2027-01-01", until: "2027-01-02" }, rates },
+    { period: { ...period, except_holiday: "xxx" }, rates }, { period: { weekdays: ["noday"] }, rates },
+    { period: { hours: [["25:00", "26:00"]] }, rates }, { period: { hours: [null] }, rates },
+    { period: { holiday: "CN" }, rates }, { period: { month_days: [32] }, rates }, { period: {}, rates },
+    { period: { weekdays: ["mon"], from: "2027-01-01" }, rates }, { period, rates, unknown: true },
+    { period: { hours: [["01:00", "10:00"], ["09:00", "14:00"]] }, rates },
+    { period: { hours: [["02:00", "01:00"]] }, rates }, { period: { weekdays: [] }, rates },
+    { period, rates: { input_per_million_tokens: 1 } }, { period, rates: { ...rates, unknown: 5 } },
+  ];
+  const models = {
+    ordinary: { llm: tokens }, "org/model": { llm: scheduled }, pending: { decisions: dated },
+    variable: { llm: variable }, monthly: { llm: monthly },
+  };
+  const parsed = parsePriceCatalog({ schema_version: 1, currency: "USD", providers: {
+    test: { models: {
+      ...models, mislabelled: { speech_to_text: scheduled },
+      ...Object.fromEntries(invalid.map((schedule, i) => [i, { llm: { ...tokens, schedule } }])),
+    } },
+  } });
+  expect(parsed?.providers.test.models).toMatchObject(models);
+  expect(parsed?.providers.test.models.mislabelled).toBeUndefined();
+  invalid.forEach((_, i) => expect(parsed?.providers.test.models[i].llm).toEqual(variable));
+});
+
+test("the order of JSON fields cannot split a shared price period across LLM and Decisions", () => {
+  const { source } = reviewDocument("cost");
+  const weekdays = ["mon", "fri"], hours = [["08:00", "24:00"]];
+  const tokens = { input_per_million_tokens: 2, output_per_million_tokens: 8 };
+  const rates = { input_per_million_tokens: 4, output_per_million_tokens: 16 };
+  const snapshot = parsePriceCatalog({ ...pricing, providers: {
+    ...pricing.providers,
+    google: { models: { "gemini-2.5-flash": { llm: { ...tokens, schedule: { period: { hours, weekdays }, rates } } } } },
+    jev: { models: { "jev-1.14.0": { decisions: { ...tokens, schedule: { period: { weekdays, hours }, rates } } } } },
+  } });
+  const estimate = modelPrices(source, catalog, snapshot);
+  expect(estimate.recurring).toBe(true);
+  expect(estimate.range).toBe("$0.20 - $0.25/min");
+});
