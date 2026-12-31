@@ -5,7 +5,7 @@ import { manyStoryPhoneNumbers, storyPhoneNumbers, storyTelnyx } from "./phone-n
 import { useMemo, useState } from "react";
 import { createWebhookClient, type Webhook } from "./webhook-client";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
 import { modelCatalogFixture } from "../modelCatalogFixtures";
 import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
 import { EditorPageState } from "./editor-page-state";
@@ -307,6 +307,164 @@ export const TransferFocus: Story = {
     await expect(canvas.getByLabelText("Entry to Reception")).toBeVisible();
     await checkTransferPath(canvasElement, "Transfer from Sales to Support");
     await checkTransferPath(canvasElement, "Transfer from Sales to Reception");
+  },
+};
+
+const unlinked = structuredClone(transferFlow);
+unlinked.source.name = "Parts and service";
+delete unlinked.source.participants.sales;
+delete unlinked.source.participants.specialist;
+unlinked.source.participants.intake = {
+  type: "agent", name: "Reception", prompt: "Greet callers and ask about the service they need. Check the vehicle details before discussing the available appointments.",
+};
+unlinked.source.participants.a = {
+  type: "agent", name: "A · Accounts", prompt: "Help with billing and explain invoice charges. Transfer questions about workshop repairs to Customer service.", transfers: ["c"],
+};
+unlinked.source.participants.b = {
+  type: "agent", name: "B · Bookings", prompt: "Ask the caller which day and time would work for an appointment, then confirm the vehicle details and their preferred location.",
+};
+unlinked.source.participants.c = {
+  type: "agent", name: "C · Customer service", prompt: "Ask for the repair number and explain how to track the job. Help arrange a replacement if the part cannot be repaired.",
+};
+
+export const TransferCrossing: Story = {
+  name: "Transfer past a third card",
+  args: { initialDocument: unlinked, theme: "light" },
+  play: async ({ canvasElement }) => {
+    const label = "Transfer from A · Accounts to C · Customer service";
+    await expect(await within(canvasElement).findByLabelText(label)).toBeVisible();
+    await checkTransferPath(canvasElement, label);
+  },
+};
+
+const returnTransfer = structuredClone(unlinked);
+if (returnTransfer.source.participants.c?.type === "agent") returnTransfer.source.participants.c.transfers = ["a"];
+if (returnTransfer.source.participants.b?.type === "agent") returnTransfer.source.participants.b.transfers = ["c"];
+
+export const TransferOutsideEntry: Story = {
+  name: "Shared destination outside Entry",
+  args: { initialDocument: returnTransfer, theme: "light" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    const incoming = "Transfer from A · Accounts to C · Customer service";
+    const outgoing = "Transfer from C · Customer service to A · Accounts";
+    await canvas.findByLabelText(incoming);
+    await userEvent.click(canvas.getByText("C · Customer service", { selector: "[data-flow-node-title-row] > div" }));
+    const close = body.queryByRole("button", { name: "Close" });
+    if (close) {
+      await userEvent.click(close);
+      await waitFor(() => expect(body.queryByRole("dialog")).toBeNull());
+    }
+    await expect(canvas.getByLabelText(incoming)).toHaveTextContent("incoming");
+    await expect(canvas.getByLabelText(outgoing)).toHaveTextContent("outgoing");
+    await checkTransferPath(canvasElement, incoming);
+    await checkTransferPath(canvasElement, outgoing);
+    await checkTransferPath(canvasElement, "Transfer from B · Bookings to C · Customer service");
+  },
+};
+
+const parallelTransfers = structuredClone(unlinked);
+parallelTransfers.source.participants.d = {
+  type: "agent", name: "D · Dispatch", prompt: "Check when the vehicle will be ready and agree a pickup time with the caller. Confirm the address and contact information.",
+};
+parallelTransfers.source.participants.e = {
+  type: "agent", name: "E · Estimates", prompt: "Review the proposed repairs with the caller and prepare an estimate. Ask for approval before any additional work starts.",
+};
+parallelTransfers.source.participants.sales = {
+  type: "agent", name: "Sales", prompt: "Ask what the customer is shopping for and help them choose a product. For an unrelated request, return to Reception.", transfers: ["intake"],
+};
+for (const [source, target] of [["a", "e"], ["b", "d"], ["intake", "sales"]] as const) {
+  const agent = parallelTransfers.source.participants[source];
+  if (agent?.type === "agent") agent.transfers = [target];
+}
+
+export const TransferParallel: Story = {
+  name: "Two transfers past the same card",
+  args: { initialDocument: parallelTransfers, theme: "light" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const outer = "Transfer from A · Accounts to E · Estimates";
+    const inner = "Transfer from B · Bookings to D · Dispatch";
+    const returning = "Transfer from Sales to Reception";
+    const edges = await Promise.all([outer, inner, returning].map(label => canvas.findByLabelText(label)));
+    await waitFor(() => {
+      const paths = edges.map(edge => edge.querySelector<SVGPathElement>(".react-flow__edge-path")!.getBoundingClientRect());
+      const labels = edges.map(edge => edge.querySelector(".react-flow__edge-textwrapper rect")!.getBoundingClientRect());
+      const cards = Array.from(canvasElement.querySelectorAll(".react-flow__node"), node => node.getBoundingClientRect());
+      for (const [index, label] of labels.entries()) {
+        const path = edges[index]!.querySelector<SVGPathElement>(".react-flow__edge-path")!;
+        const point = new DOMPoint(label.x + label.width / 2, label.y + label.height / 2);
+        expect(path.isPointInStroke(point.matrixTransform(path.getScreenCTM()!.inverse()))).toBe(true);
+        expect(cards.some(card => label.left < card.right && label.right > card.left &&
+          label.top < card.bottom && label.bottom > card.top)).toBe(false);
+      }
+      expect(paths[2]!.right).toBeLessThan(paths[0]!.left);
+      expect(paths[0]!.left).toBeLessThan(paths[1]!.left);
+      expect(labels[0]!.bottom).toBeLessThan(labels[1]!.top);
+    });
+    await checkTransferPath(canvasElement, returning);
+    await checkTransferPath(canvasElement, outer);
+    await checkTransferPath(canvasElement, inner);
+  },
+};
+
+async function openFlowJson(body: ReturnType<typeof within>) {
+  await userEvent.click(body.getByRole("button", { name: "More actions" }));
+  await userEvent.click(await body.findByRole("menuitem", { name: "JSON editor" }));
+  return await body.findByRole("textbox", { name: "Flow JSON" }) as HTMLTextAreaElement;
+}
+
+const serviceDesk = structuredClone(unlinked);
+delete serviceDesk.source.call_variables;
+delete serviceDesk.source.participants.a;
+delete serviceDesk.source.participants.b;
+delete serviceDesk.source.participants.c;
+serviceDesk.source.participants.repairs = {
+  type: "agent", name: "Repairs", prompt: "Ask the caller which part needs attention and what symptoms they have noticed. Offer to arrange a workshop appointment.",
+};
+
+export const DuplicateAgentKey: Story = {
+  args: { initialDocument: serviceDesk, theme: "light" },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    const field = await openFlowJson(body);
+    const repairs = JSON.stringify(serviceDesk.source.participants.repairs, null, 2).replaceAll("\n", "\n    ");
+    const value = field.value.replace('"repairs":', `"repairs": ${repairs},\n    "repairs":`);
+    await fireEvent.change(field, { target: { value } });
+    await userEvent.click(body.getByRole("button", { name: "Apply JSON" }));
+    await expect(await body.findByRole("alert")).toHaveTextContent("Duplicate JSON key “repairs” on line");
+    await expect(field).toHaveValue(value);
+    field.scrollTop = field.scrollHeight;
+  },
+};
+
+export const RestoredAgentKey: Story = {
+  args: { initialDocument: serviceDesk, theme: "light" },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    const field = await openFlowJson(body);
+    const source = structuredClone(serviceDesk.source);
+    const title = (name: string) => canvas.queryByText(name, { selector: "[data-flow-node-title-row] > div" });
+    async function apply() {
+      await fireEvent.change(field, { target: { value: JSON.stringify(source, null, 2) } });
+      await userEvent.click(body.getByRole("button", { name: "Apply JSON" }));
+    }
+    delete source.participants.repairs;
+    await apply();
+    await waitFor(() => expect(title("Repairs")).toBeNull());
+    source.participants.billing = {
+      type: "agent", name: "Billing", prompt: "Ask the caller which invoice they want to discuss and explain the charges. Check whether they need a copy of the receipt.",
+    };
+    await apply();
+    await waitFor(() => expect(title("Billing")).toBeVisible());
+    source.participants.repairs = serviceDesk.source.participants.repairs!;
+    await apply();
+    await waitFor(() => expect(title("Repairs")).toBeVisible());
+    await userEvent.click(body.getByRole("button", { name: "Close" }));
+    const card = (name: string) => title(name)!.closest(".react-flow__node")!.getBoundingClientRect();
+    await waitFor(() => expect(card("Billing").bottom).toBeLessThan(card("Repairs").top));
   },
 };
 

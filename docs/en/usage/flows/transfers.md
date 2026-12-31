@@ -14,7 +14,9 @@ the browser or a phone.
 The editor places the first handler and any backup below **Entry**. Follow the
 grey arrows down to see who can receive a transfer. A destination that several
 agents share appears once, at the first level where a caller can reach it.
-Cards with no path from Entry sit to the side.
+Cards with no path from Entry sit to the side. If Accounts transfers to
+Support and the Billing card sits between them, the arrow goes around
+Billing. The return arrow uses the opposite side.
 
 Select an agent to see its incoming transfers in solid blue and its outgoing
 transfers as dotted lines. For example, the arrow from Sales to Support is
@@ -22,7 +24,9 @@ dotted when you select Sales and solid blue when you select Support. Other
 transfers disappear until you click empty space. The Entry and backup routes
 stay visible.
 
-Drag cards to adjust the view while you edit. Choose **Arrange nodes** to
+Drag cards to adjust the view while you edit. If you delete an agent and
+later restore its key, the editor finds a new spot for the card. Other cards
+stay where you put them. Choose **Arrange nodes** to
 rebuild the layout from the current routes. Reopening the flow also arranges
 the cards. Dragging a card never changes who can transfer a call.
 

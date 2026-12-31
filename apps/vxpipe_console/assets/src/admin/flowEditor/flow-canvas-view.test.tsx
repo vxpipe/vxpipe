@@ -78,3 +78,51 @@ test("adding an agent after an unconnected human leaves both cards visible", () 
   expect(next.desk).toEqual(desk);
   expect(next.triage.y).toBeGreaterThan(desk.y + 100);
 });
+
+test("restoring a removed agent key keeps the new agent and dragged cards in place", () => {
+  const doc = structuredClone(editorFixture);
+  const view = () => <FlowCanvas document={structuredClone(doc)} selectedNodeId={null} onConnect={vi.fn()}
+    onSelectNode={vi.fn()} onSelectEdge={vi.fn()} />;
+  const measure = () => {
+    fireEvent.click(screen.getByText("Measure"));
+    return JSON.parse(screen.getByRole("status").textContent!);
+  };
+  const { rerender } = render(view());
+  measure();
+  fireEvent.click(screen.getByText("Drag"));
+  doc.source.participants.sales = { type: "agent", prompt: "Sell." };
+  rerender(view());
+  const first = measure();
+  delete doc.source.participants.sales;
+  rerender(view());
+  doc.source.participants.billing = { type: "agent", prompt: "Bill." };
+  rerender(view());
+  const added = measure();
+  expect(added.billing).toEqual(first.sales);
+  doc.source.participants.sales = { type: "agent", prompt: "Offer a quote." };
+  rerender(view());
+  const restored = measure();
+  expect(restored.specialist).toEqual(first.specialist);
+  expect(restored.billing).toEqual(added.billing);
+  expect(restored.sales.y).toBeGreaterThan(restored.billing.y + 100);
+});
+
+test("a removed card also loses its drag when no new measurement arrives between edits", () => {
+  const doc = structuredClone(editorFixture);
+  if (doc.source.participants.intake?.type === "agent") delete doc.source.participants.intake.transfers;
+  const view = () => <FlowCanvas document={structuredClone(doc)} selectedNodeId={null} onConnect={vi.fn()}
+    onSelectNode={vi.fn()} onSelectEdge={vi.fn()} />;
+  const { rerender } = render(view());
+  const measure = () => fireEvent.click(screen.getByText("Measure"));
+  const at = () => JSON.parse(screen.getByRole("status").textContent!).specialist;
+  measure();
+  fireEvent.click(screen.getByText("Drag"));
+  const previous = at();
+  const agent = doc.source.participants.specialist!;
+  delete doc.source.participants.specialist;
+  rerender(view());
+  doc.source.participants.specialist = agent;
+  rerender(view());
+  measure();
+  expect(at()).not.toEqual(previous);
+});

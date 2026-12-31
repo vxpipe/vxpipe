@@ -1,4 +1,6 @@
 import { expect, test } from "vitest";
+import { transferPath } from "./flow-edge-routes";
+import { updateLayout } from "./flow-arrangement";
 import { editorFixture } from "./editorFixtures";
 import { canvasGraph, canConnectParticipants, positionCanvas } from "./flow-layout";
 
@@ -202,4 +204,100 @@ test("malformed route fields cannot prevent repair", () => {
   if (target.type === "human") Reflect.set(target.connection,"ring_timeout_ms",invalid);
   expect(canvasGraph(doc).nodes[0]?.data.route?.fallback).toBe("Choose a backup");
   expect(doc.source.incoming_call.phone_handler?.fallback).toBe(invalid);
+});
+
+test.each([null, "accounts", "service"])("a side-column transfer clears intervening cards with %s selected", selected => {
+  const doc = structuredClone(editorFixture);
+  doc.source.participants.accounts = { type: "agent", transfers: ["service"], prompt: "Check invoices." };
+  doc.source.participants.bookings = { type: "agent", transfers: ["service"], prompt: "Book a call." };
+  doc.source.participants.service = { type: "agent", transfers: ["accounts"], prompt: "Arrange a repair." };
+  const { nodes, edges } = positionCanvas(canvasGraph(doc, selected));
+  const card = (id: string) => nodes.find(node => node.id === id)!.position;
+  expect(card("accounts").x).toBe(card("bookings").x);
+  expect(card("accounts").y).toBeLessThan(card("bookings").y);
+  expect(card("service").y).toBeGreaterThan(card("bookings").y);
+  const forward = edges.find(edge => edge.id === "transfer:accounts:service")!;
+  expect(forward.data?.viaX).toBeLessThan(card("bookings").x);
+  expect(forward.data?.viaX).toBeGreaterThan(card("intake").x + 320);
+  expect(edges.find(edge => edge.id === "transfer:service:accounts")).toBeDefined();
+  if (selected !== "accounts") {
+    const adjacent = edges.find(edge => edge.id === "transfer:bookings:service")!;
+    expect(adjacent.data?.viaX).toBeUndefined();
+  }
+});
+
+test.each([["d", "e"], ["e", "d"], ["c", "d"], ["e", "e"]] as const)(
+  "long transfers from a to %s and b to %s have distinct paths", (outer, inner) => {
+    const doc = structuredClone(editorFixture);
+    for (const id of ["a", "b", "c", "d", "e"]) {
+      const transfers = id === "a" ? [outer] : id === "b" ? [inner] : [];
+      doc.source.participants[id] = { type: "agent", prompt: "Reply.", transfers };
+    }
+    const { nodes, edges } = positionCanvas(canvasGraph(doc));
+    const lane = (source: string) => edges.find(e => e.source === source)!.data?.viaX;
+    const left = nodes.find(n => n.id === "c")!.position.x;
+    expect(lane("a")).not.toEqual(lane("b"));
+    for (const source of ["a", "b"]) {
+      expect(lane(source)).toBeGreaterThan(left - 80);
+      expect(lane(source)).toBeLessThan(left);
+    }
+  },
+);
+
+test("two transfers past the same card leave room for a return from Sales to Intake", () => {
+  const doc = structuredClone(editorFixture);
+  const links: Record<string, string[]> = { intake: ["sales"], sales: ["intake"], a: ["e"], b: ["d"] };
+  for (const id of ["intake", "sales", "a", "b", "c", "d", "e"]) {
+    doc.source.participants[id] = { type: "agent", prompt: "Reply.", transfers: links[id] ?? [] };
+  }
+  const { nodes, edges } = positionCanvas(canvasGraph(doc));
+  const lane = (source: string) => edges.find(e => e.source === source)!.data?.viaX;
+  const left = nodes.find(n => n.id === "c")!.position.x;
+  expect(lane("sales")).toBeGreaterThan(left - 80);
+  expect(lane("sales")).toBeLessThan(lane("a") as number);
+  expect(lane("a")).toBeLessThan(lane("b") as number);
+  expect(lane("b")).toBeLessThan(left);
+});
+
+test("unequal card heights cannot put two transfer labels on top of each other", () => {
+  const doc = structuredClone(editorFixture);
+  const heights = { a: 120, b: 120, c: 120, d: 180, e: 180, f: 120 };
+  for (const id of Object.keys(heights)) {
+    const transfers = id === "a" ? ["f"] : id === "b" ? ["d"] : [];
+    doc.source.participants[id] = { type: "agent", prompt: "Reply.", transfers };
+  }
+  const sizes = new Map(Object.entries(heights).map(([id, height]) => [id, { measured: { width: 320, height } }]));
+  const { nodes, edges } = positionCanvas(canvasGraph(doc), sizes);
+  const card = (id: string) => nodes.find(node => node.id === id)!;
+  const label = (source: string) => {
+    const { data, target } = edges.find(edge => edge.source === source)!;
+    const from = card(source);
+    const to = card(target);
+    // The connectors extend 14px beyond the measured cards.
+    return transferPath({ data, sourceX: from.position.x + 160, sourceY: from.position.y + from.measured!.height! + 14,
+      targetX: to.position.x + 160, targetY: to.position.y - 14 })!.labelY;
+  };
+  expect(label("a")).toBe(194);
+  expect(label("b")).toBe(434);
+});
+
+test("restoring a key ignores its late drag after another card moves into the old slot", () => {
+  const doc = structuredClone(editorFixture);
+  const agent = { type: "agent" as const, prompt: "Help with invoices." };
+  doc.source.participants.sales = agent;
+  doc.source.participants.support = { ...agent };
+  const full = canvasGraph(doc);
+  const measured = updateLayout(new Map(), full.nodes.map(({id}) => ({
+    type: "dimensions" as const, id, dimensions: { width: 320, height: id === "support" ? 222 : 114 },
+  })), full);
+  const slot = measured.get("sales")!.position!;
+  delete doc.source.participants.sales;
+  const withoutSales = canvasGraph(doc);
+  const moved = updateLayout(measured, [
+    { type: "position", id: "support", position: slot },
+    { type: "position", id: "sales", position: slot },
+  ], withoutSales);
+  const restored = updateLayout(moved, [{ type: "dimensions", id: "sales", dimensions: { width: 320, height: 114 } }], full);
+  expect(restored.get("support")?.position).toEqual(slot);
+  expect(restored.get("sales")!.position!.y).toBeGreaterThan(slot.y + 222);
 });

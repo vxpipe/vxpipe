@@ -1,5 +1,6 @@
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import { arrangeFlow, type CanvasLayout } from "./flow-arrangement";
+import { routeTransfers } from "./flow-edge-routes";
 import { projectGraph } from "./graph";
 import { effectiveParticipantName } from "./participant-names";
 import { isTransferDestination } from "./participants";
@@ -26,7 +27,7 @@ export function positionCanvas(graph: CanvasGraph, layout: CanvasLayout = new Ma
     position: layout.get(node.id)?.position ?? positions!.get(node.id)!,
     measured: layout.get(node.id)?.measured,
   }));
-  return { nodes, edges: graph.edges };
+  return { nodes, edges: routeTransfers(nodes, graph.edges) };
 }
 
 export function canvasGraph(document: SourceDocument, selectedNodeId: string | null = null, issues: Record<string, number> = {}): CanvasGraph {

@@ -57,8 +57,15 @@ export function arrangeFlow({ parents, nodes }: Arrangement, sizes: CanvasLayout
 // React Flow can report measurements in batches. Freeze the initial positions
 // once all cards are measured. Arrange remounts the canvas with a fresh layout.
 export function updateLayout(current: CanvasLayout, changes: NodeChange[], graph: Arrangement) {
+  const active = new Set(graph.nodes.map(node => node.id));
   let next = current;
+  for (const id of current.keys()) {
+    if (active.has(id)) continue;
+    if (next === current) next = new Map(current);
+    next.delete(id);
+  }
   for (const change of changes) {
+    if (!("id" in change) || !active.has(change.id)) continue;
     if (change.type === "position" && change.position) {
       if (next === current) next = new Map(current);
       next.set(change.id, { ...next.get(change.id), position: change.position });

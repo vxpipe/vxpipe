@@ -32,4 +32,45 @@ defmodule Vxpipe.Console.FlowTransferEdgesTest do
     law(shared_or_cycle(), expects: not place?(true, true))
     law(dangling(seen), expects: not place?(seen, false))
   end
+
+  # A browser layout entry includes both its dimensions and its position.
+  # The graph supplies membership, even when a late drag event names a
+  # deleted participant or the next projection has no new measurements.
+  def retain(false, _, _), do: :new
+  def retain(true, prior, :none), do: prior
+  def retain(true, _, update), do: update
+
+  laws "only uninterrupted membership keeps a card's cached position" do
+    law(arranged(), expects: retain(true, :automatic, :none) == :automatic)
+    law(dragged(), expects: retain(true, :moved, :none) == :moved)
+    law(drag(prior), expects: retain(true, prior, :moved) == :moved)
+    law(deleted(prior, update), expects: retain(false, prior, update) == :new)
+
+    law(restored(prior, update),
+      expects: retain(true, retain(false, prior, update), :none) == :new
+    )
+  end
+
+  # Only model the side column with equal-width cards and free margins.
+  # Chrome tests the actual path against the measured card rectangles.
+  def lane(:forward, true), do: :left
+  def lane(:forward, false), do: :direct
+  def lane(:return, _), do: :right
+
+  laws "a transfer around an intervening card leaves the return lane free" do
+    law(past_card(), expects: lane(:forward, true) == :left)
+    law(adjacent(), expects: lane(:forward, false) == :direct)
+    law(reverse(blocked), expects: lane(:return, blocked) == :right)
+  end
+
+  # A zero-based index chooses a fraction of the open gap. Model it as
+  # numerator and denominator so the ordering does not depend on pixels.
+  def track(index, count), do: {index + 1, count + 1}
+
+  laws "two forward transfers use distinct positions inside the gap" do
+    law(one(), expects: track(0, 1) == {1, 2})
+    law(first_track(), expects: track(0, 2) == {1, 3})
+    law(second_track(), expects: track(1, 2) == {2, 3})
+    law(distinct(), expects: track(0, 2) != track(1, 2))
+  end
 end

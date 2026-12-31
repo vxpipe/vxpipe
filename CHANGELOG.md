@@ -43,7 +43,9 @@
 - The [flow editor](docs/en/usage/flows/transfers.md#trace-transfers-on-the-canvas)
   arranges agents below Entry and shows transfers as curved arrows. Select an
   agent to see solid blue incoming transfers and dotted outgoing transfers.
-  Click empty space to see the whole flow again.
+  Click empty space to see the whole flow again. In the side column, arrows
+  curve around intervening cards. Restoring a deleted agent key leaves
+  other cards in place and gives the restored card its own spot.
 - Fish Live 3 uses the Flow’s caller speech-to-text model to trigger replies.
   Test a saved draft in the Dialer and publish it when you’re ready to
   switch new calls. Embedded and trusted Gateway calls use the selection
