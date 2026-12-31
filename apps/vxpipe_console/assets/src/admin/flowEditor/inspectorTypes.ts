@@ -1,3 +1,4 @@
+import type { PriceCatalog } from "./priceCatalog";
 import type { ReactNode } from "react";
 import type { WebhookClient } from "./webhook-client";
 import type { SipChoice } from "../sipCredentials";
@@ -20,6 +21,7 @@ export type PhoneNumberPage = { numbers: PhoneNumber[]; nextPage: string | null 
 export type PhoneNumberLoader = (service: string, search: string, page: string | null, signal: AbortSignal) => Promise<PhoneNumberPage>;
 export type AsteriskAccount = {id:string; name:string; service:string; extension:string|null};
 export type EditorLookups = {
+  prices?: PriceCatalog;
   canEdit?: boolean;
   asteriskAccounts?: AsteriskAccount[];
   renderConnection?: (props: InspectorProps & { participantKey: string }) => ReactNode;

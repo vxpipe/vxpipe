@@ -1,11 +1,11 @@
 import { dialerDocument } from "./dialerFixtures";
 
-export type ReviewScenario = "overview" | "editor" | "cost" | "partial" | "optional" | "missing" | "loading" | "failure" | "readonly" | "live" | "rejection" | "recording";
+export type ReviewScenario = "overview" | "editor" | "cost" | "partial" | "noSpeechPrices" | "unknown" | "free" | "optional" | "missing" | "loading" | "failure" | "readonly" | "live" | "rejection" | "recording";
 
 export function reviewDocument(scenario: ReviewScenario) {
   const document = dialerDocument("telnyx");
   const { source } = document;
-  const optional = scenario === "optional";
+  const optional = scenario === "optional" || scenario === "free";
   document.readOnly = scenario === "readonly";
   source.defaults!.capabilities = {
     ...source.defaults!.capabilities,
@@ -27,7 +27,7 @@ export function reviewDocument(scenario: ReviewScenario) {
       const voice = { provider: "elevenlabs", model: "eleven_flash_v2_5", options: { voice: "JBFqnCBsd6RMkjVDRZzb" } };
       source.participants.scheduling = {
         type: "agent", name: "Scheduling", prompt: "Help the caller schedule an appointment. Confirm the date, time and location before completing the booking.",
-        capabilities: { llm: { provider: "openai", model: "gpt-5" }, text_to_speech: voice },
+        capabilities: { llm: { provider: "openai", model: scenario === "unknown" ? "retired/scheduler-v1" : "gpt-5" }, text_to_speech: voice },
       };
       source.participants.support = {
         type: "agent", name: "Support", prompt: "Answer questions about appointments. Ask the caller which location they are visiting and confirm any next steps.",
@@ -37,7 +37,7 @@ export function reviewDocument(scenario: ReviewScenario) {
         delete source.defaults!.capabilities!.speech_to_text;
         return document;
       }
-      if (["cost", "partial", "live", "rejection", "recording"].includes(scenario)) return document;
+      if (["cost", "partial", "unknown", "noSpeechPrices", "live", "rejection", "recording"].includes(scenario)) return document;
       billing.transfers = ["desk"];
       source.transfer_policy = { attempt_timeout_ms: 10000 };
       source.media_policy = { record_audio: true };

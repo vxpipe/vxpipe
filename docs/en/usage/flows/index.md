@@ -92,9 +92,31 @@ even during a test call.
   needs it. Warnings are for information only. They won’t prevent you from
   saving or publishing this flow.
 - **Cost Preview** lists models by capability and shows who uses each one.
-  A shared model appears once per capability. When rates are unavailable,
-  you can still review the list. No price estimate is shown for an unpriced
-  conversation.
+  A shared model appears once per capability. **Unknown** marks a missing
+  price or model name. If a saved model is no longer listed, its provider and
+  ID stay visible. A price of $0.00 means the published rate is zero.
+  Missing prices do not affect saving, testing or publishing. A missing
+  required model still appears in Errors.
+
+### How Cost Preview estimates a minute
+
+Console checks [models.dev](https://models.dev/experimental/v2.0/api.json?type=chat,decision)
+for language and Decisions rates and the [Vxpipe directory](https://directory.vxpipe.com/v1/pricing.json)
+for speech rates. Console caches each source for at least 24 hours. The editor
+loads the latest cached prices when you open a flow. Edits recalculate the preview
+locally. Prices stay out of saved drafts, and neither source receives your flow.
+
+The low and high estimates assume the least or most expensive agent handles
+the conversation for a minute. Each estimate uses that agent’s full set of
+models, including a separate language model if the speech model needs one.
+Shared caller recognition counts once. If a required rate or usage assumption
+is missing, you can still see the other prices.
+
+Where applicable, the estimate uses one minute per speech stream, 500 spoken
+characters for text-to-speech, 4,000 input and 250 output tokens for the
+language model, and two Decisions checks of 120 input and 12 output tokens
+each. These are examples. Actual usage varies. The estimate excludes the
+Entry greeting, staff speech and briefings, phone charges, tools and storage.
 
 ## Test an incoming draft
 

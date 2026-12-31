@@ -1,0 +1,70 @@
+defmodule Vxpipe.Console.FlowPricingLawsTest do
+  use ExUnit.Case, async: true
+  use Lynx.Case
+
+  @moduletag :laws
+
+  # Each flag means a rate is present, including an explicit zero. The
+  # browser estimates base token rates only if all charge units are covered.
+  def token_minute(input, output, assumed, covered),
+    do: input and output and assumed and covered
+
+  laws "a token estimate needs both rates and an assumption for every billable unit" do
+    law(complete(), expects: token_minute(true, true, true, true))
+    law(no_input(), expects: not token_minute(false, true, true, true))
+    law(no_output(), expects: not token_minute(true, false, true, true))
+    law(no_usage(), expects: not token_minute(true, true, false, true))
+    law(other_charge(), expects: not token_minute(true, true, true, false))
+  end
+
+  # Model the source boundary for any exact, compatible, valid model rate.
+  def listed(true, directory, _models_dev), do: directory
+  def listed(false, _directory, models_dev), do: models_dev
+
+  laws "a missing rate cannot be filled by the other source" do
+    law(speech(other), expects: listed(true, true, other))
+    law(language(other), expects: listed(false, other, true))
+    law(no_speech(), expects: not listed(true, false, true))
+    law(no_language(), expects: not listed(false, true, false))
+  end
+
+  # The worker owns both validator and snapshot. A failure invalidates both.
+  def fresh(result, validator), do: result == :ok or (result == :not_modified and validator)
+
+  laws "only a successful fetch or a validated snapshot may be used" do
+    law(replace(v), expects: fresh(:ok, v))
+    law(unchanged(), expects: fresh(:not_modified, true))
+    law(no_cache(), expects: not fresh(:not_modified, false))
+    law(clear(v), expects: not fresh(:unavailable, v))
+  end
+
+  # Age in whole milliseconds since the last accepted 200 or 304.
+  def due?(available, age), do: not available or age >= 86_400_000
+
+  laws "a valid response excludes another request for a full day" do
+    law(cold(), expects: due?(false, 0))
+    law(first_hour(), expects: not due?(true, 3_600_000))
+    law(before_day(), expects: not due?(true, 86_399_999))
+    law(day(), expects: due?(true, 86_400_000))
+  end
+
+  # A restart has no in-memory validator. Valid includes a complete,
+  # source-compatible stored payload, even when the directory is empty.
+  def restore?(valid, age), do: not due?(valid, age)
+
+  laws "a restart never restores an expired or incompatible price snapshot" do
+    law(reuse(), expects: restore?(true, 86_399_999))
+    law(expired(), expects: not restore?(true, 86_400_000))
+    law(incompatible(), expects: not restore?(false, 0))
+  end
+
+  # For one speech-to-speech agent, hold any shared caller rate fixed.
+  def speech_minute(voice, needs_llm, llm), do: voice and (not needs_llm or llm)
+
+  laws "a speech agent needs a price for every service it uses" do
+    law(both(), expects: speech_minute(true, true, true))
+    law(native(), expects: speech_minute(true, false, false))
+    law(no_voice(), expects: not speech_minute(false, true, true))
+    law(no_separate_llm(), expects: not speech_minute(true, true, false))
+  end
+end

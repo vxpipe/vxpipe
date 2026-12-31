@@ -47,7 +47,8 @@ test("shows the range for real agent combinations and groups shared models by ca
 test("shows available rates but withholds the range if a used model has no price", () => {
   render(<Example scenario="partial" />);
   expect(screen.getByText("Estimate unavailable")).toBeVisible();
-  expect(screen.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Price unavailable");
+  expect(screen.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Unknown");
+  expect(screen.getByRole("row", { name: /Jev 1.14.0/ })).toHaveTextContent("$0.042 in · Unknown out / 1M tokens");
   expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("$2.00");
   expect(screen.queryByText("$0.20–$0.25/min")).toBeNull();
 });
@@ -262,4 +263,47 @@ test("transfer advice follows the staff member's display name", () => {
     expect(row).toHaveTextContent("Admissions");
     expect(row).not.toHaveTextContent("Front desk");
   }
+});
+
+test("keeps an unavailable model's exact ID, provider and users beside Unknown", () => {
+  render(<Example scenario="unknown" />);
+  const row = screen.getByRole("row", { name: /retired\/scheduler-v1/ });
+  expect(row).toHaveTextContent("OpenAI");
+  expect(row).toHaveTextContent("Scheduling");
+  expect(within(row).getByRole("cell", { name: /^Unknown .*retired/ })).toBeVisible();
+  expect(within(row).getByRole("cell", { name: "Unknown" })).toBeVisible();
+  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+});
+
+test("an unavailable speech feed leaves language and Decisions rates visible without extra findings", () => {
+  render(<Example scenario="noSpeechPrices" />);
+  expect(screen.getByRole("row", { name: /Jev 1.14.0/ })).toHaveTextContent("$0.042 in · $0.00 out / 1M tokens");
+  expect(screen.getByRole("row", { name: /Gemini 2.5/ })).toHaveTextContent("$2.00 in");
+  expect(screen.getByRole("row", { name: /Flux General English/ })).toHaveTextContent("Unknown");
+  expect(screen.getByRole("tab", { name: "Errors 0" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Warnings 1" })).toBeVisible();
+  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+});
+
+test("free speech and caller streams have explicit zero rates and a zero total", () => {
+  render(<Example scenario="free" />);
+  expect(screen.getByText("$0.00/min")).toBeVisible();
+  expect(screen.getAllByText("$0.00 / min")).toHaveLength(2);
+  expect(screen.queryByText("Unknown")).toBeNull();
+});
+
+test("explains the Decisions token allowance for the priced example", () => {
+  render(<Example scenario="cost" />);
+  fireEvent.click(screen.getByText("How we estimate"));
+  expect(screen.getByText(/two Decisions checks with 120 input and 12 output tokens each/)).toBeVisible();
+});
+
+test("keeps a missing required caller model in the inventory and the error in Errors", () => {
+  render(<Example scenario="missing" />);
+  expect(screen.getByText("Speech-to-text model is required for Caller")).toBeVisible();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Cost Preview" }), { button: 0 });
+  const row = screen.getByRole("row", { name: /Speech-to-text \(STT\)/ });
+  expect(row).toHaveTextContent("Entire call");
+  expect(within(row).getAllByRole("cell", { name: "Unknown" })).toHaveLength(2);
+  expect(screen.getByText("Estimate unavailable")).toBeVisible();
 });
