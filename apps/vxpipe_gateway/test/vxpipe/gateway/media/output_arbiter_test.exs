@@ -11,6 +11,8 @@ defmodule Vxpipe.Gateway.Media.OutputArbiterTest do
   test "losing the native output notifies the owner and shuts down the arbiter" do
     {output, native} = start_output()
     monitor = Process.monitor(output)
+    # Let the monitor reach the arbiter before another process triggers its exit.
+    _ = :sys.get_state(output)
     Process.exit(native, :kill)
 
     assert_receive {:vxpipe_connection_unavailable, :audio_output}
