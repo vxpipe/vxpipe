@@ -33,6 +33,7 @@ defmodule Vxpipe.CallEngine.ClipTestProvider do
        base,
        %{base | id: "encoded", encodings: [:opus], default: false},
        %{base | id: "conversational", controls: [], default: false},
+       %{base | id: "hybrid", controls: [:finite_input, :force_end_turn], default: false},
        %{
          base
          | id: "unbuffered",
@@ -65,7 +66,9 @@ defmodule Vxpipe.CallEngine.ClipTestProvider do
         do: Keyword.delete(options, :model),
         else: options
 
-    STTOffering.configure(offer(), options)
+    {:ok, declared} = offerings()
+    selected = Enum.find(declared, offer(), &(&1.id == Keyword.get(options, :model)))
+    STTOffering.configure(selected, options)
   end
 
   @impl true
@@ -76,6 +79,9 @@ defmodule Vxpipe.CallEngine.ClipTestProvider do
   def finish_input(pid), do: GenServer.call(pid, :finish, 5_000)
   @impl true
   def close(pid), do: GenServer.stop(pid)
+
+  @impl true
+  def input_activity(_pid, :ended), do: :ok
 
   @impl true
   def init(options) do

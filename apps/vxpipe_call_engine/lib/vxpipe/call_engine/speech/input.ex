@@ -2,19 +2,65 @@ defmodule Vxpipe.CallEngine.Speech.Input do
   @moduledoc false
   use GenServer
 
-  alias Vxpipe.CallEngine.Speech.{Allocation, CapabilityTree, Channel}
+  alias Vxpipe.CallEngine.Speech.{
+    Allocation,
+    CapabilityTree,
+    Channel,
+    EventQueue,
+    FiniteInput,
+    STSInput
+  }
 
   def start_link({allocation, _} = pair),
     do: GenServer.start_link(__MODULE__, pair, name: address(allocation))
 
   def address(allocation), do: CapabilityTree.address({allocation.generation, :input})
 
+  # Admission runs in the channel before the worker gets a one-use permit.
+  def admit(state, allocation, caller, command) do
+    cond do
+      allocation != state.allocation or caller != state.consumer -> {:error, :not_owner}
+      not Allocation.valid?(allocation) or state.producer_down? -> {:error, :closed}
+      not state.active? -> {:error, :not_ready}
+      not supported?(state, command) -> {:error, :unsupported_operation}
+      command.deadline <= System.monotonic_time(:millisecond) -> {:error, :command_timeout}
+      not is_nil(state.input) -> {:error, :busy}
+      state.finish in [:sealed, :complete] -> FiniteInput.repeated(command)
+      true -> reserve(state, command)
+    end
+  end
+
+  defp reserve(state, command) do
+    with :ok <- FiniteInput.admission(state.finish, command, EventQueue.idle?(state.events)),
+         :ok <- :atomics.compare_exchange(command.token, 1, 0, 1) do
+      STSInput.stage_context(state.descriptor, state.module, command, state.response_contexts)
+    else
+      {:error, _} = error -> error
+      _claimed -> {:error, :command_timeout}
+    end
+  end
+
+  defp supported?(state, %{operation: :finish_input}) do
+    state.descriptor.kind == :stt and state.descriptor.finite_input? and
+      function_exported?(state.module, :finish_input, 1)
+  end
+
+  defp supported?(%{finish: phase}, %{operation: {:input_activity, _}}) when phase != :raw,
+    do: false
+
+  defp supported?(state, command), do: STSInput.supported?(state.descriptor, command)
+
   def submit(allocation, command, audio),
     do: GenServer.cast(address(allocation), {:input, command, audio})
 
-  # STT admission and dispatch are one channel turn. The worker rechecks
-  # cancellation and expiry immediately before invoking the bound provider.
-  def dispatch(%{descriptor: %{kind: :stt}} = state, input, audio) do
+  # Ordinary streaming STT keeps its single-use fast path. For a finite
+  # clip the worker must claim the command on the channel before a provider
+  # can produce evidence for it. A message in the worker queue is too early.
+  defguardp streaming_stt(state, command)
+            when state.descriptor.kind == :stt and is_nil(state.allocation.finite_input_deadline) and
+                   (not is_map_key(command, :operation) or command.operation != :finish_input)
+
+  def dispatch(state, input, audio) when streaming_stt(state, input.command) do
     next =
       submit_stt(
         state.input_worker,
@@ -33,7 +79,7 @@ defmodule Vxpipe.CallEngine.Speech.Input do
     %{state | input: input}
   end
 
-  def result_reference(%{descriptor: %{kind: :stt}} = state, _command), do: state.input_permit
+  def result_reference(state, command) when streaming_stt(state, command), do: state.input_permit
   def result_reference(_state, command), do: command.ref
 
   # One admitted command at a time. Both peers advance to the same fresh
@@ -113,6 +159,9 @@ defmodule Vxpipe.CallEngine.Speech.Input do
   defp accepted(:ok), do: :ok
   defp accepted({:error, :busy}), do: {:error, :busy}
   defp accepted(_failure), do: {:error, :session_failed}
+
+  defp execute_provider(module, provider, %{operation: :finish_input}, _audio),
+    do: accepted(module.finish_input(provider))
 
   defp execute_provider(module, provider, %{operation: {:stt_frame, frame}}, _audio),
     do: accepted(module.push_frame(provider, frame))

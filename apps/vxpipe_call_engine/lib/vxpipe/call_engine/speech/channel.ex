@@ -11,6 +11,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     Event,
     EventDelivery,
     EventQueue,
+    FiniteInput,
     Input,
     OutputState,
     ProviderName,
@@ -106,6 +107,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
        prepared?: false,
        events: EventQueue.new(),
        input: nil,
+       finish: FiniteInput.new(allocation.finite_input_deadline),
        input_permit: permit,
        input_worker: nil,
        control_from: nil,
@@ -264,54 +266,22 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
   end
 
   def handle_call({:input, allocation, command, audio}, {caller, _tag} = from, state) do
-    cond do
-      allocation != state.allocation or caller != state.consumer ->
-        {:reply, {:error, :not_owner}, state}
+    case Input.admit(state, allocation, caller, command) do
+      {:ok, contexts} ->
+        timer = Process.send_after(self(), {:input_expired, command.ref}, remaining(command))
 
-      not Allocation.valid?(allocation) ->
-        {:reply, {:error, :closed}, state}
+        input = %{
+          command: command,
+          from: from,
+          timer: timer,
+          claimed?: false,
+          unsafe_events?: false
+        }
 
-      state.producer_down? ->
-        {:reply, {:error, :closed}, state}
+        {:noreply, Input.dispatch(%{state | response_contexts: contexts}, input, audio)}
 
-      not state.active? ->
-        {:reply, {:error, :not_ready}, state}
-
-      not STSInput.supported?(state.descriptor, command) ->
-        {:reply, {:error, :unsupported_operation}, state}
-
-      command.deadline <= System.monotonic_time(:millisecond) ->
-        {:reply, {:error, :command_timeout}, state}
-
-      not is_nil(state.input) ->
-        {:reply, {:error, :busy}, state}
-
-      :atomics.compare_exchange(command.token, 1, 0, 1) != :ok ->
-        {:reply, {:error, :command_timeout}, state}
-
-      true ->
-        case STSInput.stage_context(
-               state.descriptor,
-               state.module,
-               command,
-               state.response_contexts
-             ) do
-          {:ok, contexts} ->
-            timer = Process.send_after(self(), {:input_expired, command.ref}, remaining(command))
-
-            input = %{
-              command: command,
-              from: from,
-              timer: timer,
-              claimed?: false,
-              unsafe_events?: false
-            }
-
-            {:noreply, Input.dispatch(%{state | response_contexts: contexts}, input, audio)}
-
-          error ->
-            {:reply, error, state}
-        end
+      reply ->
+        {:reply, reply, state}
     end
   end
 
@@ -483,6 +453,9 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
 
       true ->
         case accept_event(event, state) do
+          {:stage, state} ->
+            {:reply, :ok, state}
+
           {:ok, event, state} ->
             publish_event(event, producer, EventDelivery.note_early_event(event, state))
 
@@ -744,9 +717,30 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     end
   end
 
+  defp accept_event(event, %{descriptor: %{kind: :stt}} = state),
+    do: FiniteInput.accept(event, state)
+
   defp accept_event(event, state), do: EventDelivery.accept_event(event, state)
 
   defp dispatch_audio(state), do: EventDelivery.dispatch_audio(state)
+
+  defp finished_input(%{operation: :finish_input}, result, state) do
+    case FiniteInput.settle(state, result) do
+      {:flush, event, state} ->
+        # Publication checked capacity before staging. While pending, the
+        # channel refuses any later event until this marker is flushed.
+        {%Event{kind: :input_finished}, events} =
+          EventQueue.enqueue(state.events, event, state.allocation, state.producer)
+
+        {:ok, %{state | events: events}, :ok}
+
+      settled ->
+        settled
+    end
+  end
+
+  defp finished_input(_command, result, %{descriptor: %{kind: :stt}} = state),
+    do: FiniteInput.pushed(state, result)
 
   defp finished_input(%{operation: {:cancel, _reference}}, :ok, state) do
     TTSFlow.finish_cancel(state)
