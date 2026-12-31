@@ -56,16 +56,23 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(incompatible_periods(), expects: not timed_minute(true, true, false))
   end
 
-  # A non-time predicate anywhere in the rule restricts it to a different
-  # service or usage context. Only an unsupported time-only rule blocks a quote.
-  def rule(true, _supported), do: :skip
-  def rule(false, true), do: :scheduled
-  def rule(false, false), do: :variable
+  # A standard call is outside batch and has no special tier. The second
+  # argument describes the time predicate independently of the service guard.
+  def rule(:other_only, _supported), do: :skip
+  def rule(:regular_or_time, _supported), do: :flat
+  def rule(:usage_or_time, _supported), do: :variable
+  def rule(_ordinary, true), do: :scheduled
+  def rule(_ordinary, false), do: :variable
 
   laws "only understood time changes for standard service can produce a scheduled price" do
-    law(ordinary_time(), expects: rule(false, true) == :scheduled)
-    law(unknown_time(), expects: rule(false, false) == :variable)
-    law(another_tier(supported), expects: rule(true, supported) == :skip)
+    law(ordinary_time(), expects: rule(:time, true) == :scheduled)
+    law(unknown_time(), expects: rule(:time, false) == :variable)
+    law(another_tier(supported), expects: rule(:other_only, supported) == :skip)
+    law(excludes_batch(), expects: rule(:except_other, true) == :scheduled)
+    law(excluded_tier_unknown_time(), expects: rule(:except_other, false) == :variable)
+    law(usage_or_time(supported), expects: rule(:usage_or_time, supported) == :variable)
+    law(batch_or_time(), expects: rule(:other_or_time, true) == :scheduled)
+    law(regular_or_time(supported), expects: rule(:regular_or_time, supported) == :flat)
   end
 
   # Compare UTC days independently of when the daily snapshot was fetched.

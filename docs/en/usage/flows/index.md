@@ -132,8 +132,9 @@ one million tokens. All times and date changes use UTC.
   see the base rate when available. The estimate is unavailable if a required
   schedule is unclear or two schedules for one agent cannot be combined.
 
-The estimate uses standard service prices. It excludes adjustments for
-service tier, batch processing, region and context length.
+The estimate uses standard service prices. A weekday discount that excludes
+batch jobs still applies to calls. Rates restricted to batch jobs, a special
+service tier, a region or a particular context length are excluded.
 
 Where applicable, the estimate uses one minute per speech stream, 500 spoken
 characters for text-to-speech, 4,000 input and 250 output tokens for the

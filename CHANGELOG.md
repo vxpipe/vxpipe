@@ -10,7 +10,8 @@
   keeps your selected recognizer and lists any staff who share it.
   Cost Preview checks prices daily and shows peak hours and holiday exceptions.
   An open preview applies dated changes at midnight UTC and catches up after
-  your device wakes. Its per-minute estimate includes peak and off-peak rates.
+  your device wakes. Its per-minute estimate includes peak and off-peak rates
+  for standard calls, including offers that exclude batch jobs.
   When an estimate is unavailable, you can still see saved IDs, known prices
   and **Unknown** for missing prices or names.
 

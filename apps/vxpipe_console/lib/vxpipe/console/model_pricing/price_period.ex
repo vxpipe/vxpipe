@@ -4,41 +4,24 @@ defmodule Vxpipe.Console.ModelPricing.PricePeriod do
   Keep the models.dev conditions we can describe without evaluating a calendar.
   """
 
+  alias Vxpipe.Console.ModelPricing.StandardRequest
+
   @weekdays ~w(mon tue wed thu fri sat sun)
   @day_order @weekdays |> Enum.with_index() |> Map.new()
   @all_day [["00:00", "24:00"]]
-  @other_conditions ~w(service_tier region batch context duration megapixels input_images
-                       thinking resolution quality aspect_ratio generate_audio mode input_video
-                       fps steps search_context_size speaker_labels keyterms_prompt domain
-                       websocket style voice_control)
 
-  def parse(rule) when is_map(rule) do
-    if other_service?(rule) do
-      :skip
-    else
-      period = Map.new(rule, &field/1)
-      if map_size(period) == map_size(rule) and valid?(period), do: period, else: :variable
+  def parse(condition) do
+    case StandardRequest.time_rule(condition) do
+      :always -> %{"hours" => @all_day}
+      rule when is_map(rule) -> period(rule)
+      other -> other
     end
   end
 
-  def parse(_), do: :variable
-
-  # Filtering just the non-time part would apply e.g. an ultrafast-only
-  # discount to every request on that date.
-  defp other_service?(rule) when is_map(rule) do
-    Enum.any?(rule, fn
-      {key, parts} when key in ["all", "any"] and is_list(parts) ->
-        Enum.any?(parts, &other_service?/1)
-
-      {"not", part} ->
-        other_service?(part)
-
-      {key, _} ->
-        key in @other_conditions
-    end)
+  defp period(rule) do
+    period = Map.new(rule, &field/1)
+    if map_size(period) == map_size(rule) and valid?(period), do: period, else: :variable
   end
-
-  defp other_service?(_), do: false
 
   defp field({"date", %{"lt" => day} = op}) when map_size(op) == 1, do: {"until", day}
   defp field({"date", %{"gte" => day} = op}) when map_size(op) == 1, do: {"from", day}

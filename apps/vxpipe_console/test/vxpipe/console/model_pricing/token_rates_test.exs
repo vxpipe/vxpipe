@@ -87,12 +87,65 @@ defmodule Vxpipe.Console.ModelPricing.TokenRatesTest do
            }
   end
 
-  test "ignore complete rules with non-time conditions, including nested predicates" do
+  test "keep time changes for regular calls when a rule excludes batch or a special tier" do
+    for ordinary <- [
+          %{"not" => %{"batch" => %{"equals" => true}}},
+          %{"batch" => %{"equals" => false}},
+          %{"not" => %{"service_tier" => %{"equals" => "ultrafast"}}},
+          %{"not" => %{"service_tier" => %{"in" => ["flex", "priority"]}}}
+        ] do
+      rule = Map.merge(@after_date, ordinary)
+      assert price([multiplier(rule, 2)]) == timed(0.3, 1.2, %{"from" => "2027-01-01"})
+      assert price([], [override(rule, 0.3)]) == timed(0.3, 0.6, %{"from" => "2027-01-01"})
+
+      assert price([multiplier(%{"all" => [ordinary, @weekday]}, 2)]) ==
+               timed(0.3, 1.2, %{"weekdays" => @days})
+    end
+  end
+
+  test "a Google non-batch change to cache writes alone leaves the ordinary price flat" do
+    rule = %{"date" => %{"gte" => "2027-01-12"}, "not" => %{"batch" => %{"equals" => true}}}
+    cache_write = Map.put(override(rule, 0.15), "cache", %{"write" => 1.875})
+    assert price([], [cache_write]) == tokens(0.15, 0.6)
+  end
+
+  test "an impossible batch alternative leaves the date for standard calls" do
+    batch = %{"batch" => %{"equals" => true}}
+
+    assert price([multiplier(%{"any" => [@before, batch]}, 2)]) ==
+             timed(0.3, 1.2, %{"until" => "2027-01-01"})
+  end
+
+  test "an alternative that always applies removes the time restriction for ordinary calls" do
+    regular = %{"not" => %{"batch" => %{"equals" => true}}}
+    rule = %{"any" => [@before, regular]}
+    assert price([multiplier(rule, 2)]) == tokens(0.3, 1.2)
+
+    assert price([multiplier(Map.merge(@weekday, rule), 2)]) ==
+             timed(0.3, 1.2, %{"weekdays" => @days})
+  end
+
+  test "negating a required time and usage condition may match by time alone" do
+    context = %{"context" => %{"gt" => 100}}
+    rule = %{"not" => %{"all" => [@before, context]}}
+    assert price([multiplier(rule, 2)])["schedule"] == "variable"
+  end
+
+  test "an alternative time or usage condition is uncertain for standard calls" do
+    context = %{"context" => %{"gt" => 100}}
+    choice = %{"any" => [@before, context]}
+    assert price([multiplier(choice, 2)])["schedule"] == "variable"
+    assert price([], [override(choice, 1)])["schedule"] == "variable"
+  end
+
+  test "ignore prices restricted to another service or usage context" do
     mixed = [
       Map.put(@before, "service_tier", %{"equals" => "ultrafast"}),
-      Map.put(@after_date, "not", %{"batch" => %{"equals" => true}}),
+      Map.put(@after_date, "batch", %{"equals" => true}),
+      Map.put(@after_date, "not", %{"batch" => %{"equals" => false}}),
+      %{"not" => %{"region" => %{"equals" => "global"}}},
       %{"all" => [@weekday, %{"region" => %{"equals" => "us"}}]},
-      %{"any" => [@before, %{"context" => %{"gt" => 100}}]}
+      %{"all" => [@before, %{"context" => %{"gt" => 100}}]}
     ]
 
     assert price(Enum.map(mixed, &multiplier(&1, 3)), Enum.map(mixed, &override(&1, 12))) ==
