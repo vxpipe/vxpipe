@@ -409,6 +409,8 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     assert {:error, :wrong_connection} = AudioOutput.push(output, wrong)
 
     monitor = Process.monitor(output)
+    # Let the monitor reach the output before another process triggers its exit.
+    _ = :sys.get_state(output)
     Process.exit(pipeline, :kill)
 
     assert_receive {:vxpipe_connection_unavailable, {:audio_output, :killed}}

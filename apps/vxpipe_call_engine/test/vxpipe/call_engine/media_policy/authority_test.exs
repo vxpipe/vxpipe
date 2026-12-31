@@ -538,6 +538,8 @@ defmodule Vxpipe.CallEngine.MediaPolicy.AuthorityTest do
     assert_receive {:media_policy_applied, ^retained, _}
 
     grouped_monitor = Process.monitor(grouped)
+    # The authority kills the peer, so confirm the monitor before triggering that failure.
+    _ = :sys.get_state(grouped)
     Process.exit(failed, :kill)
     assert_receive {:DOWN, ^grouped_monitor, :process, ^grouped, :killed}
 
@@ -1004,6 +1006,7 @@ defmodule Vxpipe.CallEngine.MediaPolicy.AuthorityTest do
     assert {:error, :invalid_private_enforcers} = Authority.admit(server, "joining")
     assert Authority.snapshot(server) == base
     monitor = Process.monitor(actor)
+    _ = :sys.get_state(actor)
     Process.exit(owner, :kill)
     assert_receive {:DOWN, ^monitor, :process, ^actor, :killed}
     assert Authority.snapshot(server) == base
