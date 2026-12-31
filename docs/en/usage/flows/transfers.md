@@ -18,6 +18,9 @@ Cards with no path from Entry sit to the side. If Accounts transfers to
 Support and the Billing card sits between them, the arrow goes around
 Billing. The return arrow uses the opposite side. When several arrows share
 a gap, follow their separate paths and look for labels on the bends.
+For example, if Reception can transfer to Sales, Support and Billing,
+look for the label on the bend below Sales when it can send a call back
+to Reception.
 
 Select an agent to see its incoming transfers in solid blue and its outgoing
 transfers as dotted lines. For example, the arrow from Sales to Support is

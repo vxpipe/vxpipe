@@ -45,8 +45,9 @@
   agent to see solid blue incoming transfers and dotted outgoing transfers.
   Click empty space to see the whole flow again. In the side column, arrows
   curve around intervening cards and follow separate paths when they share
-  a gap. Restoring a deleted agent key leaves other cards in place and gives
-  the restored card its own spot.
+  a gap. When an agent can transfer to three others, a return arrow no
+  longer hides a transfer label. Restoring a deleted agent key leaves other
+  cards in place and gives the restored card its own spot.
 - Fish Live 3 uses the Flow’s caller speech-to-text model to trigger replies.
   Test a saved draft in the Dialer and publish it when you’re ready to
   switch new calls. Embedded and trusted Gateway calls use the selection

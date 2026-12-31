@@ -281,18 +281,20 @@ test("unequal card heights cannot put two transfer labels on top of each other",
   expect(label("b")).toBe(434);
 });
 
-function transferGeometry(links: Record<string, string[]>, layout?: CanvasLayout) {
+function transferGeometry(links: Record<string, string[]>, layout?: CanvasLayout, options?: { backup?: string; selected?: string }) {
   const doc = structuredClone(editorFixture);
+  if (options?.backup) doc.source.incoming_call!.phone_handler = { fallback: options.backup };
   for (const [id, transfers] of Object.entries(links)) {
     doc.source.participants[id] = { type: "agent", prompt: "Reply.", transfers };
   }
-  const { nodes, edges } = positionCanvas(canvasGraph(doc), layout);
+  const { nodes, edges } = positionCanvas(canvasGraph(doc, options?.selected), layout);
   const card = (id: string) => nodes.find(node => node.id === id)!.position;
-  const transfers = edges.filter(edge => links[edge.source]).map(({ source, target, data }) => {
+  const transfers = edges.filter(edge => links[edge.source] || (edge.source === "$entry" && edge.label)).map(({ source, target, data }) => {
     const from = card(source);
     const to = card(target);
-    // The handles extend 14px beyond each 320 × 100 card.
-    const coords = { sourceX: from.x + 160, sourceY: from.y + 114, targetX: to.x + 160, targetY: to.y - 14 };
+    // The handles extend 14px beyond each 320 × 100 card, or 4px at Entry.
+    const coords = { sourceX: from.x + 160, sourceY: from.y + (source === "$entry" ? 104 : 114),
+      targetX: to.x + 160, targetY: to.y - 14 };
     // A direct Bézier label sits at the midpoint between the handles.
     const { labelX, labelY } = transferPath({ ...coords, data }) ?? {
       labelX: (coords.sourceX + coords.targetX) / 2,
@@ -342,6 +344,169 @@ test("return labels stay clear of both forward branches below their sender", () 
   expectSeparateLabels(outgoing);
 });
 
+test.each(["sales", "support", "billing"])("a single return from %s stays clear of all three branch labels", sender => {
+  const { transfers } = transferGeometry({
+    intake: ["sales", "support", "billing"], sales: [], support: [], billing: [], [sender]: ["intake"],
+  });
+  expect(transfers).toHaveLength(4);
+  expectSeparateLabels(transfers);
+});
+
+test("a single return keeps its midpoint when both branch labels are clear", () => {
+  const { transfers, card } = transferGeometry({ intake: ["sales", "support"], sales: ["intake"], support: [] });
+  const returning = transfers.find(edge => edge.source === "sales")!;
+  expect(returning.labelY).toBe((card("sales").y + 100 + card("intake").y) / 2);
+  expectSeparateLabels(transfers);
+});
+
+test("moving a return label leaves room for a sideways transfer in the next gap", () => {
+  const { transfers } = transferGeometry({
+    intake: ["sales", "support", "billing"], sales: [], support: ["intake"], billing: ["sales"],
+  });
+  expect(transfers).toHaveLength(5);
+  expectSeparateLabels(transfers);
+});
+
+function manualLayout(positions: Record<string, [number, number]>): CanvasLayout {
+  return new Map(Object.entries(positions).map(([id, [x, y]]) => [id, { position: { x, y } }]));
+}
+
+test("a return above Reception leaves room for the transfer just below Lobby", () => {
+  const links = {
+    lobby: ["help", "intake"], help: [], intake: ["sales", "support", "billing"],
+    sales: [], support: ["intake"], billing: ["sales"],
+  };
+  const layout = manualLayout({
+    lobby: [400, 0], help: [800, 0], intake: [400, 220],
+    sales: [0, 440], support: [400, 440], billing: [800, 440],
+  });
+  const { transfers } = transferGeometry(links, layout);
+  expect(transfers).toHaveLength(7);
+  expectSeparateLabels(transfers);
+});
+
+test("a return that moves off a diagonal branch also avoids the straight transfer to Help", () => {
+  const links = {
+    intake: ["sales", "support", "billing"], sales: [], support: ["help"], billing: ["intake"], help: [],
+  };
+  const layout = manualLayout({
+    $entry: [0, -220], intake: [0, 0], sales: [400, 220],
+    support: [800, 220], billing: [1400, 220], help: [800, 440],
+  });
+  const { transfers } = transferGeometry(links, layout);
+  expect(transfers).toHaveLength(5);
+  expectSeparateLabels(transfers);
+});
+
+test("close rows reserve the bend between overlapping handles after a drag", () => {
+  const links = {
+    intake: ["sales", "support", "billing"], sales: [], support: ["intake", "help"], billing: [], help: [],
+  };
+  const layout = manualLayout({
+    $entry: [0, -220], intake: [0, 0], sales: [440, 120],
+    support: [800, 140], billing: [1200, 140], help: [20, 260],
+  });
+  const { transfers } = transferGeometry(links, layout);
+  expect(transfers).toHaveLength(5);
+  expectSeparateLabels(transfers);
+});
+
+test("a transfer with touching handles cannot push a return label onto a nearby card", () => {
+  const links = {
+    intake: ["sales", "support", "billing"], sales: [], support: ["intake"], billing: [],
+  };
+  const layout = manualLayout({
+    $entry: [400, -220], intake: [400, 0], sales: [400, 350],
+    support: [400, 220], billing: [800, 128],
+  });
+  const { transfers, card } = transferGeometry(links, layout);
+  const returning = transfers.find(edge => edge.source === "support")!;
+  const sales = card("sales");
+  expect(returning.labelX + 24 <= sales.x || returning.labelX - 24 >= sales.x + 320 ||
+    returning.labelY + 10 <= sales.y || returning.labelY - 10 >= sales.y + 100).toBe(true);
+  expectSeparateLabels(transfers);
+});
+
+test("a clear label at touching handles stays clear when the other bend is blocked", () => {
+  const links = { a: ["b"], b: [], c: ["b", "d"], d: [], e: [] };
+  const layout = manualLayout({
+    a: [0, 0], b: [400, 128], c: [-150, 340], d: [-150, -120], e: [340, 20],
+  });
+  const { transfers } = transferGeometry(links, layout);
+  const first = transfers.find(edge => edge.source === "a")!;
+  expect(first.labelX + 24).toBeLessThanOrEqual(340);
+  expectSeparateLabels(transfers);
+});
+
+test("a return label leaves the connector above Help visible", () => {
+  const links = { intake: ["sales"], sales: ["intake", "help"], help: [] };
+  const layout = manualLayout({
+    $entry: [400, -220], intake: [400, 0], sales: [0, 220], help: [100, 390],
+  });
+  const { transfers, card } = transferGeometry(links, layout);
+  const returning = transfers.find(edge => edge.target === "intake")!;
+  const help = card("help");
+  expect(Math.abs(returning.labelX - (help.x + 160)) >= 24 + 14 ||
+    Math.abs(returning.labelY - help.y) >= 10 + 14).toBe(true);
+  expectSeparateLabels(transfers);
+});
+
+test("the return to Reception clears the First label below Entry", () => {
+  const links = { intake: ["sales"], sales: ["intake"], help: [], backup: [] };
+  const layout = manualLayout({
+    $entry: [200, -178], intake: [400, 0], sales: [0, 220], backup: [-200, 0], help: [0, 370],
+  });
+  const { transfers } = transferGeometry(links, layout, { backup: "backup" });
+  expect(transfers).toHaveLength(4);
+  expectSeparateLabels(transfers);
+});
+
+test("a First label by a return bend keeps the shared path beside Backup", () => {
+  const links = { intake: [], backup: [], sales: ["intake", "help"], support: ["intake"], help: [] };
+  const layout = manualLayout({
+    $entry: [200, -250], intake: [0, 0], backup: [368, 220],
+    sales: [0, 220], support: [800, 240], help: [200, 440],
+  });
+  const { transfers, card } = transferGeometry(links, layout, { backup: "backup" });
+  const returning = transfers.find(edge => edge.source === "support")!;
+  expect(returning.viaX).toBeLessThan(card("backup").x);
+});
+
+test("the return to Reception clears the wider If unanswered label", () => {
+  const links = { intake: ["sales"], sales: ["intake"], help: [], backup: [] };
+  const layout = manualLayout({
+    $entry: [-10, -208], intake: [400, 0], sales: [0, 220], backup: [720, 0], help: [0, 370],
+  });
+  const { transfers } = transferGeometry(links, layout, { backup: "backup" });
+  expectSeparateLabels(transfers);
+  const backup = transfers.find(edge => edge.target === "backup")!;
+  const returning = transfers.find(edge => edge.source === "sales")!;
+  expect(Math.abs(backup.labelX - returning.labelX) >= 38 + 24 ||
+    Math.abs(backup.labelY - returning.labelY) >= 20).toBe(true);
+});
+
+test("two incoming labels have room for the selected style after dragging", () => {
+  const links = { intake: [], sales: ["intake"], support: ["intake"] };
+  const layout = manualLayout({
+    $entry: [0, -220], intake: [0, 0], sales: [800, 220], support: [48.25, 220],
+  });
+  const { transfers } = transferGeometry(links, layout, { selected: "intake" });
+  expect(transfers).toHaveLength(2);
+  const [a, b] = transfers;
+  expect(Math.abs(a!.labelX - b!.labelX) >= 50 || Math.abs(a!.labelY - b!.labelY) >= 20).toBe(true);
+});
+
+test("a slide between fractional card positions clears the measured boundary", () => {
+  const links = { sales: ["intake"], intake: [], above: [], below: [], side: [] };
+  const layout = manualLayout({
+    $entry: [0, -370], intake: [0, 2.48], sales: [0, 155.6],
+    above: [100, -150], below: [100, 290], side: [340, 129.96],
+  });
+  const { transfers, card } = transferGeometry(links, layout);
+  const returning = transfers.find(edge => edge.source === "sales")!;
+  expect(returning.labelY + 10).toBeLessThanOrEqual(card("side").y);
+});
+
 test("distant diagonal branches leave the bends of nested returns available", () => {
   const links = { a: [], b: [], c: [], d: ["b", "q"], e: ["a", "q"], p: ["a", "b"], q: [] };
   const layout = new Map(Object.keys(links).map((id, row) => {
@@ -354,7 +519,7 @@ test("distant diagonal branches leave the bends of nested returns available", ()
   expectSeparateLabels(labels);
 });
 
-test("two returns with occupied bends choose separate positions along their vertical segments", () => {
+test.each([false, true])("two returns with occupied bends find clear label positions (extra card %s)", extraCard => {
   const links: Record<string, string[]> = { a: [], b: [], c: [], d: ["b"], e: ["a"] };
   const layout: CanvasLayout = new Map(Object.keys(links).map((id, row) => [id, { position: { x: 0, y: row * 200 } }]));
   // Four direct transfers cover the bends and one covers the common midpoint.
@@ -364,6 +529,10 @@ test("two returns with occupied bends choose separate positions along their vert
     layout.set("p" + i, { position: { x: -100, y: y - 2050 } });
     layout.set("q" + i, { position: { x: 300, y: y + 1950 } });
   }
+  if (extraCard) {
+    links.barrier = [];
+    layout.set("barrier", { position: { x: 340, y: 400 } });
+  }
   const { transfers } = transferGeometry(links, layout);
   expect(transfers).toHaveLength(7);
   expectSeparateLabels(transfers);
@@ -371,6 +540,7 @@ test("two returns with occupied bends choose separate positions along their vert
     expect(edge.labelX).toBe(edge.viaX);
     expect(edge.labelY).toBeGreaterThan(200);
     expect(edge.labelY).toBeLessThan(700);
+    if (extraCard) expect(edge.labelY <= 390 || edge.labelY >= 510).toBe(true);
   }
 });
 

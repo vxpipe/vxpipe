@@ -57,10 +57,22 @@ defmodule Vxpipe.Console.FlowTransferEdgesTest do
   def lane(:forward, false), do: :direct
   def lane(:return, _), do: :right
 
+  # Entry's output extends 4 pixels. Participant handles extend 14.
+  def output_radius(:entry), do: 4
+  def output_radius(_), do: 14
+  def direction(gap) when gap > 0, do: :forward
+  def direction(_), do: :return
+
+  def path(source, gap), do: direction(gap - output_radius(source) - 14)
+
   laws "a transfer around an intervening card leaves the return lane free" do
     law(past_card(), expects: lane(:forward, true) == :left)
     law(adjacent(), expects: lane(:forward, false) == :direct)
     law(reverse(blocked), expects: lane(:return, blocked) == :right)
+    law(overlapping_handles(), expects: path(:agent, 20) == :return)
+    law(touching_handles(), expects: path(:agent, 28) == :return)
+    law(clear_handles(), expects: path(:agent, 29) == :forward)
+    law(entry_handles(), expects: path(:entry, 20) == :forward)
   end
 
   # A zero-based index chooses a fraction of the open gap. Model it as
@@ -79,6 +91,38 @@ defmodule Vxpipe.Console.FlowTransferEdgesTest do
   # Distances are absolute centre separations in canvas pixels.
   def bend(dx, dy) when dx < 48 and dy < 20, do: :reserved
   def bend(_, _), do: :free
+
+  # Label backgrounds vary when the call has a backup or an agent is selected.
+  def label_width(:backup), do: 76
+  def label_width(:incoming), do: 50
+  def label_width(_), do: 48
+  def side_by_side?(a, b, dx), do: label_width(a) + label_width(b) <= 2 * dx
+
+  laws "label clearance accounts for the displayed text" do
+    law(backup_covered(), expects: not side_by_side?(:transfer, :backup, 55))
+    law(backup_clear(), expects: side_by_side?(:transfer, :backup, 62))
+    law(incoming_covered(), expects: not side_by_side?(:incoming, :incoming, 48))
+    law(incoming_clear(), expects: side_by_side?(:incoming, :incoming, 50))
+  end
+
+  # Distances from the label centre to the nearest point of a card.
+  def card_space(dx, dy) when dx < 24 and dy < 10, do: :reserved
+  def card_space(_, _), do: :free
+
+  # After routing, a transfer can still share space with a different
+  # gap. Check the current rectangle and any proposed replacement.
+  def move?(:reserved, :free), do: true
+  def move?(_, _), do: false
+
+  laws "only move a covered label to an unoccupied position" do
+    law(covered(), expects: move?(bend(0, 0), :free))
+    law(nearby(), expects: move?(bend(10, 4), :free))
+    law(clear(other), expects: not move?(bend(100, 0), other))
+    law(adjacent_rows(), expects: not move?(:reserved, bend(13, 2)))
+    law(covered_by_card(), expects: move?(card_space(0, 0), :free))
+    law(near_card(), expects: not move?(:reserved, card_space(23, 9)))
+    law(clear_of_card(), expects: move?(:reserved, card_space(24, 0)))
+  end
 
   def label(:free, _, _), do: :source
   def label(_, :free, _), do: :target
