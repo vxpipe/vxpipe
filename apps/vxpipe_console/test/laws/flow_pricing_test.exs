@@ -35,6 +35,15 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(incompatible_periods(), expects: not timed_minute(true, true, false))
   end
 
+  # Compare UTC days independently of when the daily snapshot was fetched.
+  def show_change?(scheduled, cutoff_reached), do: scheduled and not cutoff_reached
+
+  laws "a proposed price change leaves the display when its UTC day arrives" do
+    law(upcoming_change(), expects: show_change?(true, false))
+    law(effective_change(), expects: not show_change?(true, true))
+    law(flat_price(day), expects: not show_change?(false, day))
+  end
+
   # Model the source boundary for any exact, compatible, valid model rate.
   def listed(true, directory, _models_dev), do: directory
   def listed(false, _directory, models_dev), do: models_dev

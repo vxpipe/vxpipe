@@ -430,6 +430,7 @@ export const ReviewPeakPrices: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
     const row = await page.findByRole("row", { name: /DeepSeek/ });
+    await expect(page.getByText("Lower when Billing speaks most, higher when Scheduling does.")).toBeVisible();
     await expect(row).toHaveTextContent("$0.30 in · $1.20 out");
     await expect(row).toHaveTextContent("Mon–Fri 01:00–04:00 and 06:00–10:00 UTC");
     await expect(row).toHaveTextContent("Except public holidays in China");
@@ -441,6 +442,15 @@ export const ReviewDatedPrices: Story = {
     const page = within(canvasElement);
     await expect(await page.findByRole("row", { name: /Gemini/ })).toHaveTextContent("Before Jan 1, 2027");
     await expect(page.getByRole("row", { name: /Jev/ })).toHaveTextContent("From Jan 1, 2027");
+  },
+};
+export const ReviewEffectivePrices: Story = {
+  ...reviewStory("effective"),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    await expect(await page.findByRole("row", { name: /Gemini/ })).toHaveTextContent("$1.50 in · $7.50 out / 1M tokens");
+    await expect(page.getByRole("row", { name: /Jev/ })).toHaveTextContent("$0.042 in · $0.00 out / 1M tokens");
+    await expect(page.queryByText(/Before Jan|From Jan/)).toBeNull();
   },
 };
 export const ReviewMonthlyPrices: Story = {

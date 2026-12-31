@@ -10,7 +10,6 @@ export type PricePeriod = {
   until?: string;
   weekdays?: string[];
   hours?: string[][];
-  holiday?: string;
   except_holiday?: string;
   month_days?: number[];
 };
@@ -39,25 +38,22 @@ function recurringTime(period: PricePeriod, peak: boolean) {
   const weekdays = days?.join() === "Mon,Tue,Wed,Thu,Fri" ? "Mon–Fri" : days && list.format(days);
   const monthly = period.month_days && list.format(period.month_days.map(ordinal)) + " of each month";
   const hours = period.hours && list.format(period.hours.map(([start, end]) => start + "–" + end));
-  const holidays = period.holiday && "Public holidays in " + regions.of(period.holiday);
   const exceptions = period.except_holiday ? "\nExcept public holidays in " + regions.of(period.except_holiday) : "";
   const label = peak ? (hours ? "Peak hours" : "Peak days") : "Scheduled rate";
-  const daysLabel = [weekdays, monthly, holidays].filter(Boolean).join(", ");
+  const daysLabel = [weekdays, monthly].filter(Boolean).join(", ");
   const timing = [daysLabel, hours].filter(Boolean).join("\n");
   return label + " · " + timing + (hours ? " UTC" : " (UTC)") + exceptions;
 }
 
-export function scheduleDetails(period: PricePeriod, base: string, other: string, peak: boolean): ScheduleDetails {
+export function scheduleDetails(period: PricePeriod, base: string, other: string, peak = false): ScheduleDetails {
   const line = (label: string, price: string) => ({ label, price });
-  const { from, until } = period;
-  if (from || until) {
-    const lines = [];
-    if (from) lines.push(line("Before " + priceDate(from), base));
-    if (from && until) lines.push(line(priceDate(from) + " to " + priceDate(until) + " (exclusive)", other));
-    else if (from) lines.push(line("From " + priceDate(from), other));
-    else if (until) lines.push(line("Before " + priceDate(until), other));
-    if (until) lines.push(line("From " + priceDate(until), base));
-    return { lines, timing: "Prices change at 00:00 UTC" };
+  const change = period.from ?? period.until;
+  if (change) {
+    const date = priceDate(change);
+    return {
+      lines: [line("Before " + date, period.from ? base : other), line("From " + date, period.from ? other : base)],
+      timing: "Prices change at 00:00 UTC",
+    };
   }
   return {
     lines: [line(peak ? "Off-peak" : "Standard", base), line(peak ? "Peak" : "Scheduled", other)],

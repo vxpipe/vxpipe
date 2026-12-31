@@ -16,7 +16,9 @@ const groups: Record<CatalogCapability, string> = {
   speech_to_speech: "Speech-to-speech", decisions: "Decisions",
 };
 
-export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?: PriceCatalog, today?: string): CostPreview {
+export function modelPrices(
+  source: FlowSource, catalog: ModelCatalog, pricing?: PriceCatalog, today = new Date().toISOString().slice(0, 10),
+): CostPreview {
   const providers = pricing?.currency === "USD" && pricing.schema_version === 1 ? pricing.providers : undefined;
   const rows = new Map<string, PriceRow>();
   const defaults = source.defaults?.capabilities;
@@ -29,7 +31,7 @@ export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?:
     const id = JSON.stringify([kind, provider, model]);
     const rates = providers?.[provider]?.models?.[model]?.[kind];
     const rate = modelRate(kind, rates, today);
-    if (rates?.schedule && rates.schedule !== "variable" && (rates.schedule.period.from || rates.schedule.period.until)) dated = true;
+    if (rate?.dated) dated = true;
     if (conversational && rate?.minute === undefined) incomplete = true;
     const models = catalog[kind]?.[provider];
     const label = Array.isArray(models) && models.find(item => item.id === model)?.name;
@@ -102,8 +104,11 @@ export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?:
   if (!incomplete && low && high) {
     const same = minuteAmount(low.minute) === minuteAmount(high.minute);
     range = (same ? minuteAmount(low.minute) : minuteAmount(low.minute) + "–" + minuteAmount(high.minute)) + "/min";
-    explanation = recurring ? "The estimate includes recurring price changes." :
-      same ? "Estimated for one minute of conversation." :
+    // With tied agents a single schedule can explain both ends of the range.
+    const cheapest = new Set(totals.filter(t => t.minute === low.minute).map(t => t.name));
+    const timeOnly = recurring && totals.some(t => t.minute === high.minute && cheapest.has(t.name));
+    explanation = same ? "Estimated for one minute of conversation." :
+      timeOnly ? "The estimate includes recurring price changes." :
       "Lower when " + low.name + " speaks most, higher when " + high.name + " does.";
   }
   return {

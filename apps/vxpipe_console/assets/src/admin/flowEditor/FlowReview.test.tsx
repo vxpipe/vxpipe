@@ -48,6 +48,7 @@ test("shows the range for real agent combinations and groups shared models by ca
 
 test("shows both token prices with the weekday windows and holiday exception", () => {
   render(<Example scenario="peak" />);
+  expect(screen.getByText("Lower when Billing speaks most, higher when Scheduling does.")).toBeVisible();
   const row = screen.getByRole("row", { name: /DeepSeek/ });
   expect(row).toHaveTextContent("Billing, Support");
   expect(row).toHaveTextContent(/Off-peak\s*\$0.15 in · \$0.60 out/);
@@ -81,6 +82,15 @@ test("the live estimate explains the UTC date instead of the sample reference da
   fireEvent.click(screen.getByText("How we estimate"));
   expect(screen.getByText(/today.s UTC date/)).toBeVisible();
   expect(screen.queryByText(/Dec 30/)).toBeNull();
+});
+
+test("after a price change, only current rates remain in the table and explanation", () => {
+  render(<Example scenario="effective" />);
+  expect(screen.getByRole("row", { name: /Gemini/ })).toHaveTextContent("$1.50 in · $7.50 out / 1M tokens");
+  expect(screen.getByRole("row", { name: /Jev/ })).toHaveTextContent("$0.042 in · $0.00 out / 1M tokens");
+  expect(screen.queryByText(/Before Jan|From Jan/)).toBeNull();
+  fireEvent.click(screen.getByText("How we estimate"));
+  expect(screen.queryByText(/dated price changes/i)).toBeNull();
 });
 
 test("a recurring day of the month reads as a schedule, not a calendar date", () => {

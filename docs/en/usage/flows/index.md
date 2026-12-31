@@ -120,8 +120,9 @@ one million tokens. All times and date changes use UTC.
 - **Peak** and **Off-peak** show the two rates. For example, a weekday peak
   might run from 01:00 to 04:00 and 06:00 to 10:00, except on public holidays
   in China. The estimate includes minutes at both rates.
-- **Before** and **From** show a dated change. The estimate uses the rate
-  in effect today. A change on January 1 takes effect at 00:00 UTC.
+- **Before** and **From** show an upcoming change. The estimate uses today’s
+  rate. For a January 1 change, only the new price appears from 00:00 UTC
+  on January 1.
 - **Price varies** means the schedule could not be determined. You can still
   see the base rate when available. The estimate is unavailable if a required
   schedule is unclear or two schedules for one agent cannot be combined.

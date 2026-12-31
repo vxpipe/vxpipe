@@ -1,7 +1,7 @@
 import { dialerDocument } from "./dialerFixtures";
 
 const costScenarios = [
-  "cost", "peak", "dated", "monthly", "variable", "partial", "noSpeechPrices", "noPrices", "unknown", "free",
+  "cost", "peak", "dated", "effective", "monthly", "variable", "partial", "noSpeechPrices", "noPrices", "unknown", "free",
 ] as const;
 export type ReviewScenario = typeof costScenarios[number] | "overview" | "editor" | "optional" | "missing" | "loading" | "failure" | "readonly" | "live" | "rejection" | "recording";
 

@@ -15,6 +15,7 @@ export type ModelRate = {
   text: string;
   minute?: number;
   schedule?: ScheduleDetails;
+  dated?: boolean;
   recurring?: { key: string; minute: number };
 };
 
@@ -53,7 +54,7 @@ function flatRate(kind: CatalogCapability, rates: Omit<Rates, "schedule">) {
   return { text: labels.join(" · "), minute };
 }
 
-export function modelRate(kind: CatalogCapability, rates?: Rates, today?: string): ModelRate | undefined {
+export function modelRate(kind: CatalogCapability, rates: Rates | undefined, today: string): ModelRate | undefined {
   if (!rates) return;
   const { schedule, ...base } = rates;
   const ordinary = flatRate(kind, base);
@@ -63,20 +64,20 @@ export function modelRate(kind: CatalogCapability, rates?: Rates, today?: string
 
   const { period, rates: other } = schedule;
   const alternate = flatRate(kind, other);
-  if (!alternate) return variable;
+  if (!alternate || "holiday" in period || (period.from && period.until)) return variable;
   const pair = (r: TokenPrices) => tokenRate(r.input_per_million_tokens, r.output_per_million_tokens);
-  const peak = (other.input_per_million_tokens ?? 0) >= (base.input_per_million_tokens ?? 0) &&
-    (other.output_per_million_tokens ?? 0) >= (base.output_per_million_tokens ?? 0);
-  const details = scheduleDetails(period, pair(base), pair(other), peak);
-  if (period.from || period.until) {
-    const day = today ?? new Date().toISOString().slice(0, 10);
-    const applies = (!period.from || day >= period.from) && (!period.until || day < period.until);
-    return { ...(applies ? alternate : ordinary), schedule: details };
+  const change = period.from ?? period.until;
+  if (change) {
+    const [before, after] = period.from ? [ordinary, alternate] : [alternate, ordinary];
+    if (change <= today) return after;
+    return { ...before, dated: true, schedule: scheduleDetails(period, pair(base), pair(other)) };
   }
 
+  const peak = (other.input_per_million_tokens ?? 0) >= (base.input_per_million_tokens ?? 0) &&
+    (other.output_per_million_tokens ?? 0) >= (base.output_per_million_tokens ?? 0);
   return {
     text: ordinary.text,
-    schedule: details,
+    schedule: scheduleDetails(period, pair(base), pair(other), peak),
     minute: alternate.minute === undefined ? undefined : ordinary.minute,
     recurring: alternate.minute === undefined ? undefined : { key: JSON.stringify(period), minute: alternate.minute },
   };

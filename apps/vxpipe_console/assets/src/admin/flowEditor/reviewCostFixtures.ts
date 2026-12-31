@@ -23,8 +23,9 @@ function examplePrices(scenario?: ReviewScenario): PriceCatalog {
           },
         } } } },
       } };
+    case "effective":
     case "dated":
-      return { ...pricing, providers: {
+      return { ...pricing, as_of: scenario === "effective" ? "2027-01-01" : pricing.as_of, providers: {
         ...providers,
         google: { models: { "gemini-2.5-flash": { llm: {
           ...pair(1.50, 7.50), schedule: { period: { until: "2027-01-01" }, rates: pair(0.75, 3.75) },
@@ -61,6 +62,7 @@ function examplePrices(scenario?: ReviewScenario): PriceCatalog {
 }
 
 export function previewCost(source: FlowSource, scenario?: ReviewScenario) {
-  const cost = modelPrices(source, modelCatalogFixture, examplePrices(scenario), pricing.as_of);
+  const prices = examplePrices(scenario);
+  const cost = modelPrices(source, modelCatalogFixture, prices, prices.as_of);
   return { ...cost, illustrative: !!cost.asOf };
 }

@@ -171,7 +171,7 @@ test("each price period uses its own pair of input and output rates for the same
   // $0.19 of speech plus either $0.04 input or $0.08 output. Never both or neither.
   const result = scheduledSpeechAgent({ hours: [["01:00", "15:00"]] });
   expect(result.range).toBe("$0.23–$0.27/min");
-  expect(result.explanation).not.toContain("speaks most");
+  expect(result.explanation).toBe("The estimate includes recurring price changes.");
 });
 
 test("a dated change switches at UTC midnight even if the cached price document is unchanged", () => {
@@ -180,6 +180,44 @@ test("a dated change switches at UTC midnight even if the cached price document 
   expect(scheduledSpeechAgent({ until: "2027-01-01" }, "2026-12-31").range).toBe("$0.27/min");
   expect(scheduledSpeechAgent({ until: "2027-01-01" }, "2027-01-01").range).toBe("$0.23/min");
 });
+
+test.each([
+  [{ from: "2027-01-01" }, "$0.00 in · $320.00 out / 1M tokens"],
+  [{ until: "2027-01-01" }, "$10.00 in · $0.00 out / 1M tokens"],
+] as const)("only a pending change shows two rates for %o", (period, current) => {
+  expect(scheduledSpeechAgent(period, "2026-12-31").dated).toBe(true);
+  for (const date of ["2027-01-01", "2027-02-01"]) {
+    const cost = scheduledSpeechAgent(period, date);
+    const llm = cost.groups.flatMap(group => group.models).find(row => row.kind === "llm");
+    expect(llm?.rate).toBe(current);
+    expect(llm?.schedule).toBeUndefined();
+    expect(cost.dated).toBe(false);
+  }
+});
+
+test("a later pending change keeps the explanation after the first change", () => {
+  const { source } = reviewDocument("cost");
+  const pair = { input_per_million_tokens: 10, output_per_million_tokens: 0 };
+  const changed = (from: string) => ({
+    ...pair, schedule: { period: { from }, rates: { ...pair, input_per_million_tokens: 20 } },
+  });
+  const result = modelPrices(source, catalog, { ...pricing, providers: {
+    ...pricing.providers,
+    google: { models: { "gemini-2.5-flash": { llm: changed("2027-02-01") } } },
+    jev: { models: { "jev-1.14.0": { decisions: changed("2027-01-01") } } },
+  } }, "2027-01-01");
+  expect(result.dated).toBe(true);
+  expect(result.groups.flatMap(group => group.models).filter(row => row.schedule).map(row => row.kind)).toEqual(["llm"]);
+});
+
+test.each([{ holiday: "CN" }, { from: "2027-01-01", until: "2027-02-01" }])(
+  "an unsupported time rule %o stays variable", period => {
+    const result = scheduledSpeechAgent(period, "2027-01-10");
+    expect(result.groups.flatMap(group => group.models).find(row => row.kind === "llm")?.rate).toBe("Price varies");
+    expect(result.range).toBeUndefined();
+    expect(result.dated).toBe(false);
+  },
+);
 
 test("uses a common period for two scheduled services and avoids combining unrelated schedules", () => {
   const { source } = reviewDocument("cost");
