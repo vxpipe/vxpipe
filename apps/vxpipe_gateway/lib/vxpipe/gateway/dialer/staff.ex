@@ -122,15 +122,21 @@ defmodule Vxpipe.Gateway.Dialer.Staff do
   def retire(state, message) do
     if state.status != :ended and state.dial_dispatched? do
       :telemetry.execute([:vxpipe, :dialer, :unconfirmed_termination], %{count: 1}, %{})
-      last_hangup(state, message)
+
+      case cutoff_end(state.end_worker, state.commands_drained?, state.end_accepted?) do
+        {:finish, observer} -> DialSupervisor.finish_end(observer)
+        :send -> last_hangup(state, message)
+        :skip -> :ok
+      end
     end
 
     :ok
   end
 
-  defp last_hangup(%{end_worker: worker}, _) when not is_nil(worker), do: :ok
-  defp last_hangup(%{commands_drained?: false}, _), do: :ok
-  defp last_hangup(%{end_accepted?: true}, _), do: :ok
+  @doc false
+  def cutoff_end({observer, _}, _, _), do: {:finish, observer}
+  def cutoff_end(nil, true, false), do: :send
+  def cutoff_end(nil, _, _), do: :skip
 
   defp last_hangup(%{direct_owner: {_, _} = peer} = state, _),
     do: DirectOwner.request_end(peer, state.binding, :transfer_cancelled)

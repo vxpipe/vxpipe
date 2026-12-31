@@ -30,10 +30,18 @@ defmodule Vxpipe.Gateway.Telephony.DialSupervisor do
           })
         end)
 
-      Task.yield(task, 1_000) || Task.shutdown(task, :brutal_kill)
+      await_final_end(task)
     end)
   catch
     :exit, _ -> :ok
+  end
+
+  # The leg sends this before exiting, so its observer receives it before
+  # the owner's DOWN. Give the existing command the same bound as final_end/3.
+  def finish_end(observer), do: send(observer, {:dialer_cutoff, self()})
+
+  defp await_final_end(task) do
+    Task.yield(task, 1_000) || Task.shutdown(task, :brutal_kill)
   end
 
   def end_leg(owner, service, leg_id, control_id, reason) do
@@ -99,6 +107,9 @@ defmodule Vxpipe.Gateway.Telephony.DialSupervisor do
 
       {:DOWN, ^reference, :process, _pid, _reason} ->
         send(owner, {message, self(), unknown()})
+
+      {:dialer_cutoff, ^owner} when message == :outgoing_end_result ->
+        await_final_end(task)
 
       {:DOWN, ^monitor, :process, ^owner, _reason} ->
         Task.shutdown(task, :brutal_kill)

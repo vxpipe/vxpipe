@@ -1949,6 +1949,45 @@ defmodule Vxpipe.Gateway.Telephony.OutgoingLegTest do
     end
   end
 
+  test "a hangup queued just before Dialer expiry can still reach the carrier once", c do
+    {opts, request, clock} = private_leg(c, :ok)
+    service = service(self(), [])
+
+    service = %{
+      service
+      | adapter_options: Keyword.put(service.adapter_options, :end_gate, self())
+    }
+
+    assert {:ok, leg} =
+             LegSupervisor.start_outgoing(
+               LegSupervisor,
+               c.leg_id,
+               request,
+               service,
+               c.media_admission,
+               dialer: opts[:dialer]
+             )
+
+    assert :ok = OutgoingLeg.await(leg, 1_000)
+    assert :ok = OutgoingLeg.disconnect(leg, 1_000)
+    assert_receive {:test_telephony_end_waiting, command}, 1_000
+    ref = Process.monitor(leg)
+    completion = Process.monitor(command)
+    :atomics.put(clock, 1, 120)
+    send(leg, :dialer_cutoff)
+
+    # The leg releases its resources immediately. A slow carrier still
+    # gets the same bounded opportunity to receive this one request.
+    assert_receive {:DOWN, ^ref, :process, ^leg, :normal}, 1_000
+    refute_receive {:DOWN, ^completion, :process, ^command, _}, 100
+    send(command, :release_test_telephony_end)
+    id = c.leg_id
+    assert_receive {:test_telephony_end_leg, %EndLeg{leg: %{leg_id: ^id}}}, 1_000
+    assert_receive {:DOWN, ^completion, :process, ^command, :normal}, 1_000
+    refute_receive {:test_telephony_end_waiting, _}, 100
+    refute_received {:test_telephony_end_leg, _}
+  end
+
   test "the cutoff never overlaps an end command in flight", c do
     {opts, request, clock} = private_leg(c, :ok)
     service = service(self(), api_key: "blocked-end:#{:erlang.pid_to_list(self())}")
