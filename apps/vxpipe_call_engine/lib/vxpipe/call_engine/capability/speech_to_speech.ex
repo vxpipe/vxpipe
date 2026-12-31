@@ -14,7 +14,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
 
   alias Vxpipe.CallEngine.MediaPolicy.Snapshot
   alias Vxpipe.CallEngine.Readiness.Resource
-  alias Vxpipe.CallEngine.Speech.{Audio, Event, Session}
+  alias Vxpipe.CallEngine.Speech.{Audio, ClipRecognition, Event, Session}
 
   import Vxpipe.CallEngine.Capability.SpeechToSpeech.Output,
     only: [
@@ -170,6 +170,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     owner = Keyword.fetch!(options, :owner)
     {provider, provider_options} = Keyword.fetch!(options, :provider)
     scope = Keyword.fetch!(options, :speech_scope)
+    recognition = Keyword.get(options, :agent_transcription)
 
     session_options = [
       owner: self(),
@@ -198,6 +199,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
           suppressed_activity: nil,
           human_id: Keyword.fetch!(options, :human_id),
           provider: provider,
+          agent_transcription: recognition && recognition.binding,
+          clip_jobs: Keyword.get(options, :clip_jobs),
+          clip_admission: Keyword.get(options, :clip_admission),
+          clips: %{},
           session: session,
           descriptor: nil,
           opening_started?: false,
@@ -408,18 +413,14 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
       ) do
     with :ok <- Session.ack(session, event),
          {:ok, descriptor} <- Session.describe(session) do
-      case validate_transcript_mode(descriptor, state) do
-        :ok ->
-          send(state.owner, {:vxpipe_sts_ready, self()})
-          {:noreply, %{state | descriptor: descriptor, readiness: :ready}}
-
-        {:error, reason} ->
-          stop_unavailable(reason, state)
-      end
+      complete_readiness(%{state | descriptor: descriptor})
     else
       _failure -> stop_unavailable(:provider_failed, state)
     end
   end
+
+  def handle_info(:check_clip_workers, %{readiness: :preparing, descriptor: descriptor} = state)
+      when not is_nil(descriptor), do: complete_readiness(state)
 
   def handle_info({:vxpipe_speech, %Event{session: session} = event}, %{session: session} = state) do
     ProviderEvents.handle(event, state)
@@ -608,7 +609,29 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
 
   defp reportable_reason(_reason), do: :redacted
 
-  defp validate_transcript_mode(%{output_transcript?: true}, _state), do: :ok
+  defp complete_readiness(state) do
+    native? = state.descriptor.output_transcript?
+    recognition = state.agent_transcription
+    rate = state.room_format.sample_rate
 
-  defp validate_transcript_mode(_descriptor, _state), do: {:error, :missing_output_transcript}
+    workers? =
+      not is_nil(recognition) and is_pid(GenServer.whereis(state.clip_jobs)) and
+        is_pid(GenServer.whereis(state.clip_admission))
+
+    cond do
+      ClipRecognition.ready?(native?, recognition, rate, workers?) ->
+        send(state.owner, {:vxpipe_sts_ready, self()})
+        {:noreply, %{state | readiness: :ready}}
+
+      not is_nil(state.clip_jobs) and not is_nil(state.clip_admission) and
+          ClipRecognition.ready?(native?, recognition, rate, true) ->
+        # A registered worker may be between restarts when the provider
+        # accepts. The room still owns its original readiness deadline.
+        Process.send_after(self(), :check_clip_workers, 10)
+        {:noreply, state}
+
+      true ->
+        stop_unavailable(:missing_output_transcript, state)
+    end
+  end
 end

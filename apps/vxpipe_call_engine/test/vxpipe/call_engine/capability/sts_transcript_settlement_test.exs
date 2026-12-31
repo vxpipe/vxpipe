@@ -8,6 +8,7 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
 
   test "an interrupt retains confirmed playback while an explicit final is still pending" do
     context = start_output()
+    assert is_nil(SpeechToSpeech.Tree.clip_jobs(context.capability))
     finish_generation(context)
     finish_playback(context)
     assert {:ok, 20} = SpeechToSpeech.interrupt(context.capability)

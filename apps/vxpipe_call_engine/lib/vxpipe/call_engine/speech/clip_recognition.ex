@@ -25,6 +25,21 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognition do
 
   @invalid {:error, :unsupported_clip_recognition}
 
+  @doc "Require one source at speech readiness, without starting an idle recognition session."
+  def ready?(true, nil, _, _), do: true
+
+  def ready?(
+        false,
+        %__MODULE__{
+          descriptor: %{kind: :stt, finite_input?: true, format: %{sample_rate: rate}}
+        },
+        rate,
+        true
+      ),
+      do: true
+
+  def ready?(_, _, _, _), do: false
+
   def eligible?(offer, adapter) do
     Offering.session?(adapter, STTProvider) and
       Offering.implements?(adapter, offerings: 0, finish_input: 1) and
