@@ -79,7 +79,24 @@ defmodule Vxpipe.CallEngine.RoomAuthority.StartupReadiness do
         resources_ready?: false
     }
 
-    state = %{state | startup: startup}
+    cancel_startup(%{state | startup: startup}, reason)
+  end
+
+  # Once the lifecycle accepts readiness it ignores further startup failures.
+  # The room can still lose its caller or speech input before seeing that reply.
+  defp cancel_startup(%{startup: %{release_request: request}} = state, reason) do
+    _ = :gen_server.receive_response(request, 0)
+    send(self(), {:startup_release_cancelled, request, reason})
+
+    startup =
+      state.startup |> Map.delete(:release_request) |> Map.put(:cancelled_release, request)
+
+    %{state | startup: startup}
+  end
+
+  defp cancel_startup(%{startup: %{cancelled_release: _}} = state, _reason), do: state
+
+  defp cancel_startup(state, reason) do
     _ = failed(state, reason)
     state
   end
@@ -279,7 +296,12 @@ defmodule Vxpipe.CallEngine.RoomAuthority.StartupReadiness do
 
     cancel_probe(state.startup.readiness, state)
     cancel_probe(state.startup.release_task, state)
-    _ = CallLifecycle.startup_progress(state.call_lifecycle, :release, [])
+
+    # After requesting release, the lifecycle decides readiness before it
+    # could process another progress update. Do not block detachment on it.
+    unless state.startup.status == :handing_off do
+      _ = CallLifecycle.startup_progress(state.call_lifecycle, :release, [])
+    end
 
     startup = %{
       state.startup
@@ -294,15 +316,18 @@ defmodule Vxpipe.CallEngine.RoomAuthority.StartupReadiness do
     plan = state.participant_transfer_runtime.plan
     caller = Map.fetch!(plan.participants, plan.entry_caller)
 
-    if connection != nil and connection.participant_id == caller.participant_id and
-         not Enum.any?(state.connections, fn {_id, remaining} ->
-           remaining.participant_id == caller.participant_id
-         end) do
-      CallLifecycle.startup_failed(state.snapshot.incarnation_id, :caller_disconnected)
-    end
+    state =
+      if last_caller_connection?(connection, caller, state.connections),
+        do: cancel_startup(state, :caller_disconnected),
+        else: state
 
     if state.startup.status == :prepared, do: start_room_probe(state), else: state
   end
+
+  defp last_caller_connection?(%{participant_id: id}, %{participant_id: id}, connections),
+    do: not Enum.any?(connections, fn {_id, remaining} -> remaining.participant_id == id end)
+
+  defp last_caller_connection?(_connection, _caller, _connections), do: false
 
   def player_down?(monitor, %{startup: startup}) when startup != nil do
     Enum.any?(startup.waits, fn {_id, wait} -> wait.monitor == monitor end)
@@ -572,15 +597,28 @@ defmodule Vxpipe.CallEngine.RoomAuthority.StartupReadiness do
   defp complete(state), do: {:ok, state}
 
   def release(state) do
-    case CallLifecycle.ready(state.call_lifecycle) do
-      :ok ->
-        :ok = RoomMixer.complete_opening(state.room_mixer)
-        open_connections(state)
+    request = CallLifecycle.request_ready(state.call_lifecycle)
+    startup = Map.merge(state.startup, %{status: :handing_off, release_request: request})
+    %{state | startup: startup}
+  end
 
-      # A lifecycle deadline already queued its terminal notification.
-      {:error, :unavailable} ->
-        state
+  def release_response(message, state) do
+    case :gen_server.check_response(message, state.startup.release_request) do
+      {:reply, :ok} ->
+        state |> finish_release() |> FirstMessage.start()
+
+      {:error, _reason} ->
+        {:error, lifecycle_unavailable()}
+
+      # A rejected request follows the lifecycle's terminal notification.
+      _ ->
+        {:ok, state}
     end
+  end
+
+  defp finish_release(state) do
+    :ok = RoomMixer.complete_opening(state.room_mixer)
+    open_connections(%{state | startup: Map.delete(state.startup, :release_request)})
   end
 
   defp open_connections(state) do

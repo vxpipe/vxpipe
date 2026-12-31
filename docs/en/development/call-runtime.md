@@ -75,6 +75,18 @@ ready report. Retain unaffected resources and the original deadline while
 preparing the changed set. Never block RoomAuthority on DNS, provider startup,
 database access or audio generation.
 
+At the final handoff, the lifecycle accepts readiness only before the
+call's startup deadline, even when the timer message is delayed. The
+room handles confirmation in mailbox order so an earlier disconnect or
+input failure takes priority. Only the matching success can open inputs
+and notify the connections. Losing the last caller connection or a required
+speech input cancels the pending request. A late reply cannot reopen it.
+The wait never extends the startup deadline.
+
+The Console's startup duration ends when the lifecycle accepts readiness.
+A caller can disconnect before the room delivers that confirmation. Use
+call events to check whether the conversation actually began.
+
 ## Media policy and privacy intervals
 
 Membership revisions order room policy changes. Each media path also carries a

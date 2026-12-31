@@ -400,6 +400,222 @@ defmodule Vxpipe.CallEngine.CallLifecycleRoomTest do
     assert GenServer.whereis(Map.fetch!(state.participant_supervisors, caller.participant_id))
   end
 
+  test "queued loss of caller speech input takes precedence over a readiness reply" do
+    plan =
+      compile_plan(60_000,
+        wait_sounds: nil,
+        model: "test:blocked",
+        first_message: %{mode: "generated"}
+      )
+
+    assert {:ok, room} = start_call(plan)
+    assert_receive {:test_call_lifecycle_timer_scheduled, {lifecycle, _, :max_duration}, 60_000}
+    authority = room_authority(plan)
+    room_monitor = Process.monitor(authority)
+    room_id = plan.room_id
+    gate = make_ref()
+    hold_confirmation(lifecycle, authority, gate)
+    caller = Map.fetch!(plan.participants, plan.entry_caller)
+    assert {:ok, _} = attach(plan, room, caller, "lost-input")
+    assert_receive {:test_agent_runtime_model_preparing, preparer}, 2_000
+    speech = Map.fetch!(:sys.get_state(authority).connections, "lost-input").speech_to_text
+    monitor = speech.capability_monitor
+    capability = speech.capability
+    send(preparer, :release_test_agent_runtime_model)
+
+    try do
+      assert_receive {:ready_waiting, ^gate, _}, 2_000
+      :erlang.trace(authority, true, [:receive])
+      Process.exit(capability, :kill)
+
+      assert_receive {:trace, ^authority, :receive, {:DOWN, ^monitor, :process, ^capability, _}},
+                     2_000
+    after
+      send(lifecycle, gate)
+    end
+
+    assert_receive {:DOWN, ^room_monitor, :process, ^authority,
+                    {:shutdown, {:startup_failure, :speech_to_text_unavailable}}},
+                   2_000
+
+    refute_received {:test_call_ready, ^room_id}
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  test "a late confirmation opens the transfer once and ignores unrelated or replayed replies" do
+    {authority, command, _monitor, request} = delay_transfer_confirmation(:ready)
+    room_id = command.room_id
+    assert_receive {:test_call_ready, ^room_id}, 2_000
+    assert_receive {:test_agent_runtime_stream, provider, greeting}, 2_000
+    assert List.last(greeting.messages).origin == :engine
+    reply(provider, "Welcome.")
+    assert_receive {:vxpipe_event, %AgentTurnCompleted{}}, 2_000
+
+    send(authority, {[:alias | request], :ok})
+    confirmed = :sys.get_state(authority)
+    assert confirmed.startup_ready?
+    refute Map.has_key?(confirmed.startup, :release_request)
+    _ = CallEngine.TestTransferConnection.attachment(command)
+    refute_received {:test_call_ready, ^room_id}
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  test "a delayed transfer confirmation after expiry closes the room without a greeting" do
+    {_authority, command, monitor, _request} = delay_transfer_confirmation(:expired)
+    room_id = command.room_id
+    assert_receive {:DOWN, ^monitor, :process, _, {:shutdown, :startup_readiness_timeout}}, 2_000
+    refute_received {:test_call_ready, ^room_id}
+    refute_received {:test_agent_runtime_stream, _, _}
+  end
+
+  test "a caller disconnect during a pending transfer confirmation cancels startup" do
+    {authority, command, monitor, _request} = delay_transfer_confirmation(:disconnected)
+    room_id = command.room_id
+
+    assert_receive {:DOWN, ^monitor, :process, ^authority,
+                    {:shutdown, {:startup_failure, :caller_disconnected}}},
+                   2_000
+
+    refute_received {:test_call_ready, ^room_id}
+  end
+
+  test "a second caller connection keeps a pending transfer confirmation valid" do
+    {authority, command, _monitor, _request} = delay_transfer_confirmation(:remaining)
+    room_id = command.room_id
+    assert_receive {:test_call_ready, ^room_id}, 2_000
+    state = :sys.get_state(authority)
+    assert state.startup_ready?
+    assert Map.keys(state.connections) == ["remaining"]
+    assert_receive {:test_call_lifecycle_timer_scheduled, _idle, 15_000}, 2_000
+  end
+
+  test "losing caller speech input during a pending transfer confirmation cancels startup" do
+    {authority, command, monitor, _request} = delay_transfer_confirmation(:lost_input)
+    room_id = command.room_id
+
+    assert_receive {:DOWN, ^monitor, :process, ^authority,
+                    {:shutdown, {:startup_failure, :speech_to_text_unavailable}}},
+                   2_000
+
+    refute_received {:test_call_ready, ^room_id}
+  end
+
+  defp delay_transfer_confirmation(outcome) do
+    mode = if outcome in [:ready, :expired], do: "generated", else: "wait_for_input"
+    model = if outcome == :remaining, do: "test:blocked", else: "test:scripted"
+    plan = compile_plan(60_000, wait_sounds: nil, first_message: %{mode: mode}, model: model)
+    assert {:ok, room} = start_call(plan)
+    assert_receive {:test_call_lifecycle_timer_scheduled, {lifecycle, _, :max_duration}, 60_000}
+    assert_receive {:test_call_lifecycle_timer_scheduled, timer, 30_000}
+    authority = room_authority(plan)
+    monitor = Process.monitor(authority)
+    lifecycle_monitor = Process.monitor(lifecycle)
+    room_id = plan.room_id
+    gate = make_ref()
+
+    # Withhold the simulated timer. Only the lifecycle sees the elapsed
+    # deadline, so the room can still request release before delivery.
+    if outcome == :expired do
+      :sys.replace_state(lifecycle, fn state ->
+        %{state | readiness_deadline_ms: System.monotonic_time(:millisecond) - 1}
+      end)
+    end
+
+    hold_confirmation(lifecycle, authority, gate)
+    caller = Map.fetch!(plan.participants, plan.entry_caller)
+    command = connection_command(plan, room, caller, "delayed-transfer")
+
+    request =
+      try do
+        assert {:ok, _} = CallEngine.TestTransferConnection.attach(command, nil)
+
+        if outcome == :remaining do
+          assert_receive {:test_agent_runtime_model_preparing, preparer}, 2_000
+          assert {:ok, _} = attach(plan, room, caller, "remaining")
+          send(preparer, :release_test_agent_runtime_model)
+        end
+
+        assert_receive {:ready_waiting, ^gate, request}, 2_000
+        # Synchronize with the room while the lifecycle still holds the real request.
+        send(authority, {[:alias | make_ref()], :ok})
+        refute :sys.get_state(authority).startup_ready?
+        refute_received {:test_call_ready, ^room_id}
+        refute_received {:test_agent_runtime_stream, _, _}
+
+        before_confirmation(outcome, authority, command)
+
+        if outcome in [:disconnected, :lost_input] do
+          # Teardown must complete even though the lifecycle cannot answer.
+          assert_receive {:DOWN, ^lifecycle_monitor, :process, ^lifecycle, :shutdown}, 2_000
+        end
+
+        request
+      after
+        send(lifecycle, gate)
+      end
+
+    unless outcome in [:disconnected, :lost_input] do
+      assert_receive {:test_call_lifecycle_timer_cancelled, ^timer}, 2_000
+    end
+
+    refute_received {:gate_expired, ^gate}
+    refute_received {:blocked_by_confirmation, ^gate, _}
+    {authority, command, monitor, request}
+  end
+
+  defp hold_confirmation(lifecycle, authority, gate) do
+    parent = self()
+
+    pause = fn
+      ^gate, {:in, {:"$gen_call", {^authority, [:alias | request]}, :ready}}, _ ->
+        send(parent, {:ready_waiting, gate, request})
+
+        receive do
+          ^gate ->
+            :done
+
+          {:"$gen_call", {^authority, _}, operation} = message ->
+            # A synchronous follow-up call would stall the room behind its
+            # own readiness request. Report it and let the server handle it.
+            send(parent, {:blocked_by_confirmation, gate, operation})
+            send(self(), message)
+            :done
+        after
+          8_000 -> send(parent, {:gate_expired, gate})
+        end
+
+      token, _, _ ->
+        token
+    end
+
+    :ok = :sys.install(lifecycle, {pause, gate})
+  end
+
+  defp before_confirmation(:ready, authority, command) do
+    # Hold the reply beyond the former one-second timeout.
+    room_id = command.room_id
+    refute_receive {:test_call_ready, ^room_id}, 1_050
+    refute :sys.get_state(authority).startup_ready?
+  end
+
+  defp before_confirmation(:lost_input, authority, command) do
+    speech =
+      Map.fetch!(:sys.get_state(authority).connections, command.connection_id).speech_to_text
+
+    Process.exit(speech.capability, :kill)
+    assert_receive {:vxpipe_connection_unavailable, :speech_to_text_unavailable}, 3_000
+  end
+
+  defp before_confirmation(outcome, authority, command)
+       when outcome in [:disconnected, :remaining] do
+    assert :ok =
+             CallEngine.TestTransferConnection.run(command, fn ->
+               CallEngine.RoomAuthority.detach_connection(authority, command, self())
+             end)
+  end
+
+  defp before_confirmation(_outcome, _authority, _command), do: :ok
+
   test "ends a ready call at its pinned maximum duration" do
     plan = compile_plan(1_000)
     assert {:ok, room} = start_call(plan)
