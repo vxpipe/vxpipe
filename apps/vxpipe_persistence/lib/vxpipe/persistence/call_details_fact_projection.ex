@@ -10,6 +10,7 @@ defmodule Vxpipe.Persistence.CallDetailsFactProjection do
     :accepted_input,
     :participant_turn_completed,
     :agent_output_generated,
+    :agent_transcript_unavailable,
     :agent_output_delivery_started,
     :agent_output_delivery_progressed,
     :agent_output_delivered,

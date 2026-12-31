@@ -16,6 +16,7 @@ defmodule Vxpipe.Calls.CallFact do
     :participant_transcription_final,
     :accepted_input,
     :agent_output_generated,
+    :agent_transcript_unavailable,
     :agent_output_delivery_started,
     :agent_output_delivery_progressed,
     :agent_output_delivered,
@@ -163,12 +164,17 @@ defmodule Vxpipe.Calls.CallFact do
     public_sequence = Keyword.get(attributes, :public_sequence)
 
     if kind in @kinds and is_integer(sequence) and sequence > 0 and
-         (is_nil(public_sequence) or (is_integer(public_sequence) and public_sequence > 0)) do
+         valid_public_sequence?(kind, public_sequence) do
       :ok
     else
       {:error, :invalid_sequence}
     end
   end
+
+  @doc false
+  def valid_public_sequence?(_, nil), do: true
+  def valid_public_sequence?(:agent_transcript_unavailable, _), do: false
+  def valid_public_sequence?(_, sequence), do: is_integer(sequence) and sequence > 0
 
   defp canonicalize_json(attributes) do
     source_policy =

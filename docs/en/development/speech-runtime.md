@@ -214,6 +214,13 @@ unknown receipt, a restarted playback clock or changed permissions. This
 measures local playback. It cannot confirm what a person heard over the
 network.
 
+An unavailable agent transcript is a private `agent_transcript_unavailable`
+fact. Authorized Call Details data can identify the original activation and
+command. The payload retains just a reason such as `timeout` or
+`unknown_playback`. The gap has no public sequence and contributes no
+words to call history. Upgrade all readers before enabling a model that
+can produce gaps. Keep compatible readers for archived calls on rollback.
+
 Room publication matches the current capability/source and output association.
 Scalar sequence watermarks reject retired owner messages without an unbounded
 set of old IDs. They do not replace upstream event deduplication in the adapter.
