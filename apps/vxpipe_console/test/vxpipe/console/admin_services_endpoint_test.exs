@@ -618,6 +618,7 @@ defmodule Vxpipe.Console.AdminServicesEndpointTest do
              "openai" => ["credential", "credential_validation", "decisions", "llm", "sts"],
              "openrouter" => ["credential", "credential_validation", "llm"],
              "rime" => ["credential", "credential_validation", "tts"],
+             "smallest_ai" => ["credential", "credential_validation", "sts"],
              "soniox" => ["credential", "credential_validation", "stt", "tts"],
              "telnyx" => ["credential", "credential_validation", "telephony"],
              "twilio" => ["credential", "credential_validation", "telephony"],
