@@ -63,6 +63,8 @@
 
 ### Fixed
 
+- A caller now receives one notification when a voice agent and its
+  text-to-speech process stop together, regardless of which exits first.
 - Inputs, selectors and voice previews in Call settings and participant
   settings now use the same resting border color in both themes.
 - If a [Dialer test call](docs/en/usage/flows/index.md#test-an-incoming-draft)
