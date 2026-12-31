@@ -15,6 +15,65 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
   }
   @tenant "tenant-played-speech"
 
+  def begin_transfer(ctx, digit \\ "6") do
+    assert {:ok, :started} =
+             CallEngine.keypad_input(
+               @tenant,
+               ctx.plan.room_id,
+               ctx.opened.incarnation_id,
+               ctx.command.participant_id,
+               digit,
+               %{source: :media_stream, event_id: "agent-output:#{digit}"}
+             )
+
+    assert_receive {:tenant_credential_resolver_waiting, resolver}, 2_000
+    attempt = :sys.get_state(ctx.authority).pending_participant_transfer.attempt_id
+    send(resolver, :resolve)
+    TestCallStartup.install_sts_fixture(ctx.authority, wire_options: [observer: self()])
+    assert_receive {:alternate_setup, provider, wire, _}, 2_000
+    {provider, wire, attempt}
+  end
+
+  def answer_and_play(ctx), do: play_queued(ctx, queue_reply(ctx))
+
+  def queue_reply(ctx) do
+    ask(ctx, 0, "Say hello?")
+    assert_receive {:test_agent_runtime_stream, model, _}, 2_000
+    CallEngine.TestFishLiveRoom.answer(model, "Hello world.")
+    provider = ctx.provider
+    assert_receive {:alternate_reply, ^provider, origin, {:speak, reply, "Hello world."}}, 2_000
+    assert_receive {:alternate_reply, ^provider, _, {:finish, ^reply}}, 2_000
+    {reply, origin}
+  end
+
+  def play_queued(ctx, {reply, origin}) do
+    provider = ctx.provider
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :response_started,
+                [turn_ref: reply, response_index: 1, response_context: origin]}
+             )
+
+    assert_receive {:sts_output_permitted, ^provider, _, ^reply, output}, 1_000
+    assert {:ok, _} = GenServer.call(provider, {:output, output, :binary.copy(<<5, 2>>, 480)})
+    assert_receive {:test_audio_output, _, _}, 1_000
+    assert_receive {:vxpipe_speech_credit, _, ^output, _, :ok}, 1_000
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :output_completed, [turn_ref: reply, request_ref: output]}
+             )
+
+    assert_receive {:test_audio_output_finish, _, _}, 1_000
+    assert :ok = TestAudioOutputSink.playback_progress(ctx.sink, 20, 20)
+    assert :ok = TestAudioOutputSink.playback_completed(ctx.sink)
+    assert_receive {:allocated, stt, _}, 1_000
+    stt
+  end
+
   def complete(provider, text) do
     monitor = Process.monitor(provider)
     assert_receive {:clip_command, ^provider, {:audio, _}, from}, 1_000
