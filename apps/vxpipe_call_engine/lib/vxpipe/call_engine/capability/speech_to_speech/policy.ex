@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Policy do
   @moduledoc "Policy transition, source-origin retirement, and output fencing for STS."
 
-  alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{Hold, Input}
+  alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{Hold, Input, Playout}
   alias Vxpipe.CallEngine.MediaPolicy.Snapshot
 
   import Vxpipe.CallEngine.Capability.SpeechToSpeech.Output,
@@ -23,7 +23,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Policy do
         origin_policy_revision: state.origin_policy_revision + 1
     }
 
-    case retire_stale_pending(state) do
+    case retire_stale_pending(Playout.recheck(state)) do
       {:ok, state} ->
         if audio_route_permitted?(state, state.human_id, state.agent_id) and
              audio_route_permitted?(state, state.agent_id, state.human_id) do
@@ -73,6 +73,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Policy do
             updated
           end
 
+        updated = Playout.recheck(updated)
         rotated? = Input.activity_origin_rotated?(state, updated)
 
         with :ok <- validate_cutover(state, updated),

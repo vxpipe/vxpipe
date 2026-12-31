@@ -6,7 +6,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioEgress do
   @behaviour Vxpipe.CallEngine.Readiness.Adapter
 
   alias ExRTP.Packet
-  alias Vxpipe.CallEngine.Media.AudioOutputFrame
+  alias Vxpipe.CallEngine.Media.{AudioOutputFrame, PlayoutClock}
   alias Vxpipe.CallEngine.Readiness.Resource
   alias Vxpipe.CallEngine.Recording.EgressHandoff
   alias Vxpipe.Gateway.AudioQuality.Playout
@@ -164,7 +164,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioEgress do
       )
       when caller == callback do
     case validate_interrupt(turn, callback, state) do
-      :ok -> handle_call(:vxpipe_audio_output_clear, from, state)
+      :ok -> begin_clear(from, state)
       error -> {:reply, error, state}
     end
   end
@@ -172,19 +172,10 @@ defmodule Vxpipe.Gateway.WebRTC.AudioEgress do
   def handle_call({:vxpipe_audio_output_interrupt, _, _, :shared}, _from, state),
     do: {:reply, {:error, :wrong_turn}, state}
 
-  def handle_call(:vxpipe_audio_output_clear, from, %{pending_clear: nil} = state) do
-    state = state |> reply_to_pending_calls() |> discard_queued()
-
-    if is_nil(state.pace_ref) do
-      {played, state} = complete_clear(state)
-      {:reply, {:ok, played}, state}
-    else
-      {:noreply, %{state | pending_clear: from}}
-    end
+  def handle_call(:vxpipe_audio_output_clear, from, state) do
+    if is_nil(state.pending_clear), do: PlayoutClock.cleared(state.current)
+    begin_clear(from, state)
   end
-
-  def handle_call(:vxpipe_audio_output_clear, _from, state),
-    do: {:reply, {:error, :clearing}, state}
 
   def handle_call({:vxpipe_audio_output, %AudioOutputFrame{}}, _from, state) do
     {:reply, {:error, :busy}, state}
@@ -282,6 +273,20 @@ defmodule Vxpipe.Gateway.WebRTC.AudioEgress do
 
   def handle_info(_message, state), do: {:noreply, state}
 
+  defp begin_clear(from, %{pending_clear: nil} = state) do
+    state = state |> reply_to_pending_calls() |> discard_queued()
+
+    if is_nil(state.pace_ref) do
+      {played, state} = complete_clear(state)
+      {:reply, {:ok, played}, state}
+    else
+      {:noreply, %{state | pending_clear: from}}
+    end
+  end
+
+  defp begin_clear(_from, state),
+    do: {:reply, {:error, :clearing}, state}
+
   defp validate_frame(frame, state) do
     cond do
       frame.connection_id != state.connection_id ->
@@ -317,7 +322,10 @@ defmodule Vxpipe.Gateway.WebRTC.AudioEgress do
   end
 
   defp establish_turn(frame, %{current: nil} = state) do
+    :ok = PlayoutClock.accept(frame.playout_clock, true)
+
     current = %{
+      playout_clock: frame.playout_clock,
       callback: frame.reply_to,
       audio_scope: frame.audio_scope,
       origin: Map.get(frame, :origin, :participant),
@@ -351,6 +359,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioEgress do
          current.callback == frame.reply_to and current.tenant_id == frame.tenant_id and
          current.room_id == frame.room_id and current.incarnation_id == frame.incarnation_id and
          current.source_participant_id == frame.participant_id and not current.finished do
+      :ok = PlayoutClock.continue(current.playout_clock, frame.playout_clock)
       {:ok, state}
     else
       {:error, :busy}

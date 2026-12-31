@@ -1,6 +1,8 @@
 defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ResponseQueue do
   @moduledoc false
 
+  alias Vxpipe.CallEngine.Capability.SpeechToSpeech.Playout
+
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{
     Input,
     Opening,
@@ -58,14 +60,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ResponseQueue do
       true ->
         case Session.admit_output(state.session, turn_ref) do
           {:ok, handle} ->
-            sink_turn = inspect(handle.ref)
-
             output = %{
               output: handle,
               provider_turn: turn_ref,
               owner_sequence: entry_sequence(entry),
               transcript_interval: Input.transcript_interval(state, state.agent_id),
-              sink_turn: sink_turn,
               pending_text: nil,
               fragments: [],
               fragment_bytes: 0,
@@ -86,7 +85,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ResponseQueue do
 
             next =
               Map.merge(state, %{
-                active_output: output,
+                active_output: Playout.open(output, state),
                 data_output_sequence: output.owner_sequence
               })
 

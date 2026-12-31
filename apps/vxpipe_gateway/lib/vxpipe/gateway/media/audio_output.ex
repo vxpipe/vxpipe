@@ -7,7 +7,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
 
   alias Vxpipe.Gateway.Media.AudioOutput.RemotePlayback
 
-  alias Vxpipe.CallEngine.Media.AudioOutputFrame
+  alias Vxpipe.CallEngine.Media.{AudioOutputFrame, PlayoutClock}
   alias Vxpipe.CallEngine.Recording.EgressHandoff
   alias Vxpipe.Gateway.Media.{EgressAcceptance, OutputFailure}
 
@@ -122,7 +122,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
       )
       when caller == callback do
     case Validation.turn(turn, callback, state) do
-      :ok -> handle_call(:vxpipe_audio_output_clear, from, state)
+      :ok -> begin_clear(from, state)
       error -> {:reply, error, state}
     end
   end
@@ -130,22 +130,10 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
   def handle_call({:vxpipe_audio_output_interrupt, _, _, :shared}, _from, state),
     do: {:reply, {:error, :wrong_turn}, state}
 
-  def handle_call(:vxpipe_audio_output_clear, from, %{pending_clear: nil} = state) do
-    state = state |> RemotePlayback.cancel() |> reply_pending() |> discard_queued()
-
-    if is_nil(state.in_flight) do
-      case complete_clear(%{state | pending_clear: from}) do
-        {:ok, played, state} -> {:reply, {:ok, played}, state}
-        {:pending, state} -> {:noreply, state}
-        {:error, reason} -> {:reply, {:error, reason}, state}
-      end
-    else
-      {:noreply, %{state | pending_clear: from}}
-    end
+  def handle_call(:vxpipe_audio_output_clear, from, state) do
+    if is_nil(state.pending_clear), do: PlayoutClock.cleared(state.current)
+    begin_clear(from, state)
   end
-
-  def handle_call(:vxpipe_audio_output_clear, _from, state),
-    do: {:reply, {:error, :clearing}, state}
 
   def handle_call(
         :vxpipe_audio_output_drain,
@@ -308,6 +296,23 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
   end
 
   def handle_info(_message, state), do: {:noreply, state}
+
+  defp begin_clear(from, %{pending_clear: nil} = state) do
+    state = state |> RemotePlayback.cancel() |> reply_pending() |> discard_queued()
+
+    if is_nil(state.in_flight) do
+      case complete_clear(%{state | pending_clear: from}) do
+        {:ok, played, state} -> {:reply, {:ok, played}, state}
+        {:pending, state} -> {:noreply, state}
+        {:error, reason} -> {:reply, {:error, reason}, state}
+      end
+    else
+      {:noreply, %{state | pending_clear: from}}
+    end
+  end
+
+  defp begin_clear(_from, state),
+    do: {:reply, {:error, :clearing}, state}
 
   defp finish_remote_playback(result, state) do
     action = state.remote_playback.action

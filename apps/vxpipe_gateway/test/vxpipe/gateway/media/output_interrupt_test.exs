@@ -5,6 +5,96 @@ defmodule Vxpipe.Gateway.Media.OutputInterruptTest do
 
   alias Vxpipe.CallEngine.Media.OutputSink
 
+  alias Vxpipe.CallEngine.Media.PlayoutClock
+
+  for kind <- [:missing, :different], phase <- ["during playback", "after a clear"] do
+    test "a #{kind} clock #{phase} invalidates this turn's clip without interrupting playback" do
+      clock = PlayoutClock.new()
+      {output, _native} = start_output()
+
+      audio = %{
+        direct("agent")
+        | audio_scope: :conversation,
+          payload: <<1, 0>>,
+          playout_clock: clock
+      }
+
+      assert :ok = OutputSink.push(output, audio)
+      assert PlayoutClock.continuous?(clock)
+
+      if unquote(phase) == "after a clear" do
+        assert {:ok, 0} = OutputSink.clear(output)
+        refute PlayoutClock.continuous?(clock)
+      end
+
+      other = if unquote(kind) == :different, do: PlayoutClock.new()
+      assert :ok = OutputSink.push(output, %{audio | playout_clock: other})
+      refute PlayoutClock.continuous?(clock)
+      second = PlayoutClock.next(clock)
+      assert :ok = OutputSink.push(output, %{audio | playout_clock: second})
+      refute PlayoutClock.continuous?(second)
+    end
+  end
+
+  test "a matching interruption preserves the clock for a confirmed zero" do
+    clock = PlayoutClock.new()
+    {output, _native} = start_output()
+
+    audio = %{
+      direct("agent")
+      | audio_scope: :conversation,
+        payload: <<1, 0>>,
+        playout_clock: clock
+    }
+
+    refute PlayoutClock.continuous?(clock)
+    assert :ok = OutputSink.push(output, audio)
+    assert PlayoutClock.continuous?(clock)
+    second = PlayoutClock.next(clock)
+    assert :ok = OutputSink.push(output, %{audio | playout_clock: second})
+    assert PlayoutClock.continuous?(second)
+    assert {:ok, 0} = OutputSink.interrupt(output, audio.correlation_id, self())
+    assert PlayoutClock.continuous?(second)
+  end
+
+  test "clearing and accepting a suffix creates a separate playback clock" do
+    clock = PlayoutClock.new()
+    {output, _native} = start_output()
+
+    audio = %{
+      direct("agent")
+      | audio_scope: :conversation,
+        payload: <<1, 0>>,
+        playout_clock: clock
+    }
+
+    refute PlayoutClock.continuous?(clock)
+    assert :ok = OutputSink.push(output, audio)
+    assert PlayoutClock.continuous?(clock)
+    second = PlayoutClock.next(clock)
+    assert :ok = OutputSink.push(output, %{audio | playout_clock: second})
+    assert PlayoutClock.continuous?(second)
+    assert {:ok, 0} = OutputSink.clear(output)
+    suffix = PlayoutClock.next(second)
+    assert :ok = OutputSink.push(output, %{audio | playout_clock: suffix})
+    refute PlayoutClock.continuous?(suffix)
+  end
+
+  test "a shared listener refuses a suffix while its final packet is in flight" do
+    {output, native} = start_output()
+    frame = %{direct("agent") | audio_scope: :conversation, payload: :binary.copy(<<1, 0>>, 1920)}
+    assert :ok = OutputSink.push(output, frame)
+    assert_receive {:pace, ^native, tick}
+
+    request = :gen_server.send_request(output, :vxpipe_audio_output_clear)
+    assert :sys.get_state(output).clearing?
+    assert {:error, reason} = OutputSink.push(output, frame)
+    assert reason in [:busy, :clearing]
+    send(native, tick)
+    assert {:reply, {:ok, 20}} = :gen_server.wait_response(request, 1_000)
+    assert is_nil(:sys.get_state(native).current)
+  end
+
   test "an interruption queued before a matching completion cannot turn that receipt into zero" do
     {output, native} = start_output()
     assert :ok = OutputSink.push(output, %{direct("agent") | audio_scope: :conversation})
@@ -159,7 +249,8 @@ defmodule Vxpipe.Gateway.Media.OutputInterruptTest do
 
   test "a shared interrupt waits for the current packet and discards queued audio" do
     {output, native} = start_output()
-    frame = direct("agent")
+    clock = PlayoutClock.new()
+    frame = %{direct("agent") | playout_clock: clock}
     assert :ok = OutputSink.push(output, %{frame | payload: frame.payload <> frame.payload})
     assert_receive {:pace, ^native, tick}
     token = :sys.get_state(output).current.token
@@ -178,8 +269,11 @@ defmodule Vxpipe.Gateway.Media.OutputInterruptTest do
 
     assert :sys.get_state(output).clearing?
     assert :timeout = :gen_server.wait_response(interrupt, 0)
+    assert {:error, :clearing} = OutputSink.clear(native)
+    assert PlayoutClock.continuous?(clock)
     send(native, tick)
     assert {:reply, {:ok, 20}} = :gen_server.wait_response(interrupt, 1_000)
+    assert PlayoutClock.continuous?(clock)
     refute_received {:pace, ^native, _}
     assert :ok = OutputSink.push(output, direct("next"))
     assert_receive {:pace, ^native, _}

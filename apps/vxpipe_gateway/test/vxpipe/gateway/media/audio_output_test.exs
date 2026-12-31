@@ -9,6 +9,66 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
   alias Vxpipe.CallEngine.{RoomMixer, RoomRecording, TestRecordingWriter}
   alias Vxpipe.Gateway.Media.{AudioOutput, PlaybackFrame}
 
+  alias Vxpipe.CallEngine.Media.PlayoutClock
+
+  for kind <- [:missing, :different], phase <- ["during playback", "after a clear"] do
+    test "a #{kind} clock #{phase} invalidates this turn's clip without interrupting playback" do
+      clock = PlayoutClock.new()
+      {output, connection} = start_output(maximum_frames: 4)
+      assert_receive {:test_audio_output_pipeline_started, id, _pipeline, ^output}
+      send(output, {:vxpipe_audio_output_pipeline_ready, id})
+      audio = %{frame(<<1, 0>>, connection) | playout_clock: clock}
+      assert :ok = OutputSink.push(output, audio)
+      assert PlayoutClock.continuous?(clock)
+
+      if unquote(phase) == "after a clear" do
+        assert {:ok, 0} = OutputSink.clear(output)
+        refute PlayoutClock.continuous?(clock)
+      end
+
+      other = if unquote(kind) == :different, do: PlayoutClock.new()
+      assert :ok = OutputSink.push(output, %{audio | playout_clock: other})
+      refute PlayoutClock.continuous?(clock)
+      second = PlayoutClock.next(clock)
+      assert :ok = OutputSink.push(output, %{audio | playout_clock: second})
+      refute PlayoutClock.continuous?(second)
+    end
+  end
+
+  test "a matching interruption preserves the clock for a confirmed zero" do
+    clock = PlayoutClock.new()
+    {output, connection} = start_output(maximum_frames: 4)
+    assert_receive {:test_audio_output_pipeline_started, id, _pipeline, ^output}
+    send(output, {:vxpipe_audio_output_pipeline_ready, id})
+    audio = %{frame(<<1, 0>>, connection) | playout_clock: clock}
+    refute PlayoutClock.continuous?(clock)
+    assert :ok = OutputSink.push(output, audio)
+    assert PlayoutClock.continuous?(clock)
+    second = PlayoutClock.next(clock)
+    assert :ok = OutputSink.push(output, %{audio | playout_clock: second})
+    assert PlayoutClock.continuous?(second)
+    assert {:ok, 0} = OutputSink.interrupt(output, audio.correlation_id, self())
+    assert PlayoutClock.continuous?(second)
+  end
+
+  test "clearing and accepting a suffix creates a separate playback clock" do
+    clock = PlayoutClock.new()
+    {output, connection} = start_output(maximum_frames: 4)
+    assert_receive {:test_audio_output_pipeline_started, id, _pipeline, ^output}
+    send(output, {:vxpipe_audio_output_pipeline_ready, id})
+    audio = %{frame(<<1, 0>>, connection) | playout_clock: clock}
+    refute PlayoutClock.continuous?(clock)
+    assert :ok = OutputSink.push(output, audio)
+    assert PlayoutClock.continuous?(clock)
+    second = PlayoutClock.next(clock)
+    assert :ok = OutputSink.push(output, %{audio | playout_clock: second})
+    assert PlayoutClock.continuous?(second)
+    assert {:ok, 0} = OutputSink.clear(output)
+    suffix = PlayoutClock.next(second)
+    assert :ok = OutputSink.push(output, %{audio | playout_clock: suffix})
+    refute PlayoutClock.continuous?(suffix)
+  end
+
   test "an output created before mixer registration uses the configured default room frame" do
     incarnation = unique_id("new-room")
     config = Application.fetch_env!(:vxpipe_call_engine, Vxpipe.CallEngine.Application)
@@ -390,7 +450,9 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     {output, connection} = start_paced_output(maximum_frames: 4)
     assert_receive {:test_audio_output_pipeline_started, id, pipeline, ^output}
     send(output, {:vxpipe_audio_output_pipeline_ready, id})
-    assert :ok = push(output, connection, :binary.copy(<<1, 0>>, 3 * 960))
+    clock = PlayoutClock.new()
+    audio = %{frame(:binary.copy(<<1, 0>>, 3 * 960), connection) | playout_clock: clock}
+    assert :ok = OutputSink.push(output, audio)
     assert_receive {:test_audio_output_pipeline_push, ^id, %PlaybackFrame{timestamp: 0}}
 
     assert {:error, :wrong_turn} =
@@ -435,8 +497,12 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
 
     assert :sys.get_state(output).pending_clear != nil
     assert :timeout = :gen_server.wait_response(request, 0)
+    assert {:error, :clearing} = OutputSink.clear(output)
+    assert PlayoutClock.continuous?(clock)
+    assert {:error, :busy} = push(output, connection, :binary.copy(<<2, 0>>, 960))
     acknowledge_frame(output, id, 0)
     assert {:reply, {:ok, 20}} = :gen_server.wait_response(request, 1_000)
+    assert PlayoutClock.continuous?(clock)
     assert_receive {:test_remote_playback_cleared, _}
     assert :sys.get_state(output).pipeline_pid == pipeline
     refute_received {:test_audio_output_pipeline_push, ^id, _}

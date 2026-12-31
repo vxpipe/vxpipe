@@ -12,13 +12,14 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
     Failure,
     Opening,
     OutputTranscript,
+    Playout,
     ResponseQueue,
     Usage
   }
 
-  alias Vxpipe.CallEngine.Media.{AudioOutputFrame, OutputSink, PCMResampler, PlaybackDownsampler}
+  alias Vxpipe.CallEngine.Media.OutputSink
   alias Vxpipe.CallEngine.MediaPolicy.Effective
-  alias Vxpipe.CallEngine.Speech.{Audio, OutputTurn, Playback, Session}
+  alias Vxpipe.CallEngine.Speech.{Audio, OutputTurn, Session}
   alias Vxpipe.CallEngine.Telemetry
 
   defdelegate admit_response(turn_ref, context, sequence, state), to: ResponseQueue
@@ -31,7 +32,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
       %{output: %{ref: ref}} = output when ref == audio.request_ref ->
         with :ok <- Session.validate_audio(state.session, audio),
              true <- audio_route_permitted?(state, state.agent_id, state.human_id),
-             {frame, state} = output_frame(output, audio, state) do
+             {frame, state} = Playout.frame(output, audio, state) do
           if frame.payload == <<>> do
             case Session.ack_audio(state.session, audio) do
               :ok -> {:noreply, state}
@@ -70,22 +71,18 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
     end
   end
 
-  def drain_output(%{active_output: %{filter: %PlaybackDownsampler{} = filter} = output} = state) do
-    case PlaybackDownsampler.finish(filter) do
-      {<<>>, _} ->
+  def drain_output(state) do
+    case Playout.tail(state) do
+      :empty ->
         finish_generation(state)
 
-      {pcm, timestamp} ->
-        frame = playout_frame(output, pcm, timestamp, state)
-        _ = Vxpipe.CallEngine.Diagnostics.ProbeCapture.filtered_tail(frame)
+      {frame, state} ->
         {request, timer} = OutputSink.request_push(state.sink, frame)
+        tail = state.active_output.output.ref
 
-        {:noreply,
-         %{state | output_delivery: %{request: request, timer: timer, tail: output.output.ref}}}
+        {:noreply, %{state | output_delivery: %{request: request, timer: timer, tail: tail}}}
     end
   end
-
-  def drain_output(state), do: finish_generation(state)
 
   defp finish_generation(state) do
     state = OutputTranscript.acknowledge_generation(state)
@@ -164,6 +161,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
              provider_playback_ms(state, output, played_ms)
            ) do
         :ok ->
+          Playout.retire(state)
           state = publish_agent_transcript(output, played_ms, state)
 
           if state.descriptor.llm_reply? do
@@ -282,14 +280,15 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
         {0, state}
 
       %{provider_turn: provider_turn} = output ->
-        receipt = interrupt_receipt(state.sink, output)
+        receipt = Playout.interrupt(state.sink, output)
 
         {played_ms, boundary} =
           case receipt do
-            {:ok, played} -> {played, provider_playback_ms(state, output, played)}
+            {:ok, _, played} -> {played, provider_playback_ms(state, output, played)}
             :unknown -> {0, :unknown}
           end
 
+        Playout.retire(state)
         _ = clear_sink(state)
 
         cond do
@@ -320,28 +319,6 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
            | active_output: nil,
              fenced_turns: MapSet.put(state.fenced_turns, provider_turn)
          })}
-    end
-  end
-
-  defp interrupt_receipt(_sink, %{playback_done?: true, played_ms: played})
-       when is_integer(played) and played >= 0,
-       do: Playback.receipt(played)
-
-  defp interrupt_receipt(sink, %{sink_turn: turn}) do
-    case OutputSink.interrupt(sink, turn, self()) do
-      {:ok, played} ->
-        Playback.receipt(played)
-
-      _unconfirmed ->
-        # A sink may complete the exact turn before handling the call
-        # or going down. No other local receipt establishes its duration.
-        receive do
-          {:vxpipe_audio_playback, ^sink, ^turn, {:completed, played}}
-          when is_integer(played) and played >= 0 ->
-            Playback.receipt(played)
-        after
-          0 -> :unknown
-        end
     end
   end
 
@@ -426,65 +403,6 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
 
   def transcript_route_permitted?(%{policy: policy}, source, recipient),
     do: Effective.transcript_route_permitted?(policy, source, recipient)
-
-  defp output_frame(output, %Audio{payload: payload} = audio, state) do
-    {pcm, timestamp, filter} =
-      if state.descriptor.format.sample_rate == 24_000 and state.room_format.sample_rate == 16_000 do
-        PlaybackDownsampler.push(output.filter || PlaybackDownsampler.new(), payload)
-      else
-        {pcm, timestamp} =
-          PCMResampler.resample(
-            payload,
-            output.input_samples,
-            state.descriptor.format.sample_rate,
-            state.room_format.sample_rate
-          )
-
-        {pcm, timestamp, nil}
-      end
-
-    updated = %{
-      output
-      | input_samples: output.input_samples + div(byte_size(audio.payload), 2),
-        filter: filter
-    }
-
-    frame = playout_frame(output, pcm, timestamp, state)
-
-    _ =
-      Vxpipe.CallEngine.Diagnostics.ProbeCapture.reply(
-        frame,
-        payload,
-        state.descriptor.format.sample_rate
-      )
-
-    {frame, %{state | active_output: updated}}
-  end
-
-  defp playout_frame(output, payload, timestamp, state) do
-    format = state.descriptor.format
-    identity = state.frame_identity
-
-    struct!(AudioOutputFrame, %{
-      tenant_id: Map.get(identity, :tenant_id, "tenant"),
-      room_id: Map.get(identity, :room_id, "room"),
-      incarnation_id: Map.get(identity, :incarnation_id, "incarnation"),
-      participant_id: state.agent_id,
-      connection_id: Map.get(identity, :connection_id, "connection"),
-      command_id: Map.get(identity, :command_id, "command"),
-      correlation_id: output.sink_turn,
-      source_frame: {output.output.ref, div(timestamp, state.room_format.frame_samples)},
-      codec: format.encoding,
-      sample_rate: state.room_format.sample_rate,
-      channels: format.channels,
-      byte_order: format.byte_order,
-      payload: payload,
-      audio_scope: :conversation,
-      origin: :participant,
-      output_generation: state.output_generation,
-      reply_to: self()
-    })
-  end
 
   def stop_audio_failure(stage, result, state) do
     reason =

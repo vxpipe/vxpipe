@@ -552,6 +552,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     {:noreply, state}
   end
 
+  def handle_info({:vxpipe_sts_capture_expired, turn}, state),
+    do: {:noreply, Vxpipe.CallEngine.Capability.SpeechToSpeech.Playout.expire(state, turn)}
+
   def handle_info({:vxpipe_output_transcript_timeout, output_ref}, state),
     do: OutputTranscript.expire(output_ref, state)
 
