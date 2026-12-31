@@ -414,14 +414,29 @@ export const DialerLiveInEditor: Story = {
   },
 };
 export const DialerReady = dialerStory("ready", "Start call");
+async function openDraftPrompt(canvasElement: HTMLElement, name: "Start call" | "Call again") {
+  await userEvent.click(within(canvasElement).getByRole("button", { name }));
+  const page = within(canvasElement.ownerDocument.body);
+  const dialog = within(await page.findByRole("alertdialog", { name: "Save draft before calling?" }));
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  const confirm = dialog.getByRole("button", { name: "Save draft & Proceed" });
+  await expect(confirm).toBeEnabled();
+  return confirm;
+}
+
 export const DialerSaveAndCall: Story = {
   ...DialerReady, args: { ...DialerReady.args, scenario: "new" },
+  play: async ({ canvasElement }) => { await openDraftPrompt(canvasElement, "Start call"); },
+};
+export const DialerSaveAndCallAgain: Story = {
+  ...DialerReady, args: { ...DialerReady.args, scenario: "new", dialer: "ended" },
+  play: async ({ canvasElement }) => { await openDraftPrompt(canvasElement, "Call again"); },
 };
 export const DialerSaveFailed: Story = {
   ...DialerReady, args: { ...DialerReady.args, scenario: "new", firstOutcome: { status: 503 } },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: "Start call" }));
+    await userEvent.click(await openDraftPrompt(canvasElement, "Start call"));
     await expect(canvas.getByRole("button", { name: "Saving draft…" })).toBeDisabled();
     await expect(await canvas.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent("Couldn't save. Try again");
     await expect(canvas.getByRole("button", { name: "Start call" })).toBeEnabled();

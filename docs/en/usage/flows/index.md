@@ -163,22 +163,27 @@ Outgoing flows and staff who answer in a browser are unsupported in the dialer.
 1. Check the caller in the header. **WebRTC** has no caller phone number.
    For an incoming phone or SIP connection, the simulated caller is
    `+1234567890`. The receiving line or extension stays as configured.
-2. Select **Start call**. The editor saves any changes as a draft and checks
-   that revision. Allow microphone access when your browser asks. You can
-   cancel while waiting. The dialer waits for permission before it fetches
-   a wait sound or connects the call.
-3. Speak or use the [keypad](keypad-menus.md#keypad-presses-during-a-call).
+2. Select **Start call**. For a new flow or unsaved edits, choose
+   **Save draft & Proceed** to save and test the draft without publishing.
+   **Cancel** or **Escape** keeps your edits without saving or starting a call.
+   An unchanged draft skips this prompt. If the save fails, your edits and
+   the previous call result stay available.
+3. The Dialer checks the saved revision. Allow microphone access when your
+   browser asks. You can cancel while waiting. The Dialer waits for permission
+   before it fetches a wait sound or connects the call.
+4. Speak or use the [keypad](keypad-menus.md#keypad-presses-during-a-call).
    Watch **Conversation** and **Variables** to check what the flow did.
    For example, if an agent's keypad maps **1** to
    `service_request.callback_requested`, press **1** and check that the
    variable changes to `true`.
-4. Switch to **Editor** to inspect or edit the graph during the call. The
+5. Switch to **Editor** to inspect or edit the graph during the call. The
    current call keeps its original revision. Mute the microphone and turn
    off the speaker independently. If your browser blocks playback, choose
    **Enable sound**. The opening and menu timer keep running while sound
    is blocked, so the flow can transfer or hang up before you hear it.
-5. Select **End call** to review the result. Switch away and back to see
-   **Previous call**, or select **Call again** to try another revision.
+6. Select **End call** to review the result. Switch away and back to see
+   **Previous call**, or select **Call again**. If you edited the flow
+   during the call, the Dialer asks before saving those changes too.
    A new connection replaces the previous result. If your connection fails,
    wait for the old call to finish closing before starting another.
 

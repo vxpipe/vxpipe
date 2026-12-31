@@ -3,6 +3,23 @@
 (() => {
   const probe = window.structuredProbe;
   const dialer = window.dialerProbe = { microphones: [], sinks: [] };
+  // Hold one draft update until the test has checked focus. Restore the
+  // real transport immediately so the retry exercises a committed revision.
+  dialer.holdFailedSave = () => {
+    const fetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (init?.method !== "PUT" || !/\/flows\/[^/]+$/.test(new URL(input, location.href).pathname)) {
+        return fetch(input, init);
+      }
+      window.fetch = fetch;
+      return new Promise(resolve => {
+        dialer.failSave = () => {
+          delete dialer.failSave;
+          resolve(Response.json({error: {code: "flow_authoring_unavailable"}}, {status: 503}));
+        };
+      });
+    };
+  };
   // Count subscriptions and scan for private briefing markers without
   // retaining response bodies, session material or request headers.
   dialer.watchTraffic = markers => {
