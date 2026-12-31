@@ -421,7 +421,7 @@ export const ReviewCostAnalysis: Story = {
   ...reviewStory("cost"),
   play: async ({ canvasElement }) => {
     const review = within(await within(canvasElement).findByRole("region", { name: "Flow review" }));
-    await expect(review.getByText("$0.20–$0.25/min")).toBeVisible();
+    await expect(review.getByText("$0.20 - $0.25/min")).toBeVisible();
     await expect(review.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Scheduling, Support");
   },
 };
@@ -430,6 +430,7 @@ export const ReviewPeakPrices: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
     const row = await page.findByRole("row", { name: /DeepSeek/ });
+    await expect(page.getByText("$0.19 - $0.25/min")).toBeVisible();
     await expect(page.getByText("Lower when Billing speaks most, higher when Scheduling does.")).toBeVisible();
     await expect(row).toHaveTextContent("$0.30 in · $1.20 out");
     await expect(row).toHaveTextContent("Mon–Fri 01:00–04:00 and 06:00–10:00 UTC");

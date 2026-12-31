@@ -103,7 +103,7 @@ export function modelPrices(
     : "We don’t have enough pricing or usage details to estimate a minute.";
   if (!incomplete && low && high) {
     const same = minuteAmount(low.minute) === minuteAmount(high.minute);
-    range = (same ? minuteAmount(low.minute) : minuteAmount(low.minute) + "–" + minuteAmount(high.minute)) + "/min";
+    range = (same ? minuteAmount(low.minute) : minuteAmount(low.minute) + " - " + minuteAmount(high.minute)) + "/min";
     // With tied agents a single schedule can explain both ends of the range.
     const cheapest = new Set(totals.filter(t => t.minute === low.minute).map(t => t.name));
     const timeOnly = recurring && totals.some(t => t.minute === high.minute && cheapest.has(t.name));

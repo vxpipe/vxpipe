@@ -52,7 +52,7 @@ test("the bounds come from whole agents even when the cheapest voice uses the mo
   const changes = structuredClone(pricing);
   changes.providers.deepgram.models.flux.text_to_speech.per_thousand_characters = 0.60;
   // Billing uses $0.30 of voice, $0.01 of STT, $0.01 of LLM and a fraction of a cent for Decisions.
-  expect(modelPrices(source, catalog, changes).range).toBe("$0.22–$0.32/min");
+  expect(modelPrices(source, catalog, changes).range).toBe("$0.22 - $0.32/min");
 });
 
 test("speech turn control or a required caller stream needs STT even on a speech-only flow", () => {
@@ -122,7 +122,7 @@ test("prices two illustrative Decisions checks by input and output tokens for th
   });
   const result = withDecision({ input_per_million_tokens: 1000, output_per_million_tokens: 5000 });
   // Billing uses $0.195 of speech and LLM plus $0.24 of input and $0.12 of output.
-  expect(result.range).toBe("$0.22–$0.56/min");
+  expect(result.range).toBe("$0.22 - $0.56/min");
   expect(result.explanation).toContain("higher when Billing");
   const missing = withDecision({ input_per_million_tokens: 0.042 });
   expect(missing.range).toBeUndefined();
@@ -170,7 +170,7 @@ function scheduledSpeechAgent(period: object, today?: string) {
 test("each price period uses its own pair of input and output rates for the same agent", () => {
   // $0.19 of speech plus either $0.04 input or $0.08 output. Never both or neither.
   const result = scheduledSpeechAgent({ hours: [["01:00", "15:00"]] });
-  expect(result.range).toBe("$0.23–$0.27/min");
+  expect(result.range).toBe("$0.23 - $0.27/min");
   expect(result.explanation).toBe("The estimate includes recurring price changes.");
 });
 
@@ -235,7 +235,7 @@ test("uses a common period for two scheduled services and avoids combining unrel
     jev: { models: { "jev-1.14.0": { decisions } } },
   } };
   // Billing can cost $0.345 or $0.265. Its two higher rates never apply together.
-  expect(modelPrices(source, catalog, snapshot).range).toBe("$0.22–$0.35/min");
+  expect(modelPrices(source, catalog, snapshot).range).toBe("$0.22 - $0.35/min");
   decisions.schedule.period = { hours: [["13:00", "18:00"]] };
   expect(modelPrices(source, catalog, snapshot).range).toBeUndefined();
 });

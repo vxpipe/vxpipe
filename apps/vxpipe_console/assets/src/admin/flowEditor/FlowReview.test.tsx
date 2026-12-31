@@ -34,7 +34,7 @@ test("filters findings and opens the exact setting, keeping the editor and revie
 
 test("shows the range for real agent combinations and groups shared models by capability", () => {
   render(<Example scenario="cost" />);
-  expect(screen.getByText("$0.20–$0.25/min")).toBeVisible();
+  expect(screen.getByText("$0.20 - $0.25/min")).toBeVisible();
   expect(screen.queryByRole("spinbutton")).toBeNull();
   const prices = within(screen.getByRole("table", { name: "Model pricing" }));
   expect(prices.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("Billing, Support");
@@ -48,6 +48,7 @@ test("shows the range for real agent combinations and groups shared models by ca
 
 test("shows both token prices with the weekday windows and holiday exception", () => {
   render(<Example scenario="peak" />);
+  expect(screen.getByText("$0.19 - $0.25/min")).toBeVisible();
   expect(screen.getByText("Lower when Billing speaks most, higher when Scheduling does.")).toBeVisible();
   const row = screen.getByRole("row", { name: /DeepSeek/ });
   expect(row).toHaveTextContent("Billing, Support");
@@ -121,7 +122,7 @@ test("shows available rates but withholds the range if a used model has no price
   expect(screen.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Unknown");
   expect(screen.getByRole("row", { name: /Jev 1.14.0/ })).toHaveTextContent("$0.042 in · Unknown out / 1M tokens");
   expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("$2.00");
-  expect(screen.queryByText("$0.20–$0.25/min")).toBeNull();
+  expect(screen.queryByText("$0.20 - $0.25/min")).toBeNull();
 });
 
 test("native speech skips unused default LLM and TTS, retaining the shared caller recognizer once", () => {
@@ -274,7 +275,7 @@ test("the missing caller STT example lists the error once and opens the affected
 test.each(["overview", "cost", "partial"] as const)("the %s estimate has its own heading above the price or availability", scenario => {
   render(<Example scenario={scenario} />);
   const label = screen.getByRole("heading", { name: "Estimated AI cost" });
-  expect(label.nextElementSibling).toHaveTextContent(scenario === "partial" ? "Estimate unavailable" : "$0.20–$0.25/min");
+  expect(label.nextElementSibling).toHaveTextContent(scenario === "partial" ? "Estimate unavailable" : "$0.20 - $0.25/min");
   expect(screen.getByRole("tab", { name: "Cost Preview" })).toBeVisible();
 });
 
