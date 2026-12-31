@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Speech.Allocation do
   @moduledoc "An exact speech allocation generation, including cancellation before provider creation."
   @enforce_keys [:scope, :generation, :owner, :consumer, :lease, :deadline, :token, :call_timeout]
   @derive {Inspect, only: [:generation, :owner, :deadline]}
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [finite_input_deadline: nil]
   @type t :: %__MODULE__{}
 
   @doc false

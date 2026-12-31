@@ -61,6 +61,36 @@ Apply the [shared setup checks](ai-model-integration-checklist.md) and the
   behavior, cumulative transcripts and usage attribution.
   [Speech checks](ai-model-integration-checklist.md#shared-speech-checks)
 
+## Recognize a finite clip
+
+For a buffered recording, test the actual provider and model with
+[`ClipRecognition`](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/clip_recognition.ex).
+The adapter must implement `finish_input/1`, advertise `:finite_input` in
+its recognition controls and configure a matching finite descriptor.
+Validate languages, credentials and the exact mono, signed, little-endian
+16-bit PCM format. Leave caller VAD off. A conversational endpoint such as
+Flux's forced turn end cannot close this stream.
+
+Declare `buffered_input?: true` in the protocol's `speech_protocol/0` or
+`features/0` only after verifying that the provider can accept buffered
+input and deliver its terminal event within five seconds. The local Morse
+adapter is a working example. A transport that requires real-time pacing
+cannot meet this guarantee for a 30-second clip.
+
+- Start a [fresh supervised job](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/clip_job.ex)
+  for each clip. Each supervisor admits two jobs. The input limit is 30 s
+  and 2,880,000 bytes. Monitor the job to detect failure and wait for its
+  exit before requesting another slot. A full supervisor may still be
+  processing the exit. Retry only within the new clip’s original deadline.
+- Retry only a refused chunk or finish. Verify the last accepted chunk
+  reaches the adapter before finish and no later chunk reaches it.
+- Emit ordered final segments and one `:input_finished`. A successful
+  finish request acknowledges input closure. It gives no guarantee that
+  all text has arrived. Check repeated segments, a missing terminal,
+  expiry during startup and cancellation during a blocked input call.
+  Keep the combined text within 64 segments and 65,536 bytes including
+  separators.
+
 ## Serve an existing model through another provider
 
 First compare the host's supported variants, audio formats, authentication,

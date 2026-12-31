@@ -24,6 +24,7 @@ defmodule Vxpipe.Providers.MorseCode.STT do
       transport: :local,
       input: Models.MorseOptions,
       controls: [:finite_input],
+      buffered_input?: true,
       sample_rates: Config.sample_rates(),
       max_hints: 0,
       vad: true,

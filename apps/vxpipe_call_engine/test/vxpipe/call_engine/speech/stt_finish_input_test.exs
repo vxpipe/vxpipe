@@ -35,6 +35,13 @@ defmodule Vxpipe.CallEngine.Speech.STTFinishInputTest do
     assert [finish_input: 1, input_activity: 2, push_frame: 2] == Enum.sort(callbacks)
   end
 
+  test "ordinary Morse input still rejects an incomplete analysis window" do
+    session = start_session()
+    push_pcm(session, <<0, 0>>)
+    assert {:error, :session_failed} = MorseSTT.finish_input(Session.provider(session))
+    refute_received {:vxpipe_speech, %Event{session: ^session, kind: :input_finished}}
+  end
+
   test "Morse emits all segments including a flushed tail before one terminal marker" do
     session = start_session()
     {:ok, config} = Config.new([])
