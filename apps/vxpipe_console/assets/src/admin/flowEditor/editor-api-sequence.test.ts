@@ -3,10 +3,11 @@ import { editorFixture } from "./editorFixtures";
 import { createEditorApi } from "./editor-api";
 
 const reply = (value: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(value), { status }));
-const stored = { flow_id: "hello", revision: 2, latest_revision: 3, published_revision: 1, flow_definition: editorFixture.source };
 
 test("save includes base_revision for managed flows and omits it for new flows", async () => {
-  const fetch = vi.fn<typeof globalThis.fetch>(() => reply({ flow: stored }, 201));
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockImplementationOnce(() => reply({ flow: { flow_id: "hello", revision: 3 } }, 201))
+    .mockImplementationOnce(() => reply({ flow: { flow_id: "new-flow", revision: 1 } }, 201));
   const api = createEditorApi("tenant", "csrf", fetch);
   const signal = new AbortController().signal;
 
