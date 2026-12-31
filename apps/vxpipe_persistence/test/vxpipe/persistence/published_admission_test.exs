@@ -96,26 +96,36 @@ defmodule Vxpipe.Persistence.PublishedAdmissionTest do
     assert {:ok, _} = CallStore.claim_call(Repo, prepared, fn -> {:ok, :authorized} end)
   end
 
-  test "enabling writes preserves old calls and rolling back cannot downgrade an adopted Flow",
+  test "published calls retain their original source and a private preview follows the new policy",
        c do
-    {app, key} = {:vxpipe_call_engine, :write_caller_transcript_sources}
-    prior = Application.fetch_env(app, key)
-
-    on_exit(fn ->
-      case prior do
-        {:ok, value} -> Application.put_env(app, key, value)
-        :error -> Application.delete_env(app, key)
-      end
-    end)
-
     [route] = c.legacy.routes
     id = c.legacy.flow_id
-    Application.put_env(app, key, true)
     assert {:ok, before} = Calls.fetch_flow(c.tenant, id, 1, c.options)
     assert before.publication.unpublished_changes
     assert {:ok, old, token} = Calls.prepare_call(c.actor, route.key, %{}, c.options)
     assert old.plan.transcript_sources == nil
     assert old.flow_publication_version == 1
+
+    preview_actor = %Vxpipe.Identity.Principal{
+      user_public_id: PublicId.uuid(),
+      session_public_id: nil,
+      credential_kind: :oauth,
+      oauth_grant_public_id: PublicId.uuid(),
+      account_kind: :admin,
+      grants: MapSet.new(~w(flows.read calls.read calls.write diagnostics.read)),
+      assigned_tenants: %{c.tenant => :read_write},
+      delegation: %{
+        assigned_tenants: %{c.tenant => :read_write},
+        all_tenant_actions: MapSet.new()
+      }
+    }
+
+    assert {:ok, preview} = Calls.FlowPreview.prepare(preview_actor, c.tenant, id, 1, c.options)
+    assert preview.plan.transcript_sources.caller == :human_stt
+    assert preview.plan.diagnostic
+
+    assert {:ok, %{publication: %{version: 1, transcript_policy: nil}}} =
+             FlowStore.fetch_published_revision(Repo, c.tenant, id)
 
     assert {:ok, selected} = Calls.publish_flow(c.tenant, id, 1, c.options)
     assert selected.revision == 1
@@ -126,18 +136,20 @@ defmodule Vxpipe.Persistence.PublishedAdmissionTest do
     assert repeat.publication == selected.publication
     assert repeat.routes == selected.routes
 
-    Application.put_env(app, key, false)
-    assert Calls.FlowPublication.current() == :legacy
     assert {:ok, new, _} = Calls.prepare_call(c.actor, route.key, %{}, c.options)
     assert new.flow_publication_version == 2
     assert new.plan.transcript_sources.caller == :human_stt
+
+    assert preview.plan.transcript_sources == new.plan.transcript_sources
+
     assert {:ok, %{publication: %{version: 2}}} = Calls.publish_flow(c.tenant, id, 1, c.options)
     changed = put_in(source(false), [:participants, "assistant", :prompt], "Next version.")
 
     assert {:ok, %{revision: 2}} =
              Calls.save_flow(c.tenant, changed, Keyword.put(c.options, :flow_id, id))
 
-    assert {:error, :publication_downgrade} = Calls.publish_flow(c.tenant, id, 2, c.options)
+    assert {:error, :publication_downgrade} =
+             FlowStore.publish_revision(Repo, c.tenant, id, 2, DateTime.utc_now(), :legacy)
 
     assert {:ok, %{publication: %{version: 2}}} =
              FlowStore.fetch_published_revision(Repo, c.tenant, id)

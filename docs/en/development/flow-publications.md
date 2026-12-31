@@ -21,25 +21,22 @@ The server selects a route, source revision and publication version together and
 
 Joining or resuming a prepared call uses its stored plan. Calls created before version tracking retain their existing plans even when their original publication version is unknown.
 
-## Caller transcript rollout
+## Caller transcripts
 
-1. Apply the publication and call version migrations. Upgrade every process
-   that reads, prepares, publishes or starts calls. Leave
-   `VXPIPE_WRITE_CALLER_TRANSCRIPT_SOURCES` unset while older readers remain.
-2. Verify each serving node can start a prepared call with stored transcript
-   sources and each publishing node refuses a downgrade. Set
-   `VXPIPE_WRITE_CALLER_TRANSCRIPT_SOURCES=true` consistently and restart the
-   processes. The same choice governs draft validation, the Dialer, isolated
-   previews, embedded compilation and trusted Gateway calls.
-3. For an existing Live 3 Flow with a caller recognizer, test the saved draft.
-   Existing publications keep their original caller source. Explicitly
-   publish to change new calls. Repeating the publish keeps the version,
-   routes and publication date.
-4. To stop new writes, unset the variable and restart the processes. Keep
-   the schema and readers that understand both formats. They can still
-   serve an adopted publication. A writer using the old policy refuses
-   changes that would downgrade it. Re-enable the setting before publishing
-   changes to that Flow.
+New drafts and publications use the chosen caller recognizer automatically.
+A private call in the Dialer uses the saved draft’s selection. It leaves the
+live Flow unchanged. For example, an older Live 3 publication can still use
+Fish caller text even though the draft uses a separate recognizer.
+
+Publish to switch new calls. If the effective source changes, publishing
+advances the version once even when the saved definition is identical.
+Existing calls keep the source they started with. An older writer cannot
+replace a publication that already records its transcript choices.
+
+Embedded calls and trusted Gateway calls use the selection as soon as
+they compile. If upgrading an existing deployment, migrate the database
+and replace older processes that cannot read these choices before starting
+new writers. Keep compatible readers if you roll back.
 
 ## History
 

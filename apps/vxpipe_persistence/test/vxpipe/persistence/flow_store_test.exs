@@ -55,6 +55,7 @@ defmodule Vxpipe.Persistence.FlowStoreTest do
                :flow_id,
                :revision,
                :source_digest,
+               :tenant_timezone,
                :validation_errors
              ])
 

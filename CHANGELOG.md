@@ -17,10 +17,10 @@
 
 ### Changed
 
-- After your operator [enables caller transcript selection](docs/en/usage/operations.md#deployment-settings),
-  Fish Live 3 uses the Flow’s chosen caller recognizer to trigger replies.
+- Fish Live 3 uses the Flow’s chosen caller recognizer to trigger replies.
   Test a saved draft in the Dialer and publish it when you’re ready to
-  switch new calls. Existing calls keep their original recognizer.
+  switch new calls. Embedded and trusted Gateway calls use the selection
+  immediately. Existing calls keep their original recognizer.
 - Flow validation groups missing models by editable field and lists the agents
   that require caller recognition, including transfer and fallback destinations.
 

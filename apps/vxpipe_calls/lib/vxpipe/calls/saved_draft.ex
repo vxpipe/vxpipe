@@ -13,7 +13,7 @@ defmodule Vxpipe.Calls.SavedDraft do
       cond do
         not same_revision?(saved, head) -> {:error, :stale_revision}
         head.validation_errors != [] -> {:error, :invalid_draft}
-        not current_policy?(plan) -> {:error, :stale_bindings}
+        not current_bindings?(plan, head) -> {:error, :stale_bindings}
         true -> :ok
       end
     end
@@ -24,13 +24,19 @@ defmodule Vxpipe.Calls.SavedDraft do
       saved.revision == head.revision and saved.source_digest == head.source_digest
   end
 
-  defp current_policy?(plan) do
-    matches?(FlowPublication.current(), plan.transcript_policy) and TranscriptSources.valid?(plan)
+  defp current_bindings?(plan, head) do
+    matches?(
+      FlowPublication.current(),
+      plan.transcript_policy,
+      head.tenant_timezone,
+      plan.tenant_timezone
+    ) and
+      TranscriptSources.valid?(plan)
   end
 
   @doc false
-  def matches?(policy, pin),
-    do: (policy == :legacy and is_nil(pin)) or (policy == :selected and pin == :selected)
+  def matches?(policy, pin, zone, compiled_zone),
+    do: policy == pin and zone == compiled_zone
 
   defp latest({module, _} = repository, saved) do
     scope = [saved.tenant_key, saved.flow_id]

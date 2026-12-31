@@ -16,30 +16,34 @@ defmodule Vxpipe.Persistence.Dialer.AuthorityTest do
     %{user: user, scope: scope, session: session, options: options, principal: principal}
   end
 
-  test "a policy change during microphone permission cannot reserve an unchanged revision", ctx do
+  test "a timezone change during microphone permission cannot reserve an unchanged revision",
+       ctx do
     {scope, _, options} = saved(ctx)
-    disable_writes()
     assert {:ok, ready} = Control.prepare(scope, options)
-    Application.put_env(:vxpipe_call_engine, :write_caller_transcript_sources, true)
+
+    assert {:ok, _} =
+             CredentialStore.update_tenant(Repo, scope.tenant_key, "Editor", "Asia/Kolkata")
 
     assert {:error, :stale_bindings} = Control.reserve(scope, ready.id, options)
     assert {:ok, %{run_id: nil, state: :prepared}} = Control.fetch(scope, ready.id, options)
     assert {:ok, fresh} = Control.prepare(scope, options)
     assert {:ok, run, :new} = Control.reserve(scope, fresh.id, options)
     assert {:ok, call} = Control.build(scope, run, options)
+    assert call.plan.tenant_timezone == "Asia/Kolkata"
     assert call.plan.transcript_policy == :selected
     assert is_nil(call.flow_publication_version)
   end
 
-  test "policy replacement during compilation invalidates a prepared run before media", ctx do
+  test "a timezone change during compilation invalidates a prepared run before media", ctx do
     {scope, _, options} = saved(ctx)
-    disable_writes()
     assert {:ok, ready} = Control.prepare(scope, options)
     assert {:ok, run, :new} = Control.reserve(scope, ready.id, options)
 
     racing =
       Keyword.put(options, :actor_id_generator, fn ->
-        Application.put_env(:vxpipe_call_engine, :write_caller_transcript_sources, true)
+        assert {:ok, _} =
+                 CredentialStore.update_tenant(Repo, scope.tenant_key, "Editor", "Asia/Kolkata")
+
         PublicId.uuid()
       end)
 
@@ -64,22 +68,6 @@ defmodule Vxpipe.Persistence.Dialer.AuthorityTest do
     assert {:error, :forbidden} = Control.build(scope, run, racing)
     assert {:error, :forbidden} = Control.activate(scope, run, "room", "incarnation", options)
     assert {:ok, %{state: :stopping}} = Control.withdraw(scope, run.id, :revoked, options)
-  end
-
-  defp disable_writes do
-    previous = Application.fetch_env(:vxpipe_call_engine, :write_caller_transcript_sources)
-
-    on_exit(fn ->
-      case previous do
-        {:ok, value} ->
-          Application.put_env(:vxpipe_call_engine, :write_caller_transcript_sources, value)
-
-        :error ->
-          Application.delete_env(:vxpipe_call_engine, :write_caller_transcript_sources)
-      end
-    end)
-
-    Application.put_env(:vxpipe_call_engine, :write_caller_transcript_sources, false)
   end
 
   for stage <- [:prepare, :reserve, :activate] do
@@ -111,24 +99,34 @@ defmodule Vxpipe.Persistence.Dialer.AuthorityTest do
     end
   end
 
+  test "a timezone change during the final session check prevents activation", ctx do
+    {scope, _, options} = saved(ctx)
+
+    assert_activation_rejected(scope, options, :stale_bindings, fn ->
+      assert {:ok, _} =
+               CredentialStore.update_tenant(Repo, scope.tenant_key, "Editor", "Asia/Kolkata")
+    end)
+  end
+
   test "a save during the final session check prevents activation", ctx do
     {scope, source, options} = saved(ctx)
+
+    assert_activation_rejected(scope, options, :stale_revision, fn ->
+      assert {:ok, %{revision: 2}} =
+               Flows.save(scope.tenant_key, source, Keyword.put(options, :flow_id, scope.flow_id))
+    end)
+  end
+
+  defp assert_activation_rejected(scope, options, reason, change) do
     assert {:ok, ready} = Control.prepare(scope, options)
     assert {:ok, run, :new} = Control.reserve(scope, ready.id, options)
-
     ref = make_ref()
 
     recheck = fn ->
       receive do
         {:compiling, ^ref} ->
-          assert {:ok, %{revision: 2}} =
-                   Flows.save(
-                     scope.tenant_key,
-                     source,
-                     Keyword.put(options, :flow_id, scope.flow_id)
-                   )
-
-          send(self(), {:saved, ref})
+          change.()
+          send(self(), {:changed, ref})
       after
         0 -> :ok
       end
@@ -143,8 +141,8 @@ defmodule Vxpipe.Persistence.Dialer.AuthorityTest do
         dialer_authority: {__MODULE__, recheck}
       )
 
-    assert {:error, :stale_revision} = Control.activate(scope, run, "room", "incarnation", racing)
-    assert_received {:saved, ^ref}
+    assert {:error, ^reason} = Control.activate(scope, run, "room", "incarnation", racing)
+    assert_received {:changed, ^ref}
     assert {:ok, %{state: :starting}} = Control.fetch(scope, run.id, options)
   end
 

@@ -4,7 +4,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
   alias Vxpipe.CallEngine.{CallInvocation, Flow, FlowCompiler}
   alias Vxpipe.CallEngine.Flow.CapabilityRequirements
 
-  test "embedded compilation uses the current server policy, including when a legacy option is supplied" do
+  test "embedded compilation selects caller STT without installation settings or a policy override" do
     source = put_in(flow_source(), [:defaults, :model_type], "speech_to_speech")
     assert {:ok, flow} = Flow.new(source, resource_id: "flow", revision: 1)
 

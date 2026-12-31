@@ -156,8 +156,7 @@ control needs this model before publication. Provider-controlled speech agents
 can use native caller transcripts when the call has no recognizer. A staff
 participant can inherit the call recognizer or select one in its **Models** tab.
 
-On installations with [caller transcript selection enabled](../operations.md#deployment-settings),
-your choice applies across speech agents, including Fish Live 3. A caller
+Your choice applies across speech agents, including Fish Live 3. A caller
 utterance triggers one reply even if the speech model also hears it.
 You can try the saved draft in the Dialer while the live version continues
 to use its original recognizer. Publish when you want new calls to switch.
