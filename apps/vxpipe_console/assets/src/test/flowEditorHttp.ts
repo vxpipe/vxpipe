@@ -9,6 +9,8 @@ if (source.participants.p2?.type === "agent") source.participants.p2.prompt = "H
 export const stored = { flow_id: "1c94f0f7-05d5-4919-a7d5-01d7250e4caf", revision: 2, latest_revision: 2, published_revision: 1, flow_definition: source };
 export const reply = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
 export function transport(canEdit = true) {
+  let latest = stored.revision;
+  const revisions = new Map([[stored.published_revision, source], [stored.revision, source]]);
   return vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input), "https://console.test");
     if (url.pathname === "/admin/api/session") return reply({
@@ -21,8 +23,22 @@ export function transport(canEdit = true) {
       return url.pathname.endsWith("/models") ? reply({ models: models[url.pathname.split("/").at(-2)!] }) : reply({ providers: Object.keys(models).map((id) => ({ id, credential_available: true })) });
     }
     if (url.pathname.endsWith("/voice-summaries")) return reply({ summaries: {} });
-    if (init?.method === "POST" || init?.method === "PUT") return reply({ flow: stored }, 201);
-    if (url.pathname.endsWith("/1c94f0f7-05d5-4919-a7d5-01d7250e4caf")) return reply({ flow: stored });
+    if (init?.method === "POST") return reply({ flow: stored }, 201);
+    if (url.pathname.endsWith("/" + stored.flow_id)) {
+      if (init?.method === "PUT") {
+        const { base_revision, flow_definition } = JSON.parse(String(init.body));
+        if (base_revision !== undefined && base_revision !== latest) {
+          return reply({ error: { code: "revision_conflict" } }, 409);
+        }
+        latest += 1;
+        revisions.set(latest, flow_definition);
+        return reply({ flow: { flow_id: stored.flow_id, revision: latest } }, 201);
+      }
+      const revision = Number(url.searchParams.get("revision") ?? latest);
+      const definition = revisions.get(revision);
+      if (!definition) return reply({}, 404);
+      return reply({ flow: { ...stored, revision, latest_revision: latest, flow_definition: definition } });
+    }
     if (url.pathname.endsWith("/flows")) return reply({ tenant: { key: "AAAAAAAAAAAAAAAA", name: "Demo" }, flows: [], pagination: { page: 1, page_size: 25, total: 0, total_pages: 0 } });
     return reply({}, 404);
   });

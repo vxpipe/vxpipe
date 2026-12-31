@@ -169,6 +169,26 @@ test.each([401, 403])("authorization loss in the editor closes a live test immed
   expect(screen.getByText("No test calls yet")).toBeVisible();
 });
 
+test.each([
+  { flow_id: id, revision: 2 },
+  { flow_id: id, revision: 4 },
+  { flow_id: "another", revision: 3 },
+])("a mismatched draft acknowledgement %o preserves edits without preparing a call", async saved => {
+  const f = mounted();
+  await screen.findByRole("button", {name: "Select Agent"});
+  const normal = f.fetch.getMockImplementation()!;
+  f.fetch.mockImplementation((input, init) => init?.method === "PUT"
+    ? reply({flow: saved}, 201) : normal(input, init));
+  rename("Do not lose this edit");
+  click("Dialer");
+  click("Start call");
+  await waitFor(() => expect(dialer().queryByText("Saving draft…")).toBeNull());
+  expect(f.operations).toEqual([]);
+  expect(await dialer().findByRole("alert")).toHaveTextContent("Couldn't save");
+  expect(dialer().getByRole("heading", {name: "Do not lose this edit"})).toBeVisible();
+  expect(dialer().getByText("Draft")).toBeVisible();
+});
+
 test("pagehide withdraws a start that is still saving, even if the cached page resumes", async () => {
   const f = mounted("new");
   await screen.findByRole("button", {name: "Select Agent"});

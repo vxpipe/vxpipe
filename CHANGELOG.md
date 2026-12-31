@@ -55,8 +55,9 @@
   [confirmed local playback time](docs/en/development/speech-runtime.md#output-credit-and-settlement)
   for that listener. A final 20 ms packet can still count when its
   completion arrives just before the interruption.
-- The Dialer and private previews now reject a draft replaced during
-  preparation. The Dialer also checks your login again before starting audio.
+- The flow editor keeps your edits if a save returns the wrong revision.
+  The Dialer and private previews reject a draft replaced during preparation.
+  The Dialer also checks your login again before starting audio.
 - Publishing a saved Flow rechecks its required models. A draft saved before a
   speech-to-text model became mandatory stays unpublished until you select one.
 - Starting a call during a Flow update can no longer combine a route from
