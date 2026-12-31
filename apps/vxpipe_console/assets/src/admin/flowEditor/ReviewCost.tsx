@@ -1,4 +1,5 @@
 import { ArrowRight } from "lucide-react";
+import { useId } from "react";
 import { Button } from "../components/ui/button";
 import { priceDate, type ScheduleDetails } from "./priceSchedule";
 
@@ -23,9 +24,10 @@ export type CostPreview = {
 };
 
 export function CostSummary({ cost, onAnalyze }: { cost: CostPreview; onAnalyze?: () => void }) {
-  return <section className="review-cost">
-    <h2>Estimated AI cost</h2>
-    <strong>{cost.range ?? "Estimate unavailable"}</strong>
+  const headingId = useId();
+  return <section className="review-cost" aria-labelledby={headingId}>
+    <h2 id={headingId}>{cost.range ? "Estimated AI cost" : "Estimate unavailable"}</h2>
+    {cost.range && <strong>{cost.range}</strong>}
     <p>{cost.explanation}</p>
     {onAnalyze ? <Button variant="link" size="sm" onClick={onAnalyze}>
       View model prices <ArrowRight aria-hidden />

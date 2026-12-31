@@ -43,6 +43,7 @@ test("shows the range for real agent combinations and groups shared models by ca
   expect(prices.getByRole("row", { name: /Flux Deepgram/ })).toHaveTextContent("$0.35");
   expect(prices.getByRole("row", { name: /Flux General English/ })).toHaveTextContent("Entire call");
   expect(prices.getByRole("row", { name: /Realtime1-Mini/ })).toHaveTextContent("Reception");
+  expect(prices.getByText("Speech-to-speech (STS)")).toHaveAttribute("scope", "rowgroup");
   expect(prices.getByRole("row", { name: /Jev 1.14.0/ })).toHaveTextContent("Billing");
 });
 
@@ -104,12 +105,14 @@ test("a time rule that cannot be described never presents the rate as flat", () 
   render(<Example scenario="variable" />);
   expect(screen.getByRole("row", { name: /Gemini/ })).toHaveTextContent("Price varies");
   expect(screen.getByRole("row", { name: /GPT-5/ })).toHaveTextContent("$4.00 in");
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
 });
 
 test("a cold price catalog keeps the inventory and explains why no estimate is available", () => {
   render(<Example scenario="noPrices" />);
-  expect(screen.getByText("Model prices are not available yet.")).toBeVisible();
+  const heading = screen.getByRole("heading", { name: "Estimate unavailable" });
+  expect(heading.nextElementSibling).toHaveTextContent("Model prices are not available yet.");
+  expect(screen.queryByText("Estimated AI cost")).toBeNull();
   expect(screen.queryByText(/Sample USD rates/)).toBeNull();
   expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("Unknown");
   expect(screen.getByRole("row", { name: /Jev/ })).toHaveTextContent("Billing");
@@ -118,7 +121,7 @@ test("a cold price catalog keeps the inventory and explains why no estimate is a
 
 test("shows available rates but withholds the range if a used model has no price", () => {
   render(<Example scenario="partial" />);
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
   expect(screen.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Unknown");
   expect(screen.getByRole("row", { name: /Jev 1.14.0/ })).toHaveTextContent("$0.042 in · Unknown out / 1M tokens");
   expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("$2.00");
@@ -272,11 +275,24 @@ test("the missing caller STT example lists the error once and opens the affected
   expect(show).toHaveBeenCalledWith(["defaults", "capabilities", "speech_to_text"]);
 });
 
-test.each(["overview", "cost", "partial"] as const)("the %s estimate has its own heading above the price or availability", scenario => {
+test.each(["overview", "cost", "free"] as const)("the %s estimate has its own heading above the price", scenario => {
   render(<Example scenario={scenario} />);
-  const label = screen.getByRole("heading", { name: "Estimated AI cost" });
-  expect(label.nextElementSibling).toHaveTextContent(scenario === "partial" ? "Estimate unavailable" : "$0.20 - $0.25/min");
+  const region = screen.getByRole("region", { name: "Estimated AI cost" });
+  const label = within(region).getByRole("heading", { name: "Estimated AI cost", level: 2 });
+  expect(label.nextElementSibling).toHaveTextContent(scenario === "free" ? "$0.00/min" : "$0.20 - $0.25/min");
   expect(screen.getByRole("tab", { name: "Cost Preview" })).toBeVisible();
+});
+
+test("an unavailable estimate has a single named heading followed by the reason on all four tabs", () => {
+  render(<Example scenario="missing" />);
+  for (const name of [/^All/, /^Errors/, /^Warnings/, /^Cost Preview/]) {
+    fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
+    expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+    const region = screen.getByRole("region", { name: "Estimate unavailable" });
+    const heading = within(region).getByRole("heading", { name: "Estimate unavailable", level: 2 });
+    expect(heading.nextElementSibling).toHaveTextContent("We don’t have enough pricing or usage details to estimate a minute.");
+    expect(screen.queryByText("Estimated AI cost")).toBeNull();
+  }
 });
 
 test("caller warnings and errors follow participant names in both directions", () => {
@@ -344,7 +360,7 @@ test("keeps an unavailable model's exact ID, provider and users beside Unknown",
   expect(row).toHaveTextContent("Scheduling");
   expect(within(row).getByRole("cell", { name: /^Unknown .*retired/ })).toBeVisible();
   expect(within(row).getByRole("cell", { name: "Unknown" })).toBeVisible();
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
 });
 
 test("an unavailable speech feed leaves language and Decisions rates visible without extra findings", () => {
@@ -354,7 +370,7 @@ test("an unavailable speech feed leaves language and Decisions rates visible wit
   expect(screen.getByRole("row", { name: /Flux General English/ })).toHaveTextContent("Unknown");
   expect(screen.getByRole("tab", { name: "Errors 0" })).toBeVisible();
   expect(screen.getByRole("tab", { name: "Warnings 1" })).toBeVisible();
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
 });
 
 test("free speech and caller streams have explicit zero rates and a zero total", () => {
@@ -377,5 +393,5 @@ test("keeps a missing required caller model in the inventory and the error in Er
   const row = screen.getByRole("row", { name: /Speech-to-text \(STT\)/ });
   expect(row).toHaveTextContent("Entire call");
   expect(within(row).getAllByRole("cell", { name: "Unknown" })).toHaveLength(2);
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
 });

@@ -13,6 +13,16 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(partial(), expects: not unavailable?(true, 1))
   end
 
+  # A missing estimate is nil. A zero lower bound is an available price.
+  def cost_heading(nil), do: :estimate_unavailable
+  def cost_heading(_estimate), do: :estimated_ai_cost
+
+  laws "the summary heading distinguishes missing and free estimates" do
+    law(no_estimate(), expects: cost_heading(nil) == :estimate_unavailable)
+    law(free_minute(), expects: cost_heading(0) == :estimated_ai_cost)
+    law(priced_minute(), expects: cost_heading(19) == :estimated_ai_cost)
+  end
+
   # Each flag means a rate is present, including an explicit zero.
   def token_minute(input, output, assumed, covered),
     do: input and output and assumed and covered

@@ -421,7 +421,9 @@ export const ReviewCostAnalysis: Story = {
   ...reviewStory("cost"),
   play: async ({ canvasElement }) => {
     const review = within(await within(canvasElement).findByRole("region", { name: "Flow review" }));
+    await expect(review.getByRole("heading", { name: "Estimated AI cost" })).toBeVisible();
     await expect(review.getByText("$0.20 - $0.25/min")).toBeVisible();
+    await expect(review.getByText("Speech-to-speech (STS)")).toBeVisible();
     await expect(review.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Scheduling, Support");
   },
 };
@@ -466,7 +468,7 @@ export const ReviewVariablePrices: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
     await expect(await page.findByText("Price varies")).toBeVisible();
-    await expect(page.getByText("Estimate unavailable")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
   },
 };
 export const ReviewPartialEstimate: Story = {
@@ -475,7 +477,8 @@ export const ReviewPartialEstimate: Story = {
     const table = within(await within(canvasElement).findByRole("table", { name: "Model pricing" }));
     await expect(table.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Unknown");
     await expect(table.getByRole("row", { name: /Jev/ })).toHaveTextContent("$0.042 in · Unknown out / 1M tokens");
-    await expect(within(canvasElement).getByText("Estimate unavailable")).toBeVisible();
+    await expect(within(canvasElement).getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
+    await expect(within(canvasElement).queryByText("Estimated AI cost")).toBeNull();
     await expect(table.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("$2.00 in");
   },
 };
@@ -491,7 +494,9 @@ export const ReviewPricesUnavailable: Story = {
   ...reviewStory("noPrices"),
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
-    await expect(await page.findByText("Model prices are not available yet.")).toBeVisible();
+    const heading = await page.findByRole("heading", { name: "Estimate unavailable" });
+    await expect(heading.nextElementSibling).toHaveTextContent("Model prices are not available yet.");
+    await expect(page.queryByText("Estimated AI cost")).toBeNull();
     await expect(page.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("Unknown");
   },
 };
@@ -508,6 +513,7 @@ export const ReviewFreeModels: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement);
     await expect(await page.findByText("$0.00/min")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Estimated AI cost" })).toBeVisible();
     await expect(page.getAllByText("$0.00 / min")).toHaveLength(2);
   },
 };
@@ -524,6 +530,9 @@ export const ReviewMissingStt: Story = {
   play: async ({ canvasElement }) => {
     const review = within(await within(canvasElement).findByRole("region", { name: "Flow review" }));
     await expect(review.getByText(/Speech-to-text model is required for Caller/)).toBeVisible();
+    const sidebar = within(review.getByRole("complementary", { name: "Call summary" }));
+    await expect(sidebar.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
+    await expect(sidebar.queryByText("Estimated AI cost")).toBeNull();
     await expect(review.getByRole("tab", { name: "Warnings 0" })).toBeVisible();
   },
 };

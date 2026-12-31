@@ -11,8 +11,8 @@
   daily and shows peak hours, holiday exceptions and upcoming price changes in UTC.
   Its per-minute estimate includes peak and off-peak rates when every required
   model has a known price and schedule.
-  It tells you when no prices are available, marks missing prices and names
-  as **Unknown** and keeps saved IDs visible.
+  It explains why an estimate is unavailable, marks missing prices and
+  names as **Unknown** and keeps saved IDs visible.
 
 - Authorized call inspections now identify the caller and agent transcript
   sources for each speech-to-speech agent, including transfer destinations.

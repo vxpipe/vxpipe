@@ -111,7 +111,8 @@ The low and high estimates assume the least or most expensive agent handles
 the conversation for a minute. Each estimate uses that agent’s full set of
 models, including a separate language model if the speech model needs one.
 Shared caller recognition counts once. If a required rate or usage assumption
-is missing, you can still see the other prices.
+is missing, **Estimate unavailable** explains why. You can still see the other
+prices, grouped by capability, including **Speech-to-speech (STS)**.
 
 For language and Decisions models, check the **Price (USD)** column for
 changes by time or date. Each row pairs the input and output prices for

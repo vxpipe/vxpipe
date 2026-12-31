@@ -13,7 +13,7 @@ const names: Record<string, string> = {
 };
 const groups: Record<CatalogCapability, string> = {
   llm: "Language model (LLM)", text_to_speech: "Text-to-speech (TTS)", speech_to_text: "Speech-to-text (STT)",
-  speech_to_speech: "Speech-to-speech", decisions: "Decisions",
+  speech_to_speech: "Speech-to-speech (STS)", decisions: "Decisions",
 };
 
 export function modelPrices(

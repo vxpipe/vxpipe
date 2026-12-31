@@ -710,7 +710,8 @@ test("every draft has Review and the real model inventory never shows Storybook 
   expect(screen.getByRole("tab", { name: "All 0" })).toHaveAttribute("aria-selected", "true");
   fireEvent.mouseDown(screen.getByRole("tab", { name: "Cost Preview" }), { button: 0 });
   expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("Unknown");
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
+  expect(screen.queryByText("Estimated AI cost")).toBeNull();
   expect(screen.queryByText(/Sample USD|\$.*\/min/)).toBeNull();
 });
 
