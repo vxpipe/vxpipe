@@ -1,6 +1,11 @@
 import { dialerDocument } from "./dialerFixtures";
 
-export type ReviewScenario = "overview" | "editor" | "cost" | "partial" | "noSpeechPrices" | "unknown" | "free" | "optional" | "missing" | "loading" | "failure" | "readonly" | "live" | "rejection" | "recording";
+const costScenarios = ["cost", "partial", "noSpeechPrices", "noPrices", "unknown", "free"] as const;
+export type ReviewScenario = typeof costScenarios[number] | "overview" | "editor" | "optional" | "missing" | "loading" | "failure" | "readonly" | "live" | "rejection" | "recording";
+
+export function isCostScenario(scenario?: ReviewScenario) {
+  return costScenarios.some(name => name === scenario);
+}
 
 export function reviewDocument(scenario: ReviewScenario) {
   const document = dialerDocument("telnyx");
@@ -37,7 +42,7 @@ export function reviewDocument(scenario: ReviewScenario) {
         delete source.defaults!.capabilities!.speech_to_text;
         return document;
       }
-      if (["cost", "partial", "unknown", "noSpeechPrices", "live", "rejection", "recording"].includes(scenario)) return document;
+      if (isCostScenario(scenario) || ["live", "rejection", "recording"].includes(scenario)) return document;
       billing.transfers = ["desk"];
       source.transfer_policy = { attempt_timeout_ms: 10000 };
       source.media_policy = { record_audio: true };

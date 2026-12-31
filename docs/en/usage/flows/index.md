@@ -94,7 +94,8 @@ even during a test call.
 - **Cost Preview** lists models by capability and shows who uses each one.
   A shared model appears once per capability. **Unknown** marks a missing
   price or model name. If a saved model is no longer listed, its provider and
-  ID stay visible. A price of $0.00 means the published rate is zero.
+  ID stay visible. If no prices are available yet, the list still shows all
+  the models. A price of $0.00 means the published rate is zero.
   Missing prices do not affect saving, testing or publishing. A missing
   required model still appears in Errors.
 

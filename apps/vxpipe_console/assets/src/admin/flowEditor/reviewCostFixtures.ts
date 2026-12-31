@@ -8,6 +8,8 @@ import type { FlowSource } from "./types";
 function examplePrices(scenario?: ReviewScenario): PriceCatalog {
   const { providers } = pricing;
   switch (scenario) {
+    case "noPrices":
+      return { schema_version: 1, currency: "USD", providers: {} };
     case "partial":
       return { ...pricing, providers: {
         ...providers, elevenlabs: { models: {} },
@@ -26,5 +28,6 @@ function examplePrices(scenario?: ReviewScenario): PriceCatalog {
 }
 
 export function previewCost(source: FlowSource, scenario?: ReviewScenario) {
-  return { ...modelPrices(source, modelCatalogFixture, examplePrices(scenario)), illustrative: true };
+  const cost = modelPrices(source, modelCatalogFixture, examplePrices(scenario));
+  return { ...cost, illustrative: !!cost.asOf };
 }

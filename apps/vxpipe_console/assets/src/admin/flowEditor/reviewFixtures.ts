@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { effectiveParticipantName } from "./participant-names";
-import type { ReviewScenario } from "./reviewDocument";
+import { isCostScenario, type ReviewScenario } from "./reviewDocument";
 export { reviewDocument, type ReviewScenario } from "./reviewDocument";
 import { reviewReport, reviewSummary, type ReviewReport } from "./reviewReport";
 import type { ReviewFinding, ReviewProps } from "./FlowReview";
@@ -43,7 +43,7 @@ function exampleReview(scenario: ReviewScenario | undefined, source: FlowSource,
   return {
     ...report, cost, warnings,
     summary: reviewSummary(issues, warnings),
-    initialTab: ["cost", "partial", "unknown", "free", "noSpeechPrices"].includes(scenario ?? "") ? "cost" : "all",
+    initialTab: isCostScenario(scenario) ? "cost" : "all",
     initialOpen: !["editor", "live", "rejection"].includes(scenario ?? ""),
     status: scenario === "loading" ? "loading" : scenario === "failure" && !retried ? "unavailable" : "ready",
     onRetry,

@@ -86,7 +86,9 @@ export function modelPrices(source: FlowSource, catalog: ModelCatalog, pricing?:
   totals.sort((a, b) => a.minute - b.minute);
   const low = totals[0], high = totals.at(-1);
   let range: string | undefined;
-  let explanation = !providers ? "Model prices are not available yet." : "We don’t have enough pricing or usage details to estimate a minute.";
+  let explanation = !providers || Object.keys(providers).length === 0
+    ? "Model prices are not available yet."
+    : "We don’t have enough pricing or usage details to estimate a minute.";
   if (!incomplete && low && high) {
     const same = minuteAmount(low.minute) === minuteAmount(high.minute);
     range = (same ? minuteAmount(low.minute) : minuteAmount(low.minute) + "–" + minuteAmount(high.minute)) + "/min";

@@ -443,6 +443,14 @@ export const ReviewUnknownModel: Story = {
     await expect(within(row).getByRole("cell", { name: "Unknown" })).toBeVisible();
   },
 };
+export const ReviewPricesUnavailable: Story = {
+  ...reviewStory("noPrices"),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    await expect(await page.findByText("Model prices are not available yet.")).toBeVisible();
+    await expect(page.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("Unknown");
+  },
+};
 export const ReviewSpeechPricesUnavailable: Story = {
   ...reviewStory("noSpeechPrices"),
   play: async ({ canvasElement }) => {

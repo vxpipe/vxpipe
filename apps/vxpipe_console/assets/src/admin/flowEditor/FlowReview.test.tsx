@@ -44,6 +44,15 @@ test("shows the range for real agent combinations and groups shared models by ca
   expect(prices.getByRole("row", { name: /Jev 1.14.0/ })).toHaveTextContent("Billing");
 });
 
+test("a cold price catalog keeps the inventory and explains why no estimate is available", () => {
+  render(<Example scenario="noPrices" />);
+  expect(screen.getByText("Model prices are not available yet.")).toBeVisible();
+  expect(screen.queryByText(/Sample USD rates/)).toBeNull();
+  expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("Unknown");
+  expect(screen.getByRole("row", { name: /Jev/ })).toHaveTextContent("Billing");
+  expect(screen.getByRole("tab", { name: "Errors 0" })).toBeVisible();
+});
+
 test("shows available rates but withholds the range if a used model has no price", () => {
   render(<Example scenario="partial" />);
   expect(screen.getByText("Estimate unavailable")).toBeVisible();

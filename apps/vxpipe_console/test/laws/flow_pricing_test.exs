@@ -4,6 +4,15 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
 
   @moduletag :laws
 
+  # Production always supplies an object, including while both workers are cold.
+  def unavailable?(supplied, providers), do: not supplied or providers == 0
+
+  laws "an empty price snapshot and an absent snapshot both have no prices" do
+    law(absent(), expects: unavailable?(false, 0))
+    law(empty_snapshot(), expects: unavailable?(true, 0))
+    law(partial(), expects: not unavailable?(true, 1))
+  end
+
   # Each flag means a rate is present, including an explicit zero. The
   # browser estimates base token rates only if all charge units are covered.
   def token_minute(input, output, assumed, covered),

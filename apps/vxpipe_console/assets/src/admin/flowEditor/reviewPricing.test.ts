@@ -2,18 +2,27 @@ import { expect, test } from "vitest";
 import { modelCatalogFixture } from "../modelCatalogFixtures";
 import { reviewDocument } from "./reviewDocument";
 import { modelPrices } from "./modelPrices";
+import { parsePriceCatalog } from "./priceCatalog";
 import pricing from "./reviewPricing.json";
 
 const catalog = modelCatalogFixture;
 
 test("no public rates means a model inventory without an estimate, even with Storybook fixtures present", () => {
   const { source } = reviewDocument("cost");
-  for (const snapshot of [undefined, { schema_version: 1, currency: "USD", providers: {} }]) {
+  for (const snapshot of [undefined, parsePriceCatalog({ schema_version: 1, currency: "USD", providers: {} })]) {
     const estimate = modelPrices(source, catalog, snapshot);
     expect(estimate.range).toBeUndefined();
+    expect(estimate.explanation).toBe("Model prices are not available yet.");
     expect(estimate.groups).toHaveLength(5);
     expect(estimate.groups.flatMap(group => group.models).every(row => !row.rate)).toBe(true);
   }
+});
+
+test("available rates with an incomplete estimate keep the more specific explanation", () => {
+  const { source } = reviewDocument("cost");
+  const snapshot = parsePriceCatalog({ ...pricing, providers: { google: pricing.providers.google } });
+  expect(modelPrices(source, catalog, snapshot).explanation)
+    .toBe("We don’t have enough pricing or usage details to estimate a minute.");
 });
 
 test("exact model IDs, an explicit zero and unsupported rates are distinct", () => {
