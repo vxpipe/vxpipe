@@ -193,13 +193,27 @@ admission. The provider remains responsive to close/cancel while credit is held.
 
 For STS, the consumer calls `Session.admit_output/2` after policy checks. The
 returned output handle has a fresh engine reference even if the provider reuses
-a turn ID. There is one credited output slot. Provider generation completion
-does not release it: selected transcript evidence and sink settlement must also
-finish. Played duration cannot exceed credited PCM duration.
+a turn ID. There is one credited output slot. Releasing it requires both
+generation and local playback to finish. Played duration cannot exceed
+credited PCM duration.
 
-Each STS provider supplies the agent transcript and declares whether an explicit
-transcript final or the generation boundary settles it. Partial text stays pending
-until the declared boundary, including after audio has drained.
+For native agent text, the slot also waits for transcript settlement.
+The provider declares whether an explicit final or the generation boundary
+settles the transcript. Partial text stays pending until that boundary,
+even after audio has drained.
+
+Independent agent transcription is currently limited to private audio-only
+fixtures. Select a separate
+[finite speech recognizer](speech-to-text-integration-checklist.md#recognize-a-finite-clip)
+on the agent. The room validates it before accepting media and starts a
+session only when an authorized recipient, saved transcript or conversation
+history needs the words. A silent output needs no job.
+
+Independent recognition leaves the slot free for the next reply. The limit
+is two pending jobs per room. Recognition has five seconds for each output,
+including time spent waiting for a worker. Retries share that deadline.
+If two jobs are pending, a third output can play but its transcript
+is marked unavailable with reason `capacity`.
 
 For interrupted speech, use the local receipt for the same listener and
 output. If an interruption races a completed 20 ms packet, the packet still
@@ -213,6 +227,19 @@ resampler tail only if it played. Discard clips with missing frames, an
 unknown receipt, a restarted playback clock or changed permissions. This
 measures local playback. It cannot confirm what a person heard over the
 network.
+
+The room settles results in spoken order. For example, a second answer
+can finish recognition first. The next model request waits for the earlier
+answer to settle or expire. Only a permitted agent receives those words
+in history. Saving a transcript or showing it to the caller grants no
+additional access. Never substitute generated wording for missing speech
+or change an already dispatched request.
+
+A tool can let the agent finish saying goodbye. Playback and recognition
+share the original five-second hangup limit. A new caller request can
+invalidate the earlier goodbye. An API hangup releases media promptly. Final
+usage collection waits at most 50 ms per outstanding input, within the
+original deadline. Late provider reports may be missing from the totals.
 
 An unavailable agent transcript is a private `agent_transcript_unavailable`
 fact. Authorized Call Details data can identify the original activation and
