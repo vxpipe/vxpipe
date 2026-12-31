@@ -66,6 +66,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
     {__MODULE__.OutputOnly, "test-output-only", Models.GeminiLive, :live_1},
     {__MODULE__.AudioOnly, "test-audio-only", Models.GeminiLive, :live_1},
     {__MODULE__.AssistedInput, "test-assisted-input", Models.FishLive, :live_3},
+    {__MODULE__.AssistedOutput, "test-assisted-output", Models.FishLive, :live_3},
+    {__MODULE__.AssistedAudio, "test-assisted-audio", Models.FishLive, :live_3},
     {__MODULE__.Assisted, "test-assisted", Models.FishLive, :live_3}
   ]
 
