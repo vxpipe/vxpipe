@@ -77,6 +77,18 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(flat_price(day), expects: not show_change?(false, day))
   end
 
+  # A visible tab can resume with a new wall clock and an old timer.
+  # These delays measure active timer time, independent of source refresh.
+  def day_check_in(until_midnight) do
+    if until_midnight < 60_000, do: until_midnight, else: 60_000
+  end
+
+  laws "the editor checks the UTC day within a minute or sooner at midnight" do
+    law(last_millisecond(), expects: day_check_in(1) == 1)
+    law(last_minute(), expects: day_check_in(60_000) == 60_000)
+    law(suspended_at_noon(), expects: day_check_in(43_200_000) == 60_000)
+  end
+
   # Model the source boundary for any exact, compatible, valid model rate.
   def listed(true, directory, _models_dev), do: directory
   def listed(false, _directory, models_dev), do: models_dev

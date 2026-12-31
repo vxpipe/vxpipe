@@ -125,8 +125,9 @@ one million tokens. All times and date changes use UTC.
   in China. The estimate includes minutes at both rates.
 - **Before** and **From** show an upcoming change. The estimate uses today’s
   rate. For a January 1 change, only the new price appears from 00:00 UTC
-  on January 1. An open preview updates automatically, including when you
-  return to a tab that was asleep.
+  on January 1. An open preview updates automatically. If your device slept
+  through the change, allow up to a minute after waking for the preview
+  to catch up. This uses the prices already loaded in the editor.
 - **Price varies** means the schedule could not be determined. You can still
   see the base rate when available. The estimate is unavailable if a required
   schedule is unclear or two schedules for one agent cannot be combined.

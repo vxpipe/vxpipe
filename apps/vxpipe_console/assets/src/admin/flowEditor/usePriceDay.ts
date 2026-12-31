@@ -4,12 +4,13 @@ const dayMs = 86_400_000;
 const utcDay = () => new Date().toISOString().slice(0, 10);
 const inactive = () => () => {};
 
-// Date changes use the rates already in the editor lookup. A background tab
-// can miss the midnight timer, so check the day again when it resumes.
+// Check the cached rates at midnight and on tab resume. A visible tab can
+// also sleep through midnight with its timer paused and no visibility event.
 function watchDay(changed: () => void) {
   let timer: number;
   function schedule() {
-    timer = window.setTimeout(refresh, dayMs - Date.now() % dayMs);
+    const untilMidnight = dayMs - Date.now() % dayMs;
+    timer = window.setTimeout(refresh, Math.min(untilMidnight, 60_000));
   }
   function refresh() {
     window.clearTimeout(timer);

@@ -765,9 +765,10 @@ test("Review respects explicit read-only permission on a current draft with a re
   expect(review.getAllByText("Read only").length).toBeGreaterThan(0);
 });
 
-test.each(["UTC midnight", "tab resume", "midnight after sleep"])("Cost Preview updates on %s without editing the saved flow", event => {
+test.each(["UTC midnight", "tab resume", "midnight after sleep", "a silent clock jump"])("Cost Preview updates on %s without editing the saved flow", event => {
   const before = new Date("2026-12-31T23:59:59Z");
-  vi.useFakeTimers({ now: event === "midnight after sleep" ? new Date("2026-12-31T12:00:00Z") : before });
+  const startAtNoon = event === "midnight after sleep" || event === "a silent clock jump";
+  vi.useFakeTimers({ now: startAtNoon ? new Date("2026-12-31T12:00:00Z") : before });
   try {
     const props = properties();
     const llm = {
@@ -791,11 +792,11 @@ test.each(["UTC midnight", "tab resume", "midnight after sleep"])("Cost Preview 
     act(() => { vi.advanceTimersByTime(999); });
     expect(screen.getByText("$0.16/min")).toBeVisible();
     act(() => {
-      if (event !== "tab resume") vi.advanceTimersByTime(1);
-      else {
+      if (event === "tab resume" || event === "a silent clock jump") {
         vi.setSystemTime(new Date("2027-01-02T10:00:00Z"));
-        document.dispatchEvent(new Event("visibilitychange"));
-      }
+        if (event === "tab resume") document.dispatchEvent(new Event("visibilitychange"));
+        else vi.advanceTimersByTime(60_000);
+      } else vi.advanceTimersByTime(1);
     });
     expect(screen.queryByText("Before Jan 1, 2027")).toBeNull();
     expect(screen.getByText("$0.20/min")).toBeVisible();

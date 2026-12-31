@@ -8,9 +8,9 @@
   to find errors and warnings, jump to the affected setting and see which
   agents use each model. Review explains when caller transcription is required,
   keeps your selected recognizer and lists any staff who share it.
-  Cost Preview checks prices daily, shows peak hours and holiday exceptions,
-  and applies scheduled price changes at midnight UTC even while the flow
-  stays open. Its per-minute estimate includes peak and off-peak rates.
+  Cost Preview checks prices daily and shows peak hours and holiday exceptions.
+  An open preview applies dated changes at midnight UTC and catches up after
+  your device wakes. Its per-minute estimate includes peak and off-peak rates.
   When an estimate is unavailable, you can still see saved IDs, known prices
   and **Unknown** for missing prices or names.
 
