@@ -281,6 +281,43 @@ test("unequal card heights cannot put two transfer labels on top of each other",
   expect(label("b")).toBe(434);
 });
 
+function sideColumnTransfers(links: Record<string, string[]>) {
+  const doc = structuredClone(editorFixture);
+  for (const id of ["a", "b", "c", "d", "e"]) {
+    doc.source.participants[id] = { type: "agent", prompt: "Reply.", transfers: links[id] ?? [] };
+  }
+  const { nodes, edges } = positionCanvas(canvasGraph(doc));
+  const card = (id: string) => nodes.find(node => node.id === id)!.position;
+  const transfers = edges.filter(edge => links[edge.source]).map(({ source, target, data }) => {
+    const from = card(source);
+    const to = card(target);
+    // The handles extend 14px beyond each 320 × 100 card.
+    const curve = transferPath({ data, sourceX: from.x + 160, sourceY: from.y + 114,
+      targetX: to.x + 160, targetY: to.y - 14 })!;
+    return { ...curve, viaX: data?.viaX };
+  });
+  return { transfers, middle: card("c") };
+}
+
+test("nested return arrows have separate paths and labels even without a forward transfer", () => {
+  const { transfers: [inner, outer], middle } = sideColumnTransfers({ e: ["a"], d: ["b"] });
+  expect(inner!.viaX).toBeGreaterThan(middle.x + 320);
+  expect(outer!.viaX).toBeGreaterThan(inner!.viaX as number);
+  expect(inner!.labelY).not.toEqual(outer!.labelY);
+});
+
+test("sharing both senders and receivers leaves all four labels clear of the middle card", () => {
+  const { transfers, middle } = sideColumnTransfers({ a: ["d", "e"], b: ["d", "e"] });
+  expect(transfers).toHaveLength(4);
+  for (const { labelX, labelY } of transfers) {
+    // The Transfer label occupies 44 × 20 canvas pixels.
+    const overlaps = labelX + 22 > middle.x && labelX - 22 < middle.x + 320 &&
+      labelY + 10 > middle.y && labelY - 10 < middle.y + 100;
+    expect(overlaps).toBe(false);
+  }
+  expect(new Set(transfers.map(t => t.labelY)).size).toBe(4);
+});
+
 test("restoring a key ignores its late drag after another card moves into the old slot", () => {
   const doc = structuredClone(editorFixture);
   const agent = { type: "agent" as const, prompt: "Help with invoices." };

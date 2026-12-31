@@ -67,10 +67,24 @@ defmodule Vxpipe.Console.FlowTransferEdgesTest do
   # numerator and denominator so the ordering does not depend on pixels.
   def track(index, count), do: {index + 1, count + 1}
 
-  laws "two forward transfers use distinct positions inside the gap" do
+  laws "transfers in either direction use distinct positions inside a shared gap" do
     law(one(), expects: track(0, 1) == {1, 2})
     law(first_track(), expects: track(0, 2) == {1, 3})
     law(second_track(), expects: track(1, 2) == {2, 3})
     law(distinct(), expects: track(0, 2) != track(1, 2))
+  end
+
+  # Model the label decision after looking for a free bend. A movable
+  # label has a path to another free bend. Vitest checks the graph search.
+  def label(:free, _, _), do: :source
+  def label(_, :free, _), do: :target
+  def label(_, _, :movable), do: :reassign
+  def label(_, _, :full), do: :middle
+
+  laws "a shared gap uses a free bend before placing a label between cards" do
+    law(sender_bend(target, path), expects: label(:free, target, path) == :source)
+    law(receiver_bend(path), expects: label(:taken, :free, path) == :target)
+    law(shared_ends(), expects: label(:taken, :taken, :movable) == :reassign)
+    law(no_free_bend(), expects: label(:taken, :taken, :full) == :middle)
   end
 end

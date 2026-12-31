@@ -10,6 +10,30 @@ function returnLane(sourceX: number, targetX: number) {
 
 type Route = { edge: Edge; start: number; end: number };
 
+// A bend can carry one label. If both are taken, try moving a previous
+// label to its other bend before falling back to the middle of the path.
+function labelBends(group: Route[]) {
+  const owners = { source: new Map<string, Edge>(), target: new Map<string, Edge>() };
+  const labels = new Map<Edge, "source" | "target">();
+
+  function place(edge: Edge, seen: Set<Edge>): boolean {
+    if (seen.has(edge)) return false;
+    seen.add(edge);
+    const bends = ["source", "target"] as const;
+    const free = bends.find(bend => !owners[bend].has(edge[bend]));
+    const bend = free ?? bends.find(bend => place(owners[bend].get(edge[bend])!, seen));
+    if (!bend) return false;
+    owners[bend].set(edge[bend], edge);
+    labels.set(edge, bend);
+    return true;
+  }
+
+  if (group.length > 1) {
+    for (const { edge } of group) place(edge, new Set());
+  }
+  return labels;
+}
+
 // A return from the Entry tree can share the same gap as a forward
 // transfer in the side column. Keep their paths and labels selectable.
 export function routeTransfers(nodes: Node[], edges: Edge[]): Edge[] {
@@ -37,23 +61,13 @@ export function routeTransfers(nodes: Node[], edges: Edge[]): Edge[] {
 
   const routes = new Map<Edge, Edge>();
   for (const [center, group] of gaps) {
-    if (!group.some(route => route.start < route.end)) continue;
+    if (group.length === 1 && group[0]!.start >= group[0]!.end) continue;
     // Leave returns on the left and keep nested forward transfers in order.
     group.sort((a, b) => Number(a.start < a.end) - Number(b.start < b.end) || a.start - b.start || b.end - a.end);
-    const senders = new Set<string>();
-    const receivers = new Set<string>();
+    const labels = labelBends(group);
     group.forEach(({ edge }, index) => {
       const viaX = center + COLUMN_GAP * ((index + 1) / (group.length + 1) - 0.5);
-      // A shared gap has too little room for labels beside one another.
-      // Prefer a free bend at the sender, then one at the receiver.
-      let labelAt: "source" | "target" | undefined;
-      if (group.length > 1 && !senders.has(edge.source)) {
-        senders.add(edge.source);
-        labelAt = "source";
-      } else if (group.length > 1 && !receivers.has(edge.target)) {
-        receivers.add(edge.target);
-        labelAt = "target";
-      }
+      const labelAt = labels.get(edge);
       routes.set(edge, { ...edge, data: { ...edge.data, viaX, labelAt } });
     });
   }
@@ -78,9 +92,9 @@ export function transferPath({ sourceX, sourceY, targetX, targetY, data }:
   // A sideways return already needs its first bend to keep reverse labels apart.
   const sideways = !forward && sourceY - targetY <= 2 * turn + 10;
   const bend = forward ? turn : 0.75 * turn;
+  if (data?.labelAt === "target") return { path, labelX: (targetX + x) / 2, labelY: targetY - bend };
   if (data?.labelAt === "source" || sideways) {
     return { path, labelX: (sourceX + x) / 2, labelY: sourceY + bend };
   }
-  if (data?.labelAt === "target") return { path, labelX: (targetX + x) / 2, labelY: targetY - bend };
   return { path, labelX: x, labelY: (sourceY + targetY) / 2 };
 }
