@@ -47,11 +47,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Input do
 
   def bind(state, _ingress, _owner), do: {:reply, {:error, :wrong_owner}, state}
 
-  def hold(%{input: nil} = state),
-    do: %{state | held?: true, input_epoch: nil, caller_turns: %{}, activity_admission: :idle}
-
   def hold(state) do
-    _ = STSIngress.hold(state.input)
+    state = Vxpipe.CallEngine.Capability.SpeechToSpeech.Clips.revoke(state)
+    if state.input, do: STSIngress.hold(state.input)
     %{state | held?: true, input_epoch: nil, caller_turns: %{}, activity_admission: :idle}
   end
 

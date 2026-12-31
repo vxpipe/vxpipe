@@ -9,6 +9,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
   """
 
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{
+    Clips,
     Failure,
     Opening,
     OutputTranscript,
@@ -192,8 +193,15 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
     end
   end
 
+  defp output_text_ready?(_output, %{agent_transcription: binding}) when not is_nil(binding),
+    do: true
+
   defp output_text_ready?(output, state),
     do: Opening.audio_only?(state) or OutputTranscript.ready?(output)
+
+  defp publish_agent_transcript(output, ms, %{agent_transcription: binding} = state)
+       when not is_nil(binding),
+       do: Clips.offer(state, Playout.receipt(state.sink, output, ms))
 
   defp publish_agent_transcript(output, played_ms, state) do
     text = OutputTranscript.completed_text(output, played_ms, state.descriptor)
@@ -288,6 +296,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
             :unknown -> {0, :unknown}
           end
 
+        state = Clips.interrupted(state, receipt, source)
         Playout.retire(state)
         _ = clear_sink(state)
 
@@ -328,6 +337,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
     _ = Process.cancel_timer(timer)
     %{state | active_output: %{state.active_output | text_deadline: nil}}
   end
+
+  defp interrupted_prefix(_, _, %{agent_transcription: binding}) when not is_nil(binding),
+    do: :no_prefix
 
   defp interrupted_prefix(_, ms, _) when ms in [0, :unknown], do: :no_prefix
 

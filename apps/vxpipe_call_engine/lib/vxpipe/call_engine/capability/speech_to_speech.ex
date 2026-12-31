@@ -31,6 +31,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
     DataEvents,
     Failure,
     HistoryBarrier,
+    Clips,
     Hold,
     Input,
     Opening,
@@ -546,6 +547,30 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
   def handle_info({:vxpipe_audio_playback, _sink, _turn, _progress}, state) do
     {:noreply, state}
   end
+
+  def handle_info({{:vxpipe_sts_clip_down, ref}, monitor, :process, task, _}, state),
+    do: {:noreply, Clips.down(state, ref, monitor, task)}
+
+  def handle_info({:vxpipe_sts_clip_settled, owner, ref}, %{owner: owner} = state),
+    do: {:noreply, Clips.cancel(state, ref)}
+
+  def handle_info(
+        {:vxpipe_sts_clip_reserved, server, ref, result},
+        state
+      ),
+      do: {:noreply, Clips.reserved(state, server, ref, result)}
+
+  def handle_info({:vxpipe_clip, job, result}, state),
+    do: {:noreply, Clips.finish(state, job, result)}
+
+  def handle_info({:vxpipe_sts_clip_timeout, ref}, state),
+    do: {:noreply, Clips.cancel(state, ref)}
+
+  def handle_info({:vxpipe_sts_clip_rejected, owner, ref}, %{owner: owner} = state),
+    do: {:noreply, Clips.cancel(state, ref)}
+
+  def handle_info({:vxpipe_sts_clip_granted, owner, ref, permit}, %{owner: owner} = state),
+    do: {:noreply, Clips.start(state, ref, permit)}
 
   def handle_info({:vxpipe_sts_capture_expired, turn}, state),
     do: {:noreply, Vxpipe.CallEngine.Capability.SpeechToSpeech.Playout.expire(state, turn)}

@@ -64,6 +64,28 @@ defmodule Vxpipe.CallEngine.TestCallStartup do
               &sts_transport(&1, options)
             )
 
+          prepared =
+            if prepared.destination.speech_to_speech.agent_transcription do
+              update_in(
+                prepared.destination.speech_to_speech.agent_transcription.binding.private,
+                fn private ->
+                  case Keyword.fetch(private, :speech_binding) do
+                    {:ok, proof} ->
+                      transport = Map.put(proof.transport, :wire_options, observer: observer)
+
+                      private
+                      |> Keyword.put(:speech_binding, %{proof | transport: transport})
+                      |> Keyword.put(:wire_options, observer: observer)
+
+                    :error ->
+                      private
+                  end
+                end
+              )
+            else
+              prepared
+            end
+
           send(observer, {:fixture_sts_runtime, prepared.destination.speech_to_speech})
           send(self(), {:vxpipe_transfer_prepared, ref, prepared})
       after

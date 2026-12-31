@@ -3,6 +3,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
   import ExUnit.Assertions
   import ExUnit.Callbacks, only: [start_supervised!: 1]
   alias Vxpipe.CallEngine
+  alias Vxpipe.CallEngine.ParticipantSupervisor
   alias Vxpipe.CallEngine.{CallInvocation, Flow, FlowCompiler, ParticipantCapabilitySupervisor}
   alias Vxpipe.CallEngine.{TestAudioOutputSink, TestCallStartup, TestTenantCredentialSource}
 
@@ -13,6 +14,95 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     languages: ["en"]
   }
   @tenant "tenant-played-speech"
+
+  def complete(provider, text) do
+    monitor = Process.monitor(provider)
+    assert_receive {:clip_command, ^provider, {:audio, _}, from}, 1_000
+    GenServer.reply(from, :ok)
+    assert_receive {:clip_command, ^provider, :finish, final}, 1_000
+    finish_clip(provider, final, text)
+    assert_receive {:DOWN, ^monitor, :process, ^provider, _}, 1_000
+  end
+
+  def finish_clip(provider, final, text) do
+    fields = [turn_ref: make_ref(), text: text, endpointing: :provider_semantic]
+    assert :ok = GenServer.call(provider, {:emit, :turn_ended, fields})
+    assert :ok = GenServer.call(provider, {:emit, :input_finished, []})
+    GenServer.reply(final, :ok)
+  end
+
+  def speak(%{provider: provider, sink: sink} = ctx, sequence \\ 0) do
+    {turn, output} = start_speech(ctx, sequence, 480)
+    sink_turn = :sys.get_state(ctx.capability).active_output.sink_turn
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :output_completed, [turn_ref: turn, request_ref: output]}
+             )
+
+    assert_receive {:test_audio_output_finish, ^sink, ^sink_turn}, 1_000
+    assert :ok = TestAudioOutputSink.playback_progress(sink, 20, 20)
+    assert :ok = TestAudioOutputSink.playback_completed(sink)
+    {turn, output}
+  end
+
+  def ask(%{provider: provider, command: command} = ctx, sequence, text) do
+    frame = %CallEngine.Media.AudioFrame{
+      tenant_id: command.tenant_id,
+      room_id: command.room_id,
+      incarnation_id: command.incarnation_id,
+      participant_id: command.participant_id,
+      connection_id: command.connection_id,
+      track_id: "microphone",
+      codec: :linear16,
+      sample_rate: 16_000,
+      channels: 1,
+      sequence_number: sequence,
+      timestamp: sequence * 320,
+      payload: :binary.copy(<<13, 0>>, 320),
+      received_at: System.monotonic_time(:millisecond)
+    }
+
+    assert :ok =
+             CallEngine.TestTransferConnection.run(command, fn ->
+               CallEngine.push_speech_to_speech_audio(ctx.attachment, frame)
+             end)
+
+    assert_receive {:alternate_input, ^provider, context, _pcm}, 1_000
+    turn = make_ref()
+    assert :ok = GenServer.call(provider, {:emit, :speech_started, [turn_ref: turn]})
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :turn_ended, [turn_ref: turn, text: text, endpointing: :provider_semantic]}
+             )
+
+    {turn, context}
+  end
+
+  def start_speech(ctx, sequence, samples) do
+    {turn, output, _frame} = start_speech_frame(ctx, sequence, :binary.copy(<<1, 0>>, samples))
+    {turn, output}
+  end
+
+  def start_speech_frame(%{provider: provider, sink: sink} = ctx, sequence, pcm) do
+    {turn, context} = ask(ctx, sequence, "QUESTION")
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :response_started,
+                [turn_ref: turn, response_index: sequence + 1, response_context: context]}
+             )
+
+    assert_receive {:sts_output_permitted, ^provider, _, ^turn, output}, 1_000
+    assert {:ok, _} = GenServer.call(provider, {:output, output, pcm})
+    assert_receive {:test_audio_output, ^sink, %{source_frame: {^output, _}} = frame}, 1_000
+    assert_receive {:vxpipe_speech_credit, _, ^output, _, :ok}
+    {turn, output, frame}
+  end
 
   def room(mode \\ :provider, media_policy \\ %{}, before_ready \\ fn _, accept -> accept.() end) do
     input = %{
@@ -133,6 +223,12 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
         plan.room_id,
         agent.participant_id
       )
+
+    # Setup may precede parent registration. Wait for the supervisor to finish starting the tree.
+    assert {:ok, participant, _} =
+             ParticipantSupervisor.lookup(plan.tenant_id, plan.room_id, agent.participant_id)
+
+    _ = DynamicSupervisor.count_children(ParticipantSupervisor.capabilities(participant))
 
     before_ready.(capability, fn -> send(provider, {:accepted, wire}) end)
     TestCallStartup.await_ready(plan.room_id, sink)

@@ -149,6 +149,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
     end
   end
 
+  # This model was admitted with an independent binding for played audio.
+  # Native transcript deadlines must never delay release of its audio slot.
+  def acknowledge_generation(%{agent_transcription: binding} = state) when not is_nil(binding),
+    do: %{state | active_output: %{state.active_output | generation_done?: true}}
+
   def acknowledge_generation(state) do
     output = %{state.active_output | generation_done?: true}
 
@@ -179,6 +184,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.OutputTranscript do
       do: %{state | active_output: %{output | text_final?: true}},
       else: state
   end
+
+  def generated(%{agent_transcription: binding} = state) when not is_nil(binding),
+    do: Output.maybe_finish_turn(state)
 
   def generated(%{active_output: output} = state) do
     cond do

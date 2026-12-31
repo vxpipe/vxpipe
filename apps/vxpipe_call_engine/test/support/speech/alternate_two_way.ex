@@ -148,6 +148,11 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWay do
     {:noreply, state}
   end
 
+  def handle_info({:vxpipe_speech_output_drain, _} = message, state) do
+    send(state.observer, message)
+    {:noreply, state}
+  end
+
   def handle_info({:vxpipe_speech_output_settled, _, _, _, _} = message, state) do
     send(state.observer, message)
     {:noreply, state}

@@ -6,6 +6,22 @@ defmodule Vxpipe.CallEngine.Capability.STSTranscriptSettlementTest do
   alias Vxpipe.CallEngine.Speech.{PrivateInit, Session}
   alias Vxpipe.CallEngine.{SpeechSTSContractProvider, TestAudioOutputSink}
 
+  alias Vxpipe.CallEngine.TestPlayedSpeechRoom, as: PlayedRoom
+  alias Vxpipe.CallEngine.Event.TextOutput
+
+  @tag :played_speech
+  test "a pending clip cannot accept a native output or a second recognition request" do
+    ctx = PlayedRoom.room()
+    PlayedRoom.speak(ctx)
+    assert_receive {:allocated, provider, _}, 1_000
+    [pending] = :sys.get_state(ctx.authority).agent_clips
+    send(ctx.authority, {:vxpipe_sts_clip_request, ctx.capability, pending.grant})
+    PlayedRoom.complete(provider, "Right answer.")
+    assert_receive {:vxpipe_event, %TextOutput{text: "Right answer."}}, 1_000
+    refute_received {:allocated, _, _}
+    refute_received {:vxpipe_event, %TextOutput{}}
+  end
+
   test "an interrupt retains confirmed playback while an explicit final is still pending" do
     context = start_output()
     assert is_nil(SpeechToSpeech.Tree.clip_jobs(context.capability))
