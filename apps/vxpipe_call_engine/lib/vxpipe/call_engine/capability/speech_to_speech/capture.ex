@@ -22,7 +22,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Capture do
         Map.merge(output, %{
           capture: buffer,
           capture_timer: timer,
-          playout_clock: PlayoutClock.new()
+          stream_ref: nil,
+          playout_clock: PlayoutClock.new(if(state.agent_transcription.streaming?, do: self()))
         })
     end
   end
@@ -70,6 +71,16 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Capture do
     do: %{state | active_output: append(output, state, <<>>)}
 
   def recheck(state), do: state
+
+  def progress(%{active_output: %{capture: %PlayedAudio{} = buffer} = output} = state, ms, offset) do
+    if PlayoutClock.continuous?(output.playout_clock) do
+      PlayedAudio.delta(buffer, origin(output, state), ms, offset, now())
+    else
+      :unavailable
+    end
+  end
+
+  def progress(_, _, _), do: :unavailable
 
   def played(
         %{

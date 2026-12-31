@@ -147,8 +147,14 @@ defmodule Vxpipe.CallEngine.ModelCatalog do
     end
   end
 
-  defp agent_transcription(model, %{capability: :stt} = offer, adapter),
-    do: Map.put(model, :supports_agent_transcription, ClipRecognition.eligible?(offer, adapter))
+  defp agent_transcription(model, %{capability: :stt} = offer, adapter) do
+    eligible = ClipRecognition.eligible?(offer, adapter)
+    model = Map.put(model, :supports_agent_transcription, eligible)
+
+    if eligible and ClipRecognition.streaming?(offer),
+      do: Map.put(model, :supports_streaming_agent_transcription, true),
+      else: model
+  end
 
   defp agent_transcription(model, _, _), do: model
 

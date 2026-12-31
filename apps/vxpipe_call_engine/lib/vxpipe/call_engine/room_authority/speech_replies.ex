@@ -27,7 +27,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
     :replacement,
     pending: [],
     sequence: 0,
-    interrupted?: false
+    interrupted?: false,
+    recognition_gap?: false
   ]
 
   def committed(
@@ -264,7 +265,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
         text
       )
       when not is_nil(binding) do
-    settle(state, reply, LLMReply.recognized(reply.reducer, ref, text))
+    # A streaming recognizer can fail while the LLM is still speaking.
+    # A gap is terminal for STT only. Keep the speaker open until playout.
+    if is_nil(text) and is_nil(reply.reducer.played) do
+      %{state | speech_reply: %{reply | recognition_gap?: true}}
+    else
+      settle(state, reply, LLMReply.recognized(reply.reducer, ref, text))
+    end
   end
 
   def recognized(state, _, _, _), do: state
@@ -292,8 +299,18 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
         pid,
         ref,
         ms
-      ),
-      do: settle(state, reply, LLMReply.played(reply.reducer, ref, ms))
+      ) do
+    result = LLMReply.played(reply.reducer, ref, ms)
+    no_text? = reply.recognition_gap? or state.speech_to_speech_runtime.agent_transcript_disabled?
+
+    case result do
+      {:ok, reducer, :waiting} when no_text? ->
+        settle(state, reply, LLMReply.recognized(reducer, ref, nil))
+
+      _ ->
+        settle(state, reply, result)
+    end
+  end
 
   def played(state, _, _, _), do: state
 

@@ -341,7 +341,7 @@
   },
   {
     "provider": "mistral", "capability": "stt", "model": "voxtral-mini-transcribe-realtime-3-0", "default": true,
-    "supports_agent_transcription": false,
+    "supports_agent_transcription": true, "supports_streaming_agent_transcription": true,
     "hints": ["fr"],
     "name": "Voxtral Mini Transcribe Realtime 3 (preview)", "options": {},
     "session": "Vxpipe.Providers.Mistral.STTSession", "omitted": "voxtral-mini-transcribe-realtime-3-0",
@@ -485,6 +485,17 @@
     "usage": {"provider": "sarvam", "model": "bulbul:v4-flash", "provenance": "locally_measured"},
     "sample_rate": 16000, "readiness": "initialized", "endpointing": "none",
     "turn_control": [], "requires_llm": false
+  },
+  {
+    "provider": "smallest_ai", "capability": "sts", "model": "hydra-v1.1", "default": true,
+    "hints": [],
+    "name": "Hydra v1.1", "options": {"voice": "zoe"},
+    "session": "Vxpipe.Providers.SmallestAI.HydraSession", "omitted": "hydra-v1.1",
+    "integration_id": "f6913bcb0a6d7a5068d5921eb6328761d23249d59a73bac2eb5a56e93c83d0ce",
+    "settings": {"model": "hydra-v1.1", "voice": "zoe", "turn_control": "provider"},
+    "usage": {"provider": "smallest_ai", "model": "hydra-v1.1", "provenance": "locally_measured"},
+    "sample_rate": 16000, "readiness": "provider_acknowledged", "endpointing": "provider_semantic",
+    "turn_control": ["provider"], "requires_input_stt": true, "requires_output_stt": true, "requires_llm": false
   },
   {
     "provider": "soniox", "capability": "stt", "model": "stt-rt-v6", "default": true,

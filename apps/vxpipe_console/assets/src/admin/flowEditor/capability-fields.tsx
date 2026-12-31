@@ -302,5 +302,5 @@ export function CapabilityFieldsView({ path, issues, disabled, provider, provide
 
 function UnavailableVoice({ hasVoice }: { hasVoice: boolean }) {
   const label = hasVoice ? "Voice name unavailable" : "Choose a voice";
-  return <Button variant="outline" disabled aria-label={`Voice: ${label}`}>{label}</Button>;
+  return <Button variant="field" disabled aria-label={`Voice: ${label}`}>{label}</Button>;
 }

@@ -142,7 +142,7 @@ export function DataRequestEditorView({ draft, stale, validUrl, onClose, submit,
       <p id="success-scope" className={hint}>Search only includes boolean fields in variable sections this agent can access.</p>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button type="button" variant="outline" role="combobox" aria-expanded={open} aria-labelledby="success-label"
+          <Button type="button" variant="field" role="combobox" aria-expanded={open} aria-labelledby="success-label"
             aria-describedby="success-scope" aria-required="true" className="w-full justify-between font-normal">
             <span className="truncate">{draft.field || "Choose a boolean variable"}</span><ChevronsUpDown className="size-4" />
           </Button>

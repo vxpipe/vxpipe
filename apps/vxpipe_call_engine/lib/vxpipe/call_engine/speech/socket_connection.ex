@@ -10,6 +10,22 @@ defmodule Vxpipe.CallEngine.Speech.SocketConnection do
   # Headers are used only for the upgrade request. Neither successful state nor errors
   # retain the request options, URL or provider response details.
   def open(connection, options) do
+    case upgrade_connection(connection, options) do
+      {:error, :authentication_rejected} -> {:error, :connection_unavailable}
+      result -> result
+    end
+  end
+
+  @doc "Check only HTTP upgrade authentication, without sending model configuration."
+  def check_credentials(connection, timeout) do
+    case upgrade_connection(connection, connect_timeout: timeout, receive_timeout: timeout) do
+      {:ok, socket, _frames} -> close(socket)
+      {:error, :authentication_rejected} -> {:error, :provider_credential_rejected}
+      _ -> {:error, :provider_validation_unavailable}
+    end
+  end
+
+  defp upgrade_connection(connection, options) do
     connect_timeout = Keyword.get(options, :connect_timeout, 10_000)
     receive_timeout = Keyword.get(options, :receive_timeout, 60_000)
 
@@ -96,6 +112,11 @@ defmodule Vxpipe.CallEngine.Speech.SocketConnection do
 
   defp finish_upgrade(conn, ref, [], response, deadline),
     do: await_upgrade(conn, ref, response, deadline)
+
+  defp finish_upgrade(conn, ref, [{:status, ref, code} | _], _, _) when code in [401, 403] do
+    _ = Mint.HTTP.close(conn)
+    {:error, :authentication_rejected}
+  end
 
   defp finish_upgrade(conn, ref, [{:status, ref, status} | rest], response, deadline),
     do: finish_upgrade(conn, ref, rest, %{response | status: status}, deadline)

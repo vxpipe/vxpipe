@@ -5,6 +5,25 @@ defmodule Vxpipe.CallEngine.Flow.TranscriptRequirements do
 
   defstruct caller: :none, required_by: [], outputs: %{}, unresolved: []
 
+  # A model's lack of native text is independent of the operator's decision
+  # to transcribe. Pin an explicit absence so replay cannot lose a binding.
+  def resolve(agents, caller_selection, participants) do
+    requirements = resolve(agents, caller_selection)
+
+    outputs =
+      Map.new(requirements.outputs, fn {key, source} ->
+        participant = Map.fetch!(participants, key)
+
+        enabled =
+          participant.capabilities.speech_to_text != nil or
+            Map.get(participant, :inherit_speech_to_text, false)
+
+        {key, if(source == :agent_stt and not enabled, do: :none, else: source)}
+      end)
+
+    %{requirements | outputs: outputs}
+  end
+
   def resolve(agents, caller_selection) do
     requirements = agents |> Enum.sort() |> Enum.reduce(%__MODULE__{}, &agent/2)
 
@@ -42,6 +61,16 @@ defmodule Vxpipe.CallEngine.Flow.TranscriptRequirements do
   end
 
   def requires_output?(_), do: false
+
+  def opening_allowed?(_, :fixed), do: false
+  def opening_allowed?(_, :wait_for_input), do: true
+
+  def opening_allowed?(%{provider: provider, model: id}, _) do
+    case Offerings.for_selection(:sts, provider, id) do
+      {:ok, offer} -> not Map.get(offer.protocol.speech_protocol(), :wait_for_input_only?, false)
+      _ -> false
+    end
+  end
 
   defp agent({key, :llm, _}, requirements), do: require_input(requirements, key, :llm_tts)
 

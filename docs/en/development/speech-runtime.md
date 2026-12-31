@@ -209,20 +209,24 @@ The provider declares whether an explicit final or the generation boundary
 settles the transcript. Partial text stays pending until that boundary,
 even after audio has drained.
 
-For a speech session without native output text, select a separate
-[speech-to-text model for finite clips](speech-to-text-integration-checklist.md#recognize-a-finite-clip)
-on the [agent](../usage/flows/telephony-and-models.md#agent-transcripts).
-All currently installed public speech-to-speech models supply agent text.
-Use a private audio-only fixture to exercise the separate path. The room
-validates the speech-to-text model before accepting media and starts a
-session only when an authorized recipient, saved transcript or conversation
-history needs the words. A silent output needs no job.
+Smallest.ai Hydra provides no native text. The caller needs a recognizer.
+On the [agent](../usage/flows/telephony-and-models.md#agent-transcripts),
+leave **Speech to text** unconfigured to omit agent transcripts or select a
+compatible streaming model. Inheritance copies the caller’s selection into
+a separate recognition session without VAD. Hydra determines turns and cuts.
+The room validates enabled selections before accepting media and starts
+recognition only when an authorized recipient, saved transcript or conversation
+history needs the words.
 
-Independent recognition leaves the slot free for the next reply. The limit
-is two pending jobs per room. Recognition has five seconds for each output,
-including time spent waiting for a worker. Retries share that deadline.
-If two jobs are pending, a third output can play but its transcript
-is marked unavailable with reason `capacity`.
+Independent recognition leaves the playback slot free for the next reply.
+Two workers can run concurrently. A third streamed reply can wait for a worker.
+For [buffered clips](speech-to-text-integration-checklist.md#recognize-a-finite-clip)
+the limit is two pending replies with five seconds each including queue time.
+Beyond these bounds the room records a capacity gap and keeps playing.
+
+Upgrade the database and all call workers before publishing these settings.
+Earlier readers lack the disabled source and explicit inheritance options.
+The database guard prevents old writers from dropping pinned transcript sources.
 
 For interrupted speech, use the local receipt for the same listener and
 output. If an interruption races a completed 20 ms packet, the packet still
@@ -236,6 +240,15 @@ resampler tail only if it played. Discard clips with missing frames, an
 unknown receipt, a restarted playback clock or changed permissions. This
 measures local playback. It cannot confirm what a person heard over the
 network.
+
+For a streaming recognizer, a cumulative sink acknowledgement releases
+only newly played samples to one supervised session per reply. A speech
+model can finish generating while playback continues. Finish recognition
+on the final playback receipt or an interruption. Only a matching terminal
+and the exact accepted sample count can publish text. Capture is bounded
+to 30 seconds of audio within a 35-second deadline, with at most five
+seconds left to settle after playback. With agent text disabled there is
+no capture, recognition charge or gap event.
 
 The room settles results in spoken order. For example, a second answer
 can finish recognition first. The next model request waits for the earlier

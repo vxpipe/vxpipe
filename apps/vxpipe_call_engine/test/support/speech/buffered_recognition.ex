@@ -19,7 +19,8 @@ defmodule Vxpipe.CallEngine.Speech.BufferedRecognition do
   def offerings,
     do:
       Offering.direct(:stt, :google, __MODULE__, [
-        Offering.entry(@id, Models.SonioxSTT, :v6, true)
+        Offering.entry(@id, Models.SonioxSTT, :v6, true),
+        Offering.entry("test-streamed", Models.SonioxSTT, :v6, false)
       ])
 
   def speech_protocol do
@@ -33,7 +34,13 @@ defmodule Vxpipe.CallEngine.Speech.BufferedRecognition do
       max_hints: :all,
       vad: true,
       buffered_input?: true,
-      boundary: {:direct, :google, __MODULE__, [{@id, @id, Models.SonioxSTT, :v6}]},
+      streaming_agent_models: ["test-streamed"],
+      boundary:
+        {:direct, :google, __MODULE__,
+         [
+           {@id, @id, Models.SonioxSTT, :v6},
+           {"test-streamed", "test-streamed", Models.SonioxSTT, :v6}
+         ]},
       provenance: :locally_measured,
       readiness: :initialized,
       endpointing: :provider_semantic
@@ -47,7 +54,7 @@ defmodule Vxpipe.CallEngine.Speech.BufferedRecognition do
 
     with true <- is_binary(key),
          {:ok, _} <- configure(public) do
-      {:ok, %__MODULE__{model: @id, public: public, api_key: key}}
+      {:ok, %__MODULE__{model: Keyword.get(public, :model, @id), public: public, api_key: key}}
     end
   end
 

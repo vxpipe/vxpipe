@@ -13,6 +13,7 @@ This keeps native logos available from nested tenant pages as well as root pages
 | --- | --- | --- | --- |
 | Deepgram | [https://deepgram.com/](https://deepgram.com/) | [deepgram.ico](deepgram.ico) | [ICO, largest frame 64 × 64](https://deepgram.com/favicon.ico?93834efdfdd5438d) |
 | Rime | [https://www.rime.ai/](https://www.rime.ai/) | [rime.png](rime.png) | [PNG, 512 × 512](https://cdn.prod.website-files.com/6a4d70b04f64b0fe572eff71/6a554ed17f2b9d0f80597943_rime_LinkedIn_profile.png) |
+| Smallest.ai | [Smallest.ai](https://smallest.ai/) | [smallest-ai.svg](smallest-ai.svg) | [SVG](https://smallest.ai/icon.svg?icon.214t-5p3e-2cf.svg) |
 | AssemblyAI | [AssemblyAI](https://www.assemblyai.com/) | [assemblyai.ico](assemblyai.ico) | [ICO, 64 × 64](https://www.assemblyai.com/favicon.ico) |
 | Cartesia | [https://www.cartesia.ai/](https://www.cartesia.ai/) | [cartesia.svg](cartesia.svg) | [SVG](https://www.cartesia.ai/favicon.svg) |
 | Fish Audio | [Fish Audio](https://fish.audio/) | [fish-audio.png](fish-audio.png) | [PNG, 180 × 180, apple-touch icon](https://fish.audio/apple-touch-icon.png) |

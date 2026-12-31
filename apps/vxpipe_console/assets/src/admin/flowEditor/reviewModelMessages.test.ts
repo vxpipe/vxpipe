@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { reviewDocument } from "./reviewDocument";
 import { reviewReport } from "./reviewReport";
 
-const caller = "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text.";
+const caller = "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech to text.";
 
 test("saved caller errors use current names while preserving server-only reasons", () => {
   const { source } = reviewDocument("missing");

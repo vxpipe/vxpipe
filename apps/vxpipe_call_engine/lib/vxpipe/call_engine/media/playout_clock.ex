@@ -10,10 +10,32 @@ defmodule Vxpipe.CallEngine.Media.PlayoutClock do
 
   @type t :: %__MODULE__{accepted: reference(), position: pos_integer()}
   @enforce_keys [:accepted, :position]
-  defstruct @enforce_keys
+  defstruct @enforce_keys ++ [observer: nil]
 
-  def new, do: %__MODULE__{accepted: :atomics.new(1, signed: true), position: 1}
+  def new(observer \\ nil),
+    do: %__MODULE__{accepted: :atomics.new(2, signed: true), position: 1, observer: observer}
+
   def next(%__MODULE__{} = clock), do: %{clock | position: clock.position + 1}
+
+  # The sink owns both counters. Admission and paced playback are distinct.
+  # Each acknowledged packet is exactly 20 ms, even while input is open.
+  def confirm(nil, _ms), do: :ok
+
+  def confirm(%__MODULE__{accepted: counter, observer: observer}, ms) do
+    prior = :atomics.get(counter, 2)
+    if ms < prior, do: :atomics.put(counter, 1, -1)
+    :atomics.put(counter, 2, ms)
+
+    if observer && prior != ms do
+      send(observer, {:vxpipe_sts_played, counter})
+    end
+
+    :ok
+  end
+
+  def confirmed_ms(%__MODULE__{accepted: counter} = clock) do
+    if continuous?(clock), do: :atomics.get(counter, 2), else: :unavailable
+  end
 
   def accept(nil, _starting?), do: :ok
 

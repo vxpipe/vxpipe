@@ -140,7 +140,11 @@ adapter.
   audibility separately for every provider.
   [Transcript settlement](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/capability/sts_transcript_settlement_test.exs)
 - **Audio-only output.** Run the [selection matrix](../../../apps/vxpipe_call_engine/test/vxpipe/call_engine/flow/transcript_selection_test.exs)
-  with and without separate caller and agent speech-to-text. Save a private
+  with and without separate caller and agent speech-to-text. Check disabled,
+  explicitly inherited and independent agent choices. For Hydra, test the
+  [opt-in hosted exchange](../../../apps/vxpipe_call_engine/test/integration/smallest_ai_hydra_test.exs)
+  with `bin/livetests run --only live_smallest_ai apps/vxpipe_call_engine/test/integration/smallest_ai_hydra_test.exs`.
+  This uses paid audio and needs `SMALLEST_API_KEY`. Save a private
   fixture with an explicit [model for finite clips](speech-to-text-integration-checklist.md#recognize-a-finite-clip)
   on the agent. Dial the saved Flow, then publish and reopen it. Check the
   pinned model after a transfer and after switching to native transcripts.

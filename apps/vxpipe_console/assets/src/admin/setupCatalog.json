@@ -30,6 +30,13 @@
       "sampleCapabilities": ["stt", "tts"]
     },
     {
+      "id": "smallest_ai",
+      "name": "Smallest.ai",
+      "description": "Use Hydra for real-time speech conversations.",
+      "capabilities": ["s2s"],
+      "sampleCapabilities": []
+    },
+    {
       "id": "sarvam",
       "name": "Sarvam",
       "description": "Transcribe speech with Saaras and generate voice replies with Bulbul.",

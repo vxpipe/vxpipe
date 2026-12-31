@@ -28,7 +28,7 @@ export function VoiceFieldView({
   const { ref, errors } = useIssueField(path, issues);
   return <div ref={ref} tabIndex={-1} data-field-path={JSON.stringify(path)} className="space-y-1.5 outline-none">
     <Label htmlFor={id} className="text-xs text-muted-foreground">Voice</Label>
-    <Button id={id} variant="outline" className="h-auto min-h-10 w-full justify-start gap-3 py-2 text-left" disabled={disabled}
+    <Button id={id} variant="field" className="h-auto min-h-10 w-full justify-start gap-3 py-2 text-left" disabled={disabled}
       aria-label={`Voice: ${name}`} aria-haspopup="dialog" aria-invalid={errors.length > 0} aria-describedby={errors.length ? `${id}-errors` : undefined} onClick={event => setTrigger(event.currentTarget)}>
       <AudioLines className="size-4 shrink-0 text-muted-foreground" />
       {loading ? <span aria-hidden="true" className="min-w-0 flex-1 space-y-1.5"><Skeleton className="h-4 w-32 max-w-full" /><Skeleton className="h-3 w-20 max-w-full" /></span>

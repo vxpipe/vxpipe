@@ -70,7 +70,7 @@ test("call model defaults show all six controls in order with an editable STT", 
     expect(region).toHaveClass("border");
   }
   expect(screen.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual([
-    "Text-to-Speech (TTS)", "LLM", "Speech-to-Speech (STS)", "Speech-to-Text (STT)", "Decisions",
+    "Text-to-Speech (TTS)", "LLM", "Speech-to-Speech (STS)", "Speech to text", "Decisions",
   ]);
   expect(screen.queryByText("Output speech to text")).not.toBeInTheDocument();
   expect(JSON.parse(screen.getByTestId("source").textContent!)).toEqual(initial.source);

@@ -1,11 +1,10 @@
 defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
   @moduledoc """
-  Playback settlement for native STS transcripts.
+  Playback settlement for speech-to-speech replies.
 
   The capability sends ordered sink requests without blocking on frame delivery.
-  The channel retains its single audio credit until delivery settles. Agent
-  text always comes from the provider's native transcript events; there is no
-  agent-output recognizer.
+  The channel retains its single audio credit until delivery settles. Agent text
+  comes from native events or optional recognition of confirmed playback.
   """
 
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{
@@ -193,11 +192,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
     end
   end
 
-  defp output_text_ready?(_output, %{agent_transcription: binding}) when not is_nil(binding),
+  defp output_text_ready?(_output, %{descriptor: %{output_transcript?: false}}),
     do: true
 
   defp output_text_ready?(output, state),
     do: Opening.audio_only?(state) or OutputTranscript.ready?(output)
+
+  defp publish_agent_transcript(_, _, %{agent_transcript_disabled?: true} = state), do: state
 
   defp publish_agent_transcript(output, ms, %{agent_transcription: binding} = state)
        when not is_nil(binding),
@@ -338,7 +339,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Output do
     %{state | active_output: %{state.active_output | text_deadline: nil}}
   end
 
-  defp interrupted_prefix(_, _, %{agent_transcription: binding}) when not is_nil(binding),
+  defp interrupted_prefix(_, _, %{descriptor: %{output_transcript?: false}}),
     do: :no_prefix
 
   defp interrupted_prefix(_, ms, _) when ms in [0, :unknown], do: :no_prefix

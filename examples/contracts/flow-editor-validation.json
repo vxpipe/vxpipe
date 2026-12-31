@@ -180,20 +180,20 @@
   },
   "cases": [
     {
-      "name": "audio-only model needs caller and agent speech-to-text",
+      "name": "audio-only model needs caller speech-to-text with optional agent recognition",
       "base": "transcripts",
       "changes": [],
       "expected_path": null,
-      "expected_issues": [{"code": "missing_model_selection", "path": ["defaults", "capabilities", "speech_to_text"]}, {"code": "missing_model_selection", "path": ["participants", "assistant", "capabilities", "speech_to_text"]}]
+      "expected_issues": [{"code": "missing_model_selection", "path": ["defaults", "capabilities", "speech_to_text"]}]
     },
     {
-      "name": "agent cannot borrow caller speech recognition",
+      "name": "agent transcription defaults to off when caller recognition is available",
       "base": "transcripts",
       "changes": [
         {"path": ["defaults", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse"}}
       ],
       "expected_path": null,
-      "expected_issues": [{"code": "missing_model_selection", "path": ["participants", "assistant", "capabilities", "speech_to_text"]}]
+      "expected_issues": []
     },
     {
       "name": "caller cannot borrow agent speech recognition",
@@ -224,13 +224,13 @@
       "expected_issues": [{"code": "missing_model_selection", "path": ["defaults", "capabilities", "speech_to_text"]}]
     },
     {
-      "name": "native caller words still require missing agent recognition",
+      "name": "native caller words do not require agent recognition",
       "base": "transcripts",
       "changes": [
         {"path": ["defaults", "capabilities", "speech_to_speech"], "value": {"provider": "google", "model": "test-input-only"}}
       ],
       "expected_path": null,
-      "expected_issues": [{"code": "missing_model_selection", "path": ["participants", "assistant", "capabilities", "speech_to_text"]}]
+      "expected_issues": []
     },
     {
       "name": "agent override activates only agent speech-to-text",

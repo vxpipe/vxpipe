@@ -6,7 +6,7 @@ import type { FlowSource, SourceIssue } from "./types";
 
 const list = new Intl.ListFormat("en-US");
 const callerPath = ["defaults", "capabilities", "speech_to_text"];
-const callerReason = "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text.";
+const callerReason = "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech to text.";
 
 function entryName(source: FlowSource) {
   const { key } = callerSelection(source);
@@ -59,7 +59,7 @@ export function missingModelMessage(source: FlowSource, catalog: ModelCatalog, i
   if (issue.code !== "missing_model_selection") return;
   const { reason, path } = issue;
   if (path.length === callerPath.length && callerPath.every((part, i) => path[i] === part)) {
-    const guidance = "Choose a model in Call settings → Models → Speech-to-Text.";
+    const guidance = "Choose a model in Call settings → Models → Speech to text.";
     return {
       title: "Speech-to-text model is required for " + entryName(source),
       detail: reason === callerReason

@@ -148,6 +148,7 @@ defmodule Vxpipe.Providers.RegistryTest do
              "openai" => [:credential, :credential_validation, :decisions, :llm, :sts],
              "rime" => [:credential, :credential_validation, :tts],
              "soniox" => [:credential, :credential_validation, :stt, :tts],
+             "smallest_ai" => [:credential, :credential_validation, :sts],
              "telnyx" => [:credential, :credential_validation, :telephony],
              "twilio" => [:credential, :credential_validation, :telephony],
              "zenmux" => [:credential, :credential_validation, :llm, :tts]
@@ -159,6 +160,7 @@ defmodule Vxpipe.Providers.RegistryTest do
           "assemblyai",
           "cartesia",
           "fish_audio",
+          "smallest_ai",
           "elevenlabs",
           "deepgram",
           "google",
@@ -183,6 +185,7 @@ defmodule Vxpipe.Providers.RegistryTest do
           "assemblyai",
           "cartesia",
           "fish_audio",
+          "smallest_ai",
           "elevenlabs",
           "deepgram",
           "google",

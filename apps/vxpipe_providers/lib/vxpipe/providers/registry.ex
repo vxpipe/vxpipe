@@ -21,6 +21,7 @@ defmodule Vxpipe.Providers.Registry do
     openai: Vxpipe.Providers.OpenAI,
     rime: Vxpipe.Providers.Rime,
     soniox: Vxpipe.Providers.Soniox,
+    smallest_ai: Vxpipe.Providers.SmallestAI,
     telnyx: Vxpipe.Providers.Telnyx,
     twilio: Vxpipe.Providers.Twilio,
     zenmux: Vxpipe.Providers.Zenmux

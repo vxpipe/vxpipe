@@ -35,6 +35,20 @@ defmodule Vxpipe.Gateway.Media.AudioOutputTest do
     end
   end
 
+  test "a tracked listener confirms the first packet while generation is still open" do
+    clock = PlayoutClock.new()
+    {output, connection} = start_paced_output(maximum_frames: 4)
+    assert_receive {:test_audio_output_pipeline_started, id, _pipeline, ^output}
+    send(output, {:vxpipe_audio_output_pipeline_ready, id})
+    audio = %{frame(:binary.copy(<<1, 0>>, 960), connection) | playout_clock: clock}
+    assert :ok = OutputSink.push(output, audio)
+    assert_receive {:test_audio_output_pipeline_push, ^id, %PlaybackFrame{timestamp: 0}}
+    assert PlayoutClock.confirmed_ms(clock) == 0
+    acknowledge_frame(output, id, 0)
+    assert PlayoutClock.confirmed_ms(clock) == 20
+    assert {:ok, 20} = OutputSink.interrupt(output, audio.correlation_id, self())
+  end
+
   test "a matching interruption preserves the clock for a confirmed zero" do
     clock = PlayoutClock.new()
     {output, connection} = start_output(maximum_frames: 4)

@@ -18,6 +18,7 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
   defstruct @enforce_keys ++
               [
                 reply_source: :provider,
+                agent_transcript_disabled?: false,
                 agent_transcription: nil,
                 guardrails: nil,
                 tool_registry: nil,
@@ -32,6 +33,7 @@ defmodule Vxpipe.CallEngine.SpeechToSpeechRuntime do
           participant_id: String.t(),
           activation_id: String.t() | nil,
           reply_source: :provider | :agent,
+          agent_transcript_disabled?: boolean(),
           agent_transcription: nil | map(),
           guardrails: nil | keyword(),
           tool_registry: nil | Vxpipe.AgentRuntime.ToolRegistry.t(),

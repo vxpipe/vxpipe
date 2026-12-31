@@ -36,6 +36,7 @@ defmodule Vxpipe.CallEngine.Flow.Participant do
     :prompt_mentions,
     :first_message,
     :model_type,
+    :inherit_speech_to_text,
     :capabilities,
     :opening,
     :while_present,
@@ -64,6 +65,7 @@ defmodule Vxpipe.CallEngine.Flow.Participant do
     :prompt_mentions,
     :first_message,
     :model_type,
+    :inherit_speech_to_text,
     :capabilities,
     :while_present,
     :tools,
@@ -98,6 +100,7 @@ defmodule Vxpipe.CallEngine.Flow.Participant do
                 name: nil,
                 prompt_mentions: [],
                 model_type: nil,
+                inherit_speech_to_text: false,
                 guardrails: %Guardrails{},
                 opening: nil
               ]
@@ -110,6 +113,7 @@ defmodule Vxpipe.CallEngine.Flow.Participant do
           name: nil | String.t(),
           prompt_mentions: [map()],
           model_type: nil | :llm | :speech_to_speech,
+          inherit_speech_to_text: boolean(),
           description: nil | String.t(),
           connection: nil | ConnectionIntent.t(),
           transfer_notice: nil | String.t(),
@@ -164,6 +168,7 @@ defmodule Vxpipe.CallEngine.Flow.Participant do
          {:ok, description} <- optional_description(input, code, message, path),
          {:ok, capabilities} <-
            Capabilities.new(Map.get(input, :capabilities, %{}), path ++ ["capabilities"]),
+         :ok <- validate_inheritance(input, capabilities, code, message, path),
          :ok <- validate_entry_capabilities(kind, capabilities, code, message, path),
          {:ok, model_type} <- model_type(input, code, message, path),
          {:ok, while_present} <-
@@ -182,6 +187,7 @@ defmodule Vxpipe.CallEngine.Flow.Participant do
            keypad_actions: actions,
            name: name,
            model_type: model_type,
+           inherit_speech_to_text: Map.get(input, :inherit_speech_to_text, false),
            description: description,
            capabilities: capabilities,
            while_present: while_present
@@ -258,6 +264,24 @@ defmodule Vxpipe.CallEngine.Flow.Participant do
           message,
           path ++ [Atom.to_string(field)],
           "is not supported for this participant type"
+        )
+    end
+  end
+
+  defp validate_inheritance(input, capabilities, code, message, path) do
+    case Map.get(input, :inherit_speech_to_text, false) do
+      false ->
+        :ok
+
+      true when is_nil(capabilities.speech_to_text) ->
+        :ok
+
+      _ ->
+        FlowValidation.invalid(
+          code,
+          message,
+          path ++ ["inherit_speech_to_text"],
+          "must be a boolean and cannot enable inheritance with an explicit recognizer"
         )
     end
   end

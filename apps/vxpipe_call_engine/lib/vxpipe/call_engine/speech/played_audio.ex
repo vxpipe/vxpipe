@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Speech.PlayedAudio do
   @moduledoc """
   Bounded, unmixed mono PCM for a single authorized output and listener.
 
-  Keep the original playout rate. Only a terminal local receipt can select
+  Keep the original playout rate. Only a matching local receipt can select
   the prefix for recognition. Neither queuing nor remote hearing is measured.
   """
   @enforce_keys [:origin, :rate, :deadline]
@@ -33,6 +33,17 @@ defmodule Vxpipe.CallEngine.Speech.PlayedAudio do
 
   @doc false
   def fits?(size, rate), do: size <= @max_bytes and size <= 2 * rate * @max_seconds
+
+  def delta(%__MODULE__{origin: origin, deadline: deadline} = buffer, origin, ms, offset, now)
+      when is_integer(ms) and ms > 0 and now < deadline do
+    size = prefix_bytes(byte_size(buffer.pcm), buffer.rate, ms)
+
+    if size >= offset and size > 0,
+      do: {:ok, :binary.copy(binary_part(buffer.pcm, offset, size - offset))},
+      else: :unavailable
+  end
+
+  def delta(_, _, _, _, _), do: :unavailable
 
   def played(nil, _, _, _), do: nil
 

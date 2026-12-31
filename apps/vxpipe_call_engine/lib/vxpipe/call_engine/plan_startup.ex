@@ -547,6 +547,8 @@ defmodule Vxpipe.CallEngine.PlanStartup do
           {:ok,
            %SpeechToSpeechRuntime{
              agent_transcription: agent_transcription,
+             agent_transcript_disabled?:
+               AgentTranscription.purpose(plan, participant.flow_key) == :none,
              reply_source: Vxpipe.CallEngine.Speech.ResponsePath.reply_source(activation),
              call_id: plan.call_id,
              participant_id: participant.participant_id,

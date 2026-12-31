@@ -56,7 +56,7 @@ export function TransferToolEditorView({ editing, eligible, selected, onToggle, 
       <section className="space-y-2">
         <h3 className="text-sm font-medium">Allowed destinations</h3>
         <Popover open={open} onOpenChange={visible => { setOpen(visible); setQuery(""); }}>
-          <div className="relative flex min-h-10 items-center rounded-md border border-control-border bg-background focus-within:ring-2 focus-within:ring-ring">
+          <div className="relative flex min-h-10 items-center rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring">
             <div className="flex min-w-0 flex-wrap gap-1 py-1.5 pl-2">
               {selected.map(({ key, name }) => <Badge key={key} variant="outline" className="max-w-full bg-control pr-0.5"><span className="truncate">{name}</span>
                 <Button variant="ghost" size="icon-sm" className="size-6" aria-label={`Remove destination ${name}`} onClick={() => toggle(key)}><X className="size-3" /></Button>

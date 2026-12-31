@@ -88,7 +88,7 @@ export function ConversationLanguagesView({ selected, issues, readOnly, onChoose
       </Tooltip></TooltipProvider>
     </div>
     <Popover open={open} onOpenChange={next => { setOpen(next); setQuery(""); }}>
-      <div className="relative flex min-h-10 items-center rounded-md border border-control-border bg-background dark:bg-black focus-within:ring-2 focus-within:ring-ring">
+      <div className="relative flex min-h-10 items-center rounded-md border border-input bg-background dark:bg-black focus-within:ring-2 focus-within:ring-ring">
         <PopoverTrigger asChild><Button disabled={readOnly} id={id} role="combobox" variant="ghost" aria-expanded={open}
           aria-label="Conversation languages" className="absolute inset-0 h-full w-full justify-end pr-3 hover:bg-transparent dark:hover:bg-transparent">
           <ChevronsUpDown className="size-4 text-muted-foreground" />

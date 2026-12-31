@@ -577,7 +577,9 @@ defmodule Vxpipe.Gateway.WebRTC.AudioEgress do
   defp maybe_notify_started(state), do: state
 
   defp advance_playout(%{current: %{started: true} = current} = state) do
-    %{state | current: %{current | played_packets: current.played_packets + 1}}
+    played = current.played_packets + 1
+    PlayoutClock.confirm(current.playout_clock, played * @frame_duration_ms)
+    %{state | current: %{current | played_packets: played}}
   end
 
   defp advance_playout(state), do: state

@@ -27,6 +27,14 @@ export function setCapability(document: SourceDocument, key: string | null, kind
   });
 }
 
+export function setAgentTranscript(document: SourceDocument, key: string, choice?: CapabilitySelection | "inherit"): SourceDocument {
+  const updated = setCapability(document, key, "speech_to_text", choice === "inherit" ? undefined : choice);
+  const target = agent(updated.source, key);
+  if (choice === "inherit") target.inherit_speech_to_text = true;
+  else delete target.inherit_speech_to_text;
+  return updated;
+}
+
 export function setFirstMessage(document: SourceDocument, key: string, value: FirstMessage | undefined): SourceDocument {
   return editSource(document, (source) => {
     const target = agent(source, key);

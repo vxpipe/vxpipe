@@ -1,3 +1,4 @@
+import { hydraCatalog, hydraFixture } from "./hydraFixture";
 import { libraryPhones } from "./library-phones-fixture";
 import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
 import { useState } from "react";
@@ -161,5 +162,13 @@ export const AgentBackupReadOnly: Story = {
   args: { backup: "reception", initial: { ...editorFixture, readOnly: true }, theme: "light" },
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByRole("combobox", { name: "If unanswered" })).toBeDisabled();
+  },
+};
+
+export const Hydra: Story = {
+  args: { theme: "light", panel: "defaults", catalog: hydraCatalog, initial: hydraFixture() },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText(/each agent’s Models tab/)).toBeVisible();
   },
 };

@@ -17,7 +17,7 @@ export function ModelField({ models, value, loading, onChange, ...field }: Props
   const ordered = [...models].sort((a, b) => Number(b.default) - Number(a.default));
   if (loading) return <Field label="Model" {...field}>{control =>
     <span>
-      <Button {...control} type="button" variant="outline" role="combobox" disabled
+      <Button {...control} type="button" variant="field" role="combobox" disabled
         aria-label="Model" aria-busy="true" className="w-full min-w-0 justify-between font-normal">
         <Skeleton aria-hidden="true" className="h-4 w-32 max-w-full motion-reduce:animate-none" />
         <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
@@ -26,7 +26,7 @@ export function ModelField({ models, value, loading, onChange, ...field }: Props
     </span>}</Field>;
   return <Field label="Model" {...field}>{control =>
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild><Button {...control} type="button" variant="outline" role="combobox"
+      <PopoverTrigger asChild><Button {...control} type="button" variant="field" role="combobox"
         aria-label="Model" aria-expanded={open} className="w-full min-w-0 justify-between font-normal"
         onKeyDown={event => { if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); } }}>
         <span className="truncate">{selected?.name ?? (value ? value + " (saved)" : "Choose provider first")}</span>

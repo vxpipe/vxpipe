@@ -12,7 +12,7 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
   @type t :: %__MODULE__{
           entry_caller: String.t(),
           caller: :human_stt | :sts | :none,
-          outputs: %{String.t() => :sts | :agent_stt}
+          outputs: %{String.t() => :sts | :agent_stt | :none}
         }
 
   def new(entry, requirements) do
@@ -118,7 +118,7 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
 
   @doc false
   def inspection_pair(caller, output)
-      when caller in [:human_stt, :sts] and output in [:sts, :agent_stt],
+      when caller in [:human_stt, :sts] and output in [:sts, :agent_stt, :none],
       do: {caller, output}
 
   def inspection_pair(_, _), do: nil
@@ -144,7 +144,7 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
       for {key, %Participant{kind: :agent} = agent} <- participants,
           do: {key, agent.model_type, agent.capabilities.speech_to_speech}
 
-    TranscriptRequirements.resolve(agents, caller.capabilities.speech_to_text)
+    TranscriptRequirements.resolve(agents, caller.capabilities.speech_to_text, participants)
   end
 
   defp valid_identities?(participants) do
@@ -190,14 +190,27 @@ defmodule Vxpipe.CallEngine.ResolvedCallPlan.TranscriptSources do
 
   defp valid_binding?(_, _), do: false
 
-  defp valid_output?({key, %Participant{kind: :agent, capabilities: caps}}, outputs) do
-    case Map.get(outputs, key) do
-      :agent_stt ->
-        match?({:ok, _}, Vxpipe.CallEngine.Speech.ClipRecognition.describe(caps.speech_to_text))
+  defp valid_output?(
+         {key, %Participant{kind: :agent, capabilities: caps, first_message: mode}},
+         outputs
+       ) do
+    source = Map.get(outputs, key)
 
-      _ ->
-        is_nil(caps.speech_to_text)
-    end
+    (source not in [:agent_stt, :none] or
+       TranscriptRequirements.opening_allowed?(caps.speech_to_speech, mode)) and
+      case source do
+        :agent_stt ->
+          match?(
+            {:ok, _},
+            Vxpipe.CallEngine.Speech.ClipRecognition.describe(
+              caps.speech_to_text,
+              caps.speech_to_speech
+            )
+          )
+
+        _ ->
+          is_nil(caps.speech_to_text)
+      end
   end
 
   defp valid_output?(_, _), do: true

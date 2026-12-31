@@ -1,3 +1,4 @@
+import { agentSpeechModel } from "./validationPolicies";
 import type { CatalogCapability, ModelCatalog } from "../modelCatalog";
 import { type AgentModelMode, agentModelKinds, agentModelMode, selectedAgentModelMode, setAgentModelMode, speechRequiresLlm } from "./agent-models";
 import { agent } from "./edits";
@@ -15,15 +16,17 @@ export function AgentModelsPanel(props: InspectorProps & { participantKey: strin
   const defaults = document.source.defaults?.capabilities;
   const needsLlm = effective === "speech_to_speech" && speechRequiresLlm(props.catalog, stored.speech_to_speech ?? defaults?.speech_to_speech);
   const activeKinds: CatalogCapability[] = needsLlm ? ["speech_to_speech", "llm"] : agentModelKinds[effective];
+  const needsTranscription = agentSpeechModel(document.source, target, props.catalog)?.requires_output_stt;
+  const kinds = needsTranscription ? [...activeKinds, "speech_to_text" as const] : activeKinds;
   const inactiveKinds = (effective === "llm" ? agentModelKinds.speech_to_speech : agentModelKinds.llm)
     .filter((kind) => !activeKinds.includes(kind) && Object.hasOwn(stored, kind));
   const llmHint = stored.llm ? "Set for this agent."
     : defaults?.llm ? "Inherited from call settings."
     : "Required for replies. Choose a provider and model.";
   return <AgentModelsPanelView {...{ participantKey, issues, selected }} readOnly={document.readOnly}
-    hideModeHint={needsLlm}
+    hideModeHint={needsLlm || needsTranscription}
     onMode={mode => onChange(setAgentModelMode(document, participantKey, mode))}
-    active={<ParticipantCapabilities key={effective} {...props} kinds={activeKinds} llmHint={needsLlm ? llmHint : undefined} required />}
+    active={<ParticipantCapabilities key={effective} {...props} kinds={kinds} llmHint={needsLlm ? llmHint : undefined} required />}
     inactive={inactiveKinds.map(kind => ({ kind, field: <ParticipantCapabilities {...props} kinds={[kind]} required={false} /> }))}
     decisions={<DecisionsAgentField {...props} participantKey={participantKey} />} />;
 }

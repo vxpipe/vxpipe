@@ -52,3 +52,4 @@ export const FishAudioError: Story = { args: { ...FishAudio.args, fail: true } }
 
 export const StaleCatalog: Story = { args: { ...Rime.args, freshness: "stale" } };
 export const CatalogMiss: Story = { args: { ...Rime.args, freshness: "miss" } };
+export const Hydra: Story = { args: { provider: "smallest_ai", model: "hydra-v1.1", voice: "zoe", capability: "speech_to_speech", theme: "light" } };

@@ -19,7 +19,7 @@ export function VoiceFilterSelect({ id, label, options, multiple, value, onChang
   const selected = Array.isArray(value) ? value : value === undefined ? [] : [value];
   const names = options.filter(option => selected.includes(option.value)).map(option => option.label);
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><Button id={id} type="button" size="sm" variant="outline" role="combobox" aria-label={label} aria-expanded={open} className="w-full justify-between text-xs font-normal">
+    <PopoverTrigger asChild><Button id={id} type="button" size="sm" variant="field" role="combobox" aria-label={label} aria-expanded={open} className="w-full justify-between text-xs font-normal">
       <span className="truncate">{names.length ? names.join(", ") : "Any"}</span><ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
     </Button></PopoverTrigger>
     <PopoverContent align="start" aria-label={`${label} filter`} className="w-[var(--radix-popover-trigger-width)] min-w-48 p-0">

@@ -130,8 +130,11 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     assert_receive {:test_audio_output_finish, _, _}, 1_000
     assert :ok = TestAudioOutputSink.playback_progress(ctx.sink, 20, 20)
     assert :ok = TestAudioOutputSink.playback_completed(ctx.sink)
-    assert_receive {:allocated, stt, _}, 1_000
-    stt
+
+    if :sys.get_state(ctx.capability).clip_jobs do
+      assert_receive {:allocated, stt, _}, 1_000
+      stt
+    end
   end
 
   def complete(provider, text) do
@@ -166,7 +169,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     {turn, output}
   end
 
-  def ask(%{provider: provider, command: command} = ctx, sequence, text) do
+  def push_frame(%{command: command} = ctx, sequence, pcm) do
     frame = %CallEngine.Media.AudioFrame{
       tenant_id: command.tenant_id,
       room_id: command.room_id,
@@ -188,6 +191,16 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
                CallEngine.push_speech_to_speech_audio(ctx.attachment, frame)
              end)
 
+    if pcm do
+      assert :ok =
+               CallEngine.TestTransferConnection.run(command, fn ->
+                 CallEngine.push_audio(ctx.attachment, %{frame | payload: pcm})
+               end)
+    end
+  end
+
+  def ask(%{provider: provider} = ctx, sequence, text) do
+    push_frame(ctx, sequence, nil)
     assert_receive {:alternate_input, ^provider, context, _pcm}, 1_000
     turn = make_ref()
     assert :ok = GenServer.call(provider, {:emit, :speech_started, [turn_ref: turn]})
@@ -247,7 +260,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     }
 
     input =
-      if mode in [:agent, :tool] do
+      if mode in [:agent, :tool, :agent_disabled, :agent_streaming] do
         put_in(input, [:defaults, :capabilities], %{
           llm: %{provider: "fixture", model: "echo"},
           speech_to_speech: %{provider: "google", model: "test-assisted-input"}
@@ -294,6 +307,35 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
         input
       end
 
+    input =
+      if mode == :hydra do
+        put_in(input, [:defaults, :capabilities], %{
+          speech_to_speech: %{
+            provider: "smallest_ai",
+            model: "hydra-v1.1",
+            options: %{"voice" => "zoe"}
+          },
+          speech_to_text: %{provider: "morse_code", model: "morse"}
+        })
+      else
+        input
+      end
+
+    input =
+      if mode in [:streaming, :hydra, :agent_streaming],
+        do:
+          put_in(
+            input,
+            [:participants, "assistant", :capabilities, :speech_to_text, :model],
+            "test-streamed"
+          ),
+        else: input
+
+    input =
+      if mode in [:disabled, :agent_disabled],
+        do: put_in(input, [:participants, "assistant", :capabilities], %{}),
+        else: input
+
     assert {:ok, flow} = Flow.new(input, resource_id: "flow", revision: 1)
 
     assert {:ok, invocation} =
@@ -314,6 +356,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     sink = start_supervised!({TestAudioOutputSink, observer: self()})
 
     credentials = %{
+      {@tenant, "smallest_ai", "default"} => %{"api_key" => "local-hydra-test"},
       {@tenant, "google", "default"} => %{"api_key" => "guest-key"},
       {@tenant, "google", "output"} => %{"api_key" => "test-transcription"}
     }
@@ -347,10 +390,34 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     assert {:ok, attachment} =
              CallEngine.TestTransferConnection.attach(command, sink, input_track: track)
 
-    assert_receive {:tenant_credential_resolver_waiting, resolver}, 2_000
-    send(resolver, :resolve)
-    TestCallStartup.install_sts_fixture(authority, wire_options: [observer: self()])
-    assert_receive {:alternate_setup, provider, wire, _}, 2_000
+    unless mode in [:disabled, :agent_disabled] do
+      assert_receive {:tenant_credential_resolver_waiting, resolver}, 2_000
+      send(resolver, :resolve)
+    end
+
+    {provider, accept} =
+      if mode == :hydra do
+        TestCallStartup.install_sts_fixture(authority,
+          wire_module: CallEngine.TestHydraWire,
+          wire_options: [observer: self()]
+        )
+
+        assert_receive {:hydra_wire, wire}, 2_000
+        CallEngine.TestHydraWire.deliver(wire, %{type: "session.created"})
+
+        assert_receive {:hydra_sent, ^wire,
+                        %{"type" => "session.configure", "session" => settings}},
+                       2_000
+
+        {wire,
+         fn ->
+           CallEngine.TestHydraWire.deliver(wire, %{type: "session.configured", session: settings})
+         end}
+      else
+        TestCallStartup.install_sts_fixture(authority, wire_options: [observer: self()])
+        assert_receive {:alternate_setup, provider, wire, _}, 2_000
+        {provider, fn -> send(provider, {:accepted, wire}) end}
+      end
 
     capability =
       ParticipantCapabilitySupervisor.whereis_speech_to_speech(
@@ -365,7 +432,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
 
     _ = DynamicSupervisor.count_children(ParticipantSupervisor.capabilities(participant))
 
-    before_ready.(capability, fn -> send(provider, {:accepted, wire}) end)
+    before_ready.(capability, accept)
     TestCallStartup.await_ready(plan.room_id, sink)
     TestCallStartup.await_open(plan)
 

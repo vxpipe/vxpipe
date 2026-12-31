@@ -6,6 +6,25 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognitionTest do
   alias Vxpipe.CallEngine.Speech.{ClipRecognition, Offering, Offerings, STTOffering}
   alias Vxpipe.Providers.MorseCode.STTSession
 
+  test "Voxtral opts into paced agent audio only, leaving the Morse contract unchanged" do
+    id = "voxtral-mini-transcribe-realtime-3-0"
+    assert {:ok, offer} = Offerings.resolve(:stt, "mistral", id)
+    assert ClipRecognition.eligible?(offer, offer.session)
+    assert ClipRecognition.streaming?(offer)
+    refute offer.protocol.speech_protocol()[:buffered_input?]
+    assert {:ok, local} = Offerings.resolve(:stt, "morse_code", "morse")
+    refute ClipRecognition.streaming?(local)
+    refute ClipRecognition.streaming?(%{offer | id: "another"})
+
+    assert {:ok, selection} =
+             CapabilitySelection.new(%{provider: "mistral", model: id}, :speech_to_text, [
+               "selection"
+             ])
+
+    assert {:ok, %{format: %{sample_rate: 16_000}}} = ClipRecognition.describe(selection)
+    assert {:error, _} = ClipRecognition.describe(%{selection | vad: true})
+  end
+
   test "an effective offering needs both finite termination and approval for buffered PCM" do
     assert {:ok, %Offering{} = local} = Offerings.resolve(:stt, "morse_code", "morse")
 

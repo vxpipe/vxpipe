@@ -30,8 +30,9 @@ defmodule Vxpipe.Calls.FlowPublicationTest do
 
     cleared = update_in(source, ["participants", "assistant"], &Map.delete(&1, "capabilities"))
 
-    assert {:error, :invalid_transcript_sources} =
-             FlowPublication.decide(cleared, source, event, :selected)
+    disabled = put_in(event, [:transcript_sources, "outputs", "assistant"], "none")
+    assert {:publish, ^disabled} = FlowPublication.decide(cleared, source, event, :selected)
+    assert :unchanged = FlowPublication.decide(cleared, cleared, disabled, :selected)
 
     assert {:error, :publication_downgrade} =
              FlowPublication.decide(cleared, source, event, :legacy)

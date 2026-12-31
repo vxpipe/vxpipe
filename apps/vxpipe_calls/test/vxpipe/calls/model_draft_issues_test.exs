@@ -313,7 +313,7 @@ defmodule Vxpipe.Calls.ModelDraftIssuesTest do
     assert [
              %{
                reason:
-                 "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text. Required by agent (LLM and text-to-speech)."
+                 "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech to text. Required by agent (LLM and text-to-speech)."
              }
            ] =
              Vxpipe.Calls.FlowErrors.validation_errors(stored.validation_errors)

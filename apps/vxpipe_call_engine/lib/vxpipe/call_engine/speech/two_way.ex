@@ -194,6 +194,13 @@ defmodule Vxpipe.CallEngine.Speech.TwoWay do
       requires_input_stt: not profile.input_transcript?,
       requires_output_stt: not profile.output_transcript?
     })
+    |> streaming_requirement(offer)
+  end
+
+  defp streaming_requirement(model, offer) do
+    if Map.get(offer.protocol.speech_protocol(), :streaming_agent_transcription?, false),
+      do: Map.put(model, :requires_streaming_agent_transcription, true),
+      else: model
   end
 
   def languages(%{language_default: nil}), do: nil

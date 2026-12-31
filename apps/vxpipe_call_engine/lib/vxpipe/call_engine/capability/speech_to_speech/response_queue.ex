@@ -122,6 +122,19 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ResponseQueue do
     end
   end
 
+  # A provider may cut a reply while the caller still owns the floor.
+  # Reject that exact grant before caller end can admit an empty reply.
+  def interrupted(turn, state) do
+    case List.keytake(state.pending_turns, turn, 1) do
+      {{:response, ^turn, _, _, _}, rest} ->
+        with {:noreply, next} <- reject_response(turn, %{state | pending_turns: rest}),
+             do: admit_next_pending(next)
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
   defp reject_response(turn_ref, state) do
     case Session.reject_response(state.session, turn_ref) do
       :ok -> {:noreply, state}

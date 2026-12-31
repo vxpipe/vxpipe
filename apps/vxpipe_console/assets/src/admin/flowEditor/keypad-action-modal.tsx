@@ -121,7 +121,7 @@ export function KeypadActionModalView({ human, entry, editing, pressers, presser
               : "This agent has no transfer destinations. Add one in the Transfers tab."}</p>
             : <Popover open={open} onOpenChange={next => { setOpen(next); setQuery(""); }}>
               <PopoverTrigger asChild>
-                <Button variant="outline" role="combobox" aria-describedby={targetIssue.id} aria-invalid={!!targetIssue.id} aria-label={selected ? `${label}: ${selected.label}` : label}
+                <Button variant="field" role="combobox" aria-describedby={targetIssue.id} aria-invalid={!!targetIssue.id} aria-label={selected ? `${label}: ${selected.label}` : label}
                   className="h-9 w-full justify-start text-left">
                   {selected && targetIcons[selected.kind]}
                   {selected ? <span className="truncate">{selected.label}</span>

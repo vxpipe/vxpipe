@@ -231,6 +231,7 @@ function providerLabel(provider: CredentialDraft["provider"]) {
     soniox: "Soniox",
     inworld: "Inworld",
     sarvam: "Sarvam",
+    smallest_ai: "Smallest.ai",
     assemblyai: "AssemblyAI",
     minimax: "MiniMax",
     cartesia: "Cartesia",

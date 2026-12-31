@@ -13,6 +13,9 @@ defmodule Vxpipe.CallEngine.Speech.ClipWorker do
   def recognize(job, token, binding, pcm),
     do: GenServer.cast(address(job), {:recognize, self(), token, binding, pcm})
 
+  def append(job, token, pcm, deadline),
+    do: GenServer.cast(address(job), {:append, token, pcm, deadline})
+
   defp address(job), do: CapabilityTree.address({job, __MODULE__})
 
   @impl true
@@ -27,6 +30,7 @@ defmodule Vxpipe.CallEngine.Speech.ClipWorker do
       descriptor: binding.descriptor,
       permit: binding.permit,
       pcm: pcm,
+      open?: binding.streaming? and not is_nil(binding.permit),
       session: nil,
       phase: :starting,
       transcript: %ClipTranscript{}
@@ -35,13 +39,26 @@ defmodule Vxpipe.CallEngine.Speech.ClipWorker do
     {:noreply, state, {:continue, {tree, binding}}}
   end
 
+  def handle_cast({:append, token, pcm, deadline}, %{token: token, open?: true} = state) do
+    state = %{
+      state
+      | pcm: state.pcm <> pcm,
+        open?: is_nil(deadline),
+        deadline: deadline || state.deadline
+    }
+
+    if state.phase == :waiting,
+      do: continue(%{state | phase: :sending}),
+      else: {:noreply, state}
+  end
+
   def handle_cast(_, state), do: {:noreply, state}
 
   @impl true
   def handle_continue({tree, binding}, state) do
     {adapter, public} = binding.provider
     scope = CapabilityTree.scope(tree)
-    remaining = state.deadline - now()
+    remaining = min(5_000, state.deadline - now())
 
     with true <- remaining > 0,
          {:ok, session, :starting} <-
@@ -110,6 +127,8 @@ defmodule Vxpipe.CallEngine.Speech.ClipWorker do
     do: complete(state, {:error, :unexpected_terminal})
 
   defp consume(_event, state), do: {:noreply, state}
+
+  defp submit(%{pcm: <<>>, open?: true} = state), do: {:noreply, %{state | phase: :waiting}}
 
   defp submit(%{pcm: <<>>} = state) do
     case Session.finish_input(state.session, state.deadline) do

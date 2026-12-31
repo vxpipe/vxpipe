@@ -4,6 +4,7 @@ import { useState } from "react";
 import sonioxIcon from "./assets/icons/soniox.png";
 import inworldIcon from "./assets/icons/inworld.png";
 import sarvamIcon from "./assets/icons/sarvam.svg";
+import smallestAIIcon from "./assets/icons/smallest-ai.svg";
 import assemblyaiIcon from "./assets/icons/assemblyai.ico";
 import fishAudioIcon from "./assets/icons/fish-audio.png";
 import cartesiaIcon from "./assets/icons/cartesia.svg";
@@ -29,6 +30,7 @@ const serviceFavicons: Record<ServiceProvider, string | null> = {
   soniox: sonioxIcon,
   inworld: inworldIcon,
   sarvam: sarvamIcon,
+  smallest_ai: smallestAIIcon,
   assemblyai: assemblyaiIcon,
   fish_audio: fishAudioIcon,
   cartesia: cartesiaIcon,

@@ -43,12 +43,16 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
 
     for {provider, id, eligible} <- [
           {"morse_code", "morse", true},
+          {"mistral", "voxtral-mini-transcribe-realtime-3-0", true},
           {"deepgram", "flux-general-en", false}
         ] do
       result = call.("list_provider_models", %{provider: provider, capability: "speech_to_text"})
 
       assert %{"supports_agent_transcription" => ^eligible} =
+               item =
                Enum.find(result["items"], &(&1["id"] == id))
+
+      assert item["supports_streaming_agent_transcription"] == true == (provider == "mistral")
     end
   end
 
@@ -117,7 +121,8 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
     call = tools(ctx)
 
     for {provider, ids} <- [
-          {"morse_code", ~w(morse)},
+          {"smallest_ai", ["hydra-v1.1"]},
+          {"morse_code", ["morse"]},
           {"elevenlabs", ~w(eleven_realtime_v1_mini eleven_realtime_v1_max)},
           {"fish_audio", ~w(live-3 realtime-1-mini)},
           {"google", ~w(gemini-3.8-live gemini-4-live gemini-live-1 gemini-live-duplex-1)},
@@ -129,7 +134,12 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
       assert Enum.sort(Enum.map(catalog["items"], & &1["id"])) == Enum.sort(ids)
 
       for item <- catalog["items"] do
-        assert %{"requires_input_stt" => false, "requires_output_stt" => false} = item
+        independent? = provider == "smallest_ai"
+
+        assert %{"requires_input_stt" => ^independent?, "requires_output_stt" => ^independent?} =
+                 item
+
+        assert item["requires_streaming_agent_transcription"] == true == independent?
         assert item["requires_llm"] == (item["id"] == "live-3")
       end
     end

@@ -20,6 +20,7 @@ defmodule Vxpipe.CallEngine.CutoffModels do
       {"zenmux", :tts, :untimed_socket, ~w(google/gemini-3.1-flash-tts-preview)},
       {"elevenlabs", :sts, :untimed_final, ~w(eleven_realtime_v1_mini eleven_realtime_v1_max)},
       {"fish_audio", :sts, :untimed_final, ~w(realtime-1-mini)},
+      {"smallest_ai", :sts, :untimed_final, ~w(hydra-v1.1)},
       {"fish_audio", :sts, :receipt, ~w(live-3)},
       {"google", :sts, :optional_word, ~w(gemini-3.8-live gemini-4-live gemini-live-1)},
       {"google", :sts, :local_burst, ~w(gemini-live-duplex-1)},

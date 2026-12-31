@@ -214,13 +214,13 @@ can remain.
 Select the Entry card to open **Call settings → Connection**. Set the handler,
 connection and opening here. For outgoing calls, this tab also sets the ring
 timeout. The caller or callee remains a human participant in the source.
-Choose the caller’s model in **Call settings → Models → Speech-to-Text**.
+Choose the caller’s model in **Call settings → Models → Speech to text**.
 A Flow needs this model if any agent uses LLM and text-to-speech, controls
 turns in external or hybrid mode, or requires separate caller text. Otherwise,
 the speech model can supply the caller transcript. Staff can inherit the
-caller’s model or choose their own in **Models**. Each agent that needs
-[separate speech-to-text for its own audio](telephony-and-models.md#agent-transcripts)
-must have its own selection in the Flow JSON.
+caller’s model or choose their own in **Models**. For agents without native text, [agent transcription](telephony-and-models.md#agent-transcripts)
+defaults to **Not configured**. In the participant’s **Models** tab, choose
+**Inherit from call settings** or select a compatible provider and model to enable it.
 
 Your choice applies across speech agents, including Fish Live 3. A caller
 utterance triggers one reply even if the speech model also hears it.

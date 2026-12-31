@@ -201,6 +201,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
           human_id: Keyword.fetch!(options, :human_id),
           provider: provider,
           agent_transcription: recognition && recognition.binding,
+          agent_transcript_disabled?: Keyword.get(options, :agent_transcript_disabled?, false),
           clip_jobs: Keyword.get(options, :clip_jobs),
           clip_admission: Keyword.get(options, :clip_admission),
           clips: %{},
@@ -563,8 +564,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
   def handle_info({:vxpipe_clip, job, result}, state),
     do: {:noreply, Clips.finish(state, job, result)}
 
+  def handle_info({:vxpipe_sts_played, counter}, state),
+    do: {:noreply, Clips.progress(state, counter)}
+
   def handle_info({:vxpipe_sts_clip_timeout, ref}, state),
-    do: {:noreply, Clips.cancel(state, ref)}
+    do: {:noreply, Clips.timeout(state, ref)}
 
   def handle_info({:vxpipe_sts_clip_rejected, owner, ref}, %{owner: owner} = state),
     do: {:noreply, Clips.cancel(state, ref)}
@@ -644,7 +648,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech do
         is_pid(GenServer.whereis(state.clip_admission))
 
     cond do
-      ClipRecognition.ready?(native?, recognition, rate, workers?) ->
+      (state.agent_transcript_disabled? and not native? and is_nil(recognition)) or
+          ClipRecognition.ready?(native?, recognition, rate, workers?) ->
         send(state.owner, {:vxpipe_sts_ready, self()})
         {:noreply, %{state | readiness: :ready}}
 

@@ -174,33 +174,57 @@ Use `credential_name` to refer to a saved provider connection.
 
 ### Agent transcripts
 
-Check the [speech model’s catalog entry](../platform-api.md#tenants-flows-and-provider-catalogs).
-When `requires_output_stt` is true, the model speaks without returning the
-words it spoke. Set `participants.<agent>.capabilities.speech_to_text`
-in the Flow JSON for each affected agent, including transfer destinations.
-Choose a speech-to-text model with `supports_agent_transcription: true`.
+If a speech-to-speech model provides the words it speaks, Vxpipe uses
+those words. Otherwise, open the agent’s **Models** tab and choose
+**Speech to text**. Each agent, including a transfer destination, has
+its own setting.
 
-For example, to test an adapter that plays Morse audio, add this selection
-inside the agent’s existing `capabilities` object.
+| Choice | Effect |
+| --- | --- |
+| **Not configured** (default) | The agent can speak without a transcript. No recognizer starts for its replies. |
+| **Inherit from call settings** | Use the model and saved connection from Call settings. Changing that default changes the agent’s choice too. |
+| **Provider and model** | Use this saved choice independently of Call settings. |
+
+Each enabled agent uses separate recognition sessions and incurs separate
+usage, even if the caller uses the same model. Only the part played locally
+goes to recognition. A dropped connection or missing playback receipt can
+leave a gap. Transcript delivery and storage still depend on media settings.
+
+In Flow JSON, set `inherit_speech_to_text` to `true` on the agent for
+inheritance. For an independent choice, omit that flag and add the following
+field to the agent’s `capabilities` object.
 
 ```json
 {
-  "speech_to_text": {"provider": "morse_code", "model": "morse"}
+  "speech_to_text": {
+    "provider": "mistral",
+    "model": "voxtral-mini-transcribe-realtime-3-0"
+  }
 }
 ```
 
-If `requires_input_stt` is also true, set
-`defaults.capabilities.speech_to_text` for the caller. Even if you use the
-same model for both, specify it in both places. Each stream has its own
-session and usage. Omit `vad` from the agent selection, including `vad: false`.
-Voice activity detection applies to human speech.
+Omit both fields to disable agent transcription. Keep `vad` on human
+selections only. Inheritance leaves the caller’s VAD setting behind.
+Switching to a speech model with native transcripts preserves the saved
+choice without using its credentials.
 
-A model such as Fish Live 3 supplies its own agent text. Switching to it
-keeps any separate agent selection in the draft without using its credentials.
-Switching back checks that selection again. A missing required choice blocks
-calling and publishing until you supply it. For audio transcribed after
-playback, use a generated greeting or let the caller speak first. A fixed
-greeting requires a model that can verify its words before playback.
+### Smallest.ai Hydra
+
+1. Open **Integrations**, choose **Smallest.ai** and save a connection with
+   an API key that has access to Hydra. The connection check tests the
+   WebSocket upgrade. Access to a specific voice or model can still fail.
+2. Select **Speech-to-Speech**, **Smallest.ai**, **Hydra v1.1** and a voice
+   such as Zoe. Set the first message to **Wait for input**.
+3. In **Call settings → Models → Speech to text**, select a caller model.
+   Hydra supplies no caller or agent text. To get both transcripts, choose
+   Mistral Voxtral Mini Transcribe Realtime 3 for the caller and explicitly
+   inherit it on the agent. Use a 16 kHz room.
+
+Hydra detects speech and [decides when to interrupt](https://docs.smallest.ai/models/speech-to-speech/turn-detection-barge-in).
+For example, a brief “yes” can leave the reply playing. When Hydra signals
+an interruption, Vxpipe stops playback. A transcript can include only the
+part played locally. Hydra’s own session can remember more of the reply.
+Vxpipe ends the session on a lost connection and does not replay the turn.
 
 ### Conversation languages
 

@@ -37,7 +37,7 @@ test("an LLM agent without call STT is a draft issue at the call STT path with g
     }),
   );
   const stt = issues.find((i) => JSON.stringify(i.path) === JSON.stringify(["defaults", "capabilities", "speech_to_text"]))!;
-  expect(stt.reason).toBe("This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text.");
+  expect(stt.reason).toBe("This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech to text.");
   expect(locateIssue(source, stt.path)).toMatchObject({ nodeId: "$settings", tab: "defaults" });
 });
 

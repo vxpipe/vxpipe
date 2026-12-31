@@ -66,9 +66,9 @@ export function modelPrices(
       const model = Array.isArray(models) ? models.find(m => m.id === selected?.model) : undefined;
       needsLlm = model?.requires_llm;
       if (needsLlm === undefined || model?.requires_output_stt === undefined) incomplete = true;
-      // The agent never inherits the caller's model for output transcription.
-      if (model?.requires_output_stt) {
-        charges.push(addModel("speech_to_text", participant.capabilities?.speech_to_text, name));
+      if (model?.requires_output_stt && (participant.inherit_speech_to_text || participant.capabilities?.speech_to_text)) {
+        const recognizer = participant.inherit_speech_to_text ? defaults?.speech_to_text : participant.capabilities?.speech_to_text;
+        charges.push(addModel("speech_to_text", recognizer, name));
       }
     }
     if (needsLlm) {

@@ -146,8 +146,12 @@ test("price the agent's own played audio and the shared caller separately even w
   } } } };
   const intake = source.participants.intake;
   intake.capabilities = { speech_to_speech: { provider: "fish_audio", model: "private-played" } };
-  // No agent selection. The caller default cannot satisfy the output requirement.
-  expect(modelPrices(source, local, rates).range).toBeUndefined();
+  // Inheritance is explicit and pays for a second recognition stream.
+  expect(modelPrices(source, local, rates).range).toBe("$0.19 - $0.22/min");
+  if (intake.type !== "agent") throw Error("missing intake");
+  intake.inherit_speech_to_text = true;
+  expect(modelPrices(source, local, rates).range).toBe("$0.20 - $0.22/min");
+  delete intake.inherit_speech_to_text;
 
   const stt = source.defaults!.capabilities!.speech_to_text!;
   intake.capabilities.speech_to_text = stt;

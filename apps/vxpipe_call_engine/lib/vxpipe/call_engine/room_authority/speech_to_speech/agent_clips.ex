@@ -33,13 +33,16 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.AgentClips do
         reject(owner, grant.ref)
         defer_gap(state, owner, turn, :revoked)
 
-      length(state.agent_clips) >= 2 ->
+      length(state.agent_clips) >= if(grant.stream, do: 3, else: 2) ->
         reject(owner, grant.ref)
         defer_gap(state, owner, turn, :capacity)
 
       true ->
         timer =
-          Process.send_after(self(), {:vxpipe_sts_clip_expired, grant.ref}, grant.deadline,
+          Process.send_after(
+            self(),
+            {:vxpipe_sts_clip_expired, grant.ref},
+            ClipGrant.deadline(grant),
             abs: true
           )
 
@@ -211,7 +214,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.AgentClips do
        when status != :pending do
     # Live cancellation yields the room until the in-flight provider call
     # returns, the input dies, or the original deadline expires.
-    remaining = entry.grant.deadline - System.monotonic_time(:millisecond)
+    remaining = ClipGrant.deadline(entry.grant) - System.monotonic_time(:millisecond)
 
     if wait_for_input?(retiring?, status, ClipPermit.delivering?(entry.permit), remaining) do
       wait_for_ack(state, entry)
@@ -248,7 +251,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.AgentClips do
     policy = if ClipPermit.active?(entry.permit), do: snapshot(state, entry.grant)
 
     permitted? =
-      not is_nil(policy) and ClipPermit.samples(entry.permit) > 0 and
+      not is_nil(policy) and ClipGrant.complete?(entry.grant, ClipPermit.samples(entry.permit)) and
         authorized?(state, entry.owner, entry.turn, entry.grant, policy) and
         ClipPermit.settle(entry.permit)
 
@@ -349,7 +352,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.AgentClips do
   # A stalled policy owner must not consume the dialer's retirement
   # window or the remaining playback deadline. Deny when uncertain.
   defp snapshot(state, grant) do
-    remaining = grant.deadline - System.monotonic_time(:millisecond)
+    remaining = ClipGrant.deadline(grant) - System.monotonic_time(:millisecond)
     if remaining > 0, do: Authority.snapshot(state.media_policy_authority, min(100, remaining))
   catch
     :exit, _ -> nil

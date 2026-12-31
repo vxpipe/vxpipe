@@ -35,6 +35,27 @@ defmodule Vxpipe.Persistence.AgentTranscriptCodecTest do
     end
   end
 
+  test "disabled recognition survives replay only with an explicit pin and no agent recognizer" do
+    enabled = plan()
+    disabled = put_in(enabled.participants["agent"].capabilities.speech_to_text, nil)
+    disabled = put_in(disabled.transcript_sources.outputs["agent"], :none)
+
+    disabled = %{
+      disabled
+      | credential_bindings: Map.delete(disabled.credential_bindings, {"google", "played"})
+    }
+
+    assert {:ok, ^disabled} = ResolvedPlanCodec.decode(ResolvedPlanCodec.encode(disabled))
+
+    for invalid <- [
+          put_in(enabled.transcript_sources.outputs["agent"], :none),
+          put_in(disabled.transcript_sources.outputs, %{})
+        ] do
+      assert {:error, :invalid_stored_call_plan} =
+               ResolvedPlanCodec.decode(ResolvedPlanCodec.encode(invalid))
+    end
+  end
+
   defp plan do
     source = %{
       schema_version: Flow.schema_version(),

@@ -21,7 +21,7 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognition do
 
   @enforce_keys [:provider, :private, :descriptor]
   @derive {Inspect, only: []}
-  defstruct @enforce_keys ++ [permit: nil]
+  defstruct @enforce_keys ++ [permit: nil, streaming?: false]
 
   @invalid {:error, :unsupported_clip_recognition}
 
@@ -43,8 +43,15 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognition do
   def eligible?(offer, adapter) do
     Offering.session?(adapter, STTProvider) and
       Offering.implements?(adapter, offerings: 0, finish_input: 1) and
-      declared?(offer, adapter) and buffered?(offer, adapter)
+      declared?(offer, adapter) and (buffered?(offer, adapter) or streaming?(offer))
   end
+
+  def streaming?(%Offering{capability: :stt, rules: %Recognition{controls: controls}} = offer) do
+    :finite_input in controls and
+      offer.id in Map.get(offer.protocol.speech_protocol(), :streaming_agent_models, [])
+  end
+
+  def streaming?(_), do: false
 
   defp declared?(%{provider: provider, id: id} = offer, adapter)
        when is_atom(provider) and is_binary(id) do
@@ -80,6 +87,22 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognition do
 
   @doc false
   def permits?(buffered, finite, pcm), do: buffered == true and finite and pcm
+
+  def describe(selection, %{provider: provider, model: id}) do
+    with {:ok, speech} <- Offerings.for_selection(:sts, provider, id),
+         {:ok, _, offer, _} <- Offerings.select(selection),
+         true <-
+           streaming?(offer) or
+             not Map.get(
+               Offerings.public_model(speech),
+               :requires_streaming_agent_transcription,
+               false
+             ) do
+      describe(selection)
+    else
+      _ -> @invalid
+    end
+  end
 
   @doc "Check the selected public configuration before resolving any credentials."
   def describe(%CapabilitySelection{kind: :speech_to_text, vad: false} = selection) do
@@ -135,7 +158,13 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognition do
            adapter.configure(options),
          :ok <- Descriptor.validate(descriptor),
          true <- pcm?(format) and matches?(offer, options, descriptor) do
-      {:ok, %__MODULE__{provider: provider, private: private, descriptor: descriptor}}
+      {:ok,
+       %__MODULE__{
+         provider: provider,
+         private: private,
+         descriptor: descriptor,
+         streaming?: streaming?(offer)
+       }}
     else
       _ -> @invalid
     end
