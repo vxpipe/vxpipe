@@ -155,7 +155,8 @@ defmodule Vxpipe.Console.Test.FlowDialer do
         },
         "agent" => %{
           type: "agent",
-          prompt: "Help the caller.",
+          prompt:
+            "Ask what the caller needs. Confirm the request before changing their appointment and explain the next steps.",
           first_message: %{mode: "wait_for_input"},
           tools: %{},
           transfers: []
@@ -293,7 +294,8 @@ defmodule Vxpipe.Console.Test.FlowDialer do
     billing =
       Map.merge(receiver, %{
         description: "Billing",
-        prompt: "Help with billing.",
+        prompt:
+          "Ask which charge the caller wants to discuss. Confirm the invoice details and explain the next step for their billing request.",
         variable_permissions: permissions,
         keypad_actions: %{caller: %{"1" => key.("billing")}}
       })

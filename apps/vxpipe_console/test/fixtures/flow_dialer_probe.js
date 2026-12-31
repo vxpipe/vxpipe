@@ -3,6 +3,25 @@
 (() => {
   const probe = window.structuredProbe;
   const dialer = window.dialerProbe = { microphones: [], sinks: [] };
+  // Keep the update pending until the operator has made the next choice.
+  // All other requests go through the real transport, including retries.
+  dialer.holdDraftSave = ({ fail = false } = {}) => {
+    const fetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (init?.method !== "PUT" || !/\/flows\/[^/]+$/.test(new URL(input, location.href).pathname)) {
+        return fetch(input, init);
+      }
+      window.fetch = fetch;
+      return new Promise(resolve => {
+        dialer.releaseSave = () => {
+          delete dialer.releaseSave;
+          resolve(fail
+            ? Response.json({error: {code: "flow_authoring_unavailable"}}, {status: 503})
+            : fetch(input, init));
+        };
+      });
+    };
+  };
   // Count subscriptions and scan for private briefing markers without
   // retaining response bodies, session material or request headers.
   dialer.watchTraffic = markers => {

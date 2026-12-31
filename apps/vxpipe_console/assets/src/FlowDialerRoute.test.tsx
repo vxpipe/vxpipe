@@ -76,10 +76,11 @@ function mounted(flow = id, canEdit = true) {
 
 const dialer = () => within(screen.getByRole("region", {name: "Flow dialer"}));
 
-async function start() {
+async function start(confirmDraft = false) {
   const tools = within(await screen.findByRole("navigation", {name: "Flow tools"}));
   fireEvent.click(await tools.findByRole("button", {name: "Dialer"}));
   fireEvent.click(dialer().getByRole("button", {name: "Start call"}));
+  if (confirmDraft) click("Save draft & Proceed");
   await dialer().findByRole("button", {name: "End call"});
 }
 
@@ -88,7 +89,7 @@ test("starting a new flow saves once, replaces /new and keeps the private peer a
   await screen.findByRole("button", {name: "Select Agent"});
   rename("Help desk");
   writeInitialPrompt();
-  await start();
+  await start(true);
   expect(f.router.state.location.pathname).toBe(back + "/" + id);
   expect(f.operations.slice(0, 7)).toEqual(["save", "prepare", "mic", "start", "status", "offer", "status"]);
   expect(f.operations).toContain("observe");
@@ -169,6 +170,53 @@ test.each([401, 403])("authorization loss in the editor closes a live test immed
   expect(screen.getByText("No test calls yet")).toBeVisible();
 });
 
+test("a new flow waits for consent across cancellation and pagehide before saving or requesting media", async () => {
+  const f = mounted("new");
+  await screen.findByRole("button", {name: "Select Agent"});
+  rename("Help desk");
+  writeInitialPrompt();
+  click("Dialer");
+  click("Start call");
+  expect(f.operations).toEqual([]);
+  click("Cancel");
+  expect(dialer().getByRole("heading", {name: "Help desk"})).toBeVisible();
+  expect(dialer().getByText("Draft")).toBeVisible();
+  click("Start call");
+  act(() => {window.dispatchEvent(new Event("pagehide"));});
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(f.operations).toEqual([]);
+  expect(f.router.state.location.pathname).toBe(back + "/new");
+  click("Start call");
+  const confirm = screen.getByRole("button", {name: "Save draft & Proceed"});
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  await dialer().findByRole("button", {name: "End call"});
+  for (const op of ["save", "prepare", "mic", "start"]) {
+    expect(f.operations.filter(action => action === op)).toHaveLength(1);
+  }
+});
+
+test.each([
+  { flow_id: id, revision: 2 },
+  { flow_id: id, revision: 4 },
+  { flow_id: "another", revision: 3 },
+])("a mismatched draft acknowledgement %o preserves edits without preparing a call", async saved => {
+  const f = mounted();
+  await screen.findByRole("button", {name: "Select Agent"});
+  const normal = f.fetch.getMockImplementation()!;
+  f.fetch.mockImplementation((input, init) => init?.method === "PUT"
+    ? reply({flow: saved}, 201) : normal(input, init));
+  rename("Do not lose this edit");
+  click("Dialer");
+  click("Start call");
+  click("Save draft & Proceed");
+  await waitFor(() => expect(dialer().queryByText("Saving draft…")).toBeNull());
+  expect(f.operations).toEqual([]);
+  expect(await dialer().findByRole("alert")).toHaveTextContent("Couldn't save");
+  expect(dialer().getByRole("heading", {name: "Do not lose this edit"})).toBeVisible();
+  expect(dialer().getByText("Draft")).toBeVisible();
+});
+
 test("pagehide withdraws a start that is still saving, even if the cached page resumes", async () => {
   const f = mounted("new");
   await screen.findByRole("button", {name: "Select Agent"});
@@ -179,6 +227,7 @@ test("pagehide withdraws a start that is still saving, even if the cached page r
     ? new Promise(resolve => {complete = resolve;}) : standard(input, init));
   click("Dialer");
   click("Start call");
+  click("Save draft & Proceed");
   expect(screen.getByText("Saving draft…")).toBeVisible();
   act(() => {window.dispatchEvent(new Event("pagehide"));});
   await act(async () => complete(await reply({flow: {...stored, flow_id: id}}, 201)));
@@ -256,4 +305,37 @@ test.each([503, 401])("guardrail ID readback (%s) distinguishes missing IDs from
   click("Dialer");
   expect(screen.getByRole("button", {name: "Start call"})).toBeEnabled();
   expect(screen.getByText("Previous call")).toBeVisible();
+});
+
+test.each(["Cancel", "Save draft & Proceed"])("an earlier manual save leaves the call choice open for %s", async choice => {
+  const f = mounted("new");
+  await screen.findByRole("button", {name: "Select Agent"});
+  rename("Help desk");
+  writeInitialPrompt();
+  const standard = f.fetch.getMockImplementation()!;
+  let complete!: (result: Response) => void;
+  const save = vi.fn(() => new Promise<Response>(resolve => { complete = resolve; }));
+  f.fetch.mockImplementation((input, init) => String(input).endsWith("/flows") && init?.method === "POST"
+    ? save() : standard(input, init));
+
+  saveDraft();
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  click("Dialer");
+  click("Start call");
+  expect(screen.getByRole("alertdialog")).toBeVisible();
+
+  await act(async () => complete(await reply({flow: {...stored, flow_id: id}}, 201)));
+  await waitFor(() => expect(f.router.state.location.pathname).toBe(back + "/" + id));
+  expect(f.operations).toEqual([]);
+  expect(screen.queryByRole("alertdialog")).toBeVisible();
+  click(choice);
+  if (choice === "Cancel") {
+    expect(f.operations).toEqual([]);
+    expect(dialer().getByRole("button", {name: "Start call"})).toBeEnabled();
+  } else {
+    await dialer().findByRole("button", {name: "End call"});
+    expect(f.operations.slice(0, 3)).toEqual(["prepare", "mic", "start"]);
+  }
+  expect(save).toHaveBeenCalledOnce();
+  expect(f.fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
 });

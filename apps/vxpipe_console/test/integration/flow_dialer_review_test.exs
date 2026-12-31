@@ -11,15 +11,7 @@ defmodule Vxpipe.Console.Integration.FlowDialerReviewTest do
   @moduletag timeout: 100_000, capture_log: true
 
   test "save, edit during a call, cancel a redial and replace the previous result" do
-    prompt =
-      "Ask what the caller needs. Confirm the request before changing their appointment and explain the next steps."
-
-    draft =
-      menu()
-      |> put_in([:participants, "agent", :prompt], prompt)
-      |> put_in([:participants, "billing", :prompt], prompt)
-
-    ctx = setup_editor() |> saved(draft)
+    ctx = setup_editor() |> saved(menu())
 
     run_browser(ctx, fn browser ->
       name = String.duplicate("Reception and appointments ", 7) <> "desk"
@@ -30,7 +22,37 @@ defmodule Vxpipe.Console.Integration.FlowDialerReviewTest do
       assert evaluate(browser, "document.body.innerText.includes('No test calls yet')")
       refute Repo.exists?(DialerRun)
 
-      start(browser)
+      click(browser, "Start call")
+      wait_for(browser, "document.activeElement?.textContent === 'Cancel'")
+      browser.(["press", "Escape"])
+      wait_for(browser, "document.activeElement === document.querySelector('.dialer-call')")
+      assert evaluate(browser, "document.querySelector('.dialer-heading h1').title") == name
+      assert evaluate(browser, "dialerProbe.microphones.length === 0")
+
+      refute evaluate(browser, """
+             structuredProbe.requests.some(r =>
+               r.method === 'PUT' || r.path.includes('/dialer/') || r.path.endsWith('/publish'))
+             """)
+
+      evaluate(browser, "dialerProbe.holdDraftSave({fail: true})")
+      confirm_start(browser)
+      wait_for(browser, "typeof dialerProbe.releaseSave === 'function'")
+      wait_for(browser, "document.activeElement === document.querySelector('.dialer-panel')")
+      evaluate(browser, "dialerProbe.releaseSave()")
+      wait_for(browser, "!!document.querySelector('.dialer-controls [role=alert]')")
+      wait_for(browser, "document.activeElement === document.querySelector('.dialer-call')")
+      assert evaluate(browser, "document.querySelector('.dialer-heading h1').title") == name
+      assert evaluate(browser, "dialerProbe.microphones.length === 0")
+      refute Repo.exists?(DialerRun)
+
+      confirm_start(browser)
+      await_active(browser)
+      wait_for(browser, "document.activeElement === document.querySelector('.dialer-call')")
+
+      assert evaluate(browser, "structuredProbe.requests.filter(r => r.method === 'PUT').length") ==
+               1
+
+      refute evaluate(browser, "structuredProbe.requests.some(r => r.path.endsWith('/publish'))")
       [first] = runs()
       assert first.revision == ctx.scope.revision + 1
       click(browser, "Editor")
@@ -120,6 +142,52 @@ defmodule Vxpipe.Console.Integration.FlowDialerReviewTest do
     end)
   end
 
+  test "a manual save can finish without answering the Dialer prompt" do
+    ctx = setup_editor() |> saved(menu())
+
+    run_browser(ctx, fn browser ->
+      click(browser, "Edit flow name")
+      browser.(["find", "label", "Flow name", "fill", "Manual save before calling"])
+      click(browser, "Save name")
+      wait_for(browser, "!document.querySelector('[role=dialog]')")
+      evaluate(browser, "dialerProbe.holdDraftSave()")
+      click(browser, "More actions")
+      browser.(["find", "role", "menuitem", "click", "--name", "Save as draft", "--exact"])
+
+      wait_for(
+        browser,
+        "typeof dialerProbe.releaseSave === 'function' && !document.querySelector('[role=menu]')"
+      )
+
+      open_dialer(browser)
+      click(browser, "Start call")
+      wait_for(browser, "document.activeElement?.textContent === 'Cancel'")
+
+      evaluate(browser, "dialerProbe.releaseSave()")
+      wait_for(browser, "document.querySelector('.dialer-draft').textContent === 'Saved draft'")
+
+      assert evaluate(
+               browser,
+               "document.querySelector('[role=alertdialog]')?.dataset.state === 'open'"
+             )
+
+      assert evaluate(browser, "document.activeElement?.textContent === 'Cancel'")
+      assert evaluate(browser, "dialerProbe.microphones.length === 0")
+      refute Repo.exists?(DialerRun)
+
+      browser.(["press", "Tab"])
+      browser.(["press", "Enter"])
+      await_active(browser)
+
+      assert evaluate(browser, "structuredProbe.requests.filter(r => r.method === 'PUT').length") ==
+               1
+
+      [run] = runs()
+      assert run.revision == ctx.scope.revision + 1
+      end_call(browser)
+    end)
+  end
+
   defp open_dialer(browser) do
     wait_for(browser, "!document.querySelector('[role=dialog]')")
     click(browser, "Dialer")
@@ -130,8 +198,20 @@ defmodule Vxpipe.Console.Integration.FlowDialerReviewTest do
     )
   end
 
+  defp confirm_start(browser) do
+    click(browser, "Start call")
+    wait_for(browser, "document.activeElement?.textContent === 'Cancel'")
+    browser.(["press", "Tab"])
+    wait_for(browser, "document.activeElement?.textContent === 'Save draft & Proceed'")
+    browser.(["press", "Enter"])
+  end
+
   defp start(browser) do
     click(browser, "Start call")
+    await_active(browser)
+  end
+
+  defp await_active(browser) do
     wait_for(browser, "document.querySelector('.dialer-call').textContent.includes('End call')")
   end
 

@@ -51,6 +51,7 @@ export function createEditorApi(tenant: string, csrf: string, fetch: EditorFetch
     const body = await get(flowPath(id) + (requestedRevision === undefined ? "" : `?revision=${requestedRevision}`), signal);
     const saved = body.flow;
     if (!record(saved) || saved.flow_id !== id || !revision(saved.revision) || !revision(saved.latest_revision) ||
+      (requestedRevision !== undefined && saved.revision !== requestedRevision) ||
       !(saved.published_revision === null || revision(saved.published_revision))) throw new Error("Invalid saved revision");
     const document = parseSource(stringifySourceJson(saved.flow_definition)!);
     if (Number.isSafeInteger(saved.participant_key_floor) && Number(saved.participant_key_floor) > 0) {
@@ -105,6 +106,10 @@ export function createEditorApi(tenant: string, csrf: string, fetch: EditorFetch
     }
     const saved = record(body) ? body.flow : undefined;
     if (!record(saved) || typeof saved.flow_id !== "string" || !saved.flow_id || !revision(saved.revision)) throw new Error("Invalid saved revision");
+    // A write with base_revision either appends its successor or conflicts.
+    if (request.action === "save" && request.flowId && revision(request.revision) && saved.revision !== request.revision + 1) {
+      throw new Error("Invalid saved revision");
+    }
     const publication = parseFlowPublication(saved.publication);
     const validationWarnings = decodeValidationEntries(saved.validation_warnings);
     const validationErrors = decodeValidationEntries(saved.validation_errors);

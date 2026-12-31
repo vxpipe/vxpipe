@@ -20,6 +20,11 @@ test("reads immutable source and historical metadata with scoped, abortable requ
   expect(fetch).toHaveBeenCalledWith("/api/tenants/tenant%20%2F%20one/flows/hello?revision=2", expect.objectContaining({ signal, credentials: "same-origin", cache: "no-store" }));
 });
 
+test("an explicit revision load rejects a different saved revision", async () => {
+  const api = createEditorApi("tenant", "csrf", () => reply({ flow: stored }));
+  await expect(api.read("hello", new AbortController().signal, 1)).rejects.toThrow("Invalid saved revision");
+});
+
 test("allocates above historical refs without adding a watermark on open", async () => {
   const api = createEditorApi("tenant", "csrf", vi.fn(() => reply({ flow: { ...stored, participant_key_floor: 7 } })));
   const { document } = await api.read("hello", new AbortController().signal);
@@ -155,6 +160,26 @@ test("save returns assigned question IDs from the exact written revision", async
   expect(result.savedSource).toEqual(written.source);
 });
 
+test("a question ID from a different revision cannot unlock a saved draft", async () => {
+  const { setGuardrailQuestions } = await import("./guardrails");
+  const question = { question: "In scope?", required_answer: "yes" as const };
+  const draft = setGuardrailQuestions(editorFixture, "intake", "before_turn", [question]);
+  const other = setGuardrailQuestions(draft, "intake", "before_turn", [{ ...question, id: "q_other" }]);
+  const api = createEditorApi("tenant", "csrf", (_, options) => options?.method === "PUT"
+    ? reply({ flow: { flow_id: "hello", revision: 3 } }, 201)
+    : reply({ flow: { ...stored, revision: 2, flow_definition: other.source } }));
+  const result = await api.execute({ id: 1, action: "save", flowId: "hello", revision: 2, source: draft.source },
+    new AbortController().signal);
+  expect(result).toMatchObject({ status: 201, flowId: "hello", revision: 3, questionIdsUnavailable: true });
+  expect(result.savedSource).toBeUndefined();
+});
+
+test.each([1, 2, 4])("saving revision 2 cannot acknowledge revision %i", async revision => {
+  const api = createEditorApi("tenant", "csrf", () => reply({ flow: { flow_id: "hello", revision } }, 201));
+  await expect(api.execute({ id: 1, action: "save", flowId: "hello", revision: 2, source: editorFixture.source },
+    new AbortController().signal)).rejects.toThrow("Invalid saved revision");
+});
+
 test("keeps the committed revision when its returned source lost an unassigned question", async () => {
   const { setGuardrailQuestions } = await import("./guardrails");
   const draft = setGuardrailQuestions(editorFixture, "intake", "before_turn", [{ question: "In scope?", required_answer: "yes" }]);
@@ -189,7 +214,10 @@ test("keeps a creation ID on browser create requests only", async () => {
   const api = createEditorApi("tenant", "csrf", fetch);
   const signal = new AbortController().signal;
   const request = { id: 1, creationId: crypto.randomUUID(), action: "save" as const, source: editorFixture.source };
-  await api.execute(request, signal);
+  // An idempotent create can return an existing revision without a base.
+  const created = await api.execute(request, signal);
+  expect(created).toMatchObject({ status: 201, flowId: "hello", revision: 2 });
+  expect(await api.execute(request, signal)).toEqual(created);
   expect(fetch).toHaveBeenCalledWith("/api/tenants/tenant/flows", expect.objectContaining({
     headers: expect.objectContaining({"x-vxpipe-creation-id": request.creationId}),
   }));

@@ -89,6 +89,48 @@ test("browser back and editor Back use a single discard confirmation", async () 
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 });
 
+test("two successive draft saves can reopen the first edit and the latest edit", async () => {
+  const path = "/admin/tenants/AAAAAAAAAAAAAAAA/flows/" + stored.flow_id;
+  const fetch = transport();
+  window.history.replaceState({}, "", path);
+  const editor = render(<App csrfToken="csrf" fetchImpl={fetch} />);
+  await screen.findByRole("button", { name: "Edit flow name" });
+  for (const name of ["First draft", "Second draft"]) {
+    rename(name);
+    expect(screen.getByText("Unsaved changes")).toBeVisible();
+    saveDraft();
+    await screen.findByText("Saved draft");
+  }
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "PUT")
+    .map(([, init]) => JSON.parse(String(init?.body)).base_revision)).toEqual([2, 3]);
+  editor.unmount();
+
+  for (const [query, name] of [["?revision=3", "First draft"], ["", "Second draft"]] as const) {
+    window.history.replaceState({}, "", path + query);
+    const page = render(<App csrfToken="csrf" fetchImpl={fetch} />);
+    expect(await screen.findByRole("button", { name: "Edit flow name" })).toHaveTextContent(name);
+    page.unmount();
+  }
+});
+
+test("an edit based on an older revision keeps its name until reloading the other save", async () => {
+  const path = "/admin/tenants/AAAAAAAAAAAAAAAA/flows/" + stored.flow_id;
+  window.history.replaceState({}, "", path);
+  const fetch = transport();
+  render(<App csrfToken="csrf" fetchImpl={fetch} />);
+  await screen.findByRole("button", { name: "Edit flow name" });
+  rename("My edit");
+  await fetch("/api/tenants/AAAAAAAAAAAAAAAA/flows/" + stored.flow_id, {
+    method: "PUT", body: JSON.stringify({ base_revision: 2, flow_definition: { ...source, name: "Other edit" } }),
+  });
+  saveDraft();
+  const reload = await screen.findByRole("button", { name: "Reload" });
+  expect(screen.getByRole("button", { name: "Edit flow name" })).toHaveTextContent("My edit");
+  fireEvent.click(reload);
+  fireEvent.click(screen.getByRole("button", { name: "Reload latest revision" }));
+  await screen.findByRole("heading", { name: "Other edit" });
+});
+
 test("explicit revisions are read-only and can open the latest editable revision", async () => {
   window.history.replaceState({}, "", "/admin/tenants/AAAAAAAAAAAAAAAA/flows/1c94f0f7-05d5-4919-a7d5-01d7250e4caf?revision=1");
   render(<App csrfToken="csrf" fetchImpl={transport()} />);

@@ -35,6 +35,11 @@
 
 ### Changed
 
+- The [Dialer](docs/en/usage/flows/index.md#test-an-incoming-draft) asks
+  before saving edits for a test call. Choose **Save draft & Proceed** to
+  test the draft without publishing, or **Cancel** to keep editing. You
+  can still call an unchanged draft directly. If a manual save finishes
+  while you decide, the prompt stays open and uses that save when you proceed.
 - The [flow editor](docs/en/usage/flows/transfers.md#trace-transfers-on-the-canvas)
   arranges agents below Entry and shows transfers as curved arrows. Select an
   agent to see solid blue incoming transfers and dotted outgoing transfers.
@@ -65,8 +70,9 @@
   [confirmed local playback time](docs/en/development/speech-runtime.md#output-credit-and-settlement)
   for that listener. A final 20 ms packet can still count when its
   completion arrives just before the interruption.
-- The Dialer and private previews now reject a draft replaced during
-  preparation. The Dialer also checks your login again before starting audio.
+- The flow editor keeps your edits if a save returns the wrong revision.
+  The Dialer and private previews reject a draft replaced during preparation.
+  The Dialer also checks your login again before starting audio.
 - Publishing a saved Flow rechecks its required models. A draft saved before a
   speech-to-text model became mandatory stays unpublished until you select one.
 - Starting a call during a Flow update can no longer combine a route from

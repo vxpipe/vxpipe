@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import editor from "./flow_editor.stories";
 import { dialerDocument } from "./dialerFixtures";
@@ -11,6 +11,132 @@ vi.mock("./flow-canvas", () => ({ FlowCanvas: () => null }));
 afterEach(cleanup);
 const button = (name: string) => screen.getByRole("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
+
+test.each([["ready", "Start call"], ["ended", "Call again"]] as const)(
+  "the %s dialer keeps edits and restores focus on Escape or Cancel", async (phase, action) => {
+    const props = { ...liveProps(), flowName: "Reception", phase };
+    const draft = { ...props.draft, dirty: true };
+    render(<FlowDialer {...props} draft={draft} />);
+    const trigger = button(action);
+    for (const escape of [true, false]) {
+      fireEvent.click(trigger);
+      const prompt = screen.getByRole("alertdialog", { name: "Save draft before calling?" });
+      expect(prompt).toHaveTextContent("This won’t publish the flow.");
+      expect(button("Save draft & Proceed")).toBeEnabled();
+      expect(button("Cancel")).toHaveFocus();
+      if (escape) fireEvent.keyDown(button("Cancel"), { key: "Escape" });
+      else click("Cancel");
+      await waitFor(() => expect(trigger).toHaveFocus());
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(draft.save).not.toHaveBeenCalled();
+      expect(props.onStart).not.toHaveBeenCalled();
+      expect(screen.getByText("Draft")).toBeVisible();
+    }
+  },
+);
+
+test.each(["saved", "failed", "focus moved"])("a confirmed call keeps keyboard focus through a delayed save (%s)", async result => {
+  const props = { ...liveProps(), phase: "ready" as const };
+  const draft = { ...props.draft, dirty: true, busy: true };
+  const { rerender } = render(<FlowDialer {...props} draft={draft} />);
+  click("Start call");
+  click("Save draft & Proceed");
+  expect(button("Saving draft…")).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole("complementary", { name: "Caller controls" })).toHaveFocus());
+  if (result === "focus moved") button("Editor").focus();
+  if (result === "failed") {
+    rerender(<FlowDialer {...props} draft={{ ...draft, busy: false, error: "Save failed" }} />);
+    expect(button("Start call")).toHaveFocus();
+    expect(props.onStart).not.toHaveBeenCalled();
+  } else {
+    rerender(<FlowDialer {...props} draft={{ ...draft, busy: false, dirty: false,
+      saved: { flowId: "reception", revision: 3, publishedRevision: null } }} />);
+    expect(props.onStart).toHaveBeenCalledOnce();
+    rerender(<FlowDialer {...props} phase="active" />);
+    expect(button(result === "saved" ? "End call" : "Editor")).toHaveFocus();
+  }
+});
+
+test("losing edit access closes an unanswered prompt without saving", () => {
+  const props = { ...liveProps(), phase: "ready" as const };
+  const draft = { ...props.draft, dirty: true };
+  const { rerender } = render(<FlowDialer {...props} draft={draft} />);
+  click("Start call");
+  expect(button("Save draft & Proceed")).toBeEnabled();
+  rerender(<FlowDialer {...props} draft={{ ...draft, readOnly: true }} />);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  rerender(<FlowDialer {...props} draft={draft} />);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(draft.save).not.toHaveBeenCalled();
+  expect(props.onStart).not.toHaveBeenCalled();
+});
+
+test.each(["saved", "failed"])("a clean draft waiting on an earlier write retains keyboard focus (%s)", async result => {
+  const props = { ...liveProps(), phase: "ready" as const };
+  const draft = { ...props.draft, saved: { flowId: "reception", revision: 1, publishedRevision: null } };
+  const { rerender } = render(<FlowDialer {...props} draft={{ ...draft, busy: true }} />);
+  button("Start call").focus();
+  click("Start call");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(button("Saving draft…")).toBeDisabled();
+  expect(screen.getByRole("complementary", { name: "Caller controls" })).toHaveFocus();
+  rerender(<FlowDialer {...props} draft={{ ...draft, error: result === "failed" ? "Save failed" : undefined }} />);
+  expect(button("Start call")).toHaveFocus();
+  expect(draft.save).not.toHaveBeenCalled();
+  expect(props.onStart).toHaveBeenCalledTimes(result === "saved" ? 1 : 0);
+});
+
+test("a clean unpublished draft starts without prompting or writing", () => {
+  const props = { ...liveProps(), phase: "ready" as const };
+  const draft = { ...props.draft, saved: { flowId: "reception", revision: 1, publishedRevision: null } };
+  render(<FlowDialer {...props} draft={draft} />);
+  click("Start call");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(draft.save).not.toHaveBeenCalled();
+  expect(props.onStart).toHaveBeenCalledOnce();
+});
+
+test("a pending call cannot silently save edits exposed by an earlier write", () => {
+  const props = { ...liveProps(), phase: "ready" as const };
+  const draft = { ...props.draft, saved: { flowId: "reception", revision: 1, publishedRevision: null } };
+  const { rerender } = render(<FlowDialer {...props} draft={{ ...draft, busy: true }} />);
+  click("Start call");
+  rerender(<FlowDialer {...props} draft={{ ...draft, dirty: true, saved: { ...draft.saved, revision: 2 } }} />);
+  expect(draft.save).not.toHaveBeenCalled();
+  expect(props.onStart).not.toHaveBeenCalled();
+  expect(button("Save draft & Proceed")).toBeEnabled();
+  click("Cancel");
+  expect(button("Start call")).toBeEnabled();
+});
+
+test("losing edit access while a save is pending withdraws the call even if access returns", () => {
+  const props = { ...liveProps(), phase: "ready" as const };
+  const draft = { ...props.draft, dirty: true, busy: true };
+  const { rerender } = render(<FlowDialer {...props} draft={draft} />);
+  click("Start call");
+  click("Save draft & Proceed");
+  rerender(<FlowDialer {...props} draft={{ ...draft, readOnly: true }} />);
+  rerender(<FlowDialer {...props} draft={{ ...draft, dirty: false, busy: false,
+    saved: { flowId: "reception", revision: 1, publishedRevision: null } }} />);
+  expect(props.onStart).not.toHaveBeenCalled();
+  expect(button("Start call")).toBeEnabled();
+});
+
+test("a new edit withdraws a pending prompt and an already confirmed save", () => {
+  const props = { ...liveProps(), phase: "ready" as const };
+  const draft = { ...props.draft, dirty: true, busy: true };
+  const { rerender } = render(<FlowDialer {...props} draft={draft} />);
+  click("Start call");
+  expect(button("Cancel")).toBeEnabled();
+  rerender(<FlowDialer {...props} draft={{ ...draft, editVersion: 2 }} />);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  click("Start call");
+  click("Save draft & Proceed");
+  expect(button("Saving draft…")).toBeDisabled();
+  rerender(<FlowDialer {...props} draft={{ ...draft, editVersion: 3, busy: false, dirty: false }} />);
+  expect(draft.save).not.toHaveBeenCalled();
+  expect(props.onStart).not.toHaveBeenCalled();
+});
 
 test("an editor can inspect a test call without losing a draft or starting a call on entry", () => {
   render(<editor.component scenario="default" theme="light" dialer="editor" />);
@@ -168,6 +294,7 @@ test.each([true, false])("WebRTC to Telnyx uses the draft caller, manual save %s
   click("Start call");
   if (manual) expect(screen.queryByText("Saving draft…")).toBeNull();
   else {
+    click("Save draft & Proceed");
     expect(button("Saving draft…")).toBeDisabled();
     expect(button("Key 1")).toBeDisabled();
   }
@@ -186,7 +313,7 @@ test.each(["active", "previous", "ended"] as const)("hides the call ID in %s det
   expect(details).not.toHaveTextContent("000001");
 });
 
-test("a failed automatic save preserves the previous result and edits, then retries once", async () => {
+test("a failed draft save preserves the previous result and edits, then retries once", async () => {
   render(<editor.component scenario="default" theme="light" dialer="previous" firstOutcome={{ status: 503 }} />);
   click("Editor");
   click("Edit flow name");
@@ -194,6 +321,7 @@ test("a failed automatic save preserves the previous result and edits, then retr
   click("Save name");
   click("Dialer");
   click("Start call");
+  click("Save draft & Proceed");
   expect(button("Saving draft…")).toBeDisabled();
   const workspace = screen.getByRole("region", { name: "Flow dialer" });
   expect(await within(workspace).findByRole("alert", {}, { timeout: 2500 })).toHaveTextContent("Couldn't save. Try again");
@@ -201,6 +329,7 @@ test("a failed automatic save preserves the previous result and edits, then retr
   expect(workspace).toHaveTextContent("Previous call");
   expect(workspace).toHaveTextContent("New reception");
   click("Start call");
+  click("Save draft & Proceed");
   await screen.findByRole("button", { name: "End call" }, { timeout: 4000 });
   expect(within(workspace).queryByRole("alert")).toBeNull();
   expect(workspace).not.toHaveTextContent("Previous call");
@@ -209,6 +338,7 @@ test("a failed automatic save preserves the previous result and edits, then retr
 test("returning to the editor while saving withdraws the call request", async () => {
   render(<editor.component scenario="new" theme="light" dialer="ready" />);
   click("Start call");
+  click("Save draft & Proceed");
   expect(button("Saving draft…")).toBeDisabled();
   click("Editor");
   expect(await screen.findByLabelText("Notification", {}, { timeout: 3000 })).toHaveTextContent("Draft saved");
@@ -223,6 +353,7 @@ test("a first microphone request waits for the draft, then waits for access befo
   const { rerender } = render(view("Waiting"));
   expect(screen.queryByText("Waiting for microphone access")).toBeNull();
   click("Start call");
+  click("Save draft & Proceed");
   expect(button("Saving draft…")).toBeDisabled();
   expect(await screen.findByText("Waiting for microphone access", {}, { timeout: 2500 })).toBeVisible();
   expect(screen.getByRole("region", { name: "Call details" })).toHaveTextContent("Allow microphone access in your browser");
@@ -333,6 +464,7 @@ test("an older save completes before saving the version requested for the call",
   fireEvent.blur(caller);
   click("Dialer");
   click("Start call");
+  click("Save draft & Proceed");
   expect(button("Saving draft…")).toBeDisabled();
   await screen.findByRole("button", { name: "End call" }, { timeout: 3500 });
   click("Editor");
@@ -363,9 +495,10 @@ test("the staff fixture uses a web receiver and a change of receiver unblocks te
   expect(button("Start call")).toBeEnabled();
 });
 
-test("a conflicting automatic save keeps Start disabled until the author resolves it", async () => {
+test("a conflicting draft save keeps Start disabled until the author resolves it", async () => {
   render(<editor.component scenario="new" theme="light" dialer="ready" firstOutcome={{ status: 409, error: { code: "revision_conflict" } }} />);
   click("Start call");
+  click("Save draft & Proceed");
   expect(await screen.findByRole("alert", {}, { timeout: 2400 })).toHaveTextContent("Reload");
   expect(button("Start call")).toBeDisabled();
 });
@@ -373,6 +506,7 @@ test("a conflicting automatic save keeps Start disabled until the author resolve
 test("dismissing the conflict notification never grants admission and returning offers Reload", async () => {
   render(<editor.component scenario="new" theme="light" dialer="ready" firstOutcome={{ status: 409, error: { code: "revision_conflict" } }} />);
   click("Start call");
+  click("Save draft & Proceed");
   await screen.findByRole("alert", {}, { timeout: 2400 });
   click("Editor");
   click("Dismiss notification");
