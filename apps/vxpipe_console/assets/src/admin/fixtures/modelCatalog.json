@@ -265,15 +265,17 @@
       {
         "default": true,
         "id": "transcribe-stream-1",
+        "supports_agent_transcription": false,
         "name": "Transcribe Stream 1 (preview, automatic language detection)",
         "voices": null
       }
     ],
-    "mistral": [{"id": "voxtral-mini-transcribe-realtime-3-0", "name": "Voxtral Mini Transcribe Realtime 3 (preview)", "default": true, "voices": null, "languages": {"multiple": false, "default": "automatic", "values": ["en", "fr"]}}],
+    "mistral": [{"id": "voxtral-mini-transcribe-realtime-3-0", "supports_agent_transcription": false, "name": "Voxtral Mini Transcribe Realtime 3 (preview)", "default": true, "voices": null, "languages": {"multiple": false, "default": "automatic", "values": ["en", "fr"]}}],
     "cartesia": [
       {
         "default": true,
         "id": "ink-2",
+        "supports_agent_transcription": false,
         "name": "Ink 2",
         "voices": null,
         "languages": {
@@ -292,6 +294,7 @@
       {
         "default": false,
         "id": "ink-preview",
+        "supports_agent_transcription": false,
         "name": "Ink Preview",
         "voices": null,
         "languages": {
@@ -351,6 +354,7 @@
       {
         "default": false,
         "id": "flux-general-en",
+        "supports_agent_transcription": false,
         "name": "Flux General English",
         "voices": null,
         "options": {
@@ -361,6 +365,7 @@
       {
         "default": true,
         "id": "flux-general-multi",
+        "supports_agent_transcription": false,
         "name": "Flux General Multilingual",
         "voices": null,
         "options": {
@@ -373,12 +378,14 @@
       {
         "default": true,
         "id": "scribe_v2_realtime",
+        "supports_agent_transcription": false,
         "name": "Scribe v2 Realtime",
         "voices": null
       },
       {
         "default": false,
         "id": "scribe_v3_live",
+        "supports_agent_transcription": false,
         "name": "Scribe v3 Live",
         "voices": null
       }
@@ -387,6 +394,7 @@
       {
         "default": true,
         "id": "gemini-3.5-transcribe-live",
+        "supports_agent_transcription": false,
         "name": "Gemini 3.5 Transcribe Live",
         "voices": null
       }
@@ -395,6 +403,7 @@
       {
         "default": true,
         "id": "morse",
+        "supports_agent_transcription": true,
         "name": "Morse",
         "voices": null
       }
@@ -403,6 +412,7 @@
       {
         "default": true,
         "id": "morse_stt_v1",
+        "supports_agent_transcription": false,
         "name": "MorseCodeApiSTT",
         "voices": null
       }
@@ -411,6 +421,7 @@
       {
         "default": true,
         "id": "stt-rt-v6",
+        "supports_agent_transcription": false,
         "name": "Soniox STT v6",
         "languages": {
           "default": "automatic",
@@ -485,6 +496,7 @@
       {
         "default": true,
         "id": "inworld/inworld-stt-1",
+        "supports_agent_transcription": false,
         "name": "Inworld STT-1",
         "languages": {
           "default": "automatic",
@@ -529,6 +541,7 @@
       {
         "default": true,
         "id": "saaras:v4",
+        "supports_agent_transcription": false,
         "name": "Saaras v4",
         "voices": null,
         "languages": {
@@ -566,6 +579,7 @@
       {
         "default": true,
         "id": "assemblyai-stt-3-7-realtime-agent",
+        "supports_agent_transcription": false,
         "name": "AssemblyAI Realtime Agent",
         "voices": null,
         "languages": {

@@ -13,7 +13,7 @@ Apply the [shared setup checks](ai-model-integration-checklist.md) and the
   automatic detection, supported hints, hint limits and unsupported
   selections for the model in the supported region.
   [Model language policies](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/model_languages.ex)
-- **Declare recognition rules.** For a native recognizer, bind each model
+- **Declare recognition rules.** For native speech-to-text, bind each model
   variant to its provider protocol as in the [Scribe example](providers-and-integrations.md#speech-model-offerings).
   Keep hint limits, endpointing and supported controls specific to the
   selected variant. Test unsupported explicit settings independently of
@@ -36,7 +36,7 @@ Apply the [shared setup checks](ai-model-integration-checklist.md) and the
   Soniox declare `:initialized` and `:locally_measured`.
   [Descriptor validation](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/descriptor.ex)
 - **Verify both local VAD settings for human STT.** By default the first
-  nonempty transcript opens the turn and the recognizer endpoint closes it.
+  nonempty transcript opens the turn and the speech-to-text endpoint closes it.
   Cover a final-only turn, interim replacement and late finals on an old
   turn reference. With `speech_to_text.vad: true`, Silero owns onset and
   end. Nonempty text can still open a turn after a missed onset. Provider
@@ -77,6 +77,11 @@ input and deliver its terminal event within five seconds. The local Morse
 adapter is a working example. A transport that requires real-time pacing
 cannot meet this guarantee for a 30-second clip.
 
+- Check the authorized [model catalog](../usage/platform-api.md#tenants-flows-and-provider-catalogs).
+  The speech-to-text entry must report `supports_agent_transcription: true`
+  only for a model whose installed adapter can finish a buffered clip.
+  Test a live-only sibling or an adapter missing the callback as a negative
+  case. Verify that private test models stay out of public discovery.
 - Start a [fresh supervised job](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/clip_job.ex)
   for each clip. Each supervisor admits two jobs. The input limit is 30 s
   and 2,880,000 bytes. Monitor the job to detect failure and wait for its
@@ -90,7 +95,7 @@ cannot meet this guarantee for a 30-second clip.
   expiry during startup and cancellation during a blocked input call.
   Keep the combined text within 64 segments and 65,536 bytes including
   separators.
-- For agent playback, count only the mono samples the recognizer accepts.
+- For agent playback, count only the mono samples accepted by the speech-to-text model.
   The usage report records `submitted_audio_samples` once per attempt in
   `samples`, even if recognition is then cancelled. For example, two seconds
   at 16 kHz gives 32,000 samples. Keep provider-reported millisecond windows

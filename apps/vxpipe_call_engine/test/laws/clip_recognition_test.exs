@@ -5,12 +5,13 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognitionLawsTest do
   alias Vxpipe.CallEngine.Speech.ClipRecognition
   @moduletag :laws
 
-  # Inputs come from the trusted, effective offering. The runtime validates
-  # its adapter, callback, configured format and language support separately.
+  # Discovery uses the effective offering, including for agent speech.
+  # Runtime checks cover the adapter, callback, audio format and languages.
   laws "a buffered recording needs explicit protocol support and a finite PCM path" do
     law(eligible(), expects: ClipRecognition.permits?(true, true, true))
     law(stream_only(), expects: not ClipRecognition.permits?(false, true, true))
     law(no_declaration(), expects: not ClipRecognition.permits?(nil, true, true))
+    law(unknown_support(), expects: not ClipRecognition.permits?(:unknown, true, true))
     law(conversational(), expects: not ClipRecognition.permits?(true, false, true))
     law(encoded(), expects: not ClipRecognition.permits?(true, true, false))
   end

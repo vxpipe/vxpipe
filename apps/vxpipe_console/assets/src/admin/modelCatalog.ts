@@ -24,6 +24,7 @@ export type ModelDescriptor = {
   requires_llm?: boolean;
   requires_input_stt?: boolean;
   requires_output_stt?: boolean;
+  supports_agent_transcription?: boolean;
   context_limit?: number | null;
   options?: Record<string, string | number | boolean | null>;
 };
@@ -66,6 +67,7 @@ function model(value: unknown): value is ModelDescriptor {
     (value.requires_llm === undefined || typeof value.requires_llm === "boolean") &&
     (value.requires_input_stt === undefined || typeof value.requires_input_stt === "boolean") &&
     (value.requires_output_stt === undefined || typeof value.requires_output_stt === "boolean") &&
+    (value.supports_agent_transcription === undefined || typeof value.supports_agent_transcription === "boolean") &&
     (value.context_limit === undefined || value.context_limit === null ||
       (typeof value.context_limit === "number" && Number.isSafeInteger(value.context_limit) && value.context_limit > 0));
 }

@@ -32,6 +32,25 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
     :ok
   end
 
+  test "authorized operator and platform catalogs agree on agent transcription eligibility" do
+    configure_repository({:ok, %{tenant: %{key: @tenant_key, name: "Example"}, bindings: []}})
+    auth = authenticate()
+
+    for {provider, id, eligible} <- [
+          {"morse_code", "morse", true},
+          {"deepgram", "flux-general-en", false}
+        ] do
+      path = "/api/tenants/#{@tenant_key}/providers/#{provider}/models?capability=speech_to_text"
+      admin = auth |> recycle() |> https_get("/admin" <> path) |> json_response(200)
+      public = auth |> recycle() |> https_get(path) |> json_response(200)
+
+      assert admin["models"] == public["models"]
+
+      assert %{"supports_agent_transcription" => ^eligible} =
+               Enum.find(admin["models"], &(&1["id"] == id))
+    end
+  end
+
   test "operator catalog routes expose installed models and safe credential availability" do
     configure_repository({:ok, %{tenant: %{key: @tenant_key, name: "Example"}, bindings: []}})
     path = "/admin/api/tenants/#{@tenant_key}/providers"
