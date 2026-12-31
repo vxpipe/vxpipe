@@ -127,6 +127,7 @@ defmodule Vxpipe.CallEngine.Speech.STTOffering do
         readiness: features.readiness,
         endpointing: features.endpointing,
         turn_finalize?: :force_end_turn in offer.controls,
+        finite_input?: :finite_input in offer.controls,
         speech_start?: true,
         eager_end?: :eager_end in offer.controls,
         resume?: :resume in offer.controls

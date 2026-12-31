@@ -26,9 +26,11 @@ defmodule Vxpipe.CallEngine.Speech.Session do
   def start(%Scope{} = scope, options) do
     budget = Keyword.get(options, :start_timeout, @timeout)
     timeout = Keyword.get(options, :call_timeout, @timeout)
+    input_deadline = Keyword.get(options, :finite_input_deadline)
 
     if is_integer(budget) and budget > 0 and is_integer(timeout) and timeout in 1..@timeout and
-         valid_roles?(options) and valid_usage?(options) do
+         valid_roles?(options) and valid_usage?(options) and
+         (is_nil(input_deadline) or is_integer(input_deadline)) do
       reserve(scope, options, budget, timeout)
     else
       {:error, :invalid_configuration}
@@ -57,7 +59,8 @@ defmodule Vxpipe.CallEngine.Speech.Session do
       lease: Keyword.get(options, :lease),
       deadline: System.monotonic_time(:millisecond) + budget,
       token: :atomics.new(1, []),
-      call_timeout: timeout
+      call_timeout: timeout,
+      finite_input_deadline: Keyword.get(options, :finite_input_deadline)
     }
 
     try do
@@ -288,6 +291,18 @@ defmodule Vxpipe.CallEngine.Speech.Session do
 
   def push_audio(_allocation, _audio, _options), do: {:error, :invalid_audio}
 
+  @doc """
+  Seal finite STT input after the final accepted chunk. A busy response
+  permits a retry. Only the ordered input_finished event completes a clip.
+  """
+  def finish_input(allocation), do: finish_input(allocation, operation_deadline(allocation))
+
+  def finish_input(allocation, deadline) when is_integer(deadline) do
+    deadline = min(deadline, operation_deadline(allocation))
+    command = Map.put(command(allocation, deadline), :operation, :finish_input)
+    submit_input(allocation, command, <<>>)
+  end
+
   @doc false
   def push_frame(allocation, %Vxpipe.CallEngine.Media.AudioFrame{} = frame) do
     if is_binary(frame.payload) and byte_size(frame.payload) > 0 and
@@ -388,6 +403,14 @@ defmodule Vxpipe.CallEngine.Speech.Session do
   end
 
   defp submit_input(allocation, command, payload) do
+    if remaining(command.deadline) == 0 do
+      {:error, :command_timeout}
+    else
+      request_input(allocation, command, payload)
+    end
+  end
+
+  defp request_input(allocation, command, payload) do
     try do
       if Allocation.valid?(allocation) do
         GenServer.call(
@@ -498,9 +521,7 @@ defmodule Vxpipe.CallEngine.Speech.Session do
   defp metadata(allocation), do: call(allocation, :metadata)
 
   defp call(allocation, message) do
-    deadline = System.monotonic_time(:millisecond) + allocation.call_timeout
-
-    request(allocation, message, deadline)
+    request(allocation, message, operation_deadline(allocation))
   catch
     :exit, {:timeout, _call} -> {:error, :command_timeout}
     :exit, _reason -> {:error, :closed}
@@ -529,8 +550,10 @@ defmodule Vxpipe.CallEngine.Speech.Session do
     }
   end
 
-  defp operation_deadline(allocation),
-    do: System.monotonic_time(:millisecond) + allocation.call_timeout
+  defp operation_deadline(allocation) do
+    timeout = System.monotonic_time(:millisecond) + allocation.call_timeout
+    min(timeout, allocation.finite_input_deadline || timeout)
+  end
 
   defp adoption_timeout(allocation, command) do
     if :atomics.compare_exchange(command.token, 1, 0, 2) == 1, do: retire(allocation)

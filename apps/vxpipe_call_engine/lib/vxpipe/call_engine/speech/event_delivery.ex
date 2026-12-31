@@ -39,6 +39,8 @@ defmodule Vxpipe.CallEngine.Speech.EventDelivery do
 
   def dispatch_audio(state), do: state
 
+  def dispatch(%{finish: :holding_final} = state), do: state
+
   def dispatch(%{active?: true} = state) do
     if Allocation.valid?(state.allocation) do
       case if(staged_context_input?(state), do: :empty, else: EventQueue.take(state.events)) do

@@ -75,6 +75,13 @@ defmodule Vxpipe.CallEngine.Provider.MorseCode.Decoder do
 
   def push(%__MODULE__{}, _pcm), do: {:error, :invalid_audio}
 
+  # A local interruption may cut the last analysis window short. A finite
+  # clip uses only complete windows. Never synthesize unplayed samples.
+  def flush_clip(%__MODULE__{carry: carry} = decoder) when rem(byte_size(carry), 2) == 0,
+    do: flush(%{decoder | carry: <<>>})
+
+  def flush_clip(%__MODULE__{}), do: {:error, :incomplete_sample}
+
   @spec flush(t()) :: {:ok, t(), [event()]} | {:error, error()}
   def flush(%__MODULE__{carry: carry}) when byte_size(carry) > 0,
     do: {:error, :incomplete_sample}

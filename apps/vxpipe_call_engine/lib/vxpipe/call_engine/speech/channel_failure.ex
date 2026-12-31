@@ -1,7 +1,14 @@
 defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.Speech.{Allocation, EventQueue, ProviderName, ScopeControl, STSControl}
+  alias Vxpipe.CallEngine.Speech.{
+    Allocation,
+    EventQueue,
+    FiniteInput,
+    ProviderName,
+    ScopeControl,
+    STSControl
+  }
 
   def input_failed(state) do
     state = STSControl.failed(state)
@@ -64,7 +71,7 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
   end
 
   def drainable_stt_failure?(state) do
-    state.descriptor.kind == :stt and
+    state.descriptor.kind == :stt and FiniteInput.drainable?(state.finish) and
       (EventQueue.pending_kind?(state.events, :turn_ended) or
          EventQueue.pending_kind?(state.events, :recognition_window) or
          (state.active? and EventQueue.pending_kind?(state.events, :recognition_acknowledged)))
