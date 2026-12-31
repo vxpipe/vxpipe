@@ -68,7 +68,8 @@ For a buffered recording, test the actual provider and model with
 The adapter must implement `finish_input/1`, advertise `:finite_input` in
 its recognition controls and configure a matching finite descriptor.
 Validate languages, credentials and the exact mono, signed, little-endian
-16-bit PCM format. Leave caller VAD off. A conversational endpoint such as
+16-bit PCM format. Omit `vad` entirely on the
+[agent selection](../usage/flows/telephony-and-models.md#agent-transcripts). A conversational endpoint such as
 Flux's forced turn end cannot close this stream.
 
 Declare `buffered_input?: true` in the protocol's `speech_protocol/0` or

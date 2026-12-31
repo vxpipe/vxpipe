@@ -706,7 +706,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
     assert plan.transcript_sources.outputs == %{"agent" => :sts}
   end
 
-  test "an output gap blocks activation even when both STT selections exist" do
+  test "only the selected policy can activate an agent without native transcripts" do
     for id <- ["test-input-only", "test-audio-only"] do
       input =
         flow_source()
@@ -724,7 +724,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
       assert requirements.required_by ==
                if(id == "test-audio-only", do: [{"agent", :input_stt}], else: [])
 
-      assert [%{details: %{"reason" => reason}} = issue] = Flow.model_issues(flow)
+      assert [%{details: %{"reason" => reason}} = issue] = Flow.model_issues(flow, nil, :legacy)
       serialized = Vxpipe.CallEngine.Error.to_public(issue)
       assert Flow.stored_model_issue?(serialized)
       refute Flow.stored_model_issue?(%{serialized | "message" => "Other issue"})
@@ -735,9 +735,11 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
                 code: :unsupported_call_plan,
                 details: %{"path" => ["participants", "agent", "capabilities", "speech_to_text"]}
               }} =
-               compile_for_policy(flow, transcript_policy: :selected)
+               compile_for_policy(flow, transcript_policy: :legacy)
 
       assert {:error, _} = compile_for_policy(flow, [])
+      assert {:ok, plan} = compile_for_policy(flow, transcript_policy: :selected)
+      assert plan.transcript_sources.outputs == %{"agent" => :agent_stt}
     end
   end
 

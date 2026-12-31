@@ -27,7 +27,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
               %{
                 code: :missing_model_selection,
                 details: %{"purpose" => "agent_transcription", "path" => @agent_path}
-              }} = compile(flow, :agent_output)
+              }} = compile(flow, :selected)
     end
   end
 
@@ -46,9 +46,8 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
              %{owner: "caller", purpose: :caller_recognition, status: :required}
            ] = uses
 
-    assert {:error, %{code: :unsupported_call_plan}} = compile(flow, :selected)
     assert {:error, %{code: :unsupported_call_plan}} = compile(flow, :legacy)
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
     assert plan.transcript_policy == :selected
     assert %{caller: :human_stt, outputs: %{"agent" => :agent_stt}} = plan.transcript_sources
     assert TranscriptSources.valid?(plan)
@@ -72,7 +71,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
       )
 
     assert {:ok, flow} = parse(input)
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
     assert %{caller: :sts, outputs: %{"agent" => :agent_stt}} = plan.transcript_sources
     assert {:ok, startup} = PlanStartup.new(plan, options())
     refute Enum.any?(Map.values(startup.speech_to_text_runtimes))
@@ -81,7 +80,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
 
   test "changing the agent binding or its pinned transcript source invalidates the plan" do
     assert {:ok, flow} = parse(source("test-audio-only"))
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
     agent = plan.participants["agent"]
     selection = agent.capabilities.speech_to_text
 
@@ -112,7 +111,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
     assert [%{owner: "other", path: ["participants", "other", "capabilities", "speech_to_text"]}] =
              agent_recognition(flow, "other")
 
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
     assert %{"agent" => :sts, "other" => :agent_stt} = plan.transcript_sources.outputs
     assert is_nil(plan.participants["agent"].capabilities.speech_to_text)
     assert {:ok, startup} = PlanStartup.new(plan, options())
@@ -145,14 +144,14 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
 
     assert {:error,
             %{code: :unsupported_call_plan, details: %{"path" => @agent_path, "reason" => reason}}} =
-             compile(flow, :agent_output)
+             compile(flow, :selected)
 
     assert reason =~ "buffered"
   end
 
   test "a transfer target and initial agent must agree with the room rate and the pinned purpose" do
     assert {:ok, flow} = parse(source("test-input-only"))
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
     agent = plan.participants["agent"]
 
     wrong =
@@ -177,7 +176,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
       )
 
     assert {:ok, flow} = parse(input)
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
 
     opts =
       Keyword.put(options(), :room_format, %{sample_rate: 48_000, frame_samples: 960, channels: 1})
@@ -191,7 +190,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
 
   test "an audio-only agent cannot verify a fixed spoken opening before it plays" do
     assert {:ok, flow} = parse(source("test-audio-only"))
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
     agent = %{plan.participants["agent"] | first_message: :fixed, first_message_text: "HELLO"}
     changed = put_in(plan.participants["agent"], agent)
     assert {:error, _} = PlanStartup.validate(changed, options())
@@ -201,7 +200,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
 
   test "removing both the pins and the agent binding cannot revive a legacy output gap" do
     assert {:ok, flow} = parse(source("test-input-only"))
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
     legacy = %{plan | transcript_policy: nil, transcript_sources: nil}
     legacy = put_in(legacy.participants["agent"].capabilities.speech_to_text, nil)
     refute TranscriptSources.valid?(legacy)
@@ -211,7 +210,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
 
   test "a malformed legacy agent cannot bypass output source validation" do
     assert {:ok, flow} = parse(source("test-input-only"))
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
     legacy = %{plan | transcript_policy: nil, transcript_sources: nil}
     refute TranscriptSources.valid?(put_in(legacy.participants["agent"].capabilities, nil))
   end
@@ -230,7 +229,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
               code: :unsupported_call_plan,
               details: %{"path" => ["participants", "agent", "first_message", "mode"]}
             }} =
-             compile(flow, :agent_output)
+             compile(flow, :selected)
   end
 
   test "an incompatible future transfer destination fails preflight on an initially native call" do
@@ -238,7 +237,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
       transfer_source(%{provider: "morse_code", model: "morse", options: %{sample_rate: 8_000}})
 
     assert {:ok, flow} = parse(input)
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
     assert {:error, _} = PlanStartup.validate(plan, options())
     assert {:error, _} = PlanStartup.new(plan, options())
 
@@ -256,7 +255,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
 
     assert {:error, _} = Vxpipe.CallEngine.Speech.Offerings.resolve(:stt, "google", choice.model)
     assert {:ok, flow} = parse(transfer_source(choice))
-    assert {:ok, plan} = compile(flow, :agent_output)
+    assert {:ok, plan} = compile(flow, :selected)
     other = plan.participants["other"]
     assert other.capabilities.speech_to_text.credential_name == "output"
 
@@ -307,7 +306,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
     assert [] = agent_recognition(flow, "agent")
     assert [] = CapabilityRequirements.credentials(flow)
 
-    for policy <- [:legacy, :selected, :agent_output] do
+    for policy <- [:legacy, :selected] do
       assert {:ok, plan} = compile(flow, policy)
       assert is_nil(plan.participants["agent"].capabilities.speech_to_text)
       assert {:ok, _} = PlanStartup.new(plan, [])

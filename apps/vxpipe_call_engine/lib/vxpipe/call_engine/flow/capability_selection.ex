@@ -28,6 +28,17 @@ defmodule Vxpipe.CallEngine.Flow.CapabilitySelection do
   @message "The flow is invalid."
   @fields [:provider, :model, :credential_name, :options, :provider_options]
 
+  @doc "Active agent transcription consumes played audio, without human voice detection."
+  def validate_agent_transcription(selection, path) when is_map(selection) do
+    if Map.has_key?(selection, :vad) or Map.has_key?(selection, "vad") do
+      invalid(path ++ ["vad"], "is only supported for human speech")
+    else
+      :ok
+    end
+  end
+
+  def validate_agent_transcription(nil, _path), do: :ok
+
   def new(input, kind, path) do
     fields = if kind == :speech_to_text, do: @fields ++ [:vad], else: @fields
 

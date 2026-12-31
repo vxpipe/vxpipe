@@ -76,7 +76,7 @@ defmodule Vxpipe.Persistence.AgentTranscriptCodecTest do
 
     assert {:ok, plan} =
              FlowCompiler.compile(flow, invocation, %{host_tools: %{}},
-               transcript_policy: :agent_output
+               transcript_policy: :selected
              )
 
     bindings =

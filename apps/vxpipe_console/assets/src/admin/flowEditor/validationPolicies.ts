@@ -1,7 +1,7 @@
-import { catalogCapabilities } from "../modelCatalog";
+import { catalogCapabilities, type ModelCatalog } from "../modelCatalog";
 import { Fields, record, type ObjectValue } from "./validationFields";
 import { needsBriefing } from "./briefing-required";
-import type { FlowSource } from "./types";
+import type { AgentParticipant, CapabilitySelection, FlowSource, SourceIssue } from "./types";
 
 export function validatePolicies(fields: Fields, source: ObjectValue, participants: ObjectValue): void {
   const defaults = fields.object(source.defaults ?? {}, ["defaults"], ["model_type", "capabilities"]);
@@ -38,13 +38,13 @@ export function capabilities(fields: Fields, value: unknown, path: string[], all
 }
 
 function capability(fields: Fields, value: unknown, path: string[]): void {
-  const isHumanSTT = path.at(-1) === "speech_to_text";
-  const selection = fields.object(value, path, ["provider", "model", "credential_name", "options", "provider_options", ...(path.at(-1) === "llm" ? [] : ["languages"]), ...(isHumanSTT ? ["vad"] : [])]);
+  const isSTT = path.at(-1) === "speech_to_text";
+  const selection = fields.object(value, path, ["provider", "model", "credential_name", "options", "provider_options", ...(path.at(-1) === "llm" ? [] : ["languages"]), ...(isSTT ? ["vad"] : [])]);
   const legacyHints = selection.languages;
   if (legacyHints !== undefined && (!Array.isArray(legacyHints) || !legacyHints.every(code => typeof code === "string" && /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(code)) || new Set(legacyHints).size !== legacyHints.length)) {
     fields.issue([...path, "languages"], "must list distinct language tags");
   }
-  if (isHumanSTT && Object.hasOwn(selection, "vad") && typeof selection.vad !== "boolean") fields.issue([...path, "vad"], "must be a boolean");
+  if (isSTT && Object.hasOwn(selection, "vad") && typeof selection.vad !== "boolean") fields.issue([...path, "vad"], "must be a boolean");
   fields.text(selection.provider, [...path, "provider"], 256);
   fields.text(selection.model, [...path, "model"], 256);
   if (selection.credential_name !== undefined) {
@@ -171,11 +171,64 @@ function missingCallerStt(fields: Fields, source: ObjectValue, participants: Obj
   const required = Object.values(participants).some((agent) =>
     record(agent) && agent.type === "agent" && needsCallerStt(agent, source));
   if (!required) return;
-  fields.issues.push({
+  fields.issues.push(callerRecognitionIssue());
+}
+
+function callerRecognitionIssue(): SourceIssue {
+  return {
     code: "missing_model_selection",
     path: ["defaults", "capabilities", "speech_to_text"],
     reason: "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text.",
-  });
+  };
+}
+
+function transcriptModel(catalog: ModelCatalog, kind: "speech_to_speech" | "speech_to_text", selection?: CapabilitySelection) {
+  const providers = catalog[kind];
+  if (!selection || !providers || !Object.hasOwn(providers, selection.provider)) return undefined;
+  return providers[selection.provider]?.find(model => model.id === selection.model);
+}
+
+export function agentSpeechModel(source: FlowSource, agent: AgentParticipant, catalog: ModelCatalog) {
+  if (effectiveModelType(agent, source) !== "speech_to_speech") return undefined;
+  const speech = agent.capabilities?.speech_to_speech ?? source.defaults?.capabilities?.speech_to_speech;
+  return transcriptModel(catalog, "speech_to_speech", speech);
+}
+
+// These requirements become known when the authorized model catalog arrives.
+export function transcriptSelectionIssues(source: FlowSource, catalog: ModelCatalog): SourceIssue[] {
+  const issues: SourceIssue[] = [];
+  const participants = source.participants ?? {};
+  const defaults = source.defaults?.capabilities;
+  let needsInput = false;
+  for (const [key, agent] of Object.entries(participants)) {
+    if (agent?.type !== "agent") continue;
+    const model = agentSpeechModel(source, agent, catalog);
+    if (model?.requires_input_stt) needsInput = true;
+    if (!model?.requires_output_stt) continue;
+
+    const path = ["participants", key, "capabilities", "speech_to_text"];
+    const selection = agent.capabilities?.speech_to_text;
+    const opening = agent.first_message?.mode;
+    if (selection === undefined) {
+      issues.push({ code: "missing_model_selection", path,
+        reason: `${key} needs its own speech-to-text model for played audio.` });
+    } else if (selection && Object.hasOwn(selection, "vad")) {
+      issues.push({ code: "invalid_flow", path: [...path, "vad"], reason: "is only supported for human speech" });
+    } else if (opening === "fixed" || opening === "fixed_text") {
+      issues.push({ code: "unsupported_call_plan", path: ["participants", key, "first_message", "mode"],
+        reason: "Played speech cannot verify a fixed greeting before playback." });
+    } else if (selection?.provider && Object.hasOwn(catalog.speech_to_text ?? {}, selection.provider) &&
+      !transcriptModel(catalog, "speech_to_text", selection)?.supports_agent_transcription) {
+      issues.push({ code: "unsupported_call_plan", path,
+        reason: "Choose a speech-to-text model for buffered agent audio without caller VAD." });
+    }
+  }
+
+  if (needsInput && defaults?.speech_to_text === undefined &&
+    !Object.values(participants).some(agent => agent?.type === "agent" && needsCallerStt(agent, source))) {
+    issues.unshift(callerRecognitionIssue());
+  }
+  return issues;
 }
 
 function missingEntryOpeningVoice(fields: Fields, source: ObjectValue): void {

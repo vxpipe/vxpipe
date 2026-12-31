@@ -1,9 +1,10 @@
+import { transcriptSelectionIssues } from "./validationPolicies";
 import { speechRequiresLlm } from "./agent-models";
 import type { ModelCatalog } from "../modelCatalog";
 import type { FlowSource, CapabilitySelection, SourceIssue } from "./types";
 
 export function voiceSelectionIssues(source: FlowSource, catalog: ModelCatalog): SourceIssue[] {
-  const issues: SourceIssue[] = [];
+  const issues = transcriptSelectionIssues(source, catalog);
   function check(selection: CapabilitySelection | undefined, path: string[]) {
     const providers = catalog.text_to_speech;
     if (typeof selection?.provider !== "string" || !providers || !Object.hasOwn(providers, selection.provider)) return;

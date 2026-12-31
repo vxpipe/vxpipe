@@ -307,7 +307,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
                flow,
                invocation,
                %{host_tools: %{"submitted_host_tool" => CallEngine.TestSubmittedHostTool}},
-               transcript_policy: :agent_output
+               transcript_policy: :selected
              )
 
     agent = plan.participants["assistant"]

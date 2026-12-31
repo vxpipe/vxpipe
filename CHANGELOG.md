@@ -28,8 +28,10 @@
 - Check whether a speech-to-speech model needs a separate speech-to-text model
   for the caller or agent with `requires_input_stt` and `requires_output_stt` in the
   [model catalog](docs/en/usage/platform-api.md#tenants-flows-and-provider-catalogs).
-  Speech-to-text models report `supports_agent_transcription` so you can
-  identify models that accept clips of played agent speech.
+  When a model needs help transcribing agent audio, [set speech-to-text on
+  that agent](docs/en/usage/flows/telephony-and-models.md#agent-transcripts).
+  Choose a model with `supports_agent_transcription`. The caller and agent can
+  use the same model independently. Each published version keeps its choices.
 
 ### Changed
 

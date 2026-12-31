@@ -76,6 +76,19 @@ model supports this for test calls. A model that only listens for live caller
 turns will report `false`. This field describes the model. Credentials,
 language options and the room’s audio format are checked separately.
 
+Use these [Flow fields](flows/telephony-and-models.md#agent-transcripts)
+when a speech model requires a separate transcript.
+
+| Model requirement | Field in the saved Flow |
+| --- | --- |
+| `requires_input_stt` | `defaults.capabilities.speech_to_text` |
+| `requires_output_stt` | `participants.<agent>.capabilities.speech_to_text` |
+
+If both are required and missing, validation reports both paths. Include
+the provider and model at each path. The agent cannot inherit this choice
+from the caller. Omit `vad` on the agent and keep the catalog flags out of
+the source. A published version records both choices for new calls.
+
 Tenant discovery accepts all three key types. Flow/catalog reads and writes need
 Full Tenant or Full Platform access, or the equivalent browser permission.
 Flow IDs are decimal strings, such as `"123"`; tenant keys are separate public

@@ -24,11 +24,10 @@ defmodule Vxpipe.CallEngine.Flow.TranscriptRequirements do
     }
   end
 
-  @doc "Only complete choices supported by the installed transcript pipeline can be pinned."
-  def supported?(requirements) do
-    resolved?(requirements) and
-      Enum.all?(requirements.outputs, fn {_, source} -> source == :sts end)
-  end
+  # Legacy calls always used the session's own agent transcript.
+  @doc false
+  def matches_legacy?(caller, caller, :sts) when caller in [:sts, :human_stt], do: true
+  def matches_legacy?(_, _, _), do: false
 
   def resolved?(requirements),
     do: requirements.caller in [:human_stt, :sts, :none] and requirements.unresolved == []

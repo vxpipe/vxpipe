@@ -1,5 +1,35 @@
 {
   "bases": {
+    "transcripts": {
+      "schema_version": "20261128.01",
+      "incoming_call": {
+        "caller": "caller",
+        "handled_by": "assistant"
+      },
+      "participants": {
+        "caller": {
+          "type": "human",
+          "connection": {
+            "service": "web",
+            "mode": "receive",
+            "admission": "start_call"
+          }
+        },
+        "assistant": {
+          "type": "agent",
+          "prompt": "Help the caller with their request. Ask one clear question at a time, confirm the relevant details, and explain the next step before ending the call."
+        }
+      },
+      "defaults": {
+        "model_type": "speech_to_speech",
+        "capabilities": {
+          "speech_to_speech": {
+            "provider": "google",
+            "model": "test-audio-only"
+          }
+        }
+      }
+    },
     "keypad": {
       "schema_version": "20261128.01",
       "defaults": {"model_type": "llm", "capabilities": {"llm": {"provider": "fixture", "model": "test"}, "text_to_speech": {"provider": "morse_code", "model": "morse"}, "speech_to_text": {"provider": "morse_code", "model": "morse"}}},
@@ -130,7 +160,148 @@
       }
     }
   },
+  "transcript_catalog": {
+    "speech_to_speech": {
+      "google": [
+        {"id": "gemini-live-1", "name": "gemini-live-1", "default": false, "voices": null, "requires_input_stt": false, "requires_output_stt": false},
+        {"id": "test-input-only", "name": "test-input-only", "default": false, "voices": null, "requires_input_stt": false, "requires_output_stt": true},
+        {"id": "test-output-only", "name": "test-output-only", "default": false, "voices": null, "requires_input_stt": true, "requires_output_stt": false},
+        {"id": "test-audio-only", "name": "test-audio-only", "default": false, "voices": null, "requires_input_stt": true, "requires_output_stt": true}
+      ]
+    },
+    "speech_to_text": {
+      "morse_code": [
+        {"id": "morse", "name": "morse", "default": false, "voices": null, "supports_agent_transcription": true}
+      ],
+      "deepgram": [
+        {"id": "flux-general-en", "name": "flux-general-en", "default": false, "voices": null, "supports_agent_transcription": false}
+      ]
+    }
+  },
   "cases": [
+    {
+      "name": "audio-only model needs caller and agent speech-to-text",
+      "base": "transcripts",
+      "changes": [],
+      "expected_path": null,
+      "expected_issues": [{"code": "missing_model_selection", "path": ["defaults", "capabilities", "speech_to_text"]}, {"code": "missing_model_selection", "path": ["participants", "assistant", "capabilities", "speech_to_text"]}]
+    },
+    {
+      "name": "agent cannot borrow caller speech recognition",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse"}}
+      ],
+      "expected_path": null,
+      "expected_issues": [{"code": "missing_model_selection", "path": ["participants", "assistant", "capabilities", "speech_to_text"]}]
+    },
+    {
+      "name": "caller cannot borrow agent speech recognition",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["participants", "assistant", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse"}}
+      ],
+      "expected_path": null,
+      "expected_issues": [{"code": "missing_model_selection", "path": ["defaults", "capabilities", "speech_to_text"]}]
+    },
+    {
+      "name": "caller and agent can select the same speech-to-text model",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse"}},
+        {"path": ["participants", "assistant", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse"}}
+      ],
+      "expected_path": null,
+      "expected_issues": []
+    },
+    {
+      "name": "native agent words still require missing caller recognition",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_speech"], "value": {"provider": "google", "model": "test-output-only"}}
+      ],
+      "expected_path": null,
+      "expected_issues": [{"code": "missing_model_selection", "path": ["defaults", "capabilities", "speech_to_text"]}]
+    },
+    {
+      "name": "native caller words still require missing agent recognition",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_speech"], "value": {"provider": "google", "model": "test-input-only"}}
+      ],
+      "expected_path": null,
+      "expected_issues": [{"code": "missing_model_selection", "path": ["participants", "assistant", "capabilities", "speech_to_text"]}]
+    },
+    {
+      "name": "agent override activates only agent speech-to-text",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_speech"], "value": {"provider": "google", "model": "gemini-live-1"}},
+        {"path": ["participants", "assistant", "capabilities", "speech_to_speech"], "value": {"provider": "google", "model": "test-input-only"}},
+        {"path": ["participants", "assistant", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse"}}
+      ],
+      "expected_path": null,
+      "expected_issues": []
+    },
+    {
+      "name": "buffered agent audio rejects a streaming-only model",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_speech"], "value": {"provider": "google", "model": "test-input-only"}},
+        {"path": ["participants", "assistant", "capabilities", "speech_to_text"], "value": {"provider": "deepgram", "model": "flux-general-en", "options": {"encoding": "linear16", "sample_rate": 48000}}}
+      ],
+      "expected_path": null,
+      "expected_issues": [{"code": "unsupported_call_plan", "path": ["participants", "assistant", "capabilities", "speech_to_text"]}]
+    },
+    {
+      "name": "played audio cannot verify a fixed greeting in advance",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_speech"], "value": {"provider": "google", "model": "test-input-only"}},
+        {"path": ["participants", "assistant", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse"}},
+        {"path": ["participants", "assistant", "first_message"], "value": {"mode": "fixed_text", "text": "Hi."}}
+      ],
+      "expected_path": null,
+      "expected_issues": [{"code": "unsupported_call_plan", "path": ["participants", "assistant", "first_message", "mode"]}]
+    },
+    {
+      "name": "active agent rejects human voice detection even when enabled",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_speech"], "value": {"provider": "google", "model": "test-input-only"}},
+        {"path": ["participants", "assistant", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse", "vad": true}}
+      ],
+      "expected_path": ["participants", "assistant", "capabilities", "speech_to_text", "vad"]
+    },
+    {
+      "name": "active agent rejects human voice detection even when disabled",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_speech"], "value": {"provider": "google", "model": "test-input-only"}},
+        {"path": ["participants", "assistant", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse", "vad": false}}
+      ],
+      "expected_path": ["participants", "assistant", "capabilities", "speech_to_text", "vad"]
+    },
+    {
+      "name": "dormant agent setting does not affect a native reply",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_speech"], "value": {"provider": "google", "model": "gemini-live-1"}},
+        {"path": ["participants", "assistant", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse", "vad": true}}
+      ],
+      "expected_path": null,
+      "expected_issues": []
+    },
+    {
+      "name": "caller voice detection remains available with agent recognition",
+      "base": "transcripts",
+      "changes": [
+        {"path": ["defaults", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse", "vad": true}},
+        {"path": ["participants", "assistant", "capabilities", "speech_to_text"], "value": {"provider": "morse_code", "model": "morse"}}
+      ],
+      "expected_path": null,
+      "expected_issues": []
+    },
     {"name": "transfer-only peer cannot answer entry", "base": "incoming", "changes": [{"path": ["incoming_call", "handled_by"], "value": "support"}], "expected_path": ["incoming_call", "handled_by"]},
     {"name": "dialed staff cannot answer entry", "base": "incoming", "changes": [{"path": ["incoming_call", "handled_by"], "value": "support"}, {"path": ["participants", "support", "connection"], "value": {"service": "phone", "mode": "dial", "number": "+15550001000", "admission": "transfer"}}], "expected_path": ["incoming_call", "handled_by"]},
     {"name": "direct human can answer entry", "base": "incoming", "changes": [{"path": ["incoming_call", "handled_by"], "value": "support"}, {"path": ["participants", "support", "connection", "admission"], "value": "start_call"}, {"path": ["participants", "assistant", "transfers"], "delete": true}], "expected_path": null},

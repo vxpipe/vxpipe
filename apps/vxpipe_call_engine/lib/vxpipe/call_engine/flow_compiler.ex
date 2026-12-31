@@ -106,7 +106,7 @@ defmodule Vxpipe.CallEngine.FlowCompiler do
         :legacy ->
           {:ok, plan}
 
-        policy when policy in [:selected, :agent_output] ->
+        :selected ->
           sources = TranscriptSources.new(plan.entry_caller, requirements)
           {:ok, %{plan | transcript_policy: :selected, transcript_sources: sources}}
 

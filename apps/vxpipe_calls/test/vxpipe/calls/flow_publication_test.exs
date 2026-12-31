@@ -13,6 +13,30 @@ defmodule Vxpipe.Calls.FlowPublicationTest do
     }
   }
 
+  test "publishing an unchanged source pins independent agent audio once" do
+    speech = %{"provider" => "google", "model" => "test-input-only"}
+    stt = %{"provider" => "morse_code", "model" => "morse"}
+
+    source =
+      live_three()
+      |> put_in(["defaults", "capabilities", "speech_to_speech"], speech)
+      |> put_in(["participants", "assistant", "capabilities"], %{"speech_to_text" => stt})
+
+    event = put_in(@selected, [:transcript_sources, "outputs", "assistant"], "agent_stt")
+    assert {:publish, ^event} = FlowPublication.decide(source, nil, nil, :selected)
+    assert {:publish, ^event} = FlowPublication.decide(source, source, @legacy, :selected)
+    assert {:publish, ^event} = FlowPublication.decide(source, source, @selected, :selected)
+    assert :unchanged = FlowPublication.decide(source, source, event, :selected)
+
+    cleared = update_in(source, ["participants", "assistant"], &Map.delete(&1, "capabilities"))
+
+    assert {:error, :invalid_transcript_sources} =
+             FlowPublication.decide(cleared, source, event, :selected)
+
+    assert {:error, :publication_downgrade} =
+             FlowPublication.decide(cleared, source, event, :legacy)
+  end
+
   test "a selected caller changes the live behavior once for identical Live 3 JSON" do
     flow = live_three()
     assert :selected = FlowPublication.current()

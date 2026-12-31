@@ -31,22 +31,39 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     law(legacy(), expects: ResponsePath.caller_source(nil, :agent, true) == :sts)
   end
 
+  # The response path resolves each old caller and the Flow resolves its
+  # replacement. Prior writers always depended on native agent output.
+  laws "a legacy publication is reusable only when both speakers keep their source" do
+    law(native_publication(), expects: TranscriptRequirements.matches_legacy?(:sts, :sts, :sts))
+
+    law(independent_caller(),
+      expects: TranscriptRequirements.matches_legacy?(:human_stt, :human_stt, :sts)
+    )
+
+    law(new_caller(), expects: not TranscriptRequirements.matches_legacy?(:sts, :human_stt, :sts))
+    law(new_output(), expects: not TranscriptRequirements.matches_legacy?(:sts, :sts, :agent_stt))
+
+    law(both_sides(),
+      expects: not TranscriptRequirements.matches_legacy?(:human_stt, :human_stt, :agent_stt)
+    )
+  end
+
   # The compiler supplies the active selection, never an inherited caller default.
   laws "only a required and pinned agent recognizer can consume output audio" do
-    law(selected(), expects: AgentTranscription.valid_source?(:agent_stt, true, true))
+    law(agent_selected(), expects: AgentTranscription.valid_source?(:agent_stt, true, true))
     law(missing(), expects: not AgentTranscription.valid_source?(:agent_stt, true, false))
     law(dormant(), expects: not AgentTranscription.valid_source?(:sts, false, true))
     law(no_need(), expects: not AgentTranscription.valid_source?(:agent_stt, false, true))
     law(no_pin(), expects: not AgentTranscription.valid_source?(nil, true, true))
-    law(native(), expects: AgentTranscription.valid_source?(:sts, false, false))
-    law(legacy(), expects: AgentTranscription.valid_source?(nil, false, false))
+    law(agent_native(), expects: AgentTranscription.valid_source?(:sts, false, false))
+    law(agent_legacy(), expects: AgentTranscription.valid_source?(nil, false, false))
   end
 
   # Only the selected, authorized output recognizer can offer validated text.
   laws "a played clip can contribute words and an unavailable clip cannot" do
     law(heard(), expects: LLMReply.heard(20, "Heard.") == "Heard.")
     law(silent(), expects: is_nil(LLMReply.heard(0, "Generated.")))
-    law(gap(), expects: is_nil(LLMReply.heard(20, nil)))
+    law(missing_text(), expects: is_nil(LLMReply.heard(20, nil)))
   end
 
   # The presenter receives a matching participant from a validated call.
