@@ -253,6 +253,25 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
     :exit, _ -> unavailable(state)
   end
 
+  def recognized(
+        %{
+          speech_to_speech_runtime: %{agent_transcription: binding},
+          speech_to_speech_capability: %{pid: owner},
+          speech_reply: %{ref: ref, owner: owner} = reply
+        } = state,
+        owner,
+        ref,
+        text
+      )
+      when not is_nil(binding) do
+    settle(state, reply, LLMReply.recognized(reply.reducer, ref, text))
+  end
+
+  def recognized(state, _, _, _), do: state
+
+  def receipt(%{speech_to_speech_runtime: %{agent_transcription: binding}} = state, _, _, _, _)
+      when not is_nil(binding), do: state
+
   def receipt(
         %{speech_to_speech_capability: %{pid: pid}, speech_reply: %{ref: ref, owner: pid} = reply} =
           state,
@@ -298,6 +317,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechReplies do
 
     state
     |> interrupted(pid, ref, 0)
+    |> recognized(pid, ref, nil)
     |> receipt(pid, ref, "", 0)
   end
 

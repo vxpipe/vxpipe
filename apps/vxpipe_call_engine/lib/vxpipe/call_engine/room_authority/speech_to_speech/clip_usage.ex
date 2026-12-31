@@ -88,6 +88,37 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.ClipUsage do
   defp newer?([], _sequence), do: true
   defp newer?([{last, _, _} | _], sequence), do: sequence > last
 
+  # Live calls never block here. On forced retirement the room can no
+  # longer handle ordinary callbacks. Bound the outstanding acknowledgement
+  # by both the original deadline and a small part of the dialer budget.
+  def collect(state, permit, retiring?) do
+    now = System.monotonic_time(:millisecond)
+    deadline = if retiring?, do: min(now + 50, permit.grant.deadline), else: now
+    collect(state, permit, deadline, 128)
+  end
+
+  defp collect(state, _, _, 0), do: state
+
+  defp collect(state, %{key: key} = permit, deadline, left) do
+    wait =
+      if ClipPermit.delivering?(permit),
+        do: max(0, deadline - System.monotonic_time(:millisecond)),
+        else: 0
+
+    receive do
+      {:vxpipe_sts_clip_window, ^key, seq, ms, request} ->
+        collect(window(state, key, seq, ms, request), permit, deadline, left - 1)
+
+      {:vxpipe_sts_clip_segment, ^key, seq, ms, request} ->
+        collect(segment(state, key, seq, ms, request), permit, deadline, left - 1)
+
+      {:vxpipe_sts_clip_released, ^key} ->
+        collect(state, permit, deadline, left - 1)
+    after
+      wait -> state
+    end
+  end
+
   # Only the head of the spoken queue can close. Look up its latest
   # windows and segments by key, then invalidate the source after metering.
   def finish(
