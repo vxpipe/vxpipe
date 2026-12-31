@@ -101,9 +101,10 @@ defmodule Vxpipe.CallEngine.Speech.AlternateTwoWayTest do
   end
 
   test "a configured descriptor must match its promised streams before connecting" do
-    tree = start_supervised!({CapabilityTree, owner: self()})
-
     for side <- [:input_transcript?, :output_transcript?, nil] do
+      # A close notification can precede release of the scope's two slots.
+      tree = start_supervised!({CapabilityTree, owner: self()}, id: {CapabilityTree, side})
+
       assert {:ok, allocation, :starting} =
                Session.start(CapabilityTree.scope(tree),
                  provider: __MODULE__,
