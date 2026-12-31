@@ -24,6 +24,21 @@ defmodule Vxpipe.Console.FlowDialerConsentLawsTest do
     law(withdrawn(state, step), expects: next(false, state, step) == :stop)
   end
 
+  # The dialog precedes a call request. Only an explicit choice can reuse
+  # an acknowledgment from a manual save of the same edit.
+  def choice(true, :asking, _draft), do: :confirm
+  def choice(true, :proceed, draft), do: next(true, draft, :confirmed)
+  def choice(_, _, _), do: :stop
+
+  laws "a manual save can finish while the operator is deciding" do
+    law(still_asking(draft), expects: choice(true, :asking, draft) == :confirm)
+    law(saved_while_open(), expects: choice(true, :asking, :saved) == :confirm)
+    law(proceed(), expects: choice(true, :proceed, :saved) == :prepare)
+    law(save_first(), expects: choice(true, :proceed, :dirty) == :save)
+    law(cancel_choice(draft), expects: choice(true, :cancel, draft) == :stop)
+    law(stale(answer, draft), expects: choice(false, answer, draft) == :stop)
+  end
+
   # Model the focus owner after the prompt closes. The browser checks that
   # the selected target is mounted and can actually receive keyboard focus.
   def focus(:dialog, false), do: :controls

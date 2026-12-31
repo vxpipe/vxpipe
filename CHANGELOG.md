@@ -38,7 +38,8 @@
 - The [Dialer](docs/en/usage/flows/index.md#test-an-incoming-draft) asks
   before saving edits for a test call. Choose **Save draft & Proceed** to
   test the draft without publishing, or **Cancel** to keep editing. You
-  can still call an unchanged draft directly.
+  can still call an unchanged draft directly. If a manual save finishes
+  while you decide, the prompt stays open and uses that save when you proceed.
 - The [flow editor](docs/en/usage/flows/transfers.md#trace-transfers-on-the-canvas)
   arranges agents below Entry and shows transfers as curved arrows. Select an
   agent to see solid blue incoming transfers and dotted outgoing transfers.

@@ -3,9 +3,9 @@
 (() => {
   const probe = window.structuredProbe;
   const dialer = window.dialerProbe = { microphones: [], sinks: [] };
-  // Hold one draft update until the test has checked focus. Restore the
-  // real transport immediately so the retry exercises a committed revision.
-  dialer.holdFailedSave = () => {
+  // Keep the update pending until the operator has made the next choice.
+  // All other requests go through the real transport, including retries.
+  dialer.holdDraftSave = ({ fail = false } = {}) => {
     const fetch = window.fetch;
     window.fetch = (input, init) => {
       if (init?.method !== "PUT" || !/\/flows\/[^/]+$/.test(new URL(input, location.href).pathname)) {
@@ -13,9 +13,11 @@
       }
       window.fetch = fetch;
       return new Promise(resolve => {
-        dialer.failSave = () => {
-          delete dialer.failSave;
-          resolve(Response.json({error: {code: "flow_authoring_unavailable"}}, {status: 503}));
+        dialer.releaseSave = () => {
+          delete dialer.releaseSave;
+          resolve(fail
+            ? Response.json({error: {code: "flow_authoring_unavailable"}}, {status: 503})
+            : fetch(input, init));
         };
       });
     };

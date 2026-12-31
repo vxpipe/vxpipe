@@ -306,3 +306,36 @@ test.each([503, 401])("guardrail ID readback (%s) distinguishes missing IDs from
   expect(screen.getByRole("button", {name: "Start call"})).toBeEnabled();
   expect(screen.getByText("Previous call")).toBeVisible();
 });
+
+test.each(["Cancel", "Save draft & Proceed"])("an earlier manual save leaves the call choice open for %s", async choice => {
+  const f = mounted("new");
+  await screen.findByRole("button", {name: "Select Agent"});
+  rename("Help desk");
+  writeInitialPrompt();
+  const standard = f.fetch.getMockImplementation()!;
+  let complete!: (result: Response) => void;
+  const save = vi.fn(() => new Promise<Response>(resolve => { complete = resolve; }));
+  f.fetch.mockImplementation((input, init) => String(input).endsWith("/flows") && init?.method === "POST"
+    ? save() : standard(input, init));
+
+  saveDraft();
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  click("Dialer");
+  click("Start call");
+  expect(screen.getByRole("alertdialog")).toBeVisible();
+
+  await act(async () => complete(await reply({flow: {...stored, flow_id: id}}, 201)));
+  await waitFor(() => expect(f.router.state.location.pathname).toBe(back + "/" + id));
+  expect(f.operations).toEqual([]);
+  expect(screen.queryByRole("alertdialog")).toBeVisible();
+  click(choice);
+  if (choice === "Cancel") {
+    expect(f.operations).toEqual([]);
+    expect(dialer().getByRole("button", {name: "Start call"})).toBeEnabled();
+  } else {
+    await dialer().findByRole("button", {name: "End call"});
+    expect(f.operations.slice(0, 3)).toEqual(["prepare", "mic", "start"]);
+  }
+  expect(save).toHaveBeenCalledOnce();
+  expect(f.fetch.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+});

@@ -165,9 +165,11 @@ Outgoing flows and staff who answer in a browser are unsupported in the dialer.
    `+1234567890`. The receiving line or extension stays as configured.
 2. Select **Start call**. For a new flow or unsaved edits, choose
    **Save draft & Proceed** to save and test the draft without publishing.
-   **Cancel** or **Escape** keeps your edits without saving or starting a call.
-   An unchanged draft skips this prompt. If the save fails, your edits and
-   the previous call result stay available.
+   **Cancel** or **Escape** closes the prompt without starting a save or a call.
+   If a save you started earlier finishes while you decide, the prompt stays
+   open. Proceeding uses that revision without saving it again. An unchanged
+   draft skips the prompt. If a save fails, your edits and the previous call
+   result stay available.
 3. The Dialer checks the saved revision. Allow microphone access when your
    browser asks. You can cancel while waiting. The Dialer waits for permission
    before it fetches a wait sound or connects the call.

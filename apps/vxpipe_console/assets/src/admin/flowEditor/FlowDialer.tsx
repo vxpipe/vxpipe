@@ -169,8 +169,10 @@ export function FlowDialer(props: DialerProps) {
     return () => window.removeEventListener("pagehide", withdraw);
   }, []);
   useEffect(() => {
-    if (blocked || !draft.dirty || confirmation !== draft.editVersion) setConfirmation(undefined);
-  }, [blocked, confirmation, draft.dirty, draft.editVersion]);
+    // A manual save of this edit may finish while the operator is deciding.
+    // Keep the choice open and reuse the saved revision if they proceed.
+    if (blocked || confirmation !== draft.editVersion) setConfirmation(undefined);
+  }, [blocked, confirmation, draft.editVersion]);
   // The disabled save button cannot receive focus as the dialog closes.
   // Leave focus alone if the operator moved elsewhere while waiting.
   useEffect(() => {
@@ -275,7 +277,7 @@ export function FlowDialer(props: DialerProps) {
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction onClick={() => {
-            if (confirmation === draft.editVersion && draft.dirty) startCall();
+            if (confirmation === draft.editVersion) startCall();
           }}>Save draft &amp; Proceed</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
