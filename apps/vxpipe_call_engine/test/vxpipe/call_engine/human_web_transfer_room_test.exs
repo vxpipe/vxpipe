@@ -2678,38 +2678,13 @@ defmodule Vxpipe.CallEngine.HumanWebTransferRoomTest do
     @opening opening?
     @notice notice?
     test "Entry keypad transfers to staff with opening #{@opening} and authored notice #{@notice}" do
-      notice = if @notice, do: "This call is recorded."
-      {plan, room} = start_entry_menu(@opening, @notice, notice)
-      support = Map.fetch!(plan.participants, "human-support")
-      support_sink = start_supervised!({TestAudioOutputSink, observer: self()}, id: :support)
+      {plan, room, attempt, first} =
+        accept_entry_staff(@opening, @notice, fn %{command: command} ->
+          observe_staff_release(command)
+        end)
 
-      await_transfer_preparation(
-        room_authority(plan),
-        System.monotonic_time(:millisecond) + 2_000
-      )
-
-      assert {:ok, %ConnectionAttachment{transfer_attempt_id: attempt}} =
-               attach_ready(plan, room, support, "support-connection", support_sink)
-
-      control = fn action ->
-        TestTransferConnection.control(transfer_control(plan, room, support, attempt, action))
-      end
-
-      assert {:error, _} = control.(:accept)
-      assert :ok = control.(:media_ready)
-
-      assert_receive {:test_tts_transport_started, voice, _}, 1_000
-
-      expected =
-        if @notice,
-          do: "The caller pressed 1. This call is recorded.",
-          else: "The caller pressed 1."
-
-      finish_private_briefing(voice, support_sink, expected)
-
-      assert_receive {:vxpipe_transfer_acceptance_ready, ^attempt}, 1_000
-      assert :ok = control.(:accept)
       assert_receive {:vxpipe_transfer_active, ^attempt}, 2_000
+      assert_received {^first, :vxpipe_call_ready}
 
       assert_receive {:test_archive_fact,
                       %Fact{
@@ -2723,6 +2698,49 @@ defmodule Vxpipe.CallEngine.HumanWebTransferRoomTest do
       assert Vxpipe.CallEngine.RoomAuthority.input_admission(plan.tenant_id, room.room_id) ==
                :open
     end
+  end
+
+  test "a replacement staff connection cannot inherit a pending Entry activation" do
+    {_plan, room, attempt, command} =
+      accept_entry_staff(false, false, fn %{authority: authority, command: command} ->
+        detach_entry_connection(authority, command)
+        stop_supervised!({TestTransferConnection, command.connection_id})
+        sink = start_supervised!({TestAudioOutputSink, observer: self()}, id: :replacement)
+        assert {:ok, _} = TestTransferConnection.attach(command, sink)
+        command
+      end)
+
+    room_id = room.room_id
+    # Both the caller and the replacement receive the room-ready event.
+    assert_receive {:test_call_ready, ^room_id}, 2_000
+    assert_receive {:test_call_ready, ^room_id}, 2_000
+    _ = TestTransferConnection.attachment(command)
+    refute_received {:vxpipe_transfer_active, ^attempt}
+  end
+
+  test "caller departure cancels a pending Entry activation for staff" do
+    {_plan, _room, attempt, command} =
+      accept_entry_staff(false, false, fn pending ->
+        %{authority: authority, plan: plan, room: room, request: request} = pending
+        caller = Map.fetch!(plan.participants, plan.entry_caller)
+        monitor = Process.monitor(authority)
+
+        detach_entry_connection(
+          authority,
+          attachment_command(plan, room, caller, "caller-connection")
+        )
+
+        send(authority, {[:alias | request], :ok})
+
+        assert_receive {:DOWN, ^monitor, :process, ^authority,
+                        {:shutdown, {:startup_failure, :caller_disconnected}}},
+                       2_000
+
+        pending.command
+      end)
+
+    _ = TestTransferConnection.attachment(command)
+    refute_received {:vxpipe_transfer_active, ^attempt}
   end
 
   test "an Entry handoff without its required briefing voice fails before the room starts" do
@@ -2740,6 +2758,100 @@ defmodule Vxpipe.CallEngine.HumanWebTransferRoomTest do
              Vxpipe.CallEngine.TestCallStartup.start_call(plan)
 
     refute_received {:test_tts_transport_started, _, _}
+  end
+
+  defp accept_entry_staff(opening?, notice?, while_pending) do
+    notice = if notice?, do: "This call is recorded."
+    {plan, room} = start_entry_menu(opening?, notice?, notice)
+    support = Map.fetch!(plan.participants, "human-support")
+    support_sink = start_supervised!({TestAudioOutputSink, observer: self()}, id: :support)
+
+    await_transfer_preparation(
+      room_authority(plan),
+      System.monotonic_time(:millisecond) + 2_000
+    )
+
+    assert {:ok, %ConnectionAttachment{transfer_attempt_id: attempt}} =
+             attach_ready(plan, room, support, "support-connection", support_sink)
+
+    control = fn action ->
+      TestTransferConnection.control(transfer_control(plan, room, support, attempt, action))
+    end
+
+    assert {:error, _} = control.(:accept)
+    assert :ok = control.(:media_ready)
+
+    assert_receive {:test_tts_transport_started, voice, _}, 1_000
+
+    expected =
+      if notice?,
+        do: "The caller pressed 1. This call is recorded.",
+        else: "The caller pressed 1."
+
+    finish_private_briefing(voice, support_sink, expected)
+
+    assert_receive {:vxpipe_transfer_acceptance_ready, ^attempt}, 1_000
+    authority = room_authority(plan)
+    command = attachment_command(plan, room, support, "support-connection")
+    lifecycle = :sys.get_state(authority).call_lifecycle
+    gate = make_ref()
+    Vxpipe.CallEngine.TestCallStartup.hold_confirmation(lifecycle, authority, gate)
+
+    result =
+      try do
+        assert :ok = control.(:accept)
+        assert_receive {:ready_waiting, ^gate, request}, 2_000
+
+        # Synchronize with the room and then the staff connection while the
+        # lifecycle still holds the readiness request. Accepting the transfer
+        # must not tell staff they can speak before the caller can hear them.
+        assert :opening_audio =
+                 Vxpipe.CallEngine.RoomAuthority.input_admission(plan.tenant_id, room.room_id)
+
+        _ = TestTransferConnection.attachment(command)
+        refute_received {:vxpipe_transfer_active, ^attempt}
+
+        while_pending.(%{
+          authority: authority,
+          plan: plan,
+          room: room,
+          command: command,
+          request: request
+        })
+      after
+        send(lifecycle, gate)
+      end
+
+    refute_received {:gate_expired, ^gate}
+    refute_received {:blocked_by_confirmation, ^gate, _}
+    {plan, room, attempt, result}
+  end
+
+  # Observe the first release event in the staff process. Its observation
+  # and the forwarded activation have a single sender and a single deadline.
+  defp observe_staff_release(command) do
+    staff = TestTransferConnection.run(command, fn -> self() end)
+    observer = self()
+    first = make_ref()
+
+    record = fn
+      ^first, {:in, {kind, _}}, _ when kind in [:vxpipe_call_ready, :vxpipe_transfer_active] ->
+        send(observer, {first, kind})
+        :done
+
+      token, _, _ ->
+        token
+    end
+
+    :ok = :sys.install(staff, {record, first})
+    first
+  end
+
+  defp detach_entry_connection(authority, command) do
+    assert :ok =
+             TestTransferConnection.run(command, fn ->
+               CallEngine.RoomAuthority.detach_connection(authority, command, self())
+             end)
   end
 
   defp start_entry_menu(opening?, voice?, notice) do

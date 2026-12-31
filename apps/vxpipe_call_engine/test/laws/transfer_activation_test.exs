@@ -43,4 +43,16 @@ defmodule Vxpipe.CallEngine.Laws.TransferActivationTest do
       expects: RetiringSpeechSource.disposition(true, false, :replace) == :replace
     )
   end
+
+  # Model the room's input gate and one committed staff receipt. Distinct
+  # integers stand for fresh attachment references, even on a reused connection.
+  laws "staff activation follows input release for the original attachment" do
+    law(held(), expects: staff_signal(:waiting, 1, 1) == :silent)
+    law(closed(), expects: staff_signal(:cancelled, 1, 1) == :silent)
+    law(replaced(), expects: staff_signal(:open, 1, 2) == :silent)
+    law(original(), expects: staff_signal(:open, 1, 1) == :active)
+  end
+
+  def staff_signal(:open, binding, binding), do: :active
+  def staff_signal(_, _, _), do: :silent
 end

@@ -414,7 +414,7 @@ defmodule Vxpipe.CallEngine.CallLifecycleRoomTest do
     room_monitor = Process.monitor(authority)
     room_id = plan.room_id
     gate = make_ref()
-    hold_confirmation(lifecycle, authority, gate)
+    CallEngine.TestCallStartup.hold_confirmation(lifecycle, authority, gate)
     caller = Map.fetch!(plan.participants, plan.entry_caller)
     assert {:ok, _} = attach(plan, room, caller, "lost-input")
     assert_receive {:test_agent_runtime_model_preparing, preparer}, 2_000
@@ -521,7 +521,7 @@ defmodule Vxpipe.CallEngine.CallLifecycleRoomTest do
       end)
     end
 
-    hold_confirmation(lifecycle, authority, gate)
+    CallEngine.TestCallStartup.hold_confirmation(lifecycle, authority, gate)
     caller = Map.fetch!(plan.participants, plan.entry_caller)
     command = connection_command(plan, room, caller, "delayed-transfer")
 
@@ -561,34 +561,6 @@ defmodule Vxpipe.CallEngine.CallLifecycleRoomTest do
     refute_received {:gate_expired, ^gate}
     refute_received {:blocked_by_confirmation, ^gate, _}
     {authority, command, monitor, request}
-  end
-
-  defp hold_confirmation(lifecycle, authority, gate) do
-    parent = self()
-
-    pause = fn
-      ^gate, {:in, {:"$gen_call", {^authority, [:alias | request]}, :ready}}, _ ->
-        send(parent, {:ready_waiting, gate, request})
-
-        receive do
-          ^gate ->
-            :done
-
-          {:"$gen_call", {^authority, _}, operation} = message ->
-            # A synchronous follow-up call would stall the room behind its
-            # own readiness request. Report it and let the server handle it.
-            send(parent, {:blocked_by_confirmation, gate, operation})
-            send(self(), message)
-            :done
-        after
-          8_000 -> send(parent, {:gate_expired, gate})
-        end
-
-      token, _, _ ->
-        token
-    end
-
-    :ok = :sys.install(lifecycle, {pause, gate})
   end
 
   defp before_confirmation(:ready, authority, command) do

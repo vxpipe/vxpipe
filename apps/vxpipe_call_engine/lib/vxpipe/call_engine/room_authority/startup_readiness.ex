@@ -616,21 +616,46 @@ defmodule Vxpipe.CallEngine.RoomAuthority.StartupReadiness do
     end
   end
 
+  # Entry can hand off to staff before the room has opened. A replacement
+  # connection, even with the same ID, must not inherit that activation.
+  def staff_active(%{startup: %{release_request: _}} = state, receipts, attempt) do
+    activations =
+      Map.new(receipts, fn {id, _receipt} ->
+        {Map.fetch!(state.connections, id).attachment, attempt}
+      end)
+
+    %{state | startup: Map.put(state.startup, :staff_activations, activations)}
+  end
+
+  def staff_active(state, receipts, attempt) do
+    Enum.each(receipts, fn {id, _receipt} ->
+      send(Map.fetch!(state.connections, id).pid, {:vxpipe_transfer_active, attempt})
+    end)
+
+    state
+  end
+
   defp finish_release(state) do
     :ok = RoomMixer.complete_opening(state.room_mixer)
     open_connections(%{state | startup: Map.delete(state.startup, :release_request)})
   end
 
   defp open_connections(state) do
+    {activations, startup} = Map.pop(state.startup, :staff_activations, %{})
+
     state =
       ConnectionLifecycle.open_inputs(%{
         state
         | startup_ready?: true,
-          startup: %{state.startup | status: :ready}
+          startup: %{startup | status: :ready}
       })
 
     Enum.each(state.connections, fn {_id, connection} ->
       send(connection.pid, {:vxpipe_call_ready, connection.room_monitor})
+
+      if attempt = Map.get(activations, connection.attachment) do
+        send(connection.pid, {:vxpipe_transfer_active, attempt})
+      end
     end)
 
     state

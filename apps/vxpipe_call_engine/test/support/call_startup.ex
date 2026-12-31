@@ -163,6 +163,34 @@ defmodule Vxpipe.CallEngine.TestCallStartup do
     end
   end
 
+  def hold_confirmation(lifecycle, authority, gate) do
+    parent = self()
+
+    pause = fn
+      ^gate, {:in, {:"$gen_call", {^authority, [:alias | request]}, :ready}}, _ ->
+        send(parent, {:ready_waiting, gate, request})
+
+        receive do
+          ^gate ->
+            :done
+
+          {:"$gen_call", {^authority, _}, operation} = message ->
+            # A synchronous follow-up call would stall the room behind its
+            # own readiness request. Report it and let the server handle it.
+            send(parent, {:blocked_by_confirmation, gate, operation})
+            send(self(), message)
+            :done
+        after
+          8_000 -> send(parent, {:gate_expired, gate})
+        end
+
+      token, _, _ ->
+        token
+    end
+
+    :ok = :sys.install(lifecycle, {pause, gate})
+  end
+
   def await_ready(room_id) when is_binary(room_id) do
     assert_receive {:test_call_ready, ^room_id}, 2_000
     :ok

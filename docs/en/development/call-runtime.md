@@ -83,6 +83,11 @@ and notify the connections. Losing the last caller connection or a required
 speech input cancels the pending request. A late reply cannot reopen it.
 The wait never extends the startup deadline.
 
+When a caller chooses staff from the Entry keypad, the room can accept
+the transfer while readiness is pending. Staff receive the active signal
+only after caller input opens. Reconnecting with the same connection ID
+does not transfer that signal to a new connection.
+
 The Console's startup duration ends when the lifecycle accepts readiness.
 A caller can disconnect before the room delivers that confirmation. Use
 call events to check whether the conversation actually began.
