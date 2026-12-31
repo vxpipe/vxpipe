@@ -313,20 +313,27 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
         :unrelated,
         :replacement,
         :epoch,
-        :explicit,
         :activity,
         :policy,
         :interval,
         :uncontrolled,
         :pending_policy
-      ] do
+      ],
+      selection <- [:current, :pinned] do
     @tag :readiness_binding
-    test "readiness verifies the recognizer when #{change} binding arrives during inspection" do
-      verify_concurrent_binding(unquote(change))
+    test "#{selection} recognizer checks the binding during inspection (#{change})" do
+      verify_concurrent_binding(unquote(change), unquote(selection))
     end
   end
 
-  defp verify_concurrent_binding(change) do
+  for selection <- [:resources, :wrong_connection, :unknown_lease] do
+    @tag :readiness_binding
+    test "first installation checks the exact requested resources (#{selection})" do
+      verify_concurrent_binding(:initial, unquote(selection))
+    end
+  end
+
+  defp verify_concurrent_binding(change, selection) do
     agent = if change == :activity, do: "part-agent"
     {capability, transport} = start_capability([], agent)
     ingress = start_ingress(capability, input_admission: :closed, activity_agent_id: agent)
@@ -349,14 +356,26 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
 
     assert {:ok, resources} = Ingress.readiness_resources(ingress)
 
-    if change == :explicit,
+    if selection == :pinned,
       do: assert({:ok, ^resources} = Ingress.readiness_resources(ingress, binding.resource))
 
     read = fn ->
-      case change do
-        :explicit -> Ingress.readiness_resources(ingress, binding.resource)
-        :initial -> Ingress.readiness(ingress)
-        _other -> Ingress.readiness_resources(ingress)
+      case selection do
+        :pinned ->
+          Ingress.readiness_resources(ingress, binding.resource)
+
+        :wrong_connection ->
+          Ingress.readiness_resources(ingress, %{binding.resource | binding: "another"})
+
+        :unknown_lease ->
+          lease = {binding.identity.connection_id, :prepared_policy, make_ref()}
+          Ingress.readiness_resources(ingress, %{binding.resource | binding: lease})
+
+        :current when change == :initial ->
+          Ingress.readiness(ingress)
+
+        _other ->
+          Ingress.readiness_resources(ingress)
       end
     end
 
@@ -365,12 +384,23 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
         change_during_read(ingress, change, generation, audio_revision)
       end)
 
-    if change == :initial do
-      [input, _provider] = resources
-      assert {:ok, ^input, :ready} = result
-      assert {:ok, ^resources} = Ingress.readiness_resources(ingress)
-    else
-      assert {:error, :unavailable} = result
+    case {selection, change} do
+      {:current, :initial} ->
+        [input, _provider] = resources
+        assert {:ok, ^input, :ready} = result
+        assert {:ok, ^resources} = Ingress.readiness_resources(ingress)
+
+      {:resources, :initial} ->
+        assert {:ok, ^resources} = result
+
+      {:pinned, :initial} ->
+        # A transfer cannot use the stale reading. Recapture the same pinned
+        # recognizer under the original hold before releasing the microphone.
+        assert {:error, :room_changed} = result
+        assert {:ok, ^resources} = Ingress.readiness_resources(ingress, binding.resource)
+
+      _other ->
+        assert {:error, :unavailable} = result
     end
   end
 

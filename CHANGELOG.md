@@ -58,8 +58,9 @@
 - Morse speech agents using external or hybrid turn detection can transfer
   callers between turns and resume the conversation if the destination
   is unavailable.
-- Transfers can complete or return the caller to the original agent when
-  caller recognition finishes connecting during the microphone check.
+- When the caller’s speech recognizer connects midway through a transfer,
+  Vxpipe rechecks the microphone so the call can reach the new agent or
+  return to the original agent if the destination is unavailable.
 - A new agent can hear the caller while the previous speech agent finishes
   its transfer. Calls stay connected when the previous agent shuts down.
 - Callers can keep speaking when recording permissions change or the last

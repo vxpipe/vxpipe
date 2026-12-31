@@ -14,12 +14,23 @@ defmodule Vxpipe.CallEngine.Speech.STTBindingLawsTest do
     law(other_tenant(), expects: not STTBinding.bound?(:one, :first, :one, :other))
   end
 
-  # Tags represent non-nil generation references. Runtime tests check
-  # selection, the ready provider, permission intervals and the microphone.
-  laws "only the sampled recognizer may finish installing during inspection" do
-    law(installed(), expects: Readiness.installing?(nil, :first, :first))
-    law(another(), expects: not Readiness.installing?(nil, :first, :second))
-    law(replaced(), expects: not Readiness.installing?(:first, :second, :second))
+  # Tags represent non-nil generation references. Runtime tests verify
+  # provider identity, its ready state and an otherwise unchanged input.
+  laws "a first installation must match the sampled recognizer" do
+    law(installed(), expects: Readiness.installation(nil, :first, :first, :current) == :ok)
+    law(pinned(), expects: Readiness.installation(nil, :first, :first, :resources) == :recapture)
+    law(other(), expects: Readiness.installation(nil, :first, :second, :current) == :changed)
+    law(stale(), expects: Readiness.installation(nil, :first, :second, :resources) == :changed)
+
+    law(replaced(),
+      expects: Readiness.installation(:first, :second, :second, :current) == :changed
+    )
+
+    law(rotated(),
+      expects: Readiness.installation(:first, :second, :second, :resources) == :changed
+    )
+
+    law(probe(), expects: Readiness.installation(nil, :first, :first, :probe) == :changed)
   end
 
   # References stand for complete recognizer lifetimes. Runtime tests bind

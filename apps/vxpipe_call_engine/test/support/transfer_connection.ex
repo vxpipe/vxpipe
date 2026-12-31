@@ -127,8 +127,22 @@ defmodule Vxpipe.CallEngine.TestTransferConnection do
 
     with {:ok, format} <- Ingress.media_format(ingress),
          :ok <-
-           Ingress.prepare_track(ingress, Map.put(format, :track_id, track.track_id), provider),
-         do: Ingress.readiness_resources(ingress, provider)
+           Ingress.prepare_track(ingress, Map.put(format, :track_id, track.track_id), provider) do
+      if observer = GenServer.call(binding.instance, :speech_preparation_observer) do
+        scope =
+          options |> Keyword.take([:owner, :attempt_id, :deadline_ms, :generation]) |> Map.new()
+
+        send(observer, {:test_speech_preparing, self(), ingress, provider, scope})
+
+        receive do
+          :continue_speech_preparation -> :ok
+        after
+          5_000 -> exit(:speech_preparation_timeout)
+        end
+      end
+
+      Ingress.readiness_resources(ingress, provider)
+    end
   end
 
   defp candidate_sts(_candidate, _track, false, _options), do: {:ok, []}
@@ -246,6 +260,14 @@ defmodule Vxpipe.CallEngine.TestTransferConnection do
   def handle_call(:renew_readiness, _from, state) do
     resource = %{state.binding.resource | generation: make_ref()}
     {:reply, :ok, put_in(state.binding.resource, resource)}
+  end
+
+  def handle_call({:observe_speech_preparation, observer}, _from, state) do
+    {:reply, :ok, Map.put(state, :speech_preparation_observer, observer)}
+  end
+
+  def handle_call(:speech_preparation_observer, _from, state) do
+    {:reply, Map.get(state, :speech_preparation_observer), state}
   end
 
   def handle_call(:defer_readiness, _from, state),
