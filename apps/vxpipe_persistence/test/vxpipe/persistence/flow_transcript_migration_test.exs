@@ -11,6 +11,11 @@ defmodule Vxpipe.Persistence.FlowTranscriptMigrationTest do
                  __DIR__
                )
 
+  Code.require_file(
+    "../../../priv/repo/migrations/20261231000300_guard_disabled_agent_transcripts.exs",
+    __DIR__
+  )
+
   Code.require_file(@agent_guard)
   Code.require_file(@migration)
   alias Vxpipe.Persistence.Repo.Migrations.PinFlowTranscriptSources
@@ -77,6 +82,44 @@ defmodule Vxpipe.Persistence.FlowTranscriptMigrationTest do
 
   @native %{"outputs" => %{"first" => "sts", "second" => "sts"}}
   @agent %{"outputs" => %{"first" => "sts", "second" => "agent_stt"}}
+
+  test "a caller-only writer cannot silently change a published decision to omit agent text" do
+    guard_agents(:up)
+    guard_disabled(:up)
+    disabled = %{"outputs" => %{"assistant" => "none"}}
+    assert {:ok, _} = new_insert(1, 7, disabled)
+
+    assert {:error, %Postgrex.Error{postgres: %{constraint: "flow_agent_transcript_downgrade"}}} =
+             old_insert(1, 8, @native)
+
+    assert {:error, %Postgrex.Error{postgres: %{constraint: "flow_agent_transcript_downgrade"}}} =
+             old_insert(2, 1, disabled)
+
+    assert_raise Postgrex.Error, fn ->
+      Repo.transaction(fn -> guard_disabled(:down) end, mode: :savepoint)
+    end
+  end
+
+  test "a database without disabled agent transcripts can roll back" do
+    guard_agents(:up)
+    guard_disabled(:up)
+    assert {:ok, _} = new_insert(1, 7, @native)
+    guard_disabled(:down)
+  end
+
+  defp guard_disabled(direction) do
+    Ecto.Migration.Runner.run(
+      Repo,
+      Repo.config(),
+      20_261_231_000_300,
+      Vxpipe.Persistence.Repo.Migrations.GuardDisabledAgentTranscripts,
+      :forward,
+      direction,
+      direction,
+      prefix: "pg_temp",
+      log: false
+    )
+  end
 
   test "a caller-only writer cannot drop an agent binding, even on an identical revision" do
     assert {:ok, _} = old_insert(1, 7, @agent)

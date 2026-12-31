@@ -21,6 +21,69 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechWithLLMTest do
   alias Vxpipe.CallEngine.TestPlayedSpeechRoom, as: PlayedRoom
 
   @tag :played_speech
+  test "an assisted reply with recognition off releases the next request without inventing spoken history" do
+    ctx = PlayedRoom.room(:agent_disabled)
+    assert is_nil(PlayedRoom.answer_and_play(ctx))
+    PlayedRoom.ask(ctx, 1, "Then what?")
+    assert_receive {:test_agent_runtime_stream, _, request}, 2000
+    assert List.last(request.messages).content =~ "Then what?"
+    refute Enum.any?(request.messages, &(&1.role == :assistant and &1.content == "Hello world."))
+    refute_received {:allocated, _, _}
+    refute_received {:vxpipe_event, %TextOutput{}}
+  end
+
+  @tag :played_speech
+  test "a recognition failure during assisted playback does not block the next question" do
+    ctx = PlayedRoom.room(:agent_streaming)
+    {turn, origin} = PlayedRoom.queue_reply(ctx)
+    provider = ctx.provider
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :response_started,
+                [turn_ref: turn, response_index: 1, response_context: origin]}
+             )
+
+    assert_receive {:sts_output_permitted, ^provider, _, ^turn, output}, 1000
+    assert {:ok, _} = GenServer.call(provider, {:output, output, :binary.copy(<<5, 2>>, 960)})
+    assert_receive {:test_audio_output, _, %{playout_clock: clock}}, 1000
+    assert_receive {:vxpipe_speech_credit, _, ^output, _, :ok}, 1000
+    CallEngine.Media.PlayoutClock.confirm(clock, 20)
+    assert_receive {:allocated, stt, _}, 1000
+    assert_receive {:clip_command, ^stt, {:audio, _}, from}, 1000
+    GenServer.reply(from, {:error, :unavailable})
+    assert_receive {:test_archive_fact, %{kind: :agent_transcript_unavailable}}, 2000
+    assert :sys.get_state(ctx.authority).speech_reply.ref == turn
+
+    :ok =
+      GenServer.call(provider, {:emit, :output_completed, [turn_ref: turn, request_ref: output]})
+
+    assert_receive {:test_audio_output_finish, _, _}, 1000
+    :ok = TestAudioOutputSink.playback_progress(ctx.sink, 40, 40)
+    :ok = TestAudioOutputSink.playback_completed(ctx.sink)
+    PlayedRoom.ask(ctx, 1, "Then what?")
+    assert_receive {:test_agent_runtime_stream, _, request}, 2000
+    assert List.last(request.messages).content =~ "Then what?"
+    refute_received {:vxpipe_event, %TextOutput{}}
+  end
+
+  @tag :played_speech
+  test "a recognition gap before the end of inference leaves speech input open until playback" do
+    ctx = PlayedRoom.room(:agent_streaming)
+    PlayedRoom.ask(ctx, 0, "Say hello?")
+    assert_receive {:test_agent_runtime_stream, model, _}, 2_000
+    state = :sys.get_state(ctx.authority)
+    reply = state.speech_reply
+
+    updated =
+      CallEngine.RoomAuthority.SpeechReplies.recognized(state, ctx.capability, reply.ref, nil)
+
+    assert updated.speech_reply.reducer.phase == :open
+    _ = PlayedRoom.reply(ctx, model)
+  end
+
+  @tag :played_speech
   test "recognized punctuation is the only spoken history for the next inference" do
     ctx = PlayedRoom.room(:agent)
     provider = PlayedRoom.answer_and_play(ctx)

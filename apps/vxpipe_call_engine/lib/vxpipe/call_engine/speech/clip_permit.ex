@@ -32,7 +32,8 @@ defmodule Vxpipe.CallEngine.Speech.ClipPermit do
   def samples(permit), do: :atomics.get(permit.values, @samples)
 
   def allowed?(%__MODULE__{} = permit, deadline) do
-    remaining = min(deadline, permit.grant.deadline) - System.monotonic_time(:millisecond)
+    remaining =
+      min(deadline, ClipGrant.deadline(permit.grant)) - System.monotonic_time(:millisecond)
 
     if remaining > 0 and active?(permit) do
       current = Authority.snapshot(permit.authority, min(1_000, remaining))

@@ -15,7 +15,8 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
   def transcripts(%Flow{} = flow) do
     TranscriptRequirements.resolve(
       transcript_agents(flow),
-      flow.default_capabilities.speech_to_text
+      flow.default_capabilities.speech_to_text,
+      flow.participants
     )
   end
 
@@ -24,7 +25,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
     agents = transcript_agents(flow)
 
     requirements =
-      TranscriptRequirements.resolve(agents, flow.default_capabilities.speech_to_text)
+      transcripts(flow)
 
     if TranscriptRequirements.resolved?(requirements) and
          Enum.all?(requirements.outputs, &valid_output?(flow, &1)) do
@@ -41,10 +42,25 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
   defp valid_output?(flow, {key, :agent_stt}) do
     agent = Map.fetch!(flow.participants, key)
-    output_problem(agent, agent.capabilities.speech_to_text, []) == []
+    selection = agent_selection(agent, flow)
+
+    not is_nil(selection) and
+      output_problem(agent, flow.default_capabilities, selection, []) == []
   end
 
+  defp valid_output?(flow, {key, :none}),
+    do: opening_problem(flow.participants[key], flow.default_capabilities) == []
+
   defp valid_output?(_, _), do: false
+
+  defp agent_selection(%{inherit_speech_to_text: true}, flow) do
+    case flow.default_capabilities.speech_to_text do
+      nil -> nil
+      selection -> %{selection | vad: false}
+    end
+  end
+
+  defp agent_selection(agent, _flow), do: agent.capabilities.speech_to_text
 
   # Preserve the difference between an omitted field and an explicit false
   # before normalized selections drop that distinction.
@@ -242,7 +258,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
     if Map.get((requirements || transcripts(flow)).outputs, key) == :agent_stt do
       path = ["participants", key, "capabilities", "speech_to_text"]
-      selection = agent.capabilities.speech_to_text
+      selection = agent_selection(agent, flow)
       active ++ [use_for(key, :agent_transcription, :speech_to_text, :required, selection, path)]
     else
       active
@@ -377,6 +393,20 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
       })
       when is_binary(key), do: true
 
+  def stored_model_issue?(%{
+        "code" => "unsupported_call_plan",
+        "message" => reason,
+        "details" => %{
+          "purpose" => "agent_transcription",
+          "reason" => reason,
+          "consumer" => key,
+          "path" => ["participants", key | tail]
+        }
+      })
+      when is_binary(key) and
+             tail in [["capabilities", "speech_to_text"], ["first_message", "mode"]],
+      do: true
+
   def stored_model_issue?(_), do: false
 
   def missing_models(flow, requirements \\ nil, policy \\ :selected) do
@@ -395,7 +425,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
             :caller_recognition ->
               {use.path,
-               "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text."}
+               "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech to text."}
 
             :guardrails ->
               {use.path, "#{use.owner} requires #{use.kind} for guardrails."}
@@ -420,13 +450,15 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
   end
 
   defp output_issues(flow, requirements, :selected) do
-    for %{purpose: :agent_transcription, selection: selection, owner: agent, path: path} <-
-          consumers(flow, requirements),
-        not is_nil(selection),
-        {path, reason} <- output_problem(flow.participants[agent], selection, path) do
+    for {key, source} <- Enum.sort(requirements.outputs),
+        source in [:agent_stt, :none],
+        agent = flow.participants[key],
+        path = ["participants", key, "capabilities", "speech_to_text"],
+        {path, reason} <-
+          output_problem(agent, flow.default_capabilities, agent_selection(agent, flow), path) do
       Vxpipe.CallEngine.Error.new(:unsupported_call_plan, reason,
         details: %{
-          "consumer" => agent,
+          "consumer" => key,
           "path" => path,
           "purpose" => "agent_transcription",
           "reason" => reason
@@ -437,17 +469,32 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
 
   defp output_issues(_, requirements, _), do: blocked_outputs(requirements.outputs)
 
-  defp output_problem(%{first_message: :fixed, flow_key: key}, _, _) do
-    [
-      {["participants", key, "first_message", "mode"],
-       "Played speech cannot verify a fixed greeting before playback."}
-    ]
+  defp opening_problem(agent, defaults) do
+    {speech, _} =
+      response_binding(agent.capabilities, defaults, :speech_to_speech, agent.flow_key)
+
+    if TranscriptRequirements.opening_allowed?(speech, agent.first_message) do
+      []
+    else
+      [
+        {["participants", agent.flow_key, "first_message", "mode"],
+         "Choose Wait for input for this speech model."}
+      ]
+    end
   end
 
-  defp output_problem(_, selection, path) do
-    case Vxpipe.CallEngine.Speech.ClipRecognition.describe(selection) do
-      {:ok, _} -> []
-      _ -> [{path, "Choose a speech-to-text model for buffered agent audio without caller VAD."}]
+  defp output_problem(agent, defaults, nil, _), do: opening_problem(agent, defaults)
+
+  defp output_problem(agent, defaults, selection, path) do
+    {speech, _} =
+      response_binding(agent.capabilities, defaults, :speech_to_speech, agent.flow_key)
+
+    case Vxpipe.CallEngine.Speech.ClipRecognition.describe(selection, speech) do
+      {:ok, _} ->
+        opening_problem(agent, defaults)
+
+      _ ->
+        [{path, "Choose a compatible speech-to-text model for agent audio without caller VAD."}]
     end
   end
 
@@ -476,7 +523,7 @@ defmodule Vxpipe.CallEngine.Flow.CapabilityRequirements do
   end
 
   defp blocked_outputs(outputs) do
-    for {key, :agent_stt} <- Enum.sort(outputs) do
+    for {key, source} <- Enum.sort(outputs), source in [:agent_stt, :none] do
       Vxpipe.CallEngine.Error.new(
         :unsupported_call_plan,
         @blocked_output,

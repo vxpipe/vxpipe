@@ -30,15 +30,23 @@ defmodule Vxpipe.CallEngine.Flow.TranscriptSelectionTest do
 
       expected =
         for {missing?, path} <- [
-              {unquote(needs_caller? and not caller?), @caller_path},
-              {unquote(needs_agent? and not agent?), @agent_path}
+              {unquote(needs_caller? and not caller?), @caller_path}
             ],
             missing?,
             do: path
 
       if expected == [] do
         caller = if unquote(caller?), do: :human_stt, else: :sts
-        agent = if unquote(needs_agent?), do: :agent_stt, else: :sts
+
+        agent =
+          unquote(
+            cond do
+              not needs_agent? -> :sts
+              agent? -> :agent_stt
+              true -> :none
+            end
+          )
+
         check_activation(flow, caller, agent)
       else
         issues = Flow.model_issues(flow)
@@ -77,7 +85,7 @@ defmodule Vxpipe.CallEngine.Flow.TranscriptSelectionTest do
     assert %{caller: ^caller, outputs: %{"agent" => ^agent}} = sources = plan.transcript_sources
     assert TranscriptSources.valid?(plan)
     assert {:ok, ^sources, equivalent?} = CapabilityRequirements.transcript_choices(flow)
-    if agent == :agent_stt, do: refute(equivalent?)
+    if agent != :sts, do: refute(equivalent?)
 
     credentials = %{{"tenant", "google", "default"} => %{"api_key" => "guest-key"}}
 

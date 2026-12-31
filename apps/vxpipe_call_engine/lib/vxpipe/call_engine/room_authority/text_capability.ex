@@ -2,7 +2,38 @@ defmodule Vxpipe.CallEngine.RoomAuthority.TextCapability do
   @moduledoc false
 
   alias Vxpipe.CallEngine.AgentRuntime.Coordinator, as: AgentRuntimeCoordinator
-  alias Vxpipe.CallEngine.RoomAuthority.State
+  alias Vxpipe.CallEngine.RoomAuthority.{ConnectionLifecycle, State}
+
+  # Voice and participant DOWNs can arrive in either order. The first loss
+  # must reach callers immediately. Remember only those exact attachments
+  # on this activation so later callers and replacement agents still hear it.
+  def voice_lost(%State{connections: connections, text_capability: text} = state) do
+    ConnectionLifecycle.notify(connections, :agent_unavailable)
+
+    binding =
+      with %{participant_id: id, participant_supervisor: supervisor} <-
+             state.text_to_speech_capability,
+           %{participant_id: ^id} <- text,
+           {:ok, ^supervisor} <- Map.fetch(state.participant_supervisors, id) do
+        notified = for {_, %{attachment: ref}} <- connections, into: MapSet.new(), do: ref
+        Map.put(text, :voice_notified, notified)
+      else
+        _ -> text
+      end
+
+    %{state | text_capability: binding, text_to_speech_capability: nil}
+  end
+
+  def notify_departure(%State{connections: connections, text_capability: text}) do
+    notified = Map.get(text, :voice_notified, MapSet.new())
+
+    remaining =
+      Map.reject(connections, fn {_, connection} ->
+        MapSet.member?(notified, Map.get(connection, :attachment))
+      end)
+
+    ConnectionLifecycle.notify(remaining, :agent_unavailable)
+  end
 
   @spec ready?(State.t()) :: boolean()
   def ready?(%State{text_capability: nil}), do: false

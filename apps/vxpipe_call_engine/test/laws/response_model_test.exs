@@ -48,8 +48,12 @@ defmodule Vxpipe.CallEngine.ResponseModelTest do
     )
   end
 
-  # The compiler supplies the active selection, never an inherited caller default.
+  # The compiled agent binding can be explicit or deliberately inherited.
   laws "only a required and pinned agent recognizer can consume output audio" do
+    law(disabled(), expects: AgentTranscription.valid_source?(:none, true, false))
+    law(disabled_binding(), expects: not AgentTranscription.valid_source?(:none, true, true))
+    law(disabled_native(), expects: not AgentTranscription.valid_source?(:none, false, false))
+    law(lost_pin(), expects: not AgentTranscription.valid_source?(nil, true, false))
     law(agent_selected(), expects: AgentTranscription.valid_source?(:agent_stt, true, true))
     law(missing(), expects: not AgentTranscription.valid_source?(:agent_stt, true, false))
     law(dormant(), expects: not AgentTranscription.valid_source?(:sts, false, true))

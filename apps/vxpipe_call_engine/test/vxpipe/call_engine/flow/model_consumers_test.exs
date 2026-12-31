@@ -68,7 +68,7 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
     assert {:ok, %{caller: :sts}, true} = CapabilityRequirements.transcript_choices(flow)
   end
 
-  test "a configured recognizer cannot mask an unresolved or unsupported speech model" do
+  test "a configured caller recognizer cannot mask an unresolved model or enable agent transcription" do
     for selection <- [nil, %{provider: "google", model: "test-input-only"}] do
       source = flow_source() |> put_in([:defaults, :model_type], "speech_to_speech")
       capabilities = source.defaults.capabilities
@@ -84,8 +84,13 @@ defmodule Vxpipe.CallEngine.Flow.ModelConsumersTest do
                  revision: 1
                )
 
-      assert {:error, :invalid_transcript_sources} =
-               CapabilityRequirements.transcript_choices(flow)
+      if selection do
+        assert {:ok, %{outputs: %{"agent" => :none}}, false} =
+                 CapabilityRequirements.transcript_choices(flow)
+      else
+        assert {:error, :invalid_transcript_sources} =
+                 CapabilityRequirements.transcript_choices(flow)
+      end
     end
   end
 

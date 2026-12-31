@@ -26,7 +26,7 @@ defmodule Vxpipe.CallEngine.Speech.ClipJob do
     )
   end
 
-  def start(supervisor, %ClipRecognition{} = binding, pcm, deadline)
+  def start(supervisor, %ClipRecognition{streaming?: false} = binding, pcm, deadline)
       when is_binary(pcm) and is_integer(deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
     rate = binding.descriptor.format.sample_rate
@@ -65,10 +65,13 @@ defmodule Vxpipe.CallEngine.Speech.ClipJob do
   def reserve(supervisor, owner, token, deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
 
-    if within_budget?(remaining) do
+    if remaining in 1..35_000 do
       spec = {__MODULE__, {owner, deadline, token}}
 
-      case bounded(fn -> DynamicSupervisor.start_child(supervisor, spec) end, remaining) do
+      case bounded(
+             fn -> DynamicSupervisor.start_child(supervisor, spec) end,
+             min(remaining, @maximum_job_ms)
+           ) do
         :ignore -> {:error, :timeout}
         result -> result
       end

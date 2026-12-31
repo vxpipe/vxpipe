@@ -97,6 +97,12 @@
     ]
   },
   "speech_to_speech": {
+    "smallest_ai": [{
+      "id": "hydra-v1.1", "name": "Hydra v1.1", "default": true,
+      "requires_llm": false, "requires_input_stt": true, "requires_output_stt": true,
+      "requires_streaming_agent_transcription": true,
+      "voices": {"type": "free_text", "default": "zoe", "parameter": "voice"}
+    }],
     "elevenlabs": [
       {
         "default": true,
@@ -270,7 +276,7 @@
         "voices": null
       }
     ],
-    "mistral": [{"id": "voxtral-mini-transcribe-realtime-3-0", "supports_agent_transcription": false, "name": "Voxtral Mini Transcribe Realtime 3 (preview)", "default": true, "voices": null, "languages": {"multiple": false, "default": "automatic", "values": ["en", "fr"]}}],
+    "mistral": [{"id": "voxtral-mini-transcribe-realtime-3-0", "supports_agent_transcription": true, "supports_streaming_agent_transcription": true, "name": "Voxtral Mini Transcribe Realtime 3 (preview)", "default": true, "voices": null, "languages": {"multiple": false, "default": "automatic", "values": ["en", "fr"]}}],
     "cartesia": [
       {
         "default": true,

@@ -114,6 +114,7 @@ export type ToolPromptMention = {
 };
 export type PromptMention = ParticipantPromptMention | VariablePromptMention | ToolPromptMention;
 export type AgentParticipant = ParticipantBase & {
+  inherit_speech_to_text?: boolean;
   type: "agent";
   model_type?: "llm" | "speech_to_speech";
   prompt: string;

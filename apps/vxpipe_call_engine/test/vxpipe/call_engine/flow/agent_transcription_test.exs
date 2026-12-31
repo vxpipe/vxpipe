@@ -20,15 +20,44 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
       source = update_in(source(model), [:participants, "agent"], &Map.delete(&1, :capabilities))
       assert {:ok, flow} = parse(source)
 
-      assert [%{selection: nil, status: :required, path: @agent_path}] =
-               agent_recognition(flow, "agent")
-
-      assert {:error,
-              %{
-                code: :missing_model_selection,
-                details: %{"purpose" => "agent_transcription", "path" => @agent_path}
-              }} = compile(flow, :selected)
+      assert agent_recognition(flow, "agent") == []
+      assert {:ok, plan} = compile(flow, :selected)
+      assert plan.transcript_sources.outputs == %{"agent" => :none}
+      assert TranscriptSources.valid?(plan)
+      assert {:ok, startup} = PlanStartup.new(plan, options())
+      refute startup.speech_to_speech.agent_transcription
+      refute plan.participants["agent"].capabilities.speech_to_text
+      assert {:error, _} = compile(flow, :legacy)
     end
+  end
+
+  test "explicit inheritance resolves the call binding without the caller's VAD" do
+    input =
+      source("test-audio-only")
+      |> put_in([:participants, "agent"], %{
+        type: "agent",
+        prompt: "Help.",
+        inherit_speech_to_text: true
+      })
+      |> put_in([:defaults, :capabilities, :speech_to_text], Map.put(@morse, :vad, true))
+
+    assert {:ok, flow} = parse(input)
+    assert [%{selection: %{model: "morse", vad: false}}] = agent_recognition(flow, "agent")
+    assert {:ok, plan} = compile(flow, :selected)
+    assert plan.transcript_sources.outputs == %{"agent" => :agent_stt}
+    assert plan.participants["caller"].capabilities.speech_to_text.vad
+    refute plan.participants["agent"].capabilities.speech_to_text.vad
+    assert TranscriptSources.valid?(plan)
+
+    assert {:error, _} =
+             parse(
+               put_in(input, [:participants, "agent", :capabilities], %{speech_to_text: @morse})
+             )
+
+    assert {:ok, missing} =
+             parse(update_in(input, [:defaults, :capabilities], &Map.delete(&1, :speech_to_text)))
+
+    assert {:error, _} = compile(missing, :selected)
   end
 
   test "one recognizer selected by both roles has separate uses and no agent microphone" do
@@ -146,7 +175,7 @@ defmodule Vxpipe.CallEngine.Flow.AgentTranscriptionTest do
             %{code: :unsupported_call_plan, details: %{"path" => @agent_path, "reason" => reason}}} =
              compile(flow, :selected)
 
-    assert reason =~ "buffered"
+    assert reason =~ "compatible speech-to-text"
   end
 
   test "a transfer target and initial agent must agree with the room rate and the pinned purpose" do

@@ -219,6 +219,7 @@ defmodule Vxpipe.CallEngine.ParticipantCapabilitySupervisor do
             :policy,
             :policy_revision,
             :room_history_barrier?,
+            :agent_transcript_disabled?,
             :caller_source,
             :frame_identity,
             :usage_context,

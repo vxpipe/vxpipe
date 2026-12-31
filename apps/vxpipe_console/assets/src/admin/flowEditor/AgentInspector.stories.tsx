@@ -1,3 +1,4 @@
+import { hydraCatalog, hydraFixture } from "./hydraFixture";
 import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
 import { toolCatalogFixture } from "./toolCatalogFixture";
 import { useInspectorFixture } from "./useInspectorFixture";
@@ -178,3 +179,64 @@ export const McpAllTools: Story = { args: { initialTab: "tools", initial: tools 
   await expect(page.queryByRole("combobox", { name: "Conversation mode" })).not.toBeInTheDocument();
   await expect(page.findByRole("button", { name: "Add 17 tools" })).resolves.toBeEnabled();
 } };
+
+const hydra = { initialTab: "voice", theme: "light", catalog: hydraCatalog, initial: hydraFixture() } as const;
+export const Hydra: Story = {
+  args: hydra,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const field = within(await canvas.findByRole("region", { name: "Speech to text" }));
+    await expect(field.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Mistral");
+    await expect(canvas.findByText("Hydra v1.1")).resolves.toBeVisible();
+    const border = getComputedStyle(canvas.getByLabelText("Agent name")).borderTopColor;
+    for (const control of [...canvas.getAllByRole("combobox"), await canvas.findByRole("button", { name: "Voice: Zoe" })]) {
+      await expect(getComputedStyle(control).borderTopColor).toBe(border);
+    }
+  },
+};
+export const HydraMissingRecognizer: Story = { name: "Hydra · Not configured",
+  args: { ...hydra, initial: hydraFixture(false) },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const field = within(await canvas.findByRole("region", { name: "Speech to text" }));
+    await expect(field.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Not configured");
+  },
+};
+const inheritedHydra = hydraFixture(false);
+const inheritedAgent = inheritedHydra.source.participants.intake;
+if (inheritedAgent?.type === "agent") inheritedAgent.inherit_speech_to_text = true;
+export const HydraInherit: Story = {
+  args: { ...hydra, initial: inheritedHydra },
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Speech to text" }));
+    await expect(field.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Inherit from call settings");
+    await expect(field.getByText(/Voxtral Mini/)).toBeVisible();
+  },
+};
+const incompatibleHydra = structuredClone(inheritedHydra);
+incompatibleHydra.source.defaults!.capabilities!.speech_to_text = { provider: "morse_code", model: "morse" };
+export const HydraIncompatibleDefault: Story = {
+  args: { ...hydra, initial: incompatibleHydra },
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Speech to text" }));
+    await expect(field.getByRole("alert")).toHaveTextContent("Choose a compatible speech-to-text model");
+  },
+};
+export const HydraNoCompatibleConnection: Story = {
+  args: { ...hydra, initial: hydraFixture(false), catalog: { ...hydraCatalog, speech_to_text: {} } },
+};
+export const HydraUnavailableRecognizer: Story = {
+  args: { ...hydra, catalog: { ...hydraCatalog, speech_to_text: {} } },
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Speech to text" }));
+    await expect(field.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Mistral (saved)");
+    await expect(field.getByRole("alert")).toHaveTextContent("The saved model is unavailable");
+  },
+};
+export const HydraReadOnly: Story = {
+  args: { ...hydra, initial: { ...hydra.initial, readOnly: true } },
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Speech to text" }));
+    await expect(field.getByRole("combobox", { name: "Provider" })).toBeDisabled();
+  },
+};

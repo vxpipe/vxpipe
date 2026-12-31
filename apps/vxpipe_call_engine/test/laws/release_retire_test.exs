@@ -121,6 +121,22 @@ defmodule Vxpipe.CallEngine.Laws.ReleaseRetireTest do
     end
   end
 
+  # An attachment ref belongs to one connection. A new text activation
+  # starts with no voice notifications. Participant-first releases and
+  # demonitors the voice. Voice-first has already notified its listeners.
+  def notices(:participant_first, _, _), do: 1
+
+  def notices(:voice_first, same_attachment, same_activation) do
+    if same_attachment and same_activation, do: 1, else: 2
+  end
+
+  laws "one unavailable notice per attachment on the retiring activation" do
+    law(owner_first(), expects: notices(:participant_first, true, true) == 1)
+    law(child_first(), expects: notices(:voice_first, true, true) == 1)
+    law(reattached(), expects: notices(:voice_first, false, true) == 2)
+    law(replaced(), expects: notices(:voice_first, true, false) == 2)
+  end
+
   laws "release before retire" do
     law(speech_release_first,
       expects: retire_speech(:release_first) == :none,

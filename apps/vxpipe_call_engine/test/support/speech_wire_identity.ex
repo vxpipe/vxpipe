@@ -23,6 +23,16 @@ defmodule Vxpipe.CallEngine.SpeechWireIdentity do
   # TTSRequest writes this header inside run/3. The loopback TTSTest checks it on the socket.
   def request(%FishAudio.TTS{} = config), do: config.model
 
+  def request(%Vxpipe.Providers.SmallestAI.Hydra{} = config) do
+    config
+    |> Vxpipe.Providers.SmallestAI.Hydra.connection()
+    |> Map.fetch!(:url)
+    |> URI.parse()
+    |> Map.fetch!(:query)
+    |> URI.decode_query()
+    |> Map.fetch!("model")
+  end
+
   def request(%FishAudio.Live{} = config),
     do: URI.parse(FishAudio.Live.connection(config).url).path
 

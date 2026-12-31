@@ -13,6 +13,12 @@ defmodule Vxpipe.CallEngine.Speech.ClipJobTest do
     %{supervisor: supervisor}
   end
 
+  test "a streaming-only binding cannot start an unpaced clip", %{supervisor: supervisor} do
+    binding = %{clip_binding() | streaming?: true}
+    assert {:error, :invalid_clip} = ClipJob.start(supervisor, binding, <<1, 0>>, deadline())
+    refute_received {:allocated, _, _}
+  end
+
   test "a fresh Morse allocation flushes a clipped final segment in speech order", %{
     supervisor: supervisor
   } do

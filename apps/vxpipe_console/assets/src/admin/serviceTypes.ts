@@ -10,6 +10,7 @@ export type ServiceProvider =
   | "soniox"
   | "inworld"
   | "sarvam"
+  | "smallest_ai"
   | "assemblyai"
   | "minimax"
   | "cartesia"

@@ -17,13 +17,26 @@ defmodule Vxpipe.CallEngine.PlanStartup.AgentTranscription do
     required? = TranscriptRequirements.requires_output?(agent.capabilities.speech_to_speech)
 
     cond do
-      not valid_source?(source, required?, not is_nil(selection)) -> invalid(agent)
-      is_nil(selection) -> :ok
-      true -> validate_clip(plan, agent, selection, options)
+      not valid_source?(source, required?, not is_nil(selection)) ->
+        invalid(agent)
+
+      required? and
+          not TranscriptRequirements.opening_allowed?(
+            agent.capabilities.speech_to_speech,
+            agent.first_message
+          ) ->
+        invalid(agent)
+
+      is_nil(selection) ->
+        :ok
+
+      true ->
+        validate_clip(plan, agent, selection, options)
     end
   end
 
   @doc false
+  def valid_source?(:none, true, false), do: true
   def valid_source?(:agent_stt, true, true), do: true
   def valid_source?(source, false, false) when source in [nil, :sts], do: true
   def valid_source?(_, _, _), do: false
@@ -37,7 +50,8 @@ defmodule Vxpipe.CallEngine.PlanStartup.AgentTranscription do
 
     with %{capabilities: %{speech_to_text: ^selection}} <-
            Map.get(plan.participants, agent.flow_key),
-         {:ok, descriptor} <- ClipRecognition.describe(selection),
+         {:ok, descriptor} <-
+           ClipRecognition.describe(selection, agent.capabilities.speech_to_speech),
          :ok <- RoomFormat.validate(room),
          true <- compatible?(agent.first_message, descriptor.format.sample_rate, room.sample_rate) do
       :ok
@@ -46,10 +60,10 @@ defmodule Vxpipe.CallEngine.PlanStartup.AgentTranscription do
     end
   end
 
-  defp purpose(%{transcript_policy: :selected, transcript_sources: %{outputs: outputs}}, key),
+  def purpose(%{transcript_policy: :selected, transcript_sources: %{outputs: outputs}}, key),
     do: Map.get(outputs, key)
 
-  defp purpose(_, _), do: nil
+  def purpose(_, _), do: nil
 
   def prepare(plan, agent, options) do
     with :ok <- validate(plan, agent, options) do
@@ -64,7 +78,8 @@ defmodule Vxpipe.CallEngine.PlanStartup.AgentTranscription do
 
     with {:ok, {adapter, config} = provider, settings} <-
            SpeechProviderResolution.resolve_provider(selection, tenant, options, :speech_to_text),
-         {:ok, descriptor} <- ClipRecognition.describe(selection),
+         {:ok, descriptor} <-
+           ClipRecognition.describe(selection, agent.capabilities.speech_to_speech),
          {:ok, binding} <- ClipRecognition.bind(selection, provider, settings, descriptor.format),
          {:ok, usage} <-
            SpeechProviderResolution.usage_provider(
@@ -87,7 +102,7 @@ defmodule Vxpipe.CallEngine.PlanStartup.AgentTranscription do
          "path" => ["participants", agent.flow_key, "capabilities", "speech_to_text"],
          "purpose" => "agent_transcription",
          "reason" =>
-           "Check buffered input, room sample rate, credentials and opening requirements."
+           "Check transcription support, room sample rate, credentials and opening requirements."
        }
      )}
   end

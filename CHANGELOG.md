@@ -4,6 +4,11 @@
 
 ### Added
 
+- Connect [Smallest.ai Hydra v1.1](docs/en/usage/flows/telephony-and-models.md#smallestai-hydra)
+  for voice conversations. Keep agent transcription off, inherit the call’s
+  speech-to-text model, or select a compatible model for that agent. With
+  Mistral Voxtral, recognition starts during playback and an interruption
+  excludes the rest of the reply.
 - Speech adapter authors can [test finite audio clips](docs/en/development/speech-to-text-integration-checklist.md#recognize-a-finite-clip)
   with the built-in Morse model and verify that all final segments
   arrive before the stream closes. With a private audio-only fixture,
@@ -58,6 +63,10 @@
 
 ### Fixed
 
+- A caller now receives one notification when a voice agent and its
+  text-to-speech process stop together, regardless of which exits first.
+- Inputs, selectors and voice previews in Call settings and participant
+  settings now use the same resting border color in both themes.
 - If a [Dialer test call](docs/en/usage/flows/index.md#test-an-incoming-draft)
   expires just as a phone hangup starts, the Dialer gives the pending
   request up to one second to finish without sending a second one.

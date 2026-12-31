@@ -63,6 +63,10 @@ export function validateParticipant(fields: Fields, source: ObjectValue, key: st
     } else if (textEncoder.encode(item.prompt).length > 32768) {
       fields.issue([...path, "prompt"], "This prompt is too long. Shorten the instructions and try again.");
     }
+    if (item.inherit_speech_to_text !== undefined && (typeof item.inherit_speech_to_text !== "boolean" ||
+      (item.inherit_speech_to_text && record(item.capabilities) && item.capabilities.speech_to_text !== undefined))) {
+      fields.issue([...path, "inherit_speech_to_text"], "Choose inheritance or a specific speech-to-text model.");
+    }
     if (item.model_type !== undefined) fields.enumeration(item.model_type, [...path, "model_type"], ["llm", "speech_to_speech"]);
     firstMessage(fields, item, path);
     tools(fields, item, path);

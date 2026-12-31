@@ -38,6 +38,7 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
 
     for {provider, id, eligible} <- [
           {"morse_code", "morse", true},
+          {"mistral", "voxtral-mini-transcribe-realtime-3-0", true},
           {"deepgram", "flux-general-en", false}
         ] do
       path = "/api/tenants/#{@tenant_key}/providers/#{provider}/models?capability=speech_to_text"
@@ -47,7 +48,10 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
       assert admin["models"] == public["models"]
 
       assert %{"supports_agent_transcription" => ^eligible} =
+               item =
                Enum.find(admin["models"], &(&1["id"] == id))
+
+      assert item["supports_streaming_agent_transcription"] == true == (provider == "mistral")
     end
   end
 
@@ -80,6 +84,7 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
     assert Enum.any?(providers, &(&1["id"] == "fish_audio" and not &1["credential_available"]))
 
     for {provider, models} <- [
+          {"smallest_ai", ["hydra-v1.1"]},
           {"morse_code", ["morse"]},
           {"fish_audio", ["realtime-1-mini"]},
           {"google",
@@ -99,7 +104,12 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
       assert public["models"] == listed
 
       for item <- listed do
-        assert %{"requires_input_stt" => false, "requires_output_stt" => false} = item
+        independent? = provider == "smallest_ai"
+
+        assert %{"requires_input_stt" => ^independent?, "requires_output_stt" => ^independent?} =
+                 item
+
+        assert item["requires_streaming_agent_transcription"] == true == independent?
         refute item["id"] == "morse-duplex"
       end
 

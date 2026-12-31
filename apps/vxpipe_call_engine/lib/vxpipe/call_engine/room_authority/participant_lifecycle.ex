@@ -262,7 +262,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ParticipantLifecycle do
 
     if state.text_capability != nil and
          state.text_capability.participant_id == participant_id do
-      notify_connections(state.connections, :agent_unavailable)
+      TextCapability.notify_departure(state)
       TextCapability.stop(state)
     end
 

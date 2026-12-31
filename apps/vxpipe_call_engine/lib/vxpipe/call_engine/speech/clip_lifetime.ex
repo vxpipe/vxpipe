@@ -18,6 +18,9 @@ defmodule Vxpipe.CallEngine.Speech.ClipLifetime do
     {:ok, job}
   end
 
+  def append(job, token, pcm, deadline),
+    do: GenServer.cast(address(job), {:append, token, pcm, deadline})
+
   def cancel(job, token), do: GenServer.cast(address(job), {:cancel, token})
 
   defp address(job), do: CapabilityTree.address({job, __MODULE__})
@@ -35,6 +38,17 @@ defmodule Vxpipe.CallEngine.Speech.ClipLifetime do
       {:noreply, %{state | active?: true}}
     else
       publish(state, {:error, :timeout})
+    end
+  end
+
+  def handle_cast({:append, token, pcm, deadline}, %{token: token, active?: true} = state) do
+    ClipWorker.append(state.job, token, pcm, deadline)
+
+    if deadline do
+      Process.send_after(self(), :expire, deadline, abs: true)
+      {:noreply, %{state | deadline: min(state.deadline, deadline)}}
+    else
+      {:noreply, state}
     end
   end
 

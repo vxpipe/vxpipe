@@ -178,7 +178,7 @@ function callerRecognitionIssue(): SourceIssue {
   return {
     code: "missing_model_selection",
     path: ["defaults", "capabilities", "speech_to_text"],
-    reason: "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text.",
+    reason: "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech to text.",
   };
 }
 
@@ -207,20 +207,24 @@ export function transcriptSelectionIssues(source: FlowSource, catalog: ModelCata
     if (!model?.requires_output_stt) continue;
 
     const path = ["participants", key, "capabilities", "speech_to_text"];
-    const selection = agent.capabilities?.speech_to_text;
-    const opening = agent.first_message?.mode;
-    if (selection === undefined) {
-      issues.push({ code: "missing_model_selection", path,
-        reason: `${key} needs its own speech-to-text model for played audio.` });
-    } else if (selection && Object.hasOwn(selection, "vad")) {
-      issues.push({ code: "invalid_flow", path: [...path, "vad"], reason: "is only supported for human speech" });
-    } else if (opening === "fixed" || opening === "fixed_text") {
+    const selection = agent.inherit_speech_to_text ? defaults?.speech_to_text : agent.capabilities?.speech_to_text;
+    const opening = agent.first_message?.mode ?? (source.outgoing_call?.handled_by === key ? "agent_speaks_first" : "wait_for_input");
+    if (opening === "fixed" || opening === "fixed_text" ||
+        (model.requires_streaming_agent_transcription && opening !== "wait_for_input")) {
       issues.push({ code: "unsupported_call_plan", path: ["participants", key, "first_message", "mode"],
-        reason: "Played speech cannot verify a fixed greeting before playback." });
-    } else if (selection?.provider && Object.hasOwn(catalog.speech_to_text ?? {}, selection.provider) &&
-      !transcriptModel(catalog, "speech_to_text", selection)?.supports_agent_transcription) {
-      issues.push({ code: "unsupported_call_plan", path,
-        reason: "Choose a speech-to-text model for buffered agent audio without caller VAD." });
+        reason: "Choose Wait for input for this speech model." });
+    }
+    if (agent.inherit_speech_to_text && !selection) {
+      issues.push({ code: "missing_model_selection", path, reason: "Choose a speech-to-text model in Call settings." });
+    } else if (selection && !agent.inherit_speech_to_text && Object.hasOwn(selection, "vad")) {
+      issues.push({ code: "invalid_flow", path: [...path, "vad"], reason: "is only supported for human speech" });
+    } else if (selection?.provider && Object.hasOwn(catalog.speech_to_text ?? {}, selection.provider)) {
+      const recognizer = transcriptModel(catalog, "speech_to_text", selection);
+      if (!recognizer?.supports_agent_transcription ||
+          (model.requires_streaming_agent_transcription && !recognizer.supports_streaming_agent_transcription)) {
+        issues.push({ code: "unsupported_call_plan", path,
+          reason: "Choose a compatible speech-to-text model for agent audio." });
+      }
     }
   }
 

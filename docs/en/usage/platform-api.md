@@ -53,14 +53,14 @@ For example, an update based on revision 3 sends `{"flow_definition": …, "base
 
 Flow updates replace the authored source. Preserve the agent’s `prompt` and `prompt_mentions` together during unrelated edits. A selected participant stores a qualified token such as `@participant:p5`. A selected tool stores `@tool:<local alias>` and the underlying target identity. For example, an MCP target carries `{"type":"mcp","integration":"tasks","tool":"create_tasks"}`, where `tasks` is the configured connection ID. Its display name can change independently. Mentions grant no tools or permissions. See the [flow prompt source example](flows/index.md#participant-names-and-prompt-mentions).
 
-For `capability=speech_to_speech`, each model reports three independent
-requirements. The MCP tool `list_provider_models` returns the same fields.
+For `capability=speech_to_speech`, check the following catalog fields. The MCP tool `list_provider_models` returns the same fields.
 
 | Field | When true |
 | --- | --- |
 | `requires_llm` | Vxpipe supplies a language model to write the reply. |
 | `requires_input_stt` | Select a separate speech-to-text model for the caller. |
-| `requires_output_stt` | Select a separate speech-to-text model for the agent’s played audio. |
+| `requires_output_stt` | The model supplies no agent text. Enable separate recognition if you want an agent transcript. |
+| `requires_streaming_agent_transcription` | When enabling agent text, select a recognizer that accepts paced playback. |
 
 For example, Fish Live 3 needs a language model and supplies both transcripts.
 Its two STT flags are false. Another agent or the Flow’s turn controls can
@@ -68,26 +68,24 @@ still require caller STT. Read these flags from the catalog and omit them
 from the Flow definition. If you select caller speech-to-text, it supplies
 Live 3’s caller turns. The published version records this choice.
 
-For `capability=speech_to_text`, check `supports_agent_transcription` before
-choosing a model for an agent. The same field appears in MCP
-`list_provider_models`. A value of `true` means that the model can process a
-finite clip of played audio. For example, the built-in Morse speech-to-text
-model supports this for test calls. A model that only listens for live caller
-turns will report `false`. This field describes the model. Credentials,
-language options and the room’s audio format are checked separately.
+For `capability=speech_to_text`, check `supports_agent_transcription`.
+Hydra also needs `supports_streaming_agent_transcription: true` for
+agent text. Mistral Voxtral Mini Transcribe Realtime 3 supports paced
+playback. The local Morse test model supports buffered clips. An omitted
+streaming flag means the capability is unavailable. The server checks
+credentials, language options and audio format separately.
 
-Use these [Flow fields](flows/telephony-and-models.md#agent-transcripts)
-when a speech model requires a separate transcript.
+Use these [Flow fields](flows/telephony-and-models.md#agent-transcripts).
 
-| Model requirement | Field in the saved Flow |
+| Purpose | Field in the saved Flow |
 | --- | --- |
-| `requires_input_stt` | `defaults.capabilities.speech_to_text` |
-| `requires_output_stt` | `participants.<agent>.capabilities.speech_to_text` |
+| Caller recognition | `defaults.capabilities.speech_to_text` |
+| Agent inherits the call model | `participants.<agent>.inherit_speech_to_text: true` |
+| Agent uses its own selection | `participants.<agent>.capabilities.speech_to_text` |
 
-If both are required and missing, validation reports both paths. Include
-the provider and model at each path. The agent cannot inherit this choice
-from the caller. Omit `vad` on the agent and keep the catalog flags out of
-the source. A published version records both choices for new calls.
+Omit both agent fields to leave agent transcription off. Choose at most
+one. Omit `vad` on explicit agent selections. A published version records
+each active source, including disabled agent text.
 
 Tenant discovery accepts all three key types. Flow/catalog reads and writes need
 Full Tenant or Full Platform access, or the equivalent browser permission.

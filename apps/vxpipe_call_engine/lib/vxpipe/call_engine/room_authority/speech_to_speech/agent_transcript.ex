@@ -51,6 +51,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.AgentTranscript do
     end
   end
 
+  defp selected?(%{agent_transcript_disabled?: true}), do: true
   defp selected?(%{agent_transcription: binding}), do: not is_nil(binding)
   defp selected?(_), do: false
 

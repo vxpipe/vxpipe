@@ -1,3 +1,7 @@
+import { ModelCatalogClientContext } from "./model-catalog-context";
+import { createModelCatalogClient } from "./model-catalog-client";
+import { transcriptSelectionIssues } from "./validationPolicies";
+import { hydraCatalog, hydraFixture } from "./hydraFixture";
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
@@ -133,7 +137,7 @@ test("Call settings Models presents six controls in order", () => {
   const modelType = screen.getByRole("combobox", { name: "AI agent type" });
   // AI agent type first, then TTS, LLM, STS, STT, Decisions in one panel.
   expect(modelType).toBeInTheDocument();
-  expect(regions).toEqual(["Text-to-Speech (TTS)", "LLM", "Speech-to-Speech (STS)", "Speech-to-Text (STT)", "Decisions"]);
+  expect(regions).toEqual(["Text-to-Speech (TTS)", "LLM", "Speech-to-Speech (STS)", "Speech to text", "Decisions"]);
   const firstRegion = document.querySelector('section[aria-label="Text-to-Speech (TTS)"]');
   expect((modelType.compareDocumentPosition(firstRegion!) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
   expect(saved()).toEqual(editorFixture.source);
@@ -219,4 +223,83 @@ test("Participant type switch writes only the type with incomplete defaults and 
   fireEvent.keyDown(screen.getByRole("combobox", { name: "Model type" }), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: "Inherit from call settings" }));
   expect(saved()).toEqual(snapshot);
+});
+
+test("only connected compatible providers appear after loading the agent selector", async () => {
+  const client = createModelCatalogClient("tenant", async url => String(url).includes("providers?")
+    ? Response.json({ providers: [{id: "mistral", credential_available: false}, {id:"connected",credential_available:true}] })
+    : Response.json({models: hydraCatalog.speech_to_text!.mistral}));
+  render(<ModelCatalogClientContext value={client}>
+    <AgentHarness initial={hydraFixture(false)} catalog={hydraCatalog} />
+  </ModelCatalogClientContext>);
+  const field = within(screen.getByRole("region", {name: "Speech to text"}));
+  expect(field.getByRole("status")).toBeVisible();
+  fireEvent.click(field.getByRole("combobox", {name: "Provider"}));
+  expect(await screen.findByRole("option", {name: /connected/i})).toBeVisible();
+  expect(screen.queryByRole("option", {name: "Mistral"})).toBeNull();
+});
+
+test("Hydra accepts off and explicit inheritance, checks compatibility and refuses agent VAD", () => {
+  const {source} = hydraFixture(false);
+  const agent = source.participants.intake;
+  if (agent.type !== "agent") throw Error("missing intake");
+  agent.first_message = { mode: "wait_for_input" };
+  const issues = () => transcriptSelectionIssues(source, hydraCatalog);
+  expect(issues()).toEqual([]);
+  agent.inherit_speech_to_text = true;
+  expect(issues()).toEqual([]);
+  source.defaults!.capabilities!.speech_to_text = {provider: "morse_code", model:"morse"};
+  expect(issues()).toHaveLength(1);
+  delete agent.inherit_speech_to_text;
+  agent.capabilities = {speech_to_text: {...source.defaults!.capabilities!.speech_to_text, vad:true}};
+  expect(issues()[0].path.at(-1)).toEqual("vad");
+});
+
+test("Hydra can use an independent recognizer even when using the caller's provider", async () => {
+  const initial = hydraFixture(false);
+  render(<AgentHarness initial={initial} catalog={hydraCatalog} />);
+  const field = within(screen.getByRole("region", { name: "Speech to text" }));
+  const provider = field.getByRole("combobox", { name: "Provider" });
+  expect(provider).toHaveTextContent("Not configured");
+  fireEvent.click(provider);
+  const mistral = await screen.findByRole("option", { name: "Mistral" });
+  expect(screen.queryByRole("option", { name: /Deepgram|Morse/ })).not.toBeInTheDocument();
+  fireEvent.click(mistral);
+  expect(saved().participants.intake.capabilities.speech_to_text).toEqual({ provider: "mistral", model: "voxtral-mini-transcribe-realtime-3-0" });
+  expect(saved().defaults.capabilities.speech_to_text.vad).toBe(true);
+});
+
+test("Hydra in call settings points to agent transcription", () => {
+  render(<DefaultsHarness initial={hydraFixture()} catalog={hydraCatalog} />);
+  expect(screen.getByText(/each agent.s Models tab/)).toBeVisible();
+});
+
+test("an agent can opt into call settings, choose the same model independently, then turn transcription off", async () => {
+  render(<AgentHarness initial={hydraFixture(false)} catalog={hydraCatalog} />);
+  const field = within(screen.getByRole("region", { name: "Speech to text" }));
+  const choose = async (name: string) => {
+    fireEvent.click(field.getByRole("combobox", { name: "Provider" }));
+    fireEvent.click(await screen.findByRole("option", { name }));
+  };
+  await choose("Inherit from call settings");
+  expect(saved().participants.intake.inherit_speech_to_text).toBe(true);
+  expect(saved().participants.intake.capabilities?.speech_to_text).toBeUndefined();
+  expect(field.getByText(/Voxtral Mini/)).toBeVisible();
+  await choose("Mistral");
+  expect(saved().participants.intake.inherit_speech_to_text).toBeUndefined();
+  expect(saved().participants.intake.capabilities.speech_to_text).not.toHaveProperty("vad");
+  await choose("Not configured");
+  expect(saved().participants.intake.capabilities?.speech_to_text).toBeUndefined();
+  expect(saved().participants.intake.inherit_speech_to_text).toBeUndefined();
+  expect(saved().defaults.capabilities.speech_to_text.vad).toBe(true);
+});
+
+test("an unavailable saved recognizer is visible but cannot be selected again", async () => {
+  render(<AgentHarness initial={hydraFixture()} catalog={{ ...hydraCatalog, speech_to_text: {} }} />);
+  const field = within(screen.getByRole("region", { name: "Speech to text" }));
+  const provider = field.getByRole("combobox", { name: "Provider" });
+  expect(provider).toHaveTextContent(/mistral \(saved\)/i);
+  expect(field.getByRole("alert")).toHaveTextContent(/saved model is unavailable/);
+  fireEvent.click(provider);
+  expect(await screen.findByRole("option", { name: /mistral \(saved\)/i })).toHaveAttribute("aria-disabled", "true");
 });

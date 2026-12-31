@@ -56,6 +56,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.SpeechToSpeech.Allocation do
         provider: runtime.provider,
         provider_private: runtime.provider_private,
         agent_transcription: runtime.agent_transcription,
+        agent_transcript_disabled?: runtime.agent_transcript_disabled?,
         sink: connection.output_sink,
         output_generation: Map.get(connection, :output_generation, 0),
         frame_identity: %{

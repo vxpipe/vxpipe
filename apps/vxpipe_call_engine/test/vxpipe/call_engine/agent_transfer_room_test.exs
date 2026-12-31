@@ -81,6 +81,67 @@ defmodule Vxpipe.CallEngine.AgentTransferRoomTest do
     assert :sys.get_state(authority).text_to_speech_capability == nil
   end
 
+  @tag capture_log: true
+  test "a voice DOWN delivered before its crashed participant still tells each caller once" do
+    configure_text_to_speech(ready_on_start: true)
+    plan = compile_plan(text_to_speech: true)
+    {:ok, room} = CallEngine.TestCallStartup.start_call(plan, archive: archive_options())
+    command = attach_caller(plan, room, Map.fetch!(plan.participants, "caller"))
+    authority = room_authority(plan)
+
+    # Select the actual child DOWN first, leaving the participant DOWN queued.
+    # Both orders are possible when the supervisor and voice die together.
+    :sys.replace_state(authority, fn state ->
+      %{pid: voice, monitor: monitor, participant_supervisor: supervisor} =
+        state.text_to_speech_capability
+
+      Process.exit(GenServer.whereis(supervisor), :kill)
+
+      receive do
+        {:DOWN, ^monitor, :process, ^voice, _} = down ->
+          {:noreply, next} = RoomAuthority.handle_info(down, state)
+          next
+      after
+        2000 -> flunk("expected the voice monitor")
+      end
+    end)
+
+    assert_receive {:vxpipe_connection_unavailable, :agent_unavailable}, 2_000
+
+    assert_receive {:test_archive_fact,
+                    %Fact{kind: :participant_left, payload: %{"reason" => "killed"}}},
+                   2_000
+
+    assert :sys.get_state(authority).text_to_speech_capability == nil
+    assert :ok = CallEngine.TestTransferConnection.run(command, fn -> :ok end)
+    refute_received {:vxpipe_connection_unavailable, :agent_unavailable}
+  end
+
+  test "a replacement attachment or a different supervisor still receives a departure notice" do
+    configure_text_to_speech(ready_on_start: true)
+    plan = compile_plan(text_to_speech: true)
+    {:ok, room} = CallEngine.TestCallStartup.start_call(plan, archive: archive_options())
+    attach_caller(plan, room, Map.fetch!(plan.participants, "caller"))
+    state = :sys.get_state(room_authority(plan))
+    [{id, connection}] = Map.to_list(state.connections)
+    # Observe sends synchronously on the snapshot, bypassing the relay process.
+    connection = %{connection | pid: self()}
+    state = put_in(state.connections[id], connection)
+    lost = RoomAuthority.TextCapability.voice_lost(state)
+    assert_received {:vxpipe_connection_unavailable, :agent_unavailable}
+    RoomAuthority.TextCapability.notify_departure(lost)
+    refute_received {:vxpipe_connection_unavailable, :agent_unavailable}
+
+    reattached = put_in(lost.connections[id], %{connection | attachment: make_ref()})
+    RoomAuthority.TextCapability.notify_departure(reattached)
+    assert_received {:vxpipe_connection_unavailable, :agent_unavailable}
+
+    other = put_in(state.text_to_speech_capability.participant_supervisor, make_ref())
+    RoomAuthority.TextCapability.notify_departure(RoomAuthority.TextCapability.voice_lost(other))
+    assert_received {:vxpipe_connection_unavailable, :agent_unavailable}
+    assert_received {:vxpipe_connection_unavailable, :agent_unavailable}
+  end
+
   test "unexpected agent loss after startup records the crash and tells the caller" do
     configure_text_to_speech(ready_on_start: true)
     plan = compile_plan(text_to_speech: true)

@@ -674,6 +674,31 @@ defmodule Vxpipe.CallEngine.Capability.STSCapabilityOriginsTest do
     refute_received {:context_output_granted, ^turn, _}
   end
 
+  test "provider interruption discards only the queued reply before caller speech ends" do
+    capability = capability()
+    provider = Session.provider(:sys.get_state(capability).session)
+    caller = make_ref()
+    cut = make_ref()
+    next = make_ref()
+    assert :ok = SpeechToSpeech.push_audio(capability, "caller", <<0, 0>>)
+    assert_receive {:context_input, context, {:audio, <<0, 0>>}, _}
+    assert :ok = GenServer.call(provider, {:emit, :speech_started, turn_ref: caller})
+    assert :ok = GenServer.call(provider, {:emit_response, context, cut, 1})
+    assert :ok = GenServer.call(provider, {:emit_response, context, next, 2})
+    assert :ok = GenServer.call(provider, {:emit, :interrupted, turn_ref: cut})
+    assert_receive {:context_response_discarded, ^cut}, 1000
+    refute_received {:context_output_granted, _, _}
+
+    assert :ok =
+             GenServer.call(
+               provider,
+               {:emit, :turn_ended, turn_ref: caller, text: "caller", endpointing: :provider_gap}
+             )
+
+    assert_receive {:context_output_granted, ^next, _}, 1000
+    refute_received {:context_output_granted, ^cut, _}
+  end
+
   test "provider-detected caller speech gates a same-origin response until its exact end" do
     capability = capability()
     provider = Session.provider(:sys.get_state(capability).session)

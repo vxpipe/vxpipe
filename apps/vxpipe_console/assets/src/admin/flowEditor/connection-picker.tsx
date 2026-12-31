@@ -301,7 +301,7 @@ export function ConnectionPickerView({ open, setOpen, label, readOnly, unavailab
         <PopoverTrigger asChild>
           <Button
             type="button"
-            variant="outline"
+            variant="field"
             role="combobox"
             aria-label={label}
             aria-expanded={open}

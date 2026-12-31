@@ -168,7 +168,7 @@ test.each([
   else {
     await waitFor(() => expect(client.providers).toHaveBeenCalledWith("speech_to_text"));
     expect(onChange).not.toHaveBeenCalled();
-    expect(await screen.findByText(/buffered agent audio/)).toBeInTheDocument();
+    expect(await screen.findByText(/for agent audio/)).toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   }
   if (unavailable) expect(client.models).not.toHaveBeenCalledWith("recognition", "speech_to_text");

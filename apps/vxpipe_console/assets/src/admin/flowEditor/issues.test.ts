@@ -133,7 +133,7 @@ test("unknown validation entries use safe copy, and a private reason never leaks
 
 test("server caller details and grouped consumer reasons replace just the matching local rows", () => {
   const caller = { code: "missing_model_selection", path: ["defaults", "capabilities", "speech_to_text"],
-    reason: "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text." };
+    reason: "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech to text." };
   const full = { ...caller, reason: caller.reason + " Required by intake (LLM)." };
   const model = (key: string) => ({ code: "missing_model_selection", path: ["defaults", "capabilities", "llm"],
     reason: key + " requires llm for agent replies." });
@@ -186,7 +186,7 @@ test("caller STT retains the other agent when a model override resolves one requ
   doc.defaults!.model_type = "speech_to_speech";
   doc.defaults!.capabilities!.speech_to_speech = { provider: "test", model: "needs-input" };
   doc.participants.other = { type: "agent", prompt: "Help the caller." };
-  const reason = "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text.";
+  const reason = "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech to text.";
   const first = reason + " Required by intake (no native caller transcript)";
   const issue = { code: "missing_model_selection", path: ["defaults", "capabilities", "speech_to_text"],
     reason: first + ", other (no native caller transcript)." };

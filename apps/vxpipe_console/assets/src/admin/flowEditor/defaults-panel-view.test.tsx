@@ -12,6 +12,6 @@ test("retry uses the displayed call mode and preserves capability order", () => 
   fireEvent.click(screen.getByRole("button", { name: "retry loading models" }));
   expect(onSelect).toHaveBeenCalledWith("llm");
   expect(screen.getAllByRole("heading").map(node => node.textContent)).toEqual([
-    "Text-to-Speech (TTS)", "LLM", "Speech-to-Speech (STS)", "Speech-to-Text (STT)", "Decisions",
+    "Text-to-Speech (TTS)", "LLM", "Speech-to-Speech (STS)", "Speech to text", "Decisions",
   ]);
 });

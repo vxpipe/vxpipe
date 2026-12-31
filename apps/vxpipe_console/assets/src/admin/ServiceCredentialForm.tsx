@@ -32,6 +32,7 @@ const apiKeyProviders: ReadonlySet<ServiceProvider> = new Set([
   "soniox",
   "inworld",
   "sarvam",
+  "smallest_ai",
   "assemblyai",
   "fish_audio",
   "minimax",

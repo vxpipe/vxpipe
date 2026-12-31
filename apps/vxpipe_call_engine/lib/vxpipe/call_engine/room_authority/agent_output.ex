@@ -21,7 +21,6 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
 
   alias Vxpipe.CallEngine.RoomAuthority.{
     CallerAnswer,
-    ConnectionLifecycle,
     DataPlayback,
     EventPublisher,
     FirstMessage,
@@ -455,8 +454,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.AgentOutput do
     if state.text_to_speech_capability != nil and
          state.text_to_speech_capability.pid == capability do
       Process.demonitor(state.text_to_speech_capability.monitor, [:flush])
-      ConnectionLifecycle.notify(state.connections, :agent_unavailable)
-      %{state | text_to_speech_capability: nil}
+      TextCapability.voice_lost(state)
     else
       state
     end

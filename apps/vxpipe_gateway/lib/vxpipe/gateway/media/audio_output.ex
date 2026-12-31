@@ -396,6 +396,7 @@ defmodule Vxpipe.Gateway.Media.AudioOutput do
         %{current | played_frames: 1, started?: true}
       end
 
+    PlayoutClock.confirm(current.playout_clock, current.played_frames * @frame_duration_ms)
     %{state | current: current, in_flight: nil}
   end
 

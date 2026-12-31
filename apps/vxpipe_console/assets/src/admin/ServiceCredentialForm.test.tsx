@@ -44,11 +44,11 @@ test("credential setup offers the installed provider catalog", () => {
   expect(provider).not.toHaveTextContent("Google Vertex AI");
 });
 
-test("OpenAI setup submits only one API key", () => {
+test.each(["openai", "smallest_ai"] as const)("%s setup submits only one API key", (provider) => {
   const submit = vi.fn();
   render(
     <ServiceCredentialForm
-      initialProvider="openai"
+      initialProvider={provider}
       onCancel={vi.fn()}
       onSubmit={submit}
       status="idle"
@@ -57,11 +57,11 @@ test("OpenAI setup submits only one API key", () => {
 
   expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
   expect(screen.queryByLabelText("Account SID")).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "synthetic-openai-key" } });
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "synthetic-api-key" } });
   fireEvent.submit(screen.getByRole("form", { name: "Credential setup" }));
   expect(submit).toHaveBeenCalledWith({
-    provider: "openai",
-    values: { apiKey: "synthetic-openai-key" },
+    provider,
+    values: { apiKey: "synthetic-api-key" },
   });
 });
 

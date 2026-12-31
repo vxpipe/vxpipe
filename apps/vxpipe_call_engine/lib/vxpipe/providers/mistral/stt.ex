@@ -23,6 +23,7 @@ defmodule Vxpipe.Providers.Mistral.STT do
       auth: :api_key,
       transport: {:wire, Mistral.STTSocket},
       input: Models.VoxtralTranscribe,
+      streaming_agent_models: [@default],
       controls: [:finite_input, :eager_end, :resume],
       max_hints: 1,
       vad: true,

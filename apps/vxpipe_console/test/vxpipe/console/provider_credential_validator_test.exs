@@ -7,6 +7,37 @@ defmodule Vxpipe.Console.ProviderCredentialValidatorTest do
 
   setup :verify_on_exit!
 
+  test "Smallest.ai checks key authentication on Hydra without an HTTP catalog request" do
+    for result <- [
+          :ok,
+          {:error, :provider_credential_rejected},
+          {:error, :provider_validation_unavailable}
+        ] do
+      probe = fn connection, timeout ->
+        assert connection.url == "wss://api.smallest.ai/waves/v1/s2s?model=hydra-v1.1"
+        assert connection.headers == [{"authorization", "Bearer example"}]
+        assert timeout in 1..5_000
+        send(self(), :checked_upgrade)
+        result
+      end
+
+      opts = Keyword.put(options(), :socket_check, probe)
+
+      assert ProviderCredentialValidator.validate(opts, "smallest_ai", "api_key", %{
+               "api_key" => "example"
+             }) == result
+
+      assert_received :checked_upgrade
+
+      assert {:error, :provider_credential_rejected} =
+               ProviderCredentialValidator.validate(opts, "smallest_ai", "api_key", %{
+                 "api_key" => ""
+               })
+
+      refute_received :checked_upgrade
+    end
+  end
+
   test "MiniMax rejects malformed key values before contacting its voice library" do
     Req.Test.stub(__MODULE__, fn conn ->
       send(self(), :minimax_contacted)

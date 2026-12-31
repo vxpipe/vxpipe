@@ -80,7 +80,12 @@ cannot meet this guarantee for a 30-second clip.
 
 - Check the authorized [model catalog](../usage/platform-api.md#tenants-flows-and-provider-catalogs).
   The speech-to-text entry must report `supports_agent_transcription: true`
-  only for a model whose installed adapter can finish a buffered clip.
+  only for a model verified for buffered or paced input. For paced models,
+  list the exact IDs in `streaming_agent_models` and verify the extra
+  `supports_streaming_agent_transcription` flag. Exercise continuous
+  playback and an abrupt end with no trailing silence. Confirm the final
+  words arrive before the five-second settlement deadline. A paced test
+  provides no evidence for enabling `buffered_input?` on that model.
   Test a live-only sibling or an adapter missing the callback as a negative
   case. Verify that private test models stay out of public discovery.
 - Start a [fresh supervised job](../../../apps/vxpipe_call_engine/lib/vxpipe/call_engine/speech/clip_job.ex)

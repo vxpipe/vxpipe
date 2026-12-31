@@ -19,3 +19,10 @@ test("human voice settings explain the private briefing", () => {
   render(<ParticipantCapabilitiesView human fields={[{ kind: "text_to_speech", field: "Speaker" }]} />);
   expect(screen.getByText(/private briefing/)).toBeVisible();
 });
+
+test("agent recognition explains the playback boundary and keeps caller settings separate", () => {
+  render(<ParticipantCapabilitiesView human={false} fields={[{ kind: "speech_to_text", field: "Soniox" }]} />);
+  expect(screen.getByRole("region", { name: "Speech to text" })).toHaveTextContent("what the caller hears");
+  expect(screen.getByText(/call settings/i)).toBeVisible();
+  expect(screen.queryByText(/Inherit uses/)).not.toBeInTheDocument();
+});

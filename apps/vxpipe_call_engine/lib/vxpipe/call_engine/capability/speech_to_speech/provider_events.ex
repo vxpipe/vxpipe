@@ -6,6 +6,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ProviderEvents do
     Input,
     OutputTranscript,
     ProviderUsage,
+    ResponseQueue,
     ToolEvents
   }
 
@@ -151,7 +152,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.ProviderEvents do
                event.sequence}
             )
 
-            {:noreply, state}
+            ResponseQueue.interrupted(event.turn_ref, state)
         end
       end
     else

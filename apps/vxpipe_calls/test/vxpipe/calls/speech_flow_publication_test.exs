@@ -18,6 +18,82 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
     [tenant: tenant, options: options]
   end
 
+  for mode <- [:off, :inherit, :explicit] do
+    test "Hydra #{mode} survives saving, validation, publication and WebRTC plan replay", c do
+      tenant = c.tenant.key
+      stt = %{provider: "mistral", model: "voxtral-mini-transcribe-realtime-3-0"}
+      selection = %{provider: "smallest_ai", model: "hydra-v1.1", options: %{"voice" => "maya"}}
+
+      input =
+        speech_flow(:speech_to_speech, selection, %{requires_llm: false})
+        |> put_in([:defaults, :capabilities, :speech_to_text], Map.put(stt, :vad, true))
+
+      source =
+        case unquote(mode) do
+          :off ->
+            input
+
+          :inherit ->
+            put_in(input, [:participants, "assistant", :inherit_speech_to_text], true)
+
+          :explicit ->
+            put_in(input, [:participants, "assistant", :capabilities], %{speech_to_text: stt})
+        end
+
+      assert {:ok, draft} = Flows.save(tenant, JSON.decode!(JSON.encode!(source)), c.options)
+      assert draft.validation_errors == []
+      assert {:ok, live} = Flows.publish(tenant, draft.flow_id, 1, c.options)
+      {TestMemoryRepository, repo} = c.options[:flow_repository]
+
+      plan =
+        public_plan(
+          tenant,
+          live,
+          Keyword.put(c.options, :call_repository, TestMemoryRepository.call_repository(repo))
+        )
+
+      assert plan.transcript_sources.caller == :human_stt
+      assert plan.participants["caller"].capabilities.speech_to_text.vad
+      agent = plan.participants["assistant"].capabilities
+      assert agent.speech_to_speech.provider == "smallest_ai"
+
+      if unquote(mode) == :off do
+        assert plan.transcript_sources.outputs == %{"assistant" => :none}
+        assert agent.speech_to_text == nil
+      else
+        assert plan.transcript_sources.outputs == %{"assistant" => :agent_stt}
+        assert agent.speech_to_text.provider == "mistral"
+        refute agent.speech_to_text.vad
+      end
+    end
+  end
+
+  test "Hydra rejects buffered-only agent models and unverified greetings even with text off",
+       c do
+    tenant = c.tenant.key
+
+    input =
+      speech_flow(
+        :speech_to_speech,
+        %{provider: "smallest_ai", model: "hydra-v1.1", options: %{"voice" => "zoe"}},
+        %{requires_llm: false}
+      )
+      |> put_in([:defaults, :capabilities, :speech_to_text], %{
+        provider: "morse_code",
+        model: "morse"
+      })
+
+    for source <- [
+          put_in(input, [:participants, "assistant", :first_message], %{
+            mode: "agent_speaks_first"
+          }),
+          put_in(input, [:participants, "assistant", :inherit_speech_to_text], true)
+        ] do
+      assert {:ok, draft} = Flows.save(tenant, source, c.options)
+      assert [%{"code" => "unsupported_call_plan"} | _] = draft.validation_errors
+    end
+  end
+
   test "the latest audio-only draft and its published WebRTC route bind both sources", c do
     alias Vxpipe.Calls.Dialer.Draft
     alias Vxpipe.Calls.FlowPublication
@@ -52,7 +128,13 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
     assert public_plan(tenant, live, opts).transcript_sources == private.plan.transcript_sources
 
     edits = Keyword.put(opts, :flow_id, id)
-    cleared = update_in(source, [:participants, "assistant"], &Map.delete(&1, :capabilities))
+
+    cleared =
+      put_in(source, [:participants, "assistant", :capabilities, :speech_to_text], %{
+        provider: "soniox",
+        model: "stt-rt-v6"
+      })
+
     assert {:ok, invalid} = Flows.save(tenant, cleared, edits)
 
     assert [
@@ -574,6 +656,11 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
 
     caps =
       if model.requires_llm, do: Map.put(caps, :llm, base.defaults.capabilities.llm), else: caps
+
+    caps =
+      if Map.get(model, :requires_input_stt),
+        do: Map.put(caps, :speech_to_text, base.defaults.capabilities.speech_to_text),
+        else: caps
 
     %{base | defaults: %{model_type: "speech_to_speech", capabilities: caps}}
   end

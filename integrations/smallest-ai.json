@@ -1,0 +1,22 @@
+{
+  "$schema": "schema/schema.json",
+  "schema_version": 1,
+  "name": "Smallest.ai",
+  "summary": "Have voice conversations with Hydra v1.1 and optionally transcribe the agent’s played audio.",
+  "website_url": "https://smallest.ai/",
+  "documentation_url": "https://docs.smallest.ai/models/speech-to-speech/overview",
+  "categories": [
+    {
+      "id": "ai",
+      "name": "AI models"
+    }
+  ],
+  "minimum_vxpipe_version": "0.9.0-rc.1",
+  "availability": "preview",
+  "kind": "provider",
+  "connection": {
+    "type": "builtin",
+    "provider_id": "smallest_ai"
+  },
+  "icon_url": "https://smallest.ai/icon.svg"
+}

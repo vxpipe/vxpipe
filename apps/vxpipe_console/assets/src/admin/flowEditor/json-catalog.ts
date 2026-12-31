@@ -18,7 +18,7 @@ function missingAgentSttProviders(source: FlowSource, catalog: ModelCatalog): st
   const providers = new Set<string>();
   for (const agent of Object.values(source.participants)) {
     if (agent?.type !== "agent" || !agentSpeechModel(source, agent, catalog)?.requires_output_stt) continue;
-    const provider = agent.capabilities?.speech_to_text?.provider;
+    const provider = agent.inherit_speech_to_text ? source.defaults?.capabilities?.speech_to_text?.provider : agent.capabilities?.speech_to_text?.provider;
     if (provider && !Object.hasOwn(catalog.speech_to_text ?? {}, provider)) providers.add(provider);
   }
   return [...providers];

@@ -2,6 +2,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ProcessDown do
   @moduledoc false
 
   alias Vxpipe.CallEngine.RoomAuthority.{
+    AgentOutput,
     CallerIdle,
     IdleWait,
     ConnectionLifecycle,
@@ -81,10 +82,12 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ProcessDown do
       ),
       do: Vxpipe.CallEngine.RoomAuthority.ActionAnnouncement.renderer_unavailable(state)
 
-  def handle(monitor, _reason, %{text_to_speech_capability: %{monitor: monitor}} = state) do
-    ConnectionLifecycle.notify(state.connections, :agent_unavailable)
-    {:noreply, %{state | text_to_speech_capability: nil}}
-  end
+  def handle(
+        monitor,
+        _reason,
+        %{text_to_speech_capability: %{monitor: monitor, pid: pid}} = state
+      ),
+      do: {:noreply, AgentOutput.unavailable(pid, state)}
 
   def handle(monitor, reason, %{media_policy_monitor: monitor} = state)
       when is_reference(monitor) do

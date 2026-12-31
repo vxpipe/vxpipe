@@ -1,3 +1,4 @@
+import { speechToTextLabel } from "./participant-fields";
 import { useContext, useEffect, useRef, useState } from "react";
 import { CredentialNamesContext } from "./credential-names";
 import { ModelCatalogClientContext } from "./model-catalog-context";
@@ -15,7 +16,7 @@ type DefaultModelKind = "speech_to_text" | "text_to_speech" | "speech_to_speech"
 type DefaultsPanelProps = InspectorProps & { catalog: ModelCatalog };
 
 const labels: Record<DefaultModelKind, string> = {
-  speech_to_text: "Speech-to-Text (STT)",
+  speech_to_text: speechToTextLabel,
   text_to_speech: "Text-to-Speech (TTS)",
   speech_to_speech: "Speech-to-Speech (STS)",
   llm: "LLM",
@@ -82,11 +83,14 @@ export function DefaultsPanel(props: DefaultsPanelProps) {
   }
 
   const defaults = document.source.defaults?.capabilities;
+  const selected = defaults?.speech_to_speech;
+  const needsAgentStt = selected && catalog.speech_to_speech?.[selected.provider]?.find(model => model.id === selected.model)?.requires_output_stt;
   const speechHint = defaults?.llm
     ? "This model uses the LLM above for replies unless an agent overrides it."
     : "Choose an LLM above for replies or set one for each agent.";
   return <DefaultsPanelView {...{ mode, loading, error, issues }} readOnly={document.readOnly}
-    speechHint={speechRequiresLlm(catalog, defaults?.speech_to_speech) ? speechHint : undefined}
+    speechHint={needsAgentStt ? "Choose caller speech to text below. Agent transcripts are optional in each agent’s Models tab."
+      : speechRequiresLlm(catalog, defaults?.speech_to_speech) ? speechHint : undefined}
     onSelect={selectCallMode}
     fields={{
       text_to_speech: field("text_to_speech"),

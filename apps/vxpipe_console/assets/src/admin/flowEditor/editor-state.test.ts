@@ -232,7 +232,7 @@ test.each(["llm", "speech_to_text"])("a server-only %s requirement survives a pa
   const doc = fishSpeechFixture("live-3", "missing");
   const row = { code: "missing_model_selection", path: ["defaults", "capabilities", kind],
     reason: kind === "llm" ? "intake requires llm for agent replies." :
-      "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech-to-Text. Required by intake (speech model)." };
+      "This flow requires caller speech recognition. Choose a model in Call settings → Models → Speech to text. Required by intake (speech model)." };
   const state = createEditorState({ document: doc, validationErrors: [row] });
   const renamed = editName(state, "New name");
   expect(renamed.feedback.backendIssues).toEqual([row]);

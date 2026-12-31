@@ -36,6 +36,19 @@ defmodule Vxpipe.Gateway.Media.OutputInterruptTest do
     end
   end
 
+  test "a tracked listener confirms the first packet while generation is still open" do
+    clock = PlayoutClock.new()
+    {output, native} = start_output()
+    audio = %{direct("agent") | audio_scope: :conversation, playout_clock: clock}
+    assert :ok = OutputSink.push(output, audio)
+    assert_receive {:pace, ^native, tick}
+    assert PlayoutClock.confirmed_ms(clock) == 0
+    send(native, tick)
+    _ = :sys.get_state(native)
+    assert PlayoutClock.confirmed_ms(clock) == 20
+    assert {:ok, 20} = OutputSink.interrupt(output, audio.correlation_id, self())
+  end
+
   test "a matching interruption preserves the clock for a confirmed zero" do
     clock = PlayoutClock.new()
     {output, _native} = start_output()

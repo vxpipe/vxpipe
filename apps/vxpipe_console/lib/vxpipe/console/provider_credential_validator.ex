@@ -5,9 +5,8 @@ defmodule Vxpipe.Console.ProviderCredentialValidator do
 
   @impl true
   def validate(options, provider, auth_kind, payload) when is_list(options) do
-    with {:ok, request} <- request(provider, auth_kind, payload),
-         {:ok, response} <- send_request(options, request) do
-      classify(provider, response)
+    with {:ok, request} <- request(provider, auth_kind, payload) do
+      check(options, provider, request)
     else
       {:error, :invalid_provider_auth} -> {:error, :provider_credential_rejected}
       {:error, :provider_validation_unsupported} = error -> error
@@ -26,6 +25,24 @@ defmodule Vxpipe.Console.ProviderCredentialValidator do
     else
       {:error, :provider_implementation_unavailable} -> {:error, :provider_validation_unavailable}
       {:error, _unsupported} -> {:error, :provider_validation_unsupported}
+    end
+  end
+
+  defp check(options, "smallest_ai", request) do
+    probe =
+      Keyword.get(
+        options,
+        :socket_check,
+        &Vxpipe.CallEngine.Speech.SocketConnection.check_credentials/2
+      )
+
+    probe.(Map.new(request), 5_000)
+  end
+
+  defp check(options, provider, request) do
+    case send_request(options, request) do
+      {:ok, response} -> classify(provider, response)
+      _ -> {:error, :provider_validation_unavailable}
     end
   end
 
