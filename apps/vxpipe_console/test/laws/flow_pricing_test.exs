@@ -56,6 +56,18 @@ defmodule Vxpipe.Console.FlowPricingLawsTest do
     law(incompatible_periods(), expects: not timed_minute(true, true, false))
   end
 
+  # A non-time predicate anywhere in the rule restricts it to a different
+  # service or usage context. Only an unsupported time-only rule blocks a quote.
+  def rule(true, _supported), do: :skip
+  def rule(false, true), do: :scheduled
+  def rule(false, false), do: :variable
+
+  laws "only understood time changes for standard service can produce a scheduled price" do
+    law(ordinary_time(), expects: rule(false, true) == :scheduled)
+    law(unknown_time(), expects: rule(false, false) == :variable)
+    law(another_tier(supported), expects: rule(true, supported) == :skip)
+  end
+
   # Compare UTC days independently of when the daily snapshot was fetched.
   def show_change?(scheduled, cutoff_reached), do: scheduled and not cutoff_reached
 
