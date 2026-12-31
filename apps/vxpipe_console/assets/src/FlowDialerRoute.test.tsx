@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { FlowEditorRoute } from "./FlowEditorRoute";
 import { rename, reply, saveDraft, stored, transport, writeInitialPrompt } from "./test/flowEditorHttp";
@@ -74,10 +74,13 @@ function mounted(flow = id, canEdit = true) {
   return {fetch, router, view, operations, agent, released};
 }
 
+const dialer = () => within(screen.getByRole("region", {name: "Flow dialer"}));
+
 async function start() {
-  fireEvent.click(await screen.findByRole("button", {name: "Dialer"}));
-  click("Start call");
-  await screen.findByRole("button", {name: "End call"});
+  const tools = within(await screen.findByRole("navigation", {name: "Flow tools"}));
+  fireEvent.click(await tools.findByRole("button", {name: "Dialer"}));
+  fireEvent.click(dialer().getByRole("button", {name: "Start call"}));
+  await dialer().findByRole("button", {name: "End call"});
 }
 
 test("starting a new flow saves once, replaces /new and keeps the private peer across editing and review", async () => {
@@ -89,21 +92,22 @@ test("starting a new flow saves once, replaces /new and keeps the private peer a
   expect(f.router.state.location.pathname).toBe(back + "/" + id);
   expect(f.operations.slice(0, 7)).toEqual(["save", "prepare", "mic", "start", "status", "offer", "status"]);
   expect(f.operations).toContain("observe");
-  click("Key 1");
-  await screen.findByText("Key 1 applied.");
-  click("Editor");
-  expect(screen.getByRole("button", {name: "Dialer"})).toHaveTextContent("Live");
+  fireEvent.click(dialer().getByRole("button", {name: "Key 1"}));
+  await dialer().findByText("Key 1 applied.");
+  fireEvent.click(dialer().getByRole("button", {name: "Editor"}));
+  const tools = () => within(screen.getByRole("navigation", {name: "Flow tools"}));
+  expect(tools().getByRole("button", {name: "Dialer"})).toHaveTextContent("Live");
   fireEvent.keyDown(screen.getByRole("button", {name: "Select Agent"}), {key: "6"});
-  click("Mute microphone");
+  fireEvent.click(tools().getByRole("button", {name: "Mute microphone"}));
   expect(f.agent.microphone).toHaveBeenCalledWith(true);
-  click("Dialer");
+  fireEvent.click(tools().getByRole("button", {name: "Dialer"}));
   expect(f.released()).toBe(false);
   expect(f.operations.filter(action => action === "press")).toHaveLength(1);
-  click("End call");
-  await screen.findByRole("button", {name: "Call again"});
+  fireEvent.click(dialer().getByRole("button", {name: "End call"}));
+  await dialer().findByRole("button", {name: "Call again"});
   expect(f.released()).toBe(true);
-  click("Editor");
-  click("Dialer");
+  fireEvent.click(dialer().getByRole("button", {name: "Editor"}));
+  fireEvent.click(tools().getByRole("button", {name: "Dialer"}));
   expect(screen.getByText("Previous call")).toBeVisible();
   expect(screen.queryByText(runId)).toBeNull();
   const privateCalls = f.fetch.mock.calls.filter(([url]) => String(url).startsWith(prefix));
