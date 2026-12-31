@@ -17,6 +17,7 @@ import type { IssueRequest } from "./issue-context";
 import { issueCounts, mergeBackendIssues } from "./issues";
 import { FlowReview } from "./FlowReview";
 import { reviewReport, type ReviewReport } from "./reviewReport";
+import { usePriceDay } from "./usePriceDay";
 import { LeaveEditorDialog } from "./leave-editor-dialog";
 import { addParticipantWithDefaults, setTransfer } from "./participants";
 import { effectiveParticipantName } from "./participant-names";
@@ -185,7 +186,8 @@ export function FlowEditor({ snapshot, review, renderWorkspace, onEndTest, catal
     }} />
     <SourceView open={sourceOpen} onOpenChange={setSourceOpen} source={state.document.source} catalog={catalog} readOnly={document.readOnly || !!state.pending || authoringDisabled} onChange={editor.edit} onFeedback={reportFeedback} />
   </ActionFailureContext></JsonDraftContext>;
-  const report = review?.(document.source, issues) ?? reviewReport(document.source, catalog, issues, state.validationWarnings, lookups.prices);
+  const today = usePriceDay(!!lookups.prices && !review);
+  const report = review?.(document.source, issues) ?? reviewReport(document.source, catalog, issues, state.validationWarnings, lookups.prices, today);
   const reviewReadOnly = document.readOnly || !!latestRevision || accessLost || lookups.canEdit === false;
   const canRecheck = !reviewReadOnly && !authoringDisabled && !state.pending && !hasJsonDrafts &&
     !state.feedback.saveDisabled && !invalidModel;

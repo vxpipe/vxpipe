@@ -7,6 +7,22 @@ defmodule Vxpipe.Console.ModelPricing.RestartTest do
   @repository {ProviderCatalogStore, Repo}
   @rates %{{"google", "gemini-2.5-flash", "llm"} => %{"input_per_million_tokens" => 0.3}}
 
+  @daily %{
+    "input_per_million_tokens" => 1.5,
+    "output_per_million_tokens" => 7.5,
+    "schedule" => %{
+      "period" => %{"until" => "2027-01-01"},
+      "rates" => %{"input_per_million_tokens" => 0.75, "output_per_million_tokens" => 3.75}
+    }
+  }
+  @scheduled %{
+    {"google", "gemini-3.5-flash", "llm"} => @daily,
+    {"jev", "jev-preview", "decisions"} => %{
+      "input_per_million_tokens" => 0.021,
+      "schedule" => "variable"
+    }
+  }
+
   setup do
     if Process.whereis(Repo) == nil, do: start_supervised!(Repo)
     owner = Ecto.Adapters.SQL.Sandbox.start_owner!(Repo, shared: true)
@@ -16,7 +32,7 @@ defmodule Vxpipe.Console.ModelPricing.RestartTest do
   end
 
   test "restarts use the remaining day for both prices and an empty catalog", %{clock: clock} do
-    for {source, rates} <- [models_dev: @rates, directory: %{}] do
+    for {source, rates} <- [models_dev: @scheduled, directory: %{}] do
       start_cache(clock, source, {:ok, rates, ~s("current")})
       assert_received {:request, ^source, nil}
       stop_supervised!(__MODULE__)
@@ -36,6 +52,51 @@ defmodule Vxpipe.Console.ModelPricing.RestartTest do
       start_cache(clock, source, :unavailable)
       refute_received {:request, _, _}
       assert Cache.cached(__MODULE__) == rates
+      stop_supervised!(__MODULE__)
+    end
+  end
+
+  test "a pre-schedule snapshot cannot supply flat prices or a validator even on its first day",
+       %{clock: clock} do
+    key = "model_prices:models_dev"
+
+    data =
+      JSON.encode!(%{
+        etag: ~s("flat"),
+        prices: [["google", "gemini-3.5-flash", "llm", Map.delete(@daily, "schedule")]]
+      })
+
+    :ok = ProviderCatalogStore.put(Repo, key, 1, data, Agent.get(clock, & &1))
+
+    start_cache(clock, :models_dev, {:ok, @scheduled, ~s("scheduled")})
+    assert_received {:request, :models_dev, nil}
+    assert Cache.cached(__MODULE__) == @scheduled
+    assert {:ok, _} = ProviderCatalogStore.fetch(Repo, key, 2)
+  end
+
+  test "invalid stored periods or prices invalidate the associated validator", %{clock: clock} do
+    for invalid <- [
+          put_in(@daily, ["schedule", "period"], %{"until" => "2027-02-29"}),
+          put_in(@daily, ["schedule", "period"], %{"hours" => [["16:00", "12:00"]]}),
+          put_in(@daily, ["schedule", "period"], %{"weekdays" => ["abc"]}),
+          put_in(@daily, ["schedule", "period"], %{
+            "from" => "2027-01-01",
+            "until" => "2027-02-01"
+          }),
+          put_in(@daily, ["schedule", "period"], %{"holiday" => "CN"}),
+          put_in(@daily, ["schedule", "rates", "input_per_million_tokens"], -1),
+          put_in(@daily, ["schedule", "rates"], %{"per_minute" => 1}),
+          Map.put(@daily, "schedule", %{})
+        ] do
+      data =
+        JSON.encode!(%{etag: ~s("bad"), prices: [["google", "gemini-3.5-flash", "llm", invalid]]})
+
+      :ok =
+        ProviderCatalogStore.put(Repo, "model_prices:models_dev", 2, data, Agent.get(clock, & &1))
+
+      start_cache(clock, :models_dev, :unavailable)
+      assert_received {:request, :models_dev, nil}
+      assert Cache.cached(__MODULE__) == %{}
       stop_supervised!(__MODULE__)
     end
   end

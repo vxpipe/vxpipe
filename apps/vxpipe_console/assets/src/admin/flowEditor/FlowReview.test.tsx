@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { FlowReview } from "./FlowReview";
+import { CostSummary } from "./ReviewCost";
+import { previewCost } from "./reviewCostFixtures";
 import { reviewDocument, useReviewFixture, type ReviewScenario } from "./reviewFixtures";
 import { reviewReport } from "./reviewReport";
 import { modelCatalogFixture } from "../modelCatalogFixtures";
@@ -32,7 +34,7 @@ test("filters findings and opens the exact setting, keeping the editor and revie
 
 test("shows the range for real agent combinations and groups shared models by capability", () => {
   render(<Example scenario="cost" />);
-  expect(screen.getByText("$0.20–$0.25/min")).toBeVisible();
+  expect(screen.getByText("$0.20 - $0.25/min")).toBeVisible();
   expect(screen.queryByRole("spinbutton")).toBeNull();
   const prices = within(screen.getByRole("table", { name: "Model pricing" }));
   expect(prices.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("Billing, Support");
@@ -41,16 +43,96 @@ test("shows the range for real agent combinations and groups shared models by ca
   expect(prices.getByRole("row", { name: /Flux Deepgram/ })).toHaveTextContent("$0.35");
   expect(prices.getByRole("row", { name: /Flux General English/ })).toHaveTextContent("Entire call");
   expect(prices.getByRole("row", { name: /Realtime1-Mini/ })).toHaveTextContent("Reception");
+  expect(prices.getByText("Speech-to-speech (STS)")).toHaveAttribute("scope", "rowgroup");
   expect(prices.getByRole("row", { name: /Jev 1.14.0/ })).toHaveTextContent("Billing");
+});
+
+test("names staff separately when they share the caller recognizer", () => {
+  render(<Example scenario="overview" />);
+  fireEvent.click(screen.getByRole("button", { name: "View model prices" }));
+  expect(screen.getByRole("row", { name: /Flux General English/ })).toHaveTextContent("Entire call · Front desk");
+});
+
+test("shows both token prices with the weekday windows and holiday exception", () => {
+  render(<Example scenario="peak" />);
+  expect(screen.getByText("$0.19 - $0.25/min")).toBeVisible();
+  expect(screen.getByText("Lower when Billing speaks most, higher when Scheduling does.")).toBeVisible();
+  const row = screen.getByRole("row", { name: /DeepSeek/ });
+  expect(row).toHaveTextContent("Billing, Support");
+  expect(row).toHaveTextContent(/Off-peak rate\s*\$0.15 in · \$0.60 out/);
+  expect(row).toHaveTextContent(/Peak rate\s*\$0.30 in · \$1.20 out/);
+  expect(row).toHaveTextContent(/per 1M tokens/i);
+  expect(row).toHaveTextContent("Peak hours · Mon–Fri 01:00–04:00 and 06:00–10:00 UTC");
+  expect(row).toHaveTextContent("Except public holidays in China");
+  fireEvent.click(screen.getByText("How we estimate"));
+  expect(screen.getByText(/peak and off-peak/)).toBeVisible();
+  expect(screen.queryByText(/dated price changes/i)).toBeNull();
+  expect(screen.getByText(/least and most expensive/)).toBeVisible();
+});
+
+test("pairs dated and one-sided changes with the right UTC cutoff", () => {
+  render(<Example scenario="dated" />);
+  const row = screen.getByRole("row", { name: /Gemini/ });
+  expect(row).toHaveTextContent(/Before Jan 1, 2027\s*\$0.75 in · \$3.75 out/);
+  expect(row).toHaveTextContent(/From Jan 1, 2027\s*\$1.50 in · \$7.50 out/);
+  expect(row).toHaveTextContent("00:00 UTC");
+  const decision = screen.getByRole("row", { name: /Jev/ });
+  expect(decision).toHaveTextContent(/Before Jan 1, 2027\s*\$0.021 in · \$0.00 out/);
+  expect(decision).toHaveTextContent(/From Jan 1, 2027\s*\$0.042 in · \$0.00 out/);
+  fireEvent.click(screen.getByText("How we estimate"));
+  expect(screen.getByText(/uses Dec 30, 2026 in UTC/)).toBeVisible();
+  expect(screen.queryByText(/peak and off-peak/)).toBeNull();
+});
+
+test("the live estimate explains the UTC date instead of the sample reference date", () => {
+  const cost = previewCost(reviewDocument("dated").source, "dated");
+  render(<CostSummary cost={{ ...cost, asOf: undefined, illustrative: false }} />);
+  fireEvent.click(screen.getByText("How we estimate"));
+  expect(screen.getByText(/today.s UTC date/)).toBeVisible();
+  expect(screen.queryByText(/Dec 30/)).toBeNull();
+});
+
+test("after a price change, only current rates remain in the table and explanation", () => {
+  render(<Example scenario="effective" />);
+  expect(screen.getByRole("row", { name: /Gemini/ })).toHaveTextContent("$1.50 in · $7.50 out / 1M tokens");
+  expect(screen.getByRole("row", { name: /Jev/ })).toHaveTextContent("$0.042 in · $0.00 out / 1M tokens");
+  expect(screen.queryByText(/Before Jan|From Jan/)).toBeNull();
+  fireEvent.click(screen.getByText("How we estimate"));
+  expect(screen.queryByText(/dated price changes/i)).toBeNull();
+});
+
+test("a recurring day of the month reads as a schedule, not a calendar date", () => {
+  render(<Example scenario="monthly" />);
+  expect(screen.getAllByRole("term").map(term => term.textContent)).toEqual(["Off-peak rate", "Peak rate"]);
+  expect(screen.getByRole("row", { name: /Gemini/ })).toHaveTextContent("1st and 15th of each month");
+  expect(screen.getByRole("row", { name: /Gemini/ })).toHaveTextContent("UTC");
+});
+
+test("a time rule that cannot be described never presents the rate as flat", () => {
+  render(<Example scenario="variable" />);
+  expect(screen.getByRole("row", { name: /Gemini/ })).toHaveTextContent("Price varies");
+  expect(screen.getByRole("row", { name: /GPT-5/ })).toHaveTextContent("$4.00 in");
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
+});
+
+test("a cold price catalog keeps the inventory and explains why no estimate is available", () => {
+  render(<Example scenario="noPrices" />);
+  const heading = screen.getByRole("heading", { name: "Estimate unavailable" });
+  expect(heading.nextElementSibling).toHaveTextContent("Model prices are not available yet.");
+  expect(screen.queryByText("Estimated AI cost")).toBeNull();
+  expect(screen.queryByText(/Sample USD rates/)).toBeNull();
+  expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("Unknown");
+  expect(screen.getByRole("row", { name: /Jev/ })).toHaveTextContent("Billing");
+  expect(screen.getByRole("tab", { name: "Errors 0" })).toBeVisible();
 });
 
 test("shows available rates but withholds the range if a used model has no price", () => {
   render(<Example scenario="partial" />);
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
   expect(screen.getByRole("row", { name: /Eleven Flash v2.5/ })).toHaveTextContent("Unknown");
   expect(screen.getByRole("row", { name: /Jev 1.14.0/ })).toHaveTextContent("$0.042 in · Unknown out / 1M tokens");
   expect(screen.getByRole("row", { name: /Gemini 2.5 Flash/ })).toHaveTextContent("$2.00");
-  expect(screen.queryByText("$0.20–$0.25/min")).toBeNull();
+  expect(screen.queryByText("$0.20 - $0.25/min")).toBeNull();
 });
 
 test("native speech skips unused default LLM and TTS, retaining the shared caller recognizer once", () => {
@@ -200,11 +282,24 @@ test("the missing caller STT example lists the error once and opens the affected
   expect(show).toHaveBeenCalledWith(["defaults", "capabilities", "speech_to_text"]);
 });
 
-test.each(["overview", "cost", "partial"] as const)("the %s estimate has its own heading above the price or availability", scenario => {
+test.each(["overview", "cost", "free"] as const)("the %s estimate has its own heading above the price", scenario => {
   render(<Example scenario={scenario} />);
-  const label = screen.getByRole("heading", { name: "Estimated AI cost" });
-  expect(label.nextElementSibling).toHaveTextContent(scenario === "partial" ? "Estimate unavailable" : "$0.20–$0.25/min");
+  const region = screen.getByRole("region", { name: "Estimated AI cost" });
+  const label = within(region).getByRole("heading", { name: "Estimated AI cost", level: 2 });
+  expect(label.nextElementSibling).toHaveTextContent(scenario === "free" ? "$0.00/min" : "$0.20 - $0.25/min");
   expect(screen.getByRole("tab", { name: "Cost Preview" })).toBeVisible();
+});
+
+test("an unavailable estimate has a single named heading followed by the reason on all four tabs", () => {
+  render(<Example scenario="missing" />);
+  for (const name of [/^All/, /^Errors/, /^Warnings/, /^Cost Preview/]) {
+    fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
+    expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+    const region = screen.getByRole("region", { name: "Estimate unavailable" });
+    const heading = within(region).getByRole("heading", { name: "Estimate unavailable", level: 2 });
+    expect(heading.nextElementSibling).toHaveTextContent("We don’t have enough pricing or usage details to estimate a minute.");
+    expect(screen.queryByText("Estimated AI cost")).toBeNull();
+  }
 });
 
 test("caller warnings and errors follow participant names in both directions", () => {
@@ -268,11 +363,10 @@ test("transfer advice follows the staff member's display name", () => {
 test("keeps an unavailable model's exact ID, provider and users beside Unknown", () => {
   render(<Example scenario="unknown" />);
   const row = screen.getByRole("row", { name: /retired\/scheduler-v1/ });
-  expect(row).toHaveTextContent("OpenAI");
   expect(row).toHaveTextContent("Scheduling");
-  expect(within(row).getByRole("cell", { name: /^Unknown .*retired/ })).toBeVisible();
+  expect(within(row).getByRole("cell", { name: "Unknown OpenAI retired/scheduler-v1" })).toBeVisible();
   expect(within(row).getByRole("cell", { name: "Unknown" })).toBeVisible();
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
 });
 
 test("an unavailable speech feed leaves language and Decisions rates visible without extra findings", () => {
@@ -282,7 +376,7 @@ test("an unavailable speech feed leaves language and Decisions rates visible wit
   expect(screen.getByRole("row", { name: /Flux General English/ })).toHaveTextContent("Unknown");
   expect(screen.getByRole("tab", { name: "Errors 0" })).toBeVisible();
   expect(screen.getByRole("tab", { name: "Warnings 1" })).toBeVisible();
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
 });
 
 test("free speech and caller streams have explicit zero rates and a zero total", () => {
@@ -305,5 +399,5 @@ test("keeps a missing required caller model in the inventory and the error in Er
   const row = screen.getByRole("row", { name: /Speech-to-text \(STT\)/ });
   expect(row).toHaveTextContent("Entire call");
   expect(within(row).getAllByRole("cell", { name: "Unknown" })).toHaveLength(2);
-  expect(screen.getByText("Estimate unavailable")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Estimate unavailable" })).toBeVisible();
 });
