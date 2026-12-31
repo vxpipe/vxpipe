@@ -27,10 +27,10 @@ Joining or resuming a prepared call uses its stored plan. Calls created before v
 
 ## Caller transcripts
 
-New drafts and publications use the chosen caller recognizer automatically.
+New drafts and publications use the chosen caller speech-to-text model automatically.
 A private call in the Dialer uses the saved draft’s selection. It leaves the
 live Flow unchanged. For example, an older Live 3 publication can still use
-Fish caller text even though the draft uses a separate recognizer.
+Fish caller text even though the draft uses a separate speech-to-text model.
 
 Publish to switch new calls. If the effective source changes, publishing
 advances the version once even when the saved definition is identical.
@@ -43,6 +43,20 @@ older processes before starting new publishers. Every serving process
 must be able to read transcript choices before the first new publication.
 Keep serving and publishing processes on the same draft policy. Retain
 compatible readers if you roll back.
+
+## Agent transcripts
+
+Once a Flow has a publication that uses a separate speech-to-text model
+for agent audio, only a publisher that supports that choice can publish
+another version. This also applies after switching back to built-in
+transcripts. Other Flows can still be published independently.
+
+Compatible publishers set a marker on each new publication. The migration
+defaults that marker to false for earlier publishers. PostgreSQL rejects
+their inserts for protected Flows
+and refuses to remove the guard while any published version uses
+separate agent speech-to-text. Keep the migration in place if you
+roll back the application. Use a compatible reader for existing calls.
 
 ## History
 
