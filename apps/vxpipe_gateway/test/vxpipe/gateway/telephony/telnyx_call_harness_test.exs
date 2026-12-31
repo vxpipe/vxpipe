@@ -1128,8 +1128,40 @@ defmodule Vxpipe.Gateway.Telephony.TelnyxCallHarnessTest do
     assert_receive {:test_blocking_tool_started, worker}, 2_000
 
     {room, replacement, ^socket} = start_stalled_recovery(context, {speech, socket})
+
+    observer = self()
+
+    %{pid: media, speech_recovery: %{token: token, output_generation: generation}} =
+      :sys.get_state(room).connections[@incoming_leg_id]
+
+    :ok =
+      :sys.install(
+        media,
+        {make_ref(),
+         fn
+           state, {:in, {:play_caller_recovery, ^room, ^token, :repeat, ^generation}}, _ ->
+             send(observer, {:repeat_requested, token, System.monotonic_time(:millisecond)})
+             state
+
+           state,
+           {:in, {:vxpipe_event, %Vxpipe.CallEngine.Event.ToolCallCompleted{} = event}},
+           _ ->
+             send(observer, {:tool_completed, event.tool_call_id, event.result})
+             state
+
+           state, _, _ ->
+             state
+         end, nil}
+      )
+
+    # The repeat prompt is transient. Observe it at the media session even
+    # if this test process next runs after playback has already finished.
+    deadline = System.monotonic_time(:millisecond) + 9_000
     wire.deliver(replacement, {:ready, "new-recognizer"})
-    await_recovery_phase(room, :repeat, System.monotonic_time(:millisecond) + 9_000)
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+    assert_receive {:repeat_requested, ^token, at}, remaining
+    assert at < deadline
+
     wire.deliver(replacement, {:segment, "Do you serve offices?"})
     wire.deliver(replacement, {:partial, ""})
     assert_receive {:test_agent_runtime_stream, answer, request}, 3_000
@@ -1144,25 +1176,8 @@ defmodule Vxpipe.Gateway.Telephony.TelnyxCallHarnessTest do
 
     assert {:ok, reply} = ModelResponse.new(text: TestDialogue.speaker("Yes."))
     send(answer, {:test_agent_runtime_response, {:ok, reply}})
-    observer = self()
-    media = :sys.get_state(room).connections[@incoming_leg_id].pid
 
-    :ok =
-      :sys.install(
-        media,
-        {make_ref(),
-         fn
-           state,
-           {:in, {:vxpipe_event, %Vxpipe.CallEngine.Event.ToolCallCompleted{} = event}},
-           _ ->
-             send(observer, {:tool_completed, event.tool_call_id, event.result})
-             state
-
-           state, _, _ ->
-             state
-         end, nil}
-      )
-
+    refute_received {:tool_completed, "background-lookup", _}
     send(worker, :release_test_tool)
     assert_receive {:tool_completed, "background-lookup", %{"released" => true}}, 3_000
     refute_received {:test_blocking_tool_started, _}
