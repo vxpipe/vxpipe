@@ -894,7 +894,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechTest do
     end
 
     assert map_size(:sys.get_state(capability).tool_calls) == 16
-    assert :ok = emit_tool(provider, make_ref(), make_ref())
+    emit_terminal_tool(provider)
     assert_receive {:vxpipe_sts_unavailable, ^capability, :pending_tool_overflow}, 1_000
 
     assert_receive {:DOWN, ^capability_monitor, :process, ^capability, :pending_tool_overflow},
@@ -970,7 +970,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechTest do
           assert :ok = SpeechToSpeech.apply_policy(capability, deny_audio(@human, @agent))
       end
 
-      assert :ok = emit_tool(provider, make_ref(), make_ref())
+      emit_terminal_tool(provider)
       assert_receive {:vxpipe_sts_unavailable, ^capability, :tool_not_permitted}, 1_000
 
       assert_receive {:DOWN, ^capability_monitor, :process, ^capability, :tool_not_permitted},
@@ -1142,12 +1142,14 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeechTest do
     )
   end
 
-  defp emit_tool(provider, call, turn) do
-    GenServer.call(
-      provider,
-      {:emit, :tool_call, [call_ref: call, turn_ref: turn, tool_name: "echo", arguments: %{}]}
-    )
-  end
+  defp emit_tool(provider, call, turn), do: GenServer.call(provider, tool_event(call, turn))
+
+  # Rejection can retire the provider before it replies. The owner reports the outcome.
+  defp emit_terminal_tool(provider),
+    do: GenServer.cast(provider, tool_event(make_ref(), make_ref()))
+
+  defp tool_event(call, turn),
+    do: {:emit, :tool_call, [call_ref: call, turn_ref: turn, tool_name: "echo", arguments: %{}]}
 
   test "provider speech onset fences active playback without a local interrupt" do
     {_tree, capability, _sink} = start_capability(policy: unrestricted())
