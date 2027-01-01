@@ -371,35 +371,47 @@ defmodule Vxpipe.CallEngine.RoomAuthority.PlayedSpeechRoomTest do
   test "a third interrupted stream retains its prefix until one of two workers becomes free" do
     ctx = PlayedRoom.room(:streaming)
 
-    for index <- 0..2 do
-      {turn, output, frame} =
-        PlayedRoom.start_speech_frame(ctx, index, :binary.copy(<<13, 0>>, 960))
+    [first_pcm, second_pcm, third_pcm] =
+      for index <- 0..2 do
+        {turn, output, frame} =
+          PlayedRoom.start_speech_frame(ctx, index, :binary.copy(<<13 + index, 0>>, 960))
 
-      CallEngine.Media.PlayoutClock.confirm(frame.playout_clock, 20)
-      assert :ok = TestAudioOutputSink.playback_progress(ctx.sink, 20, 40)
-      assert {:ok, 20} = CallEngine.Capability.SpeechToSpeech.interrupt(ctx.capability)
+        CallEngine.Media.PlayoutClock.confirm(frame.playout_clock, 20)
+        assert :ok = TestAudioOutputSink.playback_progress(ctx.sink, 20, 40)
+        assert {:ok, 20} = CallEngine.Capability.SpeechToSpeech.interrupt(ctx.capability)
 
-      assert :ok =
-               GenServer.call(
-                 ctx.provider,
-                 {:emit, :output_completed, [turn_ref: turn, request_ref: output]}
-               )
+        assert :ok =
+                 GenServer.call(
+                   ctx.provider,
+                   {:emit, :output_completed, [turn_ref: turn, request_ref: output]}
+                 )
 
-      assert_receive {:vxpipe_speech_output_settled, _, ^turn, ^output, 0}, 1000
-    end
+        assert_receive {:vxpipe_speech_output_settled, _, ^turn, ^output, 0}, 1000
+        binary_part(frame.payload, 0, 640)
+      end
 
-    assert_receive {:allocated, first, _}, 1000
-    assert_receive {:allocated, second, _}, 1000
+    # Independent recognizers may start in either order. Match their exact
+    # 20 ms prefixes before deliberately completing the second clip first.
+    first = recognizer_for(first_pcm)
+    second = recognizer_for(second_pcm)
     refute_received {:allocated, _, _}
     PlayedRoom.complete(second, "Second")
-    assert_receive {:allocated, third, _}, 1000
+    third = recognizer_for(third_pcm)
     PlayedRoom.complete(third, "Third")
     refute_received {:vxpipe_event, %TextOutput{}}
     PlayedRoom.complete(first, "First")
 
     for value <- ~w(First Second Third) do
-      assert_receive {:vxpipe_event, %TextOutput{text: ^value}}, 1000
+      assert_receive {:vxpipe_event, %TextOutput{text: text}}, 1000
+      assert text == value
     end
+  end
+
+  defp recognizer_for(prefix) do
+    assert_receive {:clip_command, provider, {:audio, ^prefix}, _} = command, 1_000
+    assert_receive {:allocated, ^provider, _}, 1_000
+    send(self(), command)
+    provider
   end
 
   test "a third clip records bounded overload without launching another task" do
