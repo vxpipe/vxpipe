@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Set `SIP_LISTENER_CALL_LIMIT` to adjust the incoming invitation limit for
+  each Asterisk, Telnyx SIP or local SIP listener. The default stays at 128.
+
 ## 0.9.0-rc.2 - 2027-01-01
 
 ### Added

@@ -66,3 +66,7 @@ wideband is unavailable. A failed active codec ends the call. To roll
 back to PCMU only, drain calls, set `VXPIPE_ASTERISK_G722=false` and
 restart Gateway. Keep the updated report readers because older
 versions can reject mixed call histories.
+
+Each registered Asterisk listener retains up to 128 incoming invitations by
+default. See [listener capacity](sip.md#listener-capacity) to adjust
+`SIP_LISTENER_CALL_LIMIT` on Gateway.

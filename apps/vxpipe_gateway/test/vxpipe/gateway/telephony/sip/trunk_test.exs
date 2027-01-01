@@ -11,8 +11,21 @@ defmodule Vxpipe.Gateway.Telephony.SIP.TrunkTest do
   @to "+15550001001"
   @tenant "tenantkey1234567"
 
-  setup do
+  setup tags do
+    if limit = tags[:entry_limit], do: put_gateway_env(:sip_entry_limit, limit)
     start_trunk(@tenant, "trunk", @from, Trunk)
+  end
+
+  defp put_gateway_env(key, setting) do
+    original = Application.fetch_env(:vxpipe_gateway, key)
+    Application.put_env(:vxpipe_gateway, key, setting)
+
+    on_exit(fn ->
+      case original do
+        {:ok, value} -> Application.put_env(:vxpipe_gateway, key, value)
+        :error -> Application.delete_env(:vxpipe_gateway, key)
+      end
+    end)
   end
 
   defp start_trunk(tenant, trunk_id, number, child_id) do
@@ -175,6 +188,20 @@ defmodule Vxpipe.Gateway.Telephony.SIP.TrunkTest do
     stop_supervised!(Trunk)
     assert_receive {:DOWN, ^ref, :process, ^account, _}, 1000
     assert {:ok, _} = :gen_udp.open(port, [:binary, ip: @ip])
+  end
+
+  @tag entry_limit: 1
+  test "a full listener refuses a second INVITE before dispatch", c do
+    port = Trunk.port(c.trunk)
+    send_sip(c, port, invite(c, @from, "first"))
+    response(c, 100)
+    response(c, 180)
+    assert_receive {:incoming, _, _}, 1500
+
+    send_sip(c, port, invite(c, @from, "overflow"))
+    response(c, 100)
+    response(c, 503)
+    refute_received {:incoming, _, _}
   end
 
   test "a cancelled inbound invitation cannot be claimed after its owner exits", c do
@@ -341,15 +368,7 @@ defmodule Vxpipe.Gateway.Telephony.SIP.TrunkTest do
   end
 
   test "an answered wideband leg opens return RTP with encoded silence", c do
-    original = Application.fetch_env(:vxpipe_gateway, :sip_wideband)
-    Application.put_env(:vxpipe_gateway, :sip_wideband, [:telnyx])
-
-    on_exit(fn ->
-      case original do
-        {:ok, value} -> Application.put_env(:vxpipe_gateway, :sip_wideband, value)
-        :error -> Application.delete_env(:vxpipe_gateway, :sip_wideband)
-      end
-    end)
+    put_gateway_env(:sip_wideband, [:telnyx])
 
     dial = %Dial{leg_id: "dial", from: @from, to: @to, answering_machine_detection: :disabled}
     assert {:ok, %{owner: owner, remote_attempt_id: attempt}} = Adapter.dial(c.options, dial)
