@@ -1,6 +1,8 @@
 defmodule Vxpipe.Persistence.UsageStoreTest do
   use Vxpipe.Persistence.DataCase, async: false
 
+  import Ecto.Query, only: [from: 2]
+
   alias Vxpipe.CallEngine.Archive.Fact
 
   alias Vxpipe.CallEngine.Usage.{
@@ -18,14 +20,12 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
 
   alias Vxpipe.Persistence.Schema.{
     Call,
-    Flow,
-    FlowRevision,
-    Tenant,
     UsageAmount,
     UsageObservation
   }
 
   alias Vxpipe.Persistence.Schema.CallFact, as: StoredCallFact
+  alias Vxpipe.Persistence.Test.UsageFixture
 
   @tenant_key "USAGEPROJECTION1"
   @call_id "11111111-2222-4333-8444-555555555555"
@@ -34,7 +34,8 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
   @observed_at ~U[2026-09-12 09:00:00.000000Z]
 
   setup do
-    call = insert_running_call()
+    tenant = UsageFixture.tenant(@tenant_key)
+    call = UsageFixture.call(tenant, @call_id, @room_id, @incarnation_id, @observed_at)
 
     options = [
       archive_repository: {ArchiveStore, Repo},
@@ -336,6 +337,127 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
              Vxpipe.Calls.enrich_usage_billing(context.principal, @call_id, options)
 
     refute_received {:billing_lookup_started, _, _}
+  end
+
+  test "usage updates and retries write only changed rows", %{call: call, options: options} do
+    estimate = observation("usage-A", "attempt-A", 100, 1, :estimate)
+    other = observation("usage-B", "attempt-B", 40, 1, :final)
+    final = observation("usage-C", "attempt-A", 160, 2, :final)
+    late = observation("usage-D", "attempt-A", 120, 3, :estimate)
+    correction = observation("usage-E", "attempt-A", 170, 4, :correction)
+
+    steps = [
+      {estimate, [estimate], {1, 0, 0}},
+      {other, [estimate, other], {1, 0, 0}},
+      {final, [final, other], {0, 1, 0}},
+      {late, [final, other], {0, 0, 0}},
+      {correction, [correction, other], {0, 1, 0}}
+    ]
+
+    steps
+    |> Enum.with_index(1)
+    |> Enum.reduce({[], []}, fn {{event, amounts, writes}, seq}, {prior, effective} ->
+      fact = engine_fact(event, seq)
+      events = prior ++ [event]
+      assert_usage(call, prior, effective)
+      actual = measured_write(fact, options)
+      assert_usage(call, events, amounts)
+      assert actual == %{facts: {1, 0, 0}, observations: {1, 0, 0}, amounts: writes}
+
+      replay = measured_write(fact, options)
+      assert_usage(call, events, amounts)
+      assert replay == %{facts: {0, 0, 0}, observations: {0, 0, 0}, amounts: {0, 0, 0}}
+      {events, amounts}
+    end)
+  end
+
+  test "a correction preserves the reported currency precision on update and replay",
+       %{call: call, options: options} do
+    money = [component: "cost", unit: {:currency, "USD"}, provenance: :billing_lookup]
+    initial = observation("cost-initial", "billing", "0.01", 1, :final, money)
+    corrected = observation("cost-correction", "billing", "0.0100", 2, :correction, money)
+    fact = engine_fact(corrected, 2)
+
+    assert :ok = EctoStorage.write(options, engine_fact(initial, 1))
+    assert_usage(call, [initial], [initial])
+
+    assert %{amounts: {0, 1, 0}} = measured_write(fact, options)
+    assert_usage(call, [initial, corrected], [corrected])
+
+    assert %{amounts: {0, 0, 0}} = measured_write(fact, options)
+    assert_usage(call, [initial, corrected], [corrected])
+  end
+
+  test "retry repairs missing amounts without duplicating history", %{
+    call: call,
+    options: options
+  } do
+    first = observation("usage-A", "attempt-A", 100, 1, :final)
+    other = observation("usage-B", "attempt-B", 40, 1, :final)
+    events = [first, other]
+    fact = engine_fact(first, 1)
+    assert :ok = EctoStorage.write(options, fact)
+    assert :ok = EctoStorage.write(options, engine_fact(other, 2))
+    assert_usage(call, events, events)
+    Repo.delete!(Repo.get_by!(UsageAmount, call_id: call.id, attempt_id: first.attempt_id))
+    assert_usage(call, events, [other])
+
+    actual = measured_write(fact, options)
+
+    assert_usage(call, events, events)
+    assert actual == %{facts: {0, 0, 0}, observations: {0, 0, 0}, amounts: {1, 0, 0}}
+  end
+
+  test "retry corrects stale amounts and deletes obsolete ones only for the target call",
+       %{call: call, options: options} do
+    event = observation("usage-A", "attempt-A", 100, 1, :final)
+    fact = engine_fact(event, 1)
+    assert :ok = EctoStorage.write(options, fact)
+    assert_usage(call, [event], [event])
+
+    amount = Repo.get_by!(UsageAmount, call_id: call.id)
+    stale = Repo.update!(Ecto.Changeset.change(amount, quantity: Decimal.new(99)))
+    tenant = Repo.get!(Vxpipe.Persistence.Schema.Tenant, call.tenant_id)
+
+    other =
+      UsageFixture.call(
+        tenant,
+        Ecto.UUID.generate(),
+        Ecto.UUID.generate(),
+        "rinc-other",
+        @observed_at
+      )
+
+    obsolete = copy_amount(amount, call.id, "obsolete")
+    unrelated = copy_amount(amount, other.id, "obsolete")
+    assert Repo.get!(UsageAmount, stale.id).quantity == Decimal.new(99)
+
+    writes = measured_write(fact, options)
+
+    assert writes == %{facts: {0, 0, 0}, observations: {0, 0, 0}, amounts: {0, 1, 1}}
+    assert_usage(call, [event], [event])
+    assert Repo.get!(UsageAmount, stale.id).quantity == Decimal.new(100)
+    refute Repo.get(UsageAmount, obsolete.id)
+    assert Repo.get!(UsageAmount, unrelated.id) == unrelated
+  end
+
+  test "delta updates retain the row and sum each delivery once", %{call: call, options: options} do
+    first = observation("delta-A", "attempt-delta", 10, 1, :final, mode: :delta)
+    second = observation("delta-B", "attempt-delta", 15, 2, :final, mode: :delta)
+    fact = engine_fact(second, 2)
+    assert :ok = EctoStorage.write(options, engine_fact(first, 1))
+    assert_usage(call, [first], [first])
+    initial = Repo.get_by!(UsageAmount, call_id: call.id)
+
+    assert %{amounts: {0, 1, 0}} = measured_write(fact, options)
+    updated = Repo.get!(UsageAmount, initial.id)
+    assert updated.inserted_at == initial.inserted_at
+    assert updated.public_id == initial.public_id
+    assert updated.observation_ids == [first.id, second.id]
+    assert updated.quantity == Decimal.new(25)
+
+    assert %{amounts: {0, 0, 0}} = measured_write(fact, options)
+    assert Repo.get!(UsageAmount, initial.id) == updated
   end
 
   test "asynchronously stored facts maintain effective amounts and tenant-safe totals", context do
@@ -749,6 +871,79 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
              )
   end
 
+  defp copy_amount(source, call_id, public_id) do
+    fields = Map.from_struct(source) |> Map.merge(%{call_id: call_id, public_id: public_id})
+    %UsageAmount{} |> UsageAmount.changeset(fields) |> Repo.insert!()
+  end
+
+  defp assert_usage(call, events, effective) do
+    ids = Enum.map(events, & &1.id)
+
+    facts =
+      Repo.all(from(f in StoredCallFact, where: f.call_id == ^call.id, order_by: f.sequence))
+
+    assert Enum.map(facts, &{&1.public_id, &1.kind}) == Enum.map(ids, &{&1, "usage_observed"})
+
+    observations =
+      Repo.all(from(o in UsageObservation, where: o.call_id == ^call.id, order_by: o.id))
+
+    assert Enum.map(
+             observations,
+             &Vxpipe.Persistence.UsageObservationRecord.decode(&1, @tenant_key, @call_id)
+           ) ==
+             Enum.map(events, &{:ok, &1})
+
+    amounts =
+      Repo.all(from(a in UsageAmount, where: a.call_id == ^call.id, order_by: a.attempt_id))
+
+    assert Enum.map(amounts, &Vxpipe.Persistence.UsageAmountRecord.decode/1) ==
+             Enum.map(effective, &{:ok, expected_amount(&1)})
+  end
+
+  defp expected_amount(event) do
+    measurement = event.measurement
+
+    %Vxpipe.CallEngine.Usage.EffectiveAmount{
+      attempt_id: event.attempt_id,
+      capability: event.capability,
+      provider: event.provider,
+      attribution: event.attribution,
+      component: measurement.component,
+      unit: measurement.unit,
+      quantity: measurement.quantity,
+      mode: measurement.mode,
+      status: measurement.status,
+      provenance: measurement.provenance,
+      included_in: measurement.included_in,
+      observation_ids: [event.id]
+    }
+  end
+
+  defp measured_write(fact, options) do
+    before = write_counts()
+    assert :ok = EctoStorage.write(options, fact)
+
+    Map.new(write_counts(), fn {key, {ins, upd, del}} ->
+      {i, u, d} = Map.fetch!(before, key)
+      {key, {ins - i, upd - u, del - d}}
+    end)
+  end
+
+  # Count row changes within this test's sandbox transaction, including writes
+  # that replace a row with identical content.
+  defp write_counts do
+    rows =
+      Repo.query!("""
+      SELECT n_tup_ins, n_tup_upd, n_tup_del
+      FROM pg_stat_xact_user_tables
+      WHERE relname IN ('call_facts','usage_amounts','usage_observations') AND schemaname = current_schema()
+      ORDER BY relname
+      """).rows
+
+    [facts, amounts, observations] = Enum.map(rows, &List.to_tuple/1)
+    %{facts: facts, amounts: amounts, observations: observations}
+  end
+
   defp observation(id, attempt_id, quantity, source_sequence, status, options \\ []) do
     {:ok, provider} =
       ProviderContext.new(
@@ -772,7 +967,7 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
         component: Keyword.get(options, :component, "total_tokens"),
         unit: Keyword.get(options, :unit, :tokens),
         quantity: quantity,
-        mode: :cumulative,
+        mode: Keyword.get(options, :mode, :cumulative),
         status: status,
         provenance: Keyword.get(options, :provenance, :provider_reported),
         included_in: Keyword.get(options, :included_in)
@@ -812,49 +1007,5 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
       )
 
     Fact.new!(attributes)
-  end
-
-  defp insert_running_call do
-    tenant =
-      %Tenant{}
-      |> Tenant.changeset(%{key: @tenant_key, name: "Usage projection tenant"})
-      |> Repo.insert!()
-
-    flow =
-      %Flow{}
-      |> Flow.changeset(%{tenant_id: tenant.id})
-      |> Repo.insert!()
-
-    revision =
-      %FlowRevision{}
-      |> FlowRevision.changeset(%{
-        flow_id: flow.id,
-        revision: 1,
-        schema_version: "20260912.01",
-        source: %{},
-        source_digest: String.duplicate("a", 64),
-        compiled_metadata: %{},
-        validation_errors: []
-      })
-      |> Repo.insert!()
-
-    %Call{}
-    |> Call.changeset(%{
-      public_id: @call_id,
-      tenant_id: tenant.id,
-      flow_revision_id: revision.id,
-      participant_routes: %{},
-      entry_caller: "caller",
-      entry_receiver: "assistant",
-      initial_variables: %{},
-      resolved_plan: :erlang.term_to_binary(%{}),
-      plan_digest: :crypto.hash(:sha256, "usage-plan"),
-      state: :running,
-      room_id: @room_id,
-      incarnation_id: @incarnation_id,
-      created_at: @observed_at,
-      started_at: @observed_at
-    })
-    |> Repo.insert!()
   end
 end
