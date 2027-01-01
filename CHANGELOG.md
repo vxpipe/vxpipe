@@ -63,6 +63,8 @@
 
 ### Fixed
 
+- Mistral Voxtral keeps the same speech connection when a caller interrupts.
+  Playback stops immediately and the next reply starts without a new handshake.
 - A caller now receives one notification when a voice agent and its
   text-to-speech process stop together, regardless of which exits first.
 - Inputs, selectors and voice previews in Call settings and participant

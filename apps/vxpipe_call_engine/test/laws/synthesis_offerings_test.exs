@@ -200,6 +200,14 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisOfferingLawsTest do
       expects: ContextTTSProvider.stream?(:context_end, :character, :drain_context)
     )
 
+    law(untimed_drain(),
+      expects: ContextTTSProvider.stream?(:context_end, :untimed_socket, :drain_context)
+    )
+
+    law(no_reconnect(),
+      expects: not ContextTTSProvider.stream?(:context_end, :untimed_socket, :replace_socket)
+    )
+
     law(character(), expects: ContextTTSProvider.stream?(:context_end, :character, :cancel))
     law(word_stream(), expects: ContextTTSProvider.stream?(:context_end, :word, :cancel))
     law(no_receipt(), expects: not ContextTTSProvider.stream?(:context_end, :receipt, :cancel))

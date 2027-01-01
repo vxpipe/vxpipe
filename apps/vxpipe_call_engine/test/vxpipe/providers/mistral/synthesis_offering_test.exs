@@ -51,7 +51,7 @@ defmodule Vxpipe.Providers.Mistral.SynthesisOfferingTest do
     assert {:error, _} = selection(["fr-CA"])
   end
 
-  test "an acknowledged Voxtral socket replaces its connection on interruption without claiming word timings" do
+  test "an acknowledged Voxtral socket drains interrupted speech without claiming word timings" do
     assert {:ok, offer} = Offerings.resolve(:tts, "mistral", @id)
     assert offer.model == Models.VoxtralTTS and offer.variant == :mini_3
     assert offer.rules.sample_rates == [24_000]
@@ -61,7 +61,7 @@ defmodule Vxpipe.Providers.Mistral.SynthesisOfferingTest do
     profile = offer.protocol.speech_protocol()
     assert profile.transport == {:context, TTSSocket}
     assert profile.readiness == :provider_acknowledged
-    assert profile.interruption == :replace_socket
+    assert profile.interruption == :drain_context
     assert profile.language_source == :input_text
     refute Synthesis.compatible?(%{offer.rules | language_required?: true}, profile)
     refute Synthesis.protocol?(%{profile | interruption: :cancel})
@@ -70,7 +70,7 @@ defmodule Vxpipe.Providers.Mistral.SynthesisOfferingTest do
     assert settings[:speech_binding].offer == offer
     assert settings[:wire_module] == TTSSocket
     assert config.voice == "voice_12345678"
-    assert TTSSession.cancel_utterance(config, "ctx") == :replace_socket
+    assert TTSSession.cancel_utterance(config, "ctx") == nil
   end
 
   test "crossed context wires and unsupported public options fail before credential lookup" do

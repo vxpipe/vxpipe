@@ -24,7 +24,7 @@ defmodule Vxpipe.Providers.Mistral.TTSSessionTest do
   end
 
   @tag :untimed_interruption
-  test "untimed playback keeps measured bytes through a socket replacement" do
+  test "untimed playback keeps measured bytes while draining the interrupted request" do
     {session, wire} = start_session(usage: true)
     text = "One two."
     %{ref: request} = speak(session, wire, text)
@@ -40,9 +40,7 @@ defmodule Vxpipe.Providers.Mistral.TTSSessionTest do
     assert {:error, :invalid_playback} = Session.cancel(session, ticket, 201)
     assert {:ok, playback} = Session.cancel(session, ticket, 100)
     assert playback.request_played_ms == 100
-    assert_receive {:speech_wire_closed, ^wire}, 1_000
-    assert_receive {:speech_wire_connected, replacement}, 1_000
-    handshake(replacement)
+    deliver(wire, %{type: "speech.audio.done"})
     assert %Event{kind: :cancelled, request_ref: ^request, usage: usage} = next(session)
     assert usage.usage_identity.provider == :mistral
     assert usage.usage_identity.model == "voxtral-mini-tts-3-0"
@@ -84,17 +82,52 @@ defmodule Vxpipe.Providers.Mistral.TTSSessionTest do
     assert_receive {:interrupt_opening, worker}
     {:ok, ticket} = Session.fence_output(session, handle.ref)
     {:ok, _} = Session.cancel(session, ticket, 0)
-    assert_receive {:speech_wire_closed, ^wire}, 1000
-    assert_receive {:speech_wire_connected, replacement}, 1000
-    handshake(replacement)
+    delta(wire, wave(<<9, 0>>))
+    deliver(wire, %{type: "speech.audio.done"})
     assert %Event{kind: :cancelled} = next(session)
     send(worker, :opening_interrupted)
     assert {:ok, %{"interrupted" => true}} = Task.await(tool)
-    speak(session, replacement, "Tool reply")
-    delta(wire, wave(<<9, 0>>))
-    delta(replacement, wave(<<3, 0>>))
+    speak(session, wire, "Tool reply")
+    delta(wire, wave(<<3, 0>>))
+    refute_received {:speech_wire_connected, _}
     assert_receive {:vxpipe_speech_audio, %Audio{payload: <<3, 0>>}}, 1000
     refute_received {:vxpipe_speech_audio, %Audio{payload: <<9, 0>>}}
+  end
+
+  test "an interruption releases outstanding credit and discards the tail before reusing the socket" do
+    {session, wire} = start_session()
+    %{ref: request} = speak(session, wire, "First")
+    <<prefix::binary-size(46), tail::binary>> = wave(<<1, 0, 9, 0>>)
+    delta(wire, prefix)
+    assert_receive {:vxpipe_speech_audio, %Audio{request_ref: ^request, payload: <<1, 0>>}}, 1000
+    assert {:ok, ticket} = Session.fence_output(session, request)
+    assert {:ok, _} = Session.cancel(session, ticket, 0)
+    delta(wire, tail)
+    deliver(wire, %{type: "speech.audio.done"})
+    assert %Event{kind: :cancelled, request_ref: ^request} = next(session)
+    %{ref: next_ref} = speak(session, wire, "Second")
+    delta(wire, wave(<<2, 0>>))
+
+    assert_receive {:vxpipe_speech_audio,
+                    %Audio{request_ref: ^next_ref, payload: <<2, 0>>} = audio},
+                   1000
+
+    assert :ok = Session.ack_audio(session, audio)
+    deliver(wire, %{type: "speech.audio.done"})
+    assert %Event{kind: :completed, request_ref: ^next_ref} = next(session)
+    refute_received {:vxpipe_speech_audio, _}
+    refute_received {:speech_wire_connected, _}
+  end
+
+  test "missing done fails closed without a second handshake" do
+    {session, wire} = start_session()
+    %{ref: request} = speak(session, wire, "Interrupted")
+    assert {:ok, ticket} = Session.fence_output(session, request)
+    assert {:ok, _} = Session.cancel(session, ticket, 0)
+    send(Session.provider(session), {:cancel_timeout, request})
+    assert_receive {:vxpipe_speech_closed, ^session, _}, 1000
+    refute_received {:speech_wire_connected, _}
+    refute_received {:vxpipe_speech, %Event{kind: :cancelled}}
   end
 
   for invalid <- [:width, :base64, :error, :timeout] do
