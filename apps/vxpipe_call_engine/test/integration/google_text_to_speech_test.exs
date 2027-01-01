@@ -29,7 +29,9 @@ defmodule Vxpipe.CallEngine.Integration.GoogleTextToSpeechTest do
           voice: LiveModels.speech("google", :tts_voice)
         )
 
-      GeminiSynthesisContract.check(:google, model, TTSSession, config)
+      usage = GeminiSynthesisContract.check(:google, model, TTSSession, config)
+      # The replacement reply must contain at least one 20 ms frame of 24 kHz mono PCM.
+      assert usage.generated_bytes >= div(24_000 * 2 * 20, 1_000)
     end
   end
 end
