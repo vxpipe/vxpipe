@@ -131,6 +131,7 @@ defmodule Vxpipe.Console.DiagnosticsSettingsEndpointTest do
       |> get("https://localhost/api/platform/services")
       |> json_response(200)
 
+    assert directory["provider_capabilities"]["morse_code"] == ["sts", "stt", "tts"]
     assert "stt" in directory["provider_capabilities"]["morse_code_api"]
     assert directory["model_catalog"]["text_to_speech"]["morse_code_api"]
 
