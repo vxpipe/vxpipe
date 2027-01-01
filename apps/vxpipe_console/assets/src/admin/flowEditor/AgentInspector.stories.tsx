@@ -82,6 +82,19 @@ export const AgentTransfers: Story = { args: { initialTab: "transfers" }, play: 
 } };
 export const InvalidLegacyTransfer: Story = { args: { initialTab: "transfers", initial: invalidLegacyTransfer } };
 export const VoiceAndModel: Story = { name: "Models", args: { initialTab: "voice", initial: voice } };
+const savedGoogle = structuredClone(initial);
+savedGoogle.source.participants.intake!.capabilities = {
+  text_to_speech: { provider: "google", model: "gemini-3.1-flash-tts-preview", options: { voice: "Puck" } },
+};
+export const SavedGooglePreview: Story = {
+  name: "Models · Saved Gemini 3.1 Flash TTS Preview",
+  args: { theme: "light", initialTab: "voice", initial: savedGoogle },
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Text to speech" }));
+    await expect(field.getByRole("combobox", { name: "Model" })).toHaveTextContent("Gemini 3.1 Flash TTS Preview");
+    await expect(await field.findByRole("button", { name: "Voice: Puck" })).toBeVisible();
+  },
+};
 export const SpeechToSpeech: Story = { args: { initialTab: "voice", initial: speechToSpeech } };
 const fishModels = { initialTab: "voice", theme: "light" } as const;
 export const FishLive3: Story = {

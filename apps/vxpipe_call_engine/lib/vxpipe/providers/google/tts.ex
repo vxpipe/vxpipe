@@ -7,7 +7,7 @@ defmodule Vxpipe.Providers.Google.TTS do
   alias Vxpipe.CallEngine.Speech.ModelLanguages
 
   @endpoint "https://generativelanguage.googleapis.com/v1beta/interactions"
-  @model "gemini-3.1-flash-tts-preview"
+  @default "gemini-3.8-flash-tts"
 
   @enforce_keys [:api_key, :model, :voice, :sample_rate]
   @derive {Inspect, only: [:model, :voice, :sample_rate]}
@@ -16,8 +16,15 @@ defmodule Vxpipe.Providers.Google.TTS do
   def offerings,
     do:
       Offering.direct(:tts, :google, __MODULE__, [
-        Offering.entry(@model, GeminiTTS, :flash_3_1_preview, true)
+        entry("gemini-3.8-flash-tts", :flash_3_8),
+        entry("gemini-3.8-flash-lite-tts", :flash_lite_3_8),
+        entry("gemini-3.1-flash-tts-preview", :flash_3_1_preview)
       ])
+
+  defp entry(id, variant), do: Offering.entry(id, GeminiTTS, variant, recommended?(id))
+
+  @doc false
+  def recommended?(id), do: id == @default
 
   def speech_protocol,
     do:
@@ -29,7 +36,7 @@ defmodule Vxpipe.Providers.Google.TTS do
       )
 
   def models, do: Offering.models(__MODULE__)
-  def offering(options), do: Offering.for_options(__MODULE__, options, @model)
+  def offering(options), do: Offering.for_options(__MODULE__, options, @default)
 
   def new(options) when is_list(options) do
     with true <- Offering.keywords?(options),

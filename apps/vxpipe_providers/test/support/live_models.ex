@@ -38,7 +38,9 @@ defmodule Vxpipe.Providers.LiveModels do
     },
     "google" => %{
       stt: "gemini-3.5-transcribe-live",
-      tts: "gemini-3.1-flash-tts-preview",
+      tts: "gemini-3.8-flash-tts",
+      tts_lite: "gemini-3.8-flash-lite-tts",
+      tts_preview: "gemini-3.1-flash-tts-preview",
       tts_voice: "Puck",
       sts: "gemini-live-1"
     },

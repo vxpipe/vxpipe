@@ -6,7 +6,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { EditorTheme } from "./EditorTheme";
 import { FlowLevelInspector, type CallSettingsTab } from "./flow-level-inspector";
-import { editorStoryFixture as editorFixture } from "./editorFixtures";
+import { editorStoryFixture as editorFixture, googleFlashLite } from "./editorFixtures";
 import { modelCatalogFixture } from "../modelCatalogFixtures";
 import { validateSource } from "./validation";
 import type { SourceDocument } from "./types";
@@ -145,6 +145,18 @@ export const SpokenEntryOpeningWithStsDefaults: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByLabelText("Opening message")).toHaveValue("Welcome to reception.");
     await expect(canvas.queryByRole("button", { name: "Call settings → Models" })).not.toBeInTheDocument();
+  },
+};
+const googleOpening = structuredClone(incoming);
+googleOpening.source.participants.__entry__!.capabilities = { text_to_speech: googleFlashLite };
+export const GoogleFlashLiteOpening: Story = {
+  name: "Opening · Gemini 3.8 Flash-Lite TTS",
+  args: { theme: "light", initialTab: "connection", initial: googleOpening },
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Entry opening" }));
+    await expect(field.getByRole("combobox", { name: "Model" })).toHaveTextContent("Gemini 3.8 Flash-Lite TTS");
+    await expect(await field.findByRole("button", { name: "Voice: Kore" })).toBeVisible();
+    await expect(field.getByRole("button", { name: "Use call voice" })).toBeEnabled();
   },
 };
 export const EntryOpeningWithoutVoice: Story = {
