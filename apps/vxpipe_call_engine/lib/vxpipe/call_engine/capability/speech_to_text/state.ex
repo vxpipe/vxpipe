@@ -330,37 +330,21 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
     end
   end
 
-  @doc false
-  def retire_active(%__MODULE__{session: session} = state, deadline)
-      when not is_nil(session) do
-    AudioTap.close(state.diagnostic_tap)
+  # A successor may start only after the old tree has stopped. If teardown
+  # cannot be confirmed the capability must fail closed, including on rollback.
+  def close(%__MODULE__{session: nil} = state), do: SourceDiscovery.cancel(state)
 
-    case Session.retire(session, deadline) do
-      :ok ->
-        state = state |> SourceDiscovery.cancel() |> cancel_stall_watch()
+  def close(%__MODULE__{} = state),
+    do: close(state, System.monotonic_time(:millisecond) + state.session.call_timeout)
 
-        retired = %{
-          state
-          | session: nil,
-            diagnostic_tap: nil,
-            turn_indexes: %{},
-            next_turn_index: 0
-        }
-
-        {:ok, invalidate_readiness(retired)}
-
-      {:error, _reason} = error ->
-        error
-    end
-  end
-
-  def retire_active(%__MODULE__{} = state, _deadline), do: {:ok, SourceDiscovery.cancel(state)}
-
-  @spec close(t()) :: t()
-  def close(%__MODULE__{session: session} = state) when not is_nil(session) do
+  def close(%__MODULE__{} = state, deadline) do
     state = state |> SourceDiscovery.cancel() |> cancel_stall_watch()
     AudioTap.close(state.diagnostic_tap)
-    _ = Session.close(session)
+
+    case Session.close(state.session, deadline) do
+      :ok -> :ok
+      {:error, _} -> exit(:speech_teardown_failed)
+    end
 
     %{
       state
@@ -373,8 +357,6 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
     }
     |> invalidate_readiness()
   end
-
-  def close(%__MODULE__{} = state), do: SourceDiscovery.cancel(state)
 
   @spec readiness(t()) :: {:ok, Resource.t(), :preparing | :ready | :failed}
   def readiness(%__MODULE__{} = state) do
@@ -608,19 +590,23 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.State do
 
   def acoustic_epoch(state, epoch), do: %{cancel_stall_watch(state) | acoustic_epoch: epoch}
 
+  @doc false
+  defguard policy_pending?(state)
+           when not is_nil(state.pending_policy) and not state.pending_policy.failed?
+
   def acoustic_activity(%{reported_stall: %{turn: :provider_failed}} = state, _, _, _), do: state
 
   def acoustic_activity(
         %{
           descriptor: %{speech_start_evidence: :local_acoustic},
-          private_allocation: nil,
-          pending_policy: nil
+          private_allocation: nil
         } = state,
         turn,
         kind,
         %{source_epoch: epoch, sequence: sequence, at_ms: at_ms}
       )
-      when is_map_key(state.turn_indexes, turn) and is_integer(at_ms) and
+      when not policy_pending?(state) and is_map_key(state.turn_indexes, turn) and
+             is_integer(at_ms) and
              epoch == state.acoustic_epoch and
              is_integer(sequence) and sequence > 0 and
              (state.last_activity == nil or elem(state.last_activity, 0) != state.session or

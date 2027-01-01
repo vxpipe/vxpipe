@@ -265,7 +265,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToTextDiagnosticsTest do
     assert_receive {:vxpipe_diagnostic_capture, _, _, _, _}
   end
 
-  test "discarded preparation preserves active observation" do
+  test "rollback replaces the retired tap and discovery with fresh observation" do
     alias Vxpipe.CallEngine.ResolvedCallPlan
     alias Vxpipe.CallEngine.ResolvedCallPlan.{MediaPolicy, Participant}
     alias Vxpipe.CallEngine.MediaPolicy.Authority
@@ -316,7 +316,18 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToTextDiagnosticsTest do
 
     assert_receive {:probe_initializing, _, _}
     assert :ok = SpeechToText.discard_policy(capability, token)
-    assert {:ok, %{allocation_generation: ^generation}} = SpeechToText.input_binding(capability)
+    refute CaptureHandoff.current?(handoff)
+    refute CaptureHandoff.current?(probe)
+    assert_receive {:probe_initializing, _, _}
+
+    assert_receive {:vxpipe_stt_signal, ^capability, _,
+                    %Signal{kind: :connected, allocation_generation: restored}}
+
+    assert {:ok, %{allocation_generation: ^restored}} = SpeechToText.input_binding(capability)
+    refute restored == generation
+    assert {:error, _} = attach(capability, generation, frame, handoff(capability))
+    assert :ok = attach(capability, restored, frame, handoff(capability))
+    assert :ok = SpeechToText.discover_input_diagnostics(capability, handoff(capability))
     assert :ok = SpeechToText.push_audio(capability, frame)
     assert_receive {:probe_input, _}
     assert_receive {:vxpipe_diagnostic_capture, _, _, {:audio, _}, _}
@@ -408,7 +419,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToTextDiagnosticsTest do
     refute CaptureHandoff.current?(probe)
   end
 
-  test "prepared policy adoption does not resurrect a consumed discovery slot" do
+  test "prepared policy adoption never reuses a retired discovery slot" do
     alias Vxpipe.CallEngine.ResolvedCallPlan
     alias Vxpipe.CallEngine.ResolvedCallPlan.{MediaPolicy, Participant}
     alias Vxpipe.CallEngine.MediaPolicy.Authority
@@ -458,11 +469,20 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToTextDiagnosticsTest do
 
     assert_receive {:probe_initializing, _, _}
     await_prepared_connection(resource)
-    assert :ok = SpeechToText.push_audio(capability, frame)
-    assert_receive {:vxpipe_diagnostic_capture, _, _, {:source_ready, _, _, _, _, _, _, _, _}, _}
-    assert :sys.get_state(capability).diagnostic_probe == nil
+    assert {:error, :policy_denied} = SpeechToText.push_audio(capability, frame)
+    refute CaptureHandoff.current?(probe)
+    refute_received {:probe_input, _}
     assert :ok = Enforcer.apply(capability, candidate.snapshot, 1_000)
-    assert :ok = SpeechToText.discover_input_diagnostics(capability, handoff(capability))
+    assert :ok = SpeechToText.push_audio(capability, frame)
+    assert_receive {:probe_input, _}
+    refute_received {:vxpipe_diagnostic_capture, _, _, {:source_ready, _, _, _, _, _, _, _, _}, _}
+    fresh = handoff(capability)
+    token = fresh.token
+    assert :ok = SpeechToText.discover_input_diagnostics(capability, fresh)
+    assert :ok = SpeechToText.push_audio(capability, %{frame | sequence_number: 2})
+
+    assert_receive {:vxpipe_diagnostic_capture, ^token, _,
+                    {:source_ready, _, _, _, _, _, _, _, _}, _}
   end
 
   defp await_prepared_connection(resource) do
@@ -483,7 +503,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToTextDiagnosticsTest do
     stop_supervised!({:prepared_stt_collector, resource.generation})
   end
 
-  test "retirement timeout does not strand a canceled discovery slot" do
+  test "unconfirmed retirement cancels discovery without starting a replacement" do
     alias Vxpipe.CallEngine.ResolvedCallPlan
     alias Vxpipe.CallEngine.ResolvedCallPlan.{MediaPolicy, Participant}
     alias Vxpipe.CallEngine.MediaPolicy.Authority
@@ -521,35 +541,22 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToTextDiagnosticsTest do
                MapSet.put(base.present_participant_ids, "restrictor")
              )
 
-    assert {:ok, %{change: :replace, resources: [resource]}} =
-             SpeechToText.prepare_policy(capability, candidate,
-               owner: self(),
-               attempt_id: "retire-review",
-               deadline_ms: System.monotonic_time(:millisecond) + 500
-             )
-
-    assert_receive {:probe_initializing, _, _}
-    await_prepared_connection(resource)
     state = :sys.get_state(capability)
     control = state.scope.control
     parent = self()
 
-    hook = fn debug_state, event, _process_state ->
-      case event do
-        {:in, {:"$gen_call", _from, {:close, %{generation: ^generation}, _reason, _deadline}}} ->
-          send(parent, :retirement_blocked)
+    hook = fn
+      0, {:in, {:"$gen_call", _, {:close, %{generation: ^generation}, _, _}}}, _ ->
+        send(parent, :retirement_blocked)
 
-          receive do
-            :release_retirement -> :ok
-          after
-            2_000 -> :ok
-          end
+        receive do
+          :release_retirement -> :released
+        after
+          2_000 -> :expired
+        end
 
-        _ ->
-          :ok
-      end
-
-      debug_state
+      state, _, _ ->
+        state
     end
 
     assert :ok = :sys.install(control, {hook, 0})
@@ -557,16 +564,24 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToTextDiagnosticsTest do
     assert :ok = SpeechToText.discover_input_diagnostics(capability, probe)
     tasks = start_supervised!({Task.Supervisor, name: __MODULE__.Tasks})
 
+    monitor = Process.monitor(capability)
+    owner = self()
+
     task =
       Task.Supervisor.async_nolink(tasks, fn ->
-        Enforcer.apply(capability, candidate.snapshot, 1_500)
+        SpeechToText.prepare_policy(capability, candidate,
+          owner: owner,
+          attempt_id: "retire-review",
+          deadline_ms: System.monotonic_time(:millisecond) + 500
+        )
       end)
 
     assert_receive :retirement_blocked, 1_000
-    Process.send_after(control, :release_retirement, 600)
-    assert {:error, :policy_not_ready} = Task.await(task, 1_500)
-    assert {:ok, %{allocation_generation: ^generation}} = SpeechToText.input_binding(capability)
-    assert :ok = SpeechToText.discover_input_diagnostics(capability, handoff(capability))
+    refute CaptureHandoff.current?(probe)
+    assert {:error, :unavailable} = Task.await(task, 1_500)
+    Process.send_after(control, :release_retirement, 100)
+    assert_receive {:DOWN, ^monitor, :process, ^capability, :speech_teardown_failed}, 1_500
+    refute_received {:probe_initializing, _, _}
   end
 
   test "automatic attachment rejects the source intervals captured before a transition" do

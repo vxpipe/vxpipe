@@ -430,22 +430,15 @@ defmodule Vxpipe.CallEngine.Speech.Session do
     end
   end
 
-  def close(allocation) do
-    deadline = System.monotonic_time(:millisecond) + allocation.call_timeout
+  def close(allocation),
+    do: close(allocation, System.monotonic_time(:millisecond) + allocation.call_timeout)
+
+  @doc false
+  def close(allocation, deadline) when is_integer(deadline) do
+    deadline = min(deadline, System.monotonic_time(:millisecond) + allocation.call_timeout)
 
     case ScopeControl.close(allocation, :closed, deadline) do
       {:ok, tree} -> await_closed(tree, deadline)
-      error -> error
-    end
-  catch
-    :exit, {:timeout, _call} -> {:error, :close_timeout}
-    :exit, _reason -> if(tree(allocation), do: {:error, :unavailable}, else: :ok)
-  end
-
-  @doc false
-  def retire(allocation, deadline) when is_integer(deadline) do
-    case ScopeControl.close(allocation, :closed, deadline) do
-      {:ok, _tree} -> :ok
       error -> error
     end
   catch

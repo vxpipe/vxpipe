@@ -16,11 +16,13 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
   alias Vxpipe.CallEngine.Telemetry
   alias Vxpipe.CallEngine.Capability.SpeechToText.State
 
+  require State
+
   @call_timeout 5_000
   @finish_timeout 1_000
 
   defguardp recovery_enabled?(state)
-            when state.caller_recovery_enabled? and is_nil(state.pending_policy) and
+            when state.caller_recovery_enabled? and not State.policy_pending?(state) and
                    is_nil(state.private_allocation)
 
   defguardp reporting_gap?(state)
@@ -215,12 +217,12 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
         %{
           owner: owner,
           session: session,
-          pending_policy: nil,
           private_allocation: nil,
           reported_stall: %{turn: turn, at_ms: offset}
         } = state
       )
-      when turn == :provider_failed or is_map_key(state.turn_indexes, turn) do
+      when not State.policy_pending?(state) and
+             (turn == :provider_failed or is_map_key(state.turn_indexes, turn)) do
     maybe_report_provider_failure(turn, State.telemetry_provider(state))
 
     case state |> Usage.finish_session(:failed) |> State.restart_stalled() do
@@ -238,16 +240,17 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
 
   def handle_call({:prepare_policy, candidate, options}, _from, state) do
     with :ok <- PrivateAllocation.validate_preparation(state.private_allocation, options),
-         {:ok, prepared, state} <- PolicyPreparation.begin(state, candidate, options) do
-      {:reply, {:ok, prepared}, state}
+         {:ok, prepared, updated} <- PolicyPreparation.begin(state, candidate, options) do
+      policy_reply({:ok, prepared}, updated, state)
     else
+      {:error, reason, updated} -> policy_reply({:error, reason}, updated, state)
       {:error, _reason} = error -> {:reply, error, state}
     end
   end
 
   def handle_call({:discard_policy, token}, _from, state) do
     case PolicyPreparation.discard(state, token) do
-      {:ok, state} -> {:reply, :ok, state}
+      {:ok, updated} -> policy_reply(:ok, updated, state)
       {:error, _reason} = error -> {:reply, error, state}
     end
   end
@@ -440,7 +443,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
       reporting_gap?(state) ->
         retire_reporter(state, :stalled)
 
-      not is_nil(state.pending_policy) ->
+      State.policy_pending?(state) ->
         {:noreply, %{state | stall_watch: nil}}
 
       true ->
@@ -536,6 +539,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
     :ok = PolicyPreparation.close(state)
     _ = State.close(state)
     :ok
+  catch
+    # Supervision may have already stopped the scope. There is no successor.
+    :exit, :speech_teardown_failed -> :ok
   end
 
   defp retired_generation(nil, _current), do: nil
@@ -588,6 +594,11 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText do
 
   defp notify_signal(state, signal),
     do: send(state.owner, {:vxpipe_stt_signal, self(), state.identity, signal})
+
+  defp policy_reply(reply, updated, previous) do
+    if readiness_evidence(updated) != readiness_evidence(previous), do: Watch.changed()
+    {:reply, reply, updated}
+  end
 
   # Startup readiness collectors re-probe on this notification instead of waiting for a poll.
   defp announce_readiness({:noreply, state} = result, previous) do

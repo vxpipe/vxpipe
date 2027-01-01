@@ -86,8 +86,7 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
 
     assert {:ok, _} = Authority.admit(authority, caller)
     assert {:ok, base} = Authority.admit(authority, agent)
-    transport_options = if change == :capacity, do: [send_mode: :manual], else: []
-    {capability, transport} = start_capability(transport_options, agent)
+    {capability, transport} = start_capability([], agent)
 
     ingress =
       start_ingress(capability,
@@ -135,10 +134,18 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
     end
 
     case change do
-      :capacity -> :ok = Ingress.open(ingress, epoch)
-      :replacement -> bind_generation(ingress, make_ref(), live)
-      :origin -> bind_generation(ingress, live.allocation_generation, live)
-      _ -> :ok
+      :capacity ->
+        hold_delivery(capability)
+        :ok = Ingress.open(ingress, epoch)
+
+      :replacement ->
+        bind_generation(ingress, make_ref(), live)
+
+      :origin ->
+        bind_generation(ingress, live.allocation_generation, live)
+
+      _ ->
+        :ok
     end
 
     read = fn ->
@@ -166,13 +173,14 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
 
     if change == :capacity do
       # Keep the only slot occupied through the second readiness read.
-      assert_receive {:test_stt_audio, ^transport, <<0>>}
+      assert_receive :delivery_held
 
       assert {:error, :queue_full} =
                Ingress.push(ingress, audio_frame(3, <<2>>, source_epoch: epoch))
 
-      TestSpeechToTextTransport.allow_audio(transport)
-      assert_receive {:vxpipe_media_ingress, ^ingress, {:delivered, 1}}
+      send(capability, :release_delivery)
+      assert_receive {:vxpipe_media_ingress, ^ingress, {:dropped, :policy, 1}}
+      refute_received {:test_stt_audio, _, _}
     end
 
     if change in [:generation, :origin, :both] do
@@ -187,6 +195,28 @@ defmodule Vxpipe.CallEngine.Media.IngressTest do
 
     assert :ok = SpeechToText.discard_policy(capability, lease.token)
     assert {:error, :unavailable} = Ingress.readiness_resources(ingress, provider)
+  end
+
+  # Hold the queued frame at the capability. The original provider has
+  # already closed and the prepared one must not receive it.
+  defp hold_delivery(capability) do
+    owner = self()
+
+    hook = fn
+      _, {:in, {:vxpipe_stt_audio, _, _, _, _}}, _ ->
+        send(owner, :delivery_held)
+
+        receive do
+          :release_delivery -> :done
+        after
+          1_000 -> :done
+        end
+
+      state, _, _ ->
+        state
+    end
+
+    :ok = :sys.install(capability, {hook, 0})
   end
 
   for change <- [
