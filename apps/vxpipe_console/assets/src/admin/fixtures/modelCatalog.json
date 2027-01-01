@@ -753,6 +753,16 @@
     "google": [
       {
         "default": true,
+        "id": "gemini-3.8-flash-lite-tts",
+        "name": "Gemini 3.8 Flash-Lite TTS",
+        "voices": {
+          "default": "Kore",
+          "type": "free_text",
+          "parameter": "voice"
+        }
+      },
+      {
+        "default": false,
         "id": "gemini-3.1-flash-tts-preview",
         "name": "Gemini 3.1 Flash TTS Preview",
         "voices": {

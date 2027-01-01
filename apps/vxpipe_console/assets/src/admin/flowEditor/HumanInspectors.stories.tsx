@@ -8,7 +8,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import { EditorTheme } from "./EditorTheme";
 import type { HumanInspectorTab } from "./human-inspector-tabs";
-import { editorStoryFixture as editorFixture } from "./editorFixtures";
+import { editorStoryFixture as editorFixture, googleFlashLite } from "./editorFixtures";
 import type { SourceDocument } from "./types";
 import "../admin.css";
 
@@ -68,6 +68,17 @@ inboundPhone.source.participants.caller = {type: "human", connection: {service: 
 export const IncomingNumberCallerId: Story = {args: {initial: inboundPhone}};
 export const VariableDestination: Story = { args: { initial: variable } };
 export const VoiceAndModel: Story = { name: "Models", args: { initial: overrides, initialTab: "voice" } };
+const inheritedGoogle = structuredClone(overrides);
+inheritedGoogle.source.defaults!.capabilities!.text_to_speech = googleFlashLite;
+export const InheritedGoogleFlashLite: Story = {
+  name: "Briefing · Inherited Gemini 3.8 Flash-Lite TTS",
+  args: { theme: "light", initial: inheritedGoogle, initialTab: "voice" },
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Text to speech" }));
+    await expect(field.getByRole("combobox", { name: "Model" })).toHaveTextContent("Gemini 3.8 Flash-Lite TTS");
+    await expect(await field.findByRole("button", { name: "Voice: Kore" })).toBeVisible();
+  },
+};
 const specialistWithVoxtral31 = structuredClone(overrides);
 specialistWithVoxtral31.source.participants.specialist!.capabilities = { speech_to_text: recommendedSelection(modelCatalogFixture, "speech_to_text", "mistral") };
 export const Voxtral31: Story = {

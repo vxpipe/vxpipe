@@ -13,7 +13,7 @@ import { AdvancedPanel } from "./advanced-panel";
 import { DefaultsPanel } from "./defaults-panel";
 import { modelCatalogFixture } from "../modelCatalogFixtures";
 import type { ModelCatalog } from "../modelCatalog";
-import { editorStoryFixture as editorFixture, fishSpeechFixture } from "./editorFixtures";
+import { editorStoryFixture as editorFixture, fishSpeechFixture, googleFlashLite } from "./editorFixtures";
 import { validateSource } from "./validation";
 import type { SourceDocument } from "./types";
 import "../admin.css";
@@ -101,6 +101,18 @@ export const StructuredOptionsFixture: Story = { args: { panel: "defaults", init
   text_to_speech: { provider: "deepgram", model: "flux", options: { voice: "hannah", encoding: "linear16", sample_rate: 48000 }, provider_options: { example: { enabled: true, values: [null, "sample"] } } },
 } } } } } };
 
+
+const googleSpeech = structuredClone(editorFixture);
+googleSpeech.source.defaults!.capabilities!.text_to_speech = googleFlashLite;
+export const GoogleFlashLite: Story = {
+  name: "Default models · Gemini 3.8 Flash-Lite TTS",
+  args: { panel: "defaults", theme: "light", initial: googleSpeech },
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Text-to-Speech (TTS)" }));
+    await expect(field.getByRole("combobox", { name: "Model" })).toHaveTextContent("Gemini 3.8 Flash-Lite TTS");
+    await expect(await field.findByRole("button", { name: "Voice: Kore" })).toBeVisible();
+  },
+};
 
 export const ZenMux: Story = {
   args: {

@@ -32,6 +32,10 @@ if (editorStoryFixture.source.participants.intake?.type === "agent") {
   editorStoryFixture.source.participants.intake.tools = { get_current_time: { type: "platform", tool: "get_current_time" } };
 }
 
+export const googleFlashLite = {
+  provider: "google", model: "gemini-3.8-flash-lite-tts", options: { voice: "Kore" },
+};
+
 export function fishSpeechFixture(model: "live-3" | "realtime-1-mini", llm: "inherited" | "override" | "missing" = "inherited") {
   const document = structuredClone(editorStoryFixture);
   document.source.defaults = {

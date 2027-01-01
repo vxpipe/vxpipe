@@ -1,5 +1,5 @@
 import { composeStories } from "@storybook/react-vite";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import * as panels from "./SettingsPanels.stories";
 import * as agents from "./AgentInspector.stories";
@@ -7,6 +7,22 @@ import * as agents from "./AgentInspector.stories";
 const { SavedVoice, KnownVoicesFixture } = composeStories(panels);
 const { VoiceAndModel } = composeStories(agents);
 afterEach(cleanup);
+
+test("Google recommends Flash-Lite for new synthesis and leaves the preview selectable", async () => {
+  render(<SavedVoice />);
+  const field = within(screen.getByRole("region", { name: "Text-to-Speech (TTS)" }));
+  fireEvent.keyDown(field.getByRole("combobox", { name: "Provider" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "Google AI Studio" }));
+  const model = field.getByRole("combobox", { name: "Model" });
+  expect(model).toHaveTextContent("Gemini 3.8 Flash-Lite TTS");
+  fireEvent.keyDown(model, { key: "ArrowDown" });
+  const choices = await screen.findAllByRole("option");
+  expect(choices[0]).toHaveAccessibleName("Gemini 3.8 Flash-Lite TTS (selected)");
+  expect(choices[0]).toHaveTextContent("Recommended");
+  fireEvent.click(screen.getByRole("option", { name: "Gemini 3.1 Flash TTS Preview" }));
+  expect(model).toHaveTextContent("Gemini 3.1 Flash TTS Preview");
+  expect(field.getByRole("button", { name: "Voice: Choose a voice" })).toBeVisible();
+});
 
 test.each([SavedVoice, VoiceAndModel])("resolves saved voices in $storyName", async Story => {
   render(<Story />);
