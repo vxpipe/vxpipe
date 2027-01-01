@@ -19,7 +19,7 @@ defmodule Vxpipe.Console.OAuth.ConsentPage do
         <link rel="icon" href="data:," />
         <link rel="stylesheet" href={Endpoint.static_path("/assets/admin-ui.css")} />
         <link rel="stylesheet" href={Endpoint.static_path("/assets/oauth.css")} />
-        <title>{if @consent, do: "Connect client", else: "Connection unavailable"} · Vxpipe</title>
+        <title>{if @consent, do: "Connect client", else: "Connection unavailable"} · VxPipe</title>
       </head>
       <body>
         <div id="oauth-root" data-state={@state} data-consent={if @consent, do: Jason.encode!(@consent)} data-request-id={@id} data-csrf-token={@csrf_token}></div>
@@ -27,10 +27,10 @@ defmodule Vxpipe.Console.OAuth.ConsentPage do
         <noscript>
         <div :if={@state == "consent"} class="vx-admin access-ui">
         <main class="access-auth oauth-consent">
-          <p class="access-auth-mark">Vxpipe · MCP connection</p>
+          <p class="access-auth-mark">VxPipe · MCP connection</p>
           <h1>Connect {@consent.client_name}</h1>
           <p>Signed in as {@consent.user_email}</p>
-          <p class="access-lead">This client is asking to act on your behalf through the Vxpipe API. Only continue if you started this connection and trust the client.</p>
+          <p class="access-lead">This client is asking to act on your behalf through the VxPipe API. Only continue if you started this connection and trust the client.</p>
           <dl class="oauth-destinations">
             <dt>Client ID</dt>
             <dd>{@consent.client_id}</dd>
@@ -51,7 +51,7 @@ defmodule Vxpipe.Console.OAuth.ConsentPage do
             <h2>Assigned tenants</h2>
             <ul class="oauth-permissions"><li :for={{tenant, access} <- Enum.sort(@consent.authority["assigned_tenants"])}>{tenant} — {access_label(access)}</li></ul>
           </div>
-          <p class="access-muted">You can revoke this connection from Settings → Your connections at any time. Access ends after {div(@consent.grant_lifetime_seconds, 86_400)} days unless you connect again.</p>
+          <p class="access-muted">You can revoke this connection from Settings → Platform MCP → Connections at any time. Access ends after {div(@consent.grant_lifetime_seconds, 86_400)} days unless you connect again.</p>
           <form action={"/oauth/authorize/" <> @id} method="post" class="access-form">
             <input type="hidden" name="_csrf_token" value={@csrf_token} />
             <button class="oauth-approve" type="submit" name="decision" value="approve">Allow connection</button>
@@ -62,7 +62,7 @@ defmodule Vxpipe.Console.OAuth.ConsentPage do
         <main :if={is_nil(@consent)} class="vx-admin oauth-preview oauth-preview-main">
           <h1>This request can’t be completed</h1>
           <p>Start a new connection from your client.</p>
-          <a href="/">Back to Vxpipe</a>
+          <a href="/">Back to VxPipe</a>
         </main>
         </noscript>
       </body>

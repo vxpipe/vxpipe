@@ -183,7 +183,12 @@ export const PlatformMcp: Story = {
     await expect(canvas.getByRole("heading", { name: /Use a coding agent/ })).toHaveFocus();
     await expect(canvas.getByRole("button", { name: "Back to services" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Services" })).toBeEnabled();
-    await expect(canvas.getByRole("button", { name: "Copy MCP URL" })).toBeVisible();
+    await expect(canvas.getByRole("tab", { name: "Codex", selected: true })).toBeVisible();
+    const steps = within(canvas.getByRole("tabpanel", { name: "Codex" })).getAllByRole("listitem");
+    await expect(steps).toHaveLength(3);
+    await expect(steps[2]).toHaveTextContent("Allow connection");
+    await expect(canvas.getByText("Install this skill to help your agent use the VxPipe Platform MCP to create and edit flows.")).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Copy example prompt" })).not.toBeInTheDocument();
     await expect(canvas.getByRole("button", { name: "Go to dashboard" })).toBeEnabled();
   },
 };

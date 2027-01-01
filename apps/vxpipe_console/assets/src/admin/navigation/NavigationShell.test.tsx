@@ -15,6 +15,7 @@ function Shell({ initialPath = `/t/${tenants[0].key}/calls` }: { initialPath?: s
 
 test("workspace exposes one Settings entry and settings replaces tenant navigation", () => {
   render(<Shell />);
+  expect(screen.getByRole("link", { name: "VxPipe" })).toHaveAttribute("href", "#/");
   expect(screen.getByRole("combobox", { name: "Switch tenant" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Tenants" })).toHaveAttribute("href", "#/tenants");
   expect(screen.getByRole("link", { name: "Integrations" })).toHaveAttribute("href", `#/t/${tenants[0].key}/services`);
@@ -56,7 +57,7 @@ test("personal settings share the settings sidebar and have distinct active link
   expect(screen.getByRole("link", { name: "Users" })).toBeVisible();
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   const personal = screen.getByRole("navigation", { name: "For you" });
-  expect(within(personal).getByRole("link", { name: "Your connections" })).toHaveAttribute("aria-current", "page");
+  expect(within(personal).getByRole("link", { name: "Platform MCP" })).toHaveAttribute("aria-current", "page");
   expect(within(personal).getByRole("link", { name: "Your account" })).not.toHaveAttribute("aria-current");
   view.rerender(<NavigationShell projectedItems={navigationItems(role, user)} email={user.email} tenants={[]} path="/account" onNavigate={vi.fn()} onLogout={vi.fn()} theme="dark" onRetry={vi.fn()}><main /></NavigationShell>);
   expect(screen.getByRole("link", { name: "Your account" })).toHaveAttribute("aria-current", "page");
@@ -71,7 +72,7 @@ test("personal settings remain available without any platform permissions", () =
   expect(screen.getByRole("navigation", { name: "For you" })).toBeVisible();
   expect(screen.queryByRole("navigation", { name: "Settings" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Your account" })).toHaveAttribute("href", "#/account");
-  expect(screen.getByRole("link", { name: "Your connections" })).toHaveAttribute("href", "#/account/connections");
+  expect(screen.getByRole("link", { name: "Platform MCP" })).toHaveAttribute("href", "#/account/connections");
 });
 test("workspace Settings sits directly above the account area, separate from it", () => {
   render(<Shell />);

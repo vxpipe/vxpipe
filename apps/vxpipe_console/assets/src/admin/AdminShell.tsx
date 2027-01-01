@@ -39,7 +39,7 @@ export function AdminShell({
           inert={headerInert ? true : undefined}
         >
           <div className="mx-auto flex min-h-12 w-full max-w-[1600px] items-center gap-3 px-4 sm:gap-6 sm:px-6">
-            <span className="shrink-0 text-base font-bold tracking-[-0.03em]">Vxpipe</span>
+            <span className="shrink-0 text-base font-bold tracking-[-0.03em]">VxPipe</span>
             {breadcrumbs ? <Breadcrumbs compact current="location" items={breadcrumbs} /> : null}
             {headerActions ? <div className="ml-auto shrink-0">{headerActions}</div> : null}
           </div>

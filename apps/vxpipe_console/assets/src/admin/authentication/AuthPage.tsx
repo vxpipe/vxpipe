@@ -80,12 +80,12 @@ export function AuthPage({
       <div className="access-auth-mark">
         <ShieldCheck size={26} aria-hidden />
       </div>
-      <h1 ref={heading} tabIndex={-1}>{wizard ? step === "url" ? "Setup your Installation URL" : "Setup SuperAdmin Account" : setup ? "Set up your installation" : recover ? "Recover Superadmin access" : "Sign in to Vxpipe"}</h1>
+      <h1 ref={heading} tabIndex={-1}>{wizard ? step === "url" ? "Setup your Installation URL" : "Setup SuperAdmin Account" : setup ? "Set up your installation" : recover ? "Recover Superadmin access" : "Sign in to VxPipe"}</h1>
       <p className="access-lead">
         {setup
           ? wizard ? step === "url" ? "Choose the address people and connected services use to reach this app." : "Manage your installation, tenants and users with this account." : "Create the first Superadmin account to manage your platform, tenants and users."
           : recover
-            ? <>Run <code>mix vxpipe.recover</code> on the server running Vxpipe to get a recovery token. Paste it below to verify access and set a new password.</>
+            ? <>Run <code>mix vxpipe.recover</code> on the server running VxPipe to get a recovery token. Paste it below to verify access and set a new password.</>
             : "Use your account to open the Console."}
       </p>
       {wizard && !completed ? <ol className="access-setup-steps" aria-label="Setup progress">

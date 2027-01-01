@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0-rc.2 - 2027-01-01
+
+### Added
+
+- Connect a coding agent with step-by-step instructions in onboarding or
+  **Settings → [Platform MCP](docs/en/usage/platform-mcp.md#connect-a-client) → Setup**.
+  Use **Connections** to review authorized clients and revoke access.
+
+### Fixed
+
+- Cancelling a request to revoke MCP access returns keyboard focus to the
+  selected client’s **Revoke access** button.
+
 ## 0.9.0-rc.1 - 2027-01-01
 
 ### Added

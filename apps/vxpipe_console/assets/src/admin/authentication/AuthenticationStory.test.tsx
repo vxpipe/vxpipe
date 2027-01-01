@@ -147,7 +147,7 @@ describe.each([AuthenticationStory, NavigationJourney])("%s authentication", Hos
   test("setup uses the production frame and a stable example URL", () => {
     vi.stubGlobal("scrollTo", vi.fn());
     render(<Host initialPath="/auth/setup" />);
-    expect(screen.getByRole("banner")).toHaveTextContent("Vxpipe");
+    expect(screen.getByRole("banner")).toHaveTextContent("VxPipe");
     expect(screen.getByLabelText("Installation URL")).toHaveValue("https://calls.example.test");
     fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
     expect(screen.getByLabelText("Email")).toBeVisible();

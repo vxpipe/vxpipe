@@ -13,8 +13,16 @@ than an API key.
 
 ## Connect a client
 
-In **Getting started**, choose **Continue to MCP (optional)** or select **Platform MCP** in the progress list. Choose your client and copy the setup instructions for this installation. If you already connected, skip registration. You can return to **Services** at any time. **Go to dashboard** finishes setup without requiring a grant. If MCP is disabled or unavailable, finish directly from Services.
+Open **Settings → Platform MCP → Setup**. Select **Codex**, **Claude Code**
+or **OpenCode CLI** and follow the numbered steps to add VxPipe and sign in.
+For another client, choose **Others** to copy the server URL. Review the
+requested access before you choose **Allow connection**.
 
+During onboarding, the same instructions appear in **Getting started**.
+Choose **Continue to MCP (optional)** or select **Platform MCP** in the
+progress list. You can return to **Services** at any time. **Go to dashboard**
+finishes setup without requiring a grant. If MCP is disabled or unavailable,
+finish directly from Services.
 
 Configure an OAuth-capable MCP client with `https://YOUR_HOST/mcp`. Complete
 Console login and consent. Do not attach a static Vxpipe API key. The client acts
@@ -116,9 +124,9 @@ session using the existing authorization.
 
 ## Review and revoke access
 
-Open **Settings → Your connections** (`/account/connections`)
-to review authorized clients. Choose **Revoke access**, then confirm the named
-client to revoke its grant. Other connections remain unchanged. Every signed-in
+Open **Settings → Platform MCP** (`/account/connections`) and select
+**Connections** to review authorized clients. Choose **Revoke access** and
+confirm the client’s name. Other connections remain unchanged. Every signed-in
 user can access this page and **Your account** (`/account`), even without
 administrative permissions or tenant assignments. Your account manages your own
 email and password; changing your password signs out your sessions.

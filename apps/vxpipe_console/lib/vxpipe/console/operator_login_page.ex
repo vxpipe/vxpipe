@@ -19,16 +19,16 @@ defmodule Vxpipe.Console.OperatorLoginPage do
         <meta name="color-scheme" content="dark" />
         <link rel="icon" href="data:," />
         <link rel="stylesheet" href="/assets/operator_login.css" />
-        <title>Operator login · Vxpipe</title>
+        <title>Operator login · VxPipe</title>
       </head>
       <body class="operator-login-page">
         <main class="operator-login-shell">
-          <header class="operator-login-brand"><span>Vxpipe</span><span>Operator</span></header>
+          <header class="operator-login-brand"><span>VxPipe</span><span>Operator</span></header>
           <section class="operator-login-panel">
             <div :if={@view == :guidance}>
               <p class="operator-login-label">Local access</p>
               <h1>Open an operator session</h1>
-              <p>Run this command on the Vxpipe host. It prints a short-lived URL and an 8-digit code.</p>
+              <p>Run this command on the VxPipe host. It prints a short-lived URL and an 8-digit code.</p>
               <code>mix vxpipe.login</code>
             </div>
 

@@ -117,7 +117,7 @@ export class AuthenticationApi {
   }
 
   connectedClients() {
-    return this.request<{ connections: ConnectedClient[] }>("/api/account/connections");
+    return this.request<{ connections: ConnectedClient[]; mcp_endpoint: string | null }>("/api/account/connections");
   }
 
   revokeConnectedClient(id: string) {

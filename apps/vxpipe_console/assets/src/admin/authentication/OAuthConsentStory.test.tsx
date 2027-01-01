@@ -11,6 +11,6 @@ test("an unavailable authorization request has no client metadata and returns to
   vi.stubGlobal("scrollTo", vi.fn());
   render(<OAuthConsentStory initialStep="unavailable" />);
   expect(screen.getByText(/Start a new connection from your client/)).toBeVisible();
-  fireEvent.click(screen.getByRole("link", { name: "Back to Vxpipe" }));
+  fireEvent.click(screen.getByRole("link", { name: "Back to VxPipe" }));
   expect(screen.getByLabelText("Find a tenant")).toBeVisible();
 });

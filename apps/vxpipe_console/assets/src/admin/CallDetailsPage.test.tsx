@@ -73,7 +73,7 @@ test("uses the existing header labels as return links without adding workspace t
   expect(screen.getByRole("heading", { name: "Call details" })).toHaveClass(
     "sr-only",
   );
-  expect(screen.getByTestId("console-header")).toHaveTextContent("Vxpipe");
+  expect(screen.getByTestId("console-header")).toHaveTextContent("VxPipe");
   expect(screen.getByTestId("console-header")).toHaveTextContent("Demo workspace");
   expect(screen.getByTestId("console-header")).toHaveTextContent("Delivery rescheduling");
   expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
@@ -110,7 +110,7 @@ test("keeps loading, unavailable, and malformed states distinct", () => {
   );
   expect(screen.getByRole("main")).toHaveAttribute("aria-busy", "true");
   expect(screen.queryByTestId("call-console")).not.toBeInTheDocument();
-  expect(screen.getByText("Vxpipe")).toBeVisible();
+  expect(screen.getByText("VxPipe")).toBeVisible();
   expect(screen.getByText("Demo workspace")).toBeVisible();
   expect(screen.getByText("Delivery rescheduling")).toBeVisible();
   expect(screen.getByRole("link", { name: "Tenants" })).toHaveAttribute("href", "/admin");

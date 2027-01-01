@@ -33,7 +33,7 @@ test.each([
     onSelectTenants: selectTenants,
   }));
 
-  const header = within(screen.getByText("Vxpipe").closest("header")!);
+  const header = within(screen.getByText("VxPipe").closest("header")!);
   const breadcrumb = within(header.getByRole("navigation", { name: "Breadcrumb" }));
   expect(breadcrumb.getByText("Demo workspace")).toBeVisible();
   expect(breadcrumb.queryByText(title)).not.toBeInTheDocument();
@@ -48,7 +48,7 @@ test.each([
 
 test("credential setup makes the relocated tenant navigation and account actions inert", () => {
   render(<TenantServicesPage headerActions={<button type="button">Sign out</button>} state={serviceFixture("populated")} />);
-  const header = screen.getByText("Vxpipe").closest("header")!;
+  const header = screen.getByText("VxPipe").closest("header")!;
   const trigger = screen.getByRole("button", { name: "Connect a service" });
 
   fireEvent.click(trigger);

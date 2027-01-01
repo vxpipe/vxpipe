@@ -37,7 +37,7 @@ const preview: Preview = {
               ["Directory", "Native inventory", "Directory recovery", "components"],
               "Installation",
               "Your Account",
-              ["Profile", "Connections"],
+              ["Profile", "Platform MCP"],
             ],
           ],
         ],

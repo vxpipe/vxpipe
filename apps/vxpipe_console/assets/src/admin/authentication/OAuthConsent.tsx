@@ -136,17 +136,17 @@ function OAuthConsentView({ display, theme, action, csrfToken, submitting, onSub
   return (
     <div className="vx-admin oauth-preview" data-theme={theme}>
       <header className="oauth-preview-header">
-        <span className="oauth-preview-wordmark">Vxpipe</span>
+        <span className="oauth-preview-wordmark">VxPipe</span>
         <span>MCP connection</span>
       </header>
       <main className="oauth-preview-main">
         <div className="oauth-preview-client">
           <ClientLogo key={`${client.client_id}-${client.logo_uri}`} client={client} />
           <ArrowRight size={18} aria-hidden />
-          <span className="oauth-preview-vx" aria-label="Vxpipe">Vx</span>
+          <span className="oauth-preview-vx" aria-label="VxPipe">Vx</span>
         </div>
-        <h1>Connect {client.client_name} to Vxpipe?</h1>
-        <p className="oauth-preview-lead">This app wants to use the Vxpipe API on your behalf.</p>
+        <h1>Connect {client.client_name} to VxPipe?</h1>
+        <p className="oauth-preview-lead">This app wants to use the VxPipe API on your behalf.</p>
         {website ? <a className="oauth-preview-website" href={website} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
           <Globe size={15} aria-hidden /> {website.replace("https://", "")}
         </a> : null}
@@ -178,7 +178,7 @@ function OAuthConsentView({ display, theme, action, csrfToken, submitting, onSub
           <summary>Connection details <ChevronRight size={16} aria-hidden /></summary>
           <dl>
             <dt>Client ID{clientKind === "cimd" ? " · metadata document" : ""}</dt><dd>{client.client_id}</dd>
-            <dt>Vxpipe API</dt><dd>{resource}</dd>
+            <dt>VxPipe API</dt><dd>{resource}</dd>
             <dt>Return address</dt><dd>{callback}</dd>
             <dt>Exact permissions</dt><dd>{permissions.length ? permissions.map((permission) => <code key={permission.key}>{permission.key}</code>) : "None"}</dd>
           </dl>
@@ -186,7 +186,7 @@ function OAuthConsentView({ display, theme, action, csrfToken, submitting, onSub
 
         <div className="oauth-preview-limits">
           <p><Clock3 size={16} aria-hidden /><span>Access ends after <strong>{duration}</strong>. Changes to your role or access require a new connection.</span></p>
-          <p><ShieldCheck size={16} aria-hidden /><span>Revoke access anytime in <a href="/account/connections" onClick={onConnections ? (event) => { event.preventDefault(); onConnections(); } : undefined}>Settings → Your connections</a>.</span></p>
+          <p><ShieldCheck size={16} aria-hidden /><span>Revoke access anytime in <a href="/account/connections" onClick={onConnections ? (event) => { event.preventDefault(); onConnections(); } : undefined}>Settings → Platform MCP → Connections</a>.</span></p>
         </div>
         <p className="oauth-preview-trust">Only allow this if you started the connection and trust {client.client_name}.</p>
         <form action={action} method="post" className="oauth-preview-actions" aria-busy={submitting} onSubmit={onSubmit}>

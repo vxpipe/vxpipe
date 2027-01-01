@@ -690,7 +690,7 @@
 .access-connection-list h3 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
 .access-connection-list h2 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
 .access-connection-list p { margin: 4px 0; }
-.access-connection-resource { overflow-wrap: anywhere; }
+.access-connections, .access-clients-page { overflow-wrap: anywhere; }
 .access-connections-page { margin: 0; padding: 0; border: 0; }
 .access-connections .access-section-heading { align-items: center; margin-bottom: 8px; }
 .access-connections-manage { color: var(--admin-muted); text-decoration: underline; text-underline-offset: 4px; font-size: 13px; }

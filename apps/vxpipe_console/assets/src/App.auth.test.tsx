@@ -213,11 +213,15 @@ test.each([
   window.history.replaceState({}, "", "/account/connections");
   const base = sessionFetch(role, user);
   const fetchImpl = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
-    String(input) === "/api/account/connections" ? response({ connections: [] }) : base(input, init));
+    String(input) === "/api/account/connections" ? response({ connections: [], mcp_endpoint: "https://install.example.test/custom/mcp" }) : base(input, init));
   render(<App csrfToken="csrf-token" fetchImpl={fetchImpl} />);
-  expect(await screen.findByRole("heading", { name: "Your connections" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Platform MCP" })).toBeVisible();
+  expect(await screen.findByText("codex mcp add vxpipe --url https://install.example.test/custom/mcp")).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Setup", selected: true })).toBeVisible();
+  expect(fetchImpl.mock.calls.some(([url]) => String(url).includes("/onboarding/"))).toBe(false);
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Connections" }));
   expect(await screen.findByText("No connected clients.")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Your connections" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("link", { name: "Platform MCP" })).toHaveAttribute("aria-current", "page");
   expect(screen.queryByRole("link", { name: "My account" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("link", { name: "Your account" }));
   expect(await screen.findByRole("heading", { name: "Your account" })).toBeVisible();
@@ -300,7 +304,7 @@ test("account password changes explain the revoked session and redirect to sign 
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
   await waitFor(() => expect(window.location.pathname).toBe("/auth/login"));
-  expect(await screen.findByRole("heading", { name: "Sign in to Vxpipe" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Sign in to VxPipe" })).toBeVisible();
   expect(await screen.findByText(/sessions were signed out/i)).toBeVisible();
   cleanup();
 });
