@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
   use ExUnit.Case, async: true
 
-  alias Vxpipe.CallEngine.GeminiSynthesisContract
+  alias Vxpipe.CallEngine.{GeminiSynthesisContract, HTTPSynthesisContract}
   alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, Offerings, Session}
   alias Vxpipe.CallEngine.TestTTSHTTPServer, as: Server
 
@@ -20,8 +20,16 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
     describe "#{host} #{model} event stream" do
       @describetag host: host, model: model, other: other
 
+      test "streams progressively, reuses the idle connection and discards an interrupted response",
+           ctx do
+        chunks = HTTPSynthesisContract.chunks(&delta(ctx.host, &1), done(ctx.host))
+        server = server(ctx.host, chunks)
+        session = start(ctx, server)
+        HTTPSynthesisContract.check(session, server, ctx.model)
+      end
+
       test "authenticates only for the chosen host and credits audio for that request", ctx do
-        session = start(ctx, ctx.host)
+        session = start(ctx, fragmented_server(ctx.host, ctx.host))
         assert {:ok, %{ref: request} = handle} = Session.speak(session, "Hello")
         assert %Event{request_ref: ^request} = event(session, :input_submitted)
         assert_request(ctx)
@@ -51,7 +59,7 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
                    voice: "Puck"
                  )
 
-        config = %{config | endpoint: endpoint(config, ctx.host, ctx.host)}
+        config = %{config | endpoint: endpoint(config, fragmented_server(ctx.host, ctx.host))}
 
         usage =
           GeminiSynthesisContract.check(offer.provider, ctx.model, offer.session, config)
@@ -73,7 +81,7 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
       end
 
       test "the sibling response cannot generate audio or signal completion", ctx do
-        session = start(ctx, ctx.other)
+        session = start(ctx, fragmented_server(ctx.host, ctx.other))
         assert {:ok, %{ref: request}} = Session.speak(session, "Hello")
         assert %Event{request_ref: ^request} = event(session, :input_submitted)
         assert_request(ctx)
@@ -84,7 +92,7 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
     end
   end
 
-  defp start(ctx, response) do
+  defp start(ctx, server) do
     assert {:ok, offer} = Offerings.resolve(:tts, ctx.host, ctx.model)
 
     options =
@@ -92,7 +100,7 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
         if(ctx.host == @google, do: [language: "en-US"], else: [])
 
     assert {:ok, config} = offer.protocol.new([api_key: "offline-" <> ctx.host] ++ options)
-    endpoint = endpoint(config, ctx.host, response)
+    endpoint = endpoint(config, server)
 
     tree = start_supervised!({CapabilityTree, owner: self()})
 
@@ -108,18 +116,19 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
     session
   end
 
-  defp endpoint(config, host, response) do
-    {one, two} = :erlang.split_binary(stream(response), 13)
+  defp server(host, chunks) do
+    start_supervised!(
+      {Server,
+       owner: self(), chunks: chunks, type: "text/event-stream", check_headers: headers(host)}
+    )
+  end
 
-    server =
-      start_supervised!(
-        {Server,
-         owner: self(),
-         chunks: [one, two],
-         type: "text/event-stream",
-         check_headers: headers(host)}
-      )
+  defp fragmented_server(host, response) do
+    {one, two} = :erlang.split_binary(delta(response, @pcm) <> done(response), 13)
+    server(host, [one, two])
+  end
 
+  defp endpoint(config, server) do
     Server.endpoint(server) |> URI.merge(URI.parse(config.endpoint).path) |> URI.to_string()
   end
 
@@ -165,23 +174,25 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
            }
   end
 
-  defp stream(@google) do
-    frame(%{
-      event_type: "step.delta",
-      delta: %{type: "audio", data: Base.encode64(@pcm), mime_type: "audio/l16"}
-    }) <>
-      frame(%{event_type: "interaction.completed", interaction: %{status: "completed"}})
-  end
+  defp delta(@google, pcm),
+    do:
+      frame(%{
+        event_type: "step.delta",
+        delta: %{type: "audio", data: Base.encode64(pcm), mime_type: "audio/l16"}
+      })
 
-  defp stream(@zenmux) do
-    frame(%{
-      type: "speech.audio.delta",
-      audio: Base.encode64(@pcm),
-      mime_type: "audio/L16;rate=24000"
-    }) <>
-      frame(%{type: "speech.audio.done"}) <> "data: [DONE]\n\n"
-  end
+  defp delta(@zenmux, pcm),
+    do:
+      frame(%{
+        type: "speech.audio.delta",
+        audio: Base.encode64(pcm),
+        mime_type: "audio/L16;rate=24000"
+      })
 
+  defp done(@google),
+    do: frame(%{event_type: "interaction.completed", interaction: %{status: "completed"}})
+
+  defp done(@zenmux), do: frame(%{type: "speech.audio.done"}) <> "data: [DONE]\n\n"
   defp frame(item), do: "data: " <> JSON.encode!(item) <> "\n\n"
 
   defp event(session, kind) do
