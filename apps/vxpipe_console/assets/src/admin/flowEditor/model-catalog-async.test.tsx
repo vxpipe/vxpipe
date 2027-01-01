@@ -226,3 +226,32 @@ test("a late async completion calls the latest onChange without dropping concurr
   expect(first).not.toHaveBeenCalled();
   expect(latest).toHaveBeenCalledWith({ provider: "deepgram", model: "flux", vad: false });
 });
+
+test("an empty speech provider list explains recovery only after loading", async () => {
+  const client = createModelCatalogClient("tenant", () => reply({ providers: [] }));
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="text_to_speech" path={["text_to_speech"]} catalog={{}}
+    modelClient={client} onChange={onChange} />);
+  expect(screen.queryByText(/connect one in Integrations/i)).toBeNull();
+  expect(await screen.findByText(/connect one in Integrations/i)).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("a saved diagnostic provider stays legible without becoming a selectable provider", async () => {
+  const fetch = transport();
+  const client = createModelCatalogClient("tenant", fetch);
+  const onChange = vi.fn();
+  render(<CapabilityFields kind="speech_to_text" path={["speech_to_text"]} catalog={{}}
+    value={{ provider: "morse_code", model: "morse" }} modelClient={client} onChange={onChange} />);
+  const provider = screen.getByRole("combobox", { name: "Provider" });
+  expect(provider).toHaveTextContent("MorseCode Local (saved)");
+  await waitFor(() => expect(screen.queryByRole("status", { name: "Loading models" })).toBeNull());
+  expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
+  fireEvent.keyDown(provider, { key: "ArrowDown" });
+  expect(await screen.findByRole("option", { name: /MorseCode Local/ })).toHaveAttribute("aria-disabled", "true");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("option", { name: "Deepgram" }));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith({ provider: "deepgram", model: "flux" }));
+});

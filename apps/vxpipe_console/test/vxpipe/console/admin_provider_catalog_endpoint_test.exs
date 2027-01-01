@@ -32,6 +32,10 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
     :ok
   end
 
+  setup do
+    Vxpipe.Identity.TestMorseDiagnostics.enable()
+  end
+
   test "authorized operator and platform catalogs agree on agent transcription eligibility" do
     configure_repository({:ok, %{tenant: %{key: @tenant_key, name: "Example"}, bindings: []}})
     auth = authenticate()

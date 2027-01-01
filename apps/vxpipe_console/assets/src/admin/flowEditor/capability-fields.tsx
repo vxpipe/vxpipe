@@ -189,9 +189,12 @@ function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: m
   }
   const providerIds: string[] | null = staticProviders || fetchedProviderIds !== null || baseIds.length ? baseIds : null;
   const providers = Object.fromEntries((providerIds ?? []).map(id => [id, modelsFor(id)]));
+  const speech = kind === "speech_to_text" || kind === "text_to_speech" || kind === "speech_to_speech";
+  const providerListReady = modelClient ? fetchedProviderIds !== null : !!staticProviders;
   const providerChoices = (providerIds ?? []).filter(provider => (providers[provider]?.length ?? 0) > 0 || fetchedProviderIds?.includes(provider) || provider === value?.provider || provider === pendingProvider || provider === failedProvider).sort().map(provider => {
     const savedOnly = provider === value?.provider && !(staticProviders && Object.hasOwn(staticProviders, provider)) && !fetchedProviderIds?.includes(provider);
-    return {value: provider, label: capabilityProviderName(provider) + (savedOnly ? " (saved)" : "")};
+    return { value: provider, label: capabilityProviderName(provider) + (savedOnly ? " (saved)" : ""),
+      disabled: speech && savedOnly };
   });
   const activeProvider = pendingProvider ?? value?.provider;
   const activeModels = modelsFor(activeProvider) ?? [];
@@ -244,6 +247,7 @@ function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: m
     }
   }
   return <CapabilityFieldsView {...{ path, issues, disabled, models, modelsLoading, summary, locale, loadError, retryLoad, onProvider, onModel }}
+    noProviders={speech && providerListReady && !loadError && !providerChoices.some(choice => !choice.disabled)}
     provider={activeProvider ?? ""}
     modelHint={pendingProvider ? undefined : modelHint}
     providerChoices={[...(inherited ? [] : [{ value: "", label: defaultLabel, disabled: defaultDisabled }]), ...providerChoices]}
@@ -257,12 +261,13 @@ function CapabilityEditor({ kind, path, value, onChange, catalog, modelClient: m
     </>} />;
 }
 
-export function CapabilityFieldsView({ path, issues, disabled, provider, providerChoices, model, models,
+export function CapabilityFieldsView({ path, issues, disabled, provider, providerChoices, noProviders, model, models,
   modelsLoading, modelHint, summary, locale, loadError, retryLoad, onProvider, onModel, voiceLoading, voiceField }: {
   path: string[];
   issues?: SourceIssue[];
   disabled?: boolean;
   provider: string;
+  noProviders?: boolean;
   providerChoices: { value: string; label: string; disabled?: boolean }[];
   model: string;
   models: ModelDescriptor[];
@@ -282,9 +287,10 @@ export function CapabilityFieldsView({ path, issues, disabled, provider, provide
       <ChoiceField label="Provider" path={[...path, "provider"]} issues={issues} disabled={disabled}
         value={provider} choices={providerChoices}
         onChange={onProvider} />
-      <ModelField path={[...path, "model"]} issues={issues} disabled={disabled || !provider} loading={modelsLoading} value={model} models={models}
+      <ModelField path={[...path, "model"]} issues={issues} disabled={disabled || !provider || providerChoices.some(choice => choice.value === provider && choice.disabled)} loading={modelsLoading} value={model} models={models}
         onChange={onModel} />
     </div>
+    {noProviders && !disabled && <p role="status" className="text-xs text-muted-foreground">No providers available. Connect one in Integrations, then reopen this flow.</p>}
     {modelHint && <p className="text-xs text-muted-foreground">{modelHint}</p>}
     {loadError && <p role="alert" className="text-xs text-destructive">{loadError} <button type="button" className="underline underline-offset-4" onClick={retryLoad}>Retry loading models</button></p>}
     {voiceLoading &&

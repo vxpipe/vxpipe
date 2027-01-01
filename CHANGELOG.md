@@ -82,6 +82,9 @@
   Playback stops immediately and the next reply starts without a new handshake.
 - A caller now receives one notification when a voice agent and its
   text-to-speech process stop together, regardless of which exits first.
+- New flows only offer or select MorseCode Local and MorseCode API when
+  [Enable MorseCode provider](docs/en/usage/operations.md#morsecode-api-provider)
+  is on. Existing selections stay saved when you turn it off.
 - Inputs, selectors and voice previews in Call settings and participant
   settings now use the same resting border color in both themes.
 - A transfer that changes transcription permissions closes the old speech

@@ -39,6 +39,7 @@ defmodule Vxpipe.Calls.ProviderCatalog do
 
   def models(authority, tenant_key, provider, capability, options) do
     with :ok <- FlowAuthorization.authorize(authority, :read, tenant_key),
+         :ok <- ProviderVisibility.discover(provider),
          {:ok, models} <- ModelCatalog.models(provider, capability),
          {:ok, _directory} <- EffectiveServiceBindings.list(tenant_key, options) do
       {:ok, %{models: models}}

@@ -1,11 +1,19 @@
 defmodule Vxpipe.Calls.ProviderVisibility do
   @moduledoc "Installation-level provider visibility for discovery and setup."
 
-  def hidden_ids do
-    if Vxpipe.Identity.DiagnosticsSettings.morse_provider_enabled?(),
-      do: [],
-      else: ["morse_code_api"]
+  @morse_ids ["morse_code", "morse_code_api"]
+
+  def hidden_ids, do: hidden_ids(Vxpipe.Identity.DiagnosticsSettings.morse_provider_enabled?())
+
+  @doc false
+  def hidden_ids(true), do: []
+  def hidden_ids(false), do: @morse_ids
+
+  def discover(provider) when provider in @morse_ids do
+    if provider in hidden_ids(), do: {:error, :unsupported_provider}, else: :ok
   end
+
+  def discover(_provider), do: :ok
 
   def filter(entries, id, hidden), do: Enum.reject(entries, &(id.(&1) in hidden))
 

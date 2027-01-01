@@ -1,3 +1,4 @@
+import { connectedSpeech } from "./speechProviderFixtures";
 import { hydraCatalog, hydraFixture, savedVoxtral30 } from "./hydraFixture";
 import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
 import { toolCatalogFixture } from "./toolCatalogFixture";
@@ -261,5 +262,17 @@ export const HydraReadOnly: Story = {
   play: async ({ canvasElement }) => {
     const field = within(await within(canvasElement).findByRole("region", { name: "Speech to text" }));
     await expect(field.getByRole("combobox", { name: "Provider" })).toBeDisabled();
+  },
+};
+
+const savedDiagnostic = structuredClone(speechToSpeech);
+savedDiagnostic.source.defaults = { model_type: "speech_to_speech", capabilities: {
+  speech_to_speech: { provider: "morse_code", model: "morse" },
+} };
+export const SavedDiagnosticAgent: Story = {
+  args: { theme: "light", initialTab: "voice", initial: savedDiagnostic, catalog: connectedSpeech },
+  play: async ({ canvasElement }) => {
+    const fields = await within(canvasElement).findAllByRole("combobox", { name: "Provider" });
+    await expect(fields.filter(field => field.textContent === "MorseCode Local (saved)")).toHaveLength(1);
   },
 };

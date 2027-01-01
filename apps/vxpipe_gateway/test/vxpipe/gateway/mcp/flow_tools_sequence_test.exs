@@ -1,5 +1,5 @@
 defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Vxpipe.Calls.{Administration, TestMemoryRepository}
   alias Vxpipe.Gateway.MCP.{Admission, Endpoint}
@@ -36,6 +36,10 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsSequenceTest do
     ]
 
     %{endpoint: endpoint, tenant: tenant, calls_options: calls_options}
+  end
+
+  setup do
+    Vxpipe.Identity.TestMorseDiagnostics.enable()
   end
 
   test "model discovery distinguishes agent transcription from human-only recognition", ctx do
