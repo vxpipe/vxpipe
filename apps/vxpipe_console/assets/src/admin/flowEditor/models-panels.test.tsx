@@ -265,8 +265,32 @@ test("Hydra can use an independent recognizer even when using the caller's provi
   const mistral = await screen.findByRole("option", { name: "Mistral" });
   expect(screen.queryByRole("option", { name: /Deepgram|Morse/ })).not.toBeInTheDocument();
   fireEvent.click(mistral);
-  expect(saved().participants.intake.capabilities.speech_to_text).toEqual({ provider: "mistral", model: "voxtral-mini-transcribe-realtime-3-0" });
+  expect(saved().participants.intake.capabilities.speech_to_text).toEqual({ provider: "mistral", model: "voxtral-mini-transcribe-realtime-3-1" });
   expect(saved().defaults.capabilities.speech_to_text.vad).toBe(true);
+});
+
+test("a saved Hydra recognizer stays on Voxtral 3.0 until the agent explicitly selects 3.1", async () => {
+  const initial = hydraFixture();
+  const original = { provider: "mistral", model: "voxtral-mini-transcribe-realtime-3-0" };
+  initial.source.participants.intake!.capabilities = { speech_to_text: original };
+  render(<AgentHarness initial={initial} catalog={hydraCatalog} />);
+  const field = within(screen.getByRole("region", { name: "Speech to text" }));
+  const model = field.getByRole("combobox", { name: "Model" });
+  expect(saved().participants.intake.capabilities.speech_to_text).toEqual(original);
+  fireEvent.click(model);
+  const next = await screen.findByRole("option", { name: /Voxtral.*3[.]1/ });
+  expect(screen.getAllByRole("option")[0]).toBe(next);
+  expect(next).toHaveTextContent("Recommended");
+  expect(screen.getByRole("option", { name: /Voxtral.*3[.]0.*selected/ })).toBeVisible();
+  fireEvent.click(next);
+  expect(model).toHaveTextContent("3.1");
+  expect(saved().participants.intake.capabilities.speech_to_text).toEqual({
+    provider: "mistral", model: "voxtral-mini-transcribe-realtime-3-1",
+  });
+  expect(saved().defaults).toEqual(initial.source.defaults);
+  fireEvent.click(model);
+  fireEvent.click(await screen.findByRole("option", { name: /Voxtral.*3[.]0/ }));
+  expect(saved().participants.intake.capabilities.speech_to_text).toEqual(original);
 });
 
 test("Hydra in call settings points to agent transcription", () => {

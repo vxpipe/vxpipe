@@ -229,6 +229,7 @@ defmodule Vxpipe.CallEngine.ParticipantCapabilitySupervisor do
           provider: provider,
           provider_private: private_init,
           transcribe_output?: not is_nil(recognition),
+          agent_stream: recognition && recognition.binding.stream_module,
           incarnation_id: incarnation_id,
           name: speech_name(participant, agent_id, :sts)
         ] ++

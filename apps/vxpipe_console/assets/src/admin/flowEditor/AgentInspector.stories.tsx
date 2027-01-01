@@ -1,4 +1,4 @@
-import { hydraCatalog, hydraFixture } from "./hydraFixture";
+import { hydraCatalog, hydraFixture, savedVoxtral30 } from "./hydraFixture";
 import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
 import { toolCatalogFixture } from "./toolCatalogFixture";
 import { useInspectorFixture } from "./useInspectorFixture";
@@ -182,16 +182,26 @@ export const McpAllTools: Story = { args: { initialTab: "tools", initial: tools 
 
 const hydra = { initialTab: "voice", theme: "light", catalog: hydraCatalog, initial: hydraFixture() } as const;
 export const Hydra: Story = {
-  args: hydra,
+  args: { ...hydra, initial: hydraFixture(true, savedVoxtral30) },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const field = within(await canvas.findByRole("region", { name: "Speech to text" }));
     await expect(field.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Mistral");
+    await expect(field.getByRole("combobox", { name: "Model" })).toHaveTextContent("Voxtral Mini 3.0");
     await expect(canvas.findByText("Hydra v1.1")).resolves.toBeVisible();
     const border = getComputedStyle(canvas.getByLabelText("Agent name")).borderTopColor;
     for (const control of [...canvas.getAllByRole("combobox"), await canvas.findByRole("button", { name: "Voice: Zoe" })]) {
       await expect(getComputedStyle(control).borderTopColor).toBe(border);
     }
+  },
+};
+export const HydraVoxtral31: Story = {
+  name: "Hydra · Voxtral 3.1",
+  args: hydra,
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Speech to text" }));
+    await expect(field.getByRole("combobox", { name: "Model" })).toHaveTextContent("Voxtral Mini 3.1");
+    await expect(field.queryByRole("switch")).toBeNull();
   },
 };
 export const HydraMissingRecognizer: Story = { name: "Hydra · Not configured",

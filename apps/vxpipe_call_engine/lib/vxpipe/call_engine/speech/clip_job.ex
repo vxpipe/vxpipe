@@ -19,9 +19,9 @@ defmodule Vxpipe.CallEngine.Speech.ClipJob do
   @maximum_bytes 2_880_000
   @maximum_job_ms 5_000
 
-  def supervisor_spec(name \\ nil) do
+  def supervisor_spec(name \\ nil, slots \\ 2) do
     Supervisor.child_spec(
-      {DynamicSupervisor, name: name, strategy: :one_for_one, max_children: 2},
+      {DynamicSupervisor, name: name, strategy: :one_for_one, max_children: slots},
       id: __MODULE__
     )
   end

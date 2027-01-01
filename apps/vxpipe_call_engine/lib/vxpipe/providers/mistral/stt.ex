@@ -8,12 +8,14 @@ defmodule Vxpipe.Providers.Mistral.STT do
   alias Vxpipe.CallEngine.Speech.{Models, Offering, Recognition}
   alias Vxpipe.Providers.Mistral
 
-  @default "voxtral-mini-transcribe-realtime-3-0"
+  @default "voxtral-mini-transcribe-realtime-3-1"
+  @previous "voxtral-mini-transcribe-realtime-3-0"
 
   def offerings,
     do:
       Offering.direct(:stt, :mistral, __MODULE__, [
-        Offering.entry(@default, Models.VoxtralTranscribe, :mini_3, true)
+        Offering.entry(@default, Models.VoxtralTranscribe, :mini_3_1, true),
+        Offering.entry(@previous, Models.VoxtralTranscribe, :mini_3, false)
       ])
 
   def speech_protocol,
@@ -23,12 +25,17 @@ defmodule Vxpipe.Providers.Mistral.STT do
       auth: :api_key,
       transport: {:wire, Mistral.STTSocket},
       input: Models.VoxtralTranscribe,
-      streaming_agent_models: [@default],
+      streaming_agent_models: [@default, @previous],
+      agent_streams: %{@default => Mistral.AgentStream},
       controls: [:finite_input, :eager_end, :resume],
       max_hints: 1,
       vad: true,
       boundary:
-        {:direct, :mistral, __MODULE__, [{@default, @default, Models.VoxtralTranscribe, :mini_3}]},
+        {:direct, :mistral, __MODULE__,
+         [
+           {@default, @default, Models.VoxtralTranscribe, :mini_3_1},
+           {@previous, @previous, Models.VoxtralTranscribe, :mini_3}
+         ]},
       # Allow 3 s of provider endpointing plus the 480 ms transcription delay.
       final_wait_ms: 4_000,
       provenance: :locally_measured,

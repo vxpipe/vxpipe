@@ -18,10 +18,12 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
     [tenant: tenant, options: options]
   end
 
-  for mode <- [:off, :inherit, :explicit] do
-    test "Hydra #{mode} survives saving, validation, publication and WebRTC plan replay", c do
+  for mode <- [:off, :inherit, :explicit],
+      model <- ~w(voxtral-mini-transcribe-realtime-3-0 voxtral-mini-transcribe-realtime-3-1) do
+    test "Hydra #{mode} with #{model} survives saving, validation, publication and WebRTC plan replay",
+         c do
       tenant = c.tenant.key
-      stt = %{provider: "mistral", model: "voxtral-mini-transcribe-realtime-3-0"}
+      stt = %{provider: "mistral", model: unquote(model)}
       selection = %{provider: "smallest_ai", model: "hydra-v1.1", options: %{"voice" => "maya"}}
 
       input =
@@ -54,6 +56,7 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
 
       assert plan.transcript_sources.caller == :human_stt
       assert plan.participants["caller"].capabilities.speech_to_text.vad
+      assert plan.participants["caller"].capabilities.speech_to_text.model == stt.model
       agent = plan.participants["assistant"].capabilities
       assert agent.speech_to_speech.provider == "smallest_ai"
 
@@ -63,6 +66,7 @@ defmodule Vxpipe.Calls.SpeechFlowPublicationTest do
       else
         assert plan.transcript_sources.outputs == %{"assistant" => :agent_stt}
         assert agent.speech_to_text.provider == "mistral"
+        assert agent.speech_to_text.model == stt.model
         refute agent.speech_to_text.vad
       end
     end

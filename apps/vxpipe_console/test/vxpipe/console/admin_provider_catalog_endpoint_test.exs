@@ -38,6 +38,7 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
 
     for {provider, id, eligible} <- [
           {"morse_code", "morse", true},
+          {"mistral", "voxtral-mini-transcribe-realtime-3-1", true},
           {"mistral", "voxtral-mini-transcribe-realtime-3-0", true},
           {"deepgram", "flux-general-en", false}
         ] do
@@ -52,6 +53,10 @@ defmodule Vxpipe.Console.AdminProviderCatalogEndpointTest do
                Enum.find(admin["models"], &(&1["id"] == id))
 
       assert item["supports_streaming_agent_transcription"] == true == (provider == "mistral")
+
+      if provider == "mistral" do
+        assert item["default"] == (id == "voxtral-mini-transcribe-realtime-3-1")
+      end
     end
   end
 

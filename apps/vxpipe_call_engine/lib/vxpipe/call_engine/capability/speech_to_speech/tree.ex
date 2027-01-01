@@ -93,6 +93,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Tree do
         {ClipSupervisor,
          name: address(self(), :clip_supervisor),
          jobs: address(self(), :clip_jobs),
+         stream: Keyword.get(options, :agent_stream),
+         stream_name: address(self(), :agent_stream),
          admission: address(self(), :clip_admission)}
 
       [Supervisor.child_spec(scope, restart: :temporary, significant: true)]
@@ -216,12 +218,21 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Tree do
     if Keyword.get(options, :transcribe_output?, false) do
       options
       |> Keyword.put(:provider_private, Keyword.fetch!(private, :speech))
-      |> Keyword.put(:agent_transcription, Keyword.fetch!(private, :recognition))
+      |> Keyword.put(:agent_transcription, recognition(Keyword.fetch!(private, :recognition)))
       |> Keyword.put(:clip_admission, address(self(), :clip_admission))
       |> Keyword.put(:clip_jobs, address(self(), :clip_jobs))
     else
       Keyword.put(options, :provider_private, private)
     end
+  end
+
+  defp recognition(%{binding: %{stream_module: nil}} = recognition), do: recognition
+
+  defp recognition(recognition) do
+    update_in(
+      recognition.binding.private,
+      &Keyword.put(&1, :agent_stream, address(self(), :agent_stream))
+    )
   end
 
   defp resolve_mcp_owner(options) do

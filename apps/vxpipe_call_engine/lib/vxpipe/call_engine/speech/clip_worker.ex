@@ -65,7 +65,7 @@ defmodule Vxpipe.CallEngine.Speech.ClipWorker do
            Session.start(scope,
              provider: adapter,
              options: public,
-             private: binding.private,
+             private: session_private(binding),
              start_timeout: remaining,
              call_timeout: remaining,
              finite_input_deadline: state.deadline,
@@ -76,6 +76,12 @@ defmodule Vxpipe.CallEngine.Speech.ClipWorker do
       _ -> complete(state, {:error, :start_failed})
     end
   end
+
+  defp session_private(%{stream_module: module, permit: permit, private: private})
+       when not is_nil(module),
+       do: Keyword.put(private, :agent_guard, ClipPermit.dispatch_guard(permit))
+
+  defp session_private(binding), do: binding.private
 
   @impl true
   def handle_info({:vxpipe_speech_closed, session, _}, %{session: session} = state),

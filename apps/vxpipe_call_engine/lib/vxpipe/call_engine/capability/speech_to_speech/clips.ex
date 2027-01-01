@@ -2,7 +2,15 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Clips do
   @moduledoc "Keeps short-lived PCM at the owning agent while authorizing its use with the room."
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{Capture, Playout}
   alias Vxpipe.CallEngine.Media.PlayoutClock
-  alias Vxpipe.CallEngine.Speech.{ClipAdmission, ClipGrant, ClipJob, ClipLifetime, ClipPermit}
+
+  alias Vxpipe.CallEngine.Speech.{
+    ClipAdmission,
+    ClipGrant,
+    ClipJob,
+    ClipLifetime,
+    ClipPermit,
+    ClipRecognition
+  }
 
   def interrupted(%{agent_transcription: binding} = state, receipt, source)
       when not is_nil(binding) do
@@ -176,6 +184,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Clips do
 
   def revoke(state) do
     Enum.each(state.clips, fn {_, clip} -> ClipPermit.revoke(clip.permit) end)
+    ClipRecognition.revoke(state.agent_transcription)
     Enum.reduce(state.clips, state, fn {ref, _}, current -> fail(current, ref, :revoked) end)
   end
 

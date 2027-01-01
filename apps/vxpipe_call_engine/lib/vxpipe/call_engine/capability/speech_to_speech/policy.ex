@@ -2,7 +2,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Policy do
   @moduledoc "Policy transition, source-origin retirement, and output fencing for STS."
 
   alias Vxpipe.CallEngine.Capability.SpeechToSpeech.{Clips, Hold, Input, Playout}
-  alias Vxpipe.CallEngine.MediaPolicy.Snapshot
+  alias Vxpipe.CallEngine.MediaPolicy.{Snapshot, SpeechToTextDemand}
+  alias Vxpipe.CallEngine.Speech.ClipRecognition
 
   import Vxpipe.CallEngine.Capability.SpeechToSpeech.Output,
     only: [
@@ -16,6 +17,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Policy do
     do: Hold.close_for_cutover(state)
 
   def apply_direct(state, policy) do
+    if policy != state.policy, do: ClipRecognition.revoke(state.agent_transcription)
+
     state = %{
       state
       | policy: policy,
@@ -73,6 +76,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Policy do
             updated
           end
 
+        if recognition_scope(state) != recognition_scope(updated),
+          do: ClipRecognition.revoke(state.agent_transcription)
+
         updated = updated |> Playout.recheck() |> Clips.recheck()
         rotated? = Input.activity_origin_rotated?(state, updated)
 
@@ -103,6 +109,24 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Policy do
         {:reply, error, state}
     end
   end
+
+  # A warmed or already flushed connection has no live clip to revoke.
+  # Reset its acoustic context when the original listener or grant changes.
+  defp recognition_scope(%{
+         input_policy: %Snapshot{} = snapshot,
+         agent_transcription: %ClipRecognition{stream_module: module},
+         agent_id: agent,
+         human_id: listener
+       })
+       when not is_nil(module) do
+    {SpeechToTextDemand.required?(snapshot, agent),
+     MapSet.member?(snapshot.present_participant_ids, listener),
+     Snapshot.interval(snapshot, :speech_to_text, agent),
+     Snapshot.interval(snapshot, :audio_input, agent),
+     Snapshot.interval(snapshot, :audio_output, listener)}
+  end
+
+  defp recognition_scope(_), do: nil
 
   defp maybe_close_rotated_origin(state, true), do: Input.close_rotated_origin(state)
   defp maybe_close_rotated_origin(state, false), do: {:ok, state}

@@ -1,4 +1,4 @@
-import { hydraCatalog, hydraFixture } from "./hydraFixture";
+import { hydraCatalog, hydraFixture, savedVoxtral30 } from "./hydraFixture";
 import { libraryPhones } from "./library-phones-fixture";
 import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
 import { useState } from "react";
@@ -166,9 +166,18 @@ export const AgentBackupReadOnly: Story = {
 };
 
 export const Hydra: Story = {
-  args: { theme: "light", panel: "defaults", catalog: hydraCatalog, initial: hydraFixture() },
+  args: { theme: "light", panel: "defaults", catalog: hydraCatalog, initial: hydraFixture(true, savedVoxtral30) },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByText(/each agent’s Models tab/)).toBeVisible();
+  },
+};
+
+export const Voxtral31: Story = {
+  name: "Default models · Voxtral 3.1",
+  args: { theme: "light", panel: "defaults", catalog: hydraCatalog, initial: hydraFixture(false) },
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Speech to text" }));
+    await expect(field.getByRole("combobox", { name: "Model" })).toHaveTextContent("Voxtral Mini 3.1");
   },
 };

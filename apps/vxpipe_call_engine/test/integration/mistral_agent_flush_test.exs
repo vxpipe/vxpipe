@@ -1,112 +1,105 @@
 defmodule Vxpipe.CallEngine.Integration.MistralAgentFlushTest do
   use ExUnit.Case, async: false
-  alias Vxpipe.CallEngine.Speech.Socket
+  alias Vxpipe.CallEngine.Speech.{CapabilityTree, ClipStreamSupervisor, Event, Session}
   alias Vxpipe.Providers.Deepgram.LiveFixture
-  alias Vxpipe.Providers.Mistral.{STT, STTSocket}
+  alias Vxpipe.Providers.Mistral.{AgentStream, STT, STTSession}
 
   @moduletag :live_providers
   @moduletag :live_mistral
   @moduletag :capture_log
-  @moduletag timeout: 30_000
-  @model "voxtral-mini-transcribe-realtime-3-1"
 
+  @moduletag timeout: 30_000
   @tag :live_mistral_agent_flush
-  test "Voxtral Realtime 3.1 flushes two recorded phrases on one wire without turn detection" do
-    # Read both existing samples before opening the only connection.
+  test "a single Voxtral 3.1 socket returns two independent played ranges without VAD" do
+    # Both samples already exist locally. Two paced phrases, one session each, no retry loop.
     first = File.read!(LiveFixture.pcm_path())
     second = File.read!(LiveFixture.short_pcm_path())
     {:ok, config} = STT.new(api_key: System.fetch_env!("MISTRAL_API_KEY"), language: "en")
-    # Pin this capability probe separately from the installed catalog.
-    connection = %{
-      STT.connection_options(config)
-      | url: config.endpoint <> "?" <> URI.encode_query(model: @model)
-    }
-
-    opts = [owner: self(), connection: connection, transport_options: []]
-
-    socket =
-      start_supervised!(%{
-        id: :probe,
-        start: {STTSocket, :start_link, [opts]},
-        restart: :temporary
-      })
-
-    assert %{"type" => "session.created"} = packet(socket)
-    settings = Map.delete(STT.session_settings(config), "turn_detection")
-    assert :ok = STTSocket.configure(socket, settings)
-    assert %{"type" => "session.updated", "session" => applied} = packet(socket)
-    assert Map.take(applied, Map.keys(settings)) == settings
-    assert is_nil(applied["turn_detection"])
-
-    assert recognize(socket, first) == ~w(the final word is telescope)
-    assert recognize(socket, second) == ~w(yes)
+    stream = CapabilityTree.address({self(), :mistral_agent})
+    start_supervised!({ClipStreamSupervisor, module: AgentStream, name: stream})
+    tree = start_supervised!({CapabilityTree, owner: self()})
+    private = [config: config, agent_stream: stream]
+    scope = CapabilityTree.scope(tree)
+    assert config.model == "voxtral-mini-transcribe-realtime-3-1"
+    {wire, first_words} = recognize(scope, private, first)
+    assert first_words == ~w(the final word is telescope)
+    assert {^wire, ["yes"]} = recognize(scope, private, second)
   end
 
-  defp recognize(socket, pcm) do
+  defp recognize(scope, private, pcm) do
+    config = Keyword.fetch!(private, :config)
+    deadline = System.monotonic_time(:millisecond) + 10_000
+
+    assert {:ok, session, :starting} =
+             Session.start(scope,
+               provider: STTSession,
+               options: STT.settings(config),
+               private: private,
+               finite_input_deadline: deadline,
+               start_timeout: 5_000
+             )
+
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :ready} = ready}, 5_000
+    :ok = Session.ack(session, ready)
+    wire = :sys.get_state(Keyword.fetch!(private, :agent_stream)).wire
+    assert is_pid(wire)
     send(self(), {:frame, pcm})
-    submit(socket)
-
-    assert :ok =
-             Socket.send_frame(socket, {:text, JSON.encode!(%{type: "input_audio.flush_now"})})
-
-    drain(socket, "", System.monotonic_time(:millisecond) + 5_000)
+    text = collect(session, deadline, nil, nil)
+    assert :ok = Session.close(session)
+    {wire, text |> String.downcase() |> String.split(~r/[^a-z]+/, trim: true)}
   end
 
-  defp submit(socket) do
-    receive do
-      {:frame, <<>>} ->
-        :ok
-
-      {:frame, pcm} ->
-        size = min(3200, byte_size(pcm))
-        <<chunk::binary-size(^size), rest::binary>> = pcm
-        assert :ok = STTSocket.send_audio(socket, chunk)
-        Process.send_after(self(), {:frame, rest}, div(size, 32))
-        submit(socket)
-    after
-      1_000 -> flunk("audio pacing timed out")
-    end
-  end
-
-  defp drain(socket, text, deadline) do
+  defp collect(session, deadline, turn, text) do
     remaining = deadline - System.monotonic_time(:millisecond)
     assert remaining > 0
 
-    case packet(socket, remaining) do
-      %{"type" => "transcription.text.delta", "text" => delta} when is_binary(delta) ->
-        drain(socket, text <> delta, deadline)
-
-      %{"type" => "transcription.flush_done"} ->
-        text |> String.downcase() |> String.split(~r/[^a-z]+/, trim: true)
-
-      %{"type" => "transcription.done"} ->
-        flunk("session closed instead of flushing")
-
-      _ ->
-        flunk("unexpected transcription response")
-    end
-  end
-
-  defp packet(socket, timeout \\ 5_000) do
     receive do
-      {:vxpipe_stt_transport, ^socket, {:message, payload}} ->
-        case JSON.decode(payload) do
-          {:ok, %{"type" => "error", "error" => %{"message" => message}}}
-          when is_binary(message) ->
-            if String.contains?(message, "flush_now"), do: flunk("provider rejected flush_now")
-            flunk("provider rejected the session")
-
-          {:ok, %{"type" => _} = packet} ->
-            packet
-
-          _ ->
-            flunk("unexpected transcription packet")
+      {:frame, <<>>} ->
+        case Session.finish_input(session, deadline) do
+          :ok -> :ok
+          {:error, :busy} -> Process.send_after(self(), {:frame, <<>>}, 5)
+          {:error, reason} -> flunk("flush failed: #{reason}")
         end
 
-      {:vxpipe_stt_transport, ^socket, _} ->
-        flunk("socket closed before flush")
+        collect(session, deadline, turn, text)
+
+      {:frame, pcm} ->
+        size = min(3200, byte_size(pcm))
+        <<frame::binary-size(^size), rest::binary>> = pcm
+        # A pending event can win the race with a timer tick. As in ClipWorker,
+        # only :busy guarantees this frame was never submitted to the provider.
+        case Session.push_audio(session, frame) do
+          :ok -> Process.send_after(self(), {:frame, rest}, div(size, 32))
+          {:error, :busy} -> Process.send_after(self(), {:frame, pcm}, 5)
+          {:error, reason} -> flunk("audio failed: #{reason}")
+        end
+
+        collect(session, deadline, turn, text)
+
+      {:vxpipe_speech, %Event{session: ^session} = event} ->
+        :ok = Session.ack(session, event)
+
+        case event do
+          %{kind: :speech_started} when is_nil(turn) ->
+            collect(session, deadline, event.turn_ref, nil)
+
+          %{kind: :transcript, turn_ref: ^turn} ->
+            collect(session, deadline, turn, text)
+
+          %{kind: :turn_ended, turn_ref: ^turn} when is_nil(text) ->
+            collect(session, deadline, turn, event.text)
+
+          %{kind: :input_finished} when is_binary(text) ->
+            text
+
+          _ ->
+            flunk("unexpected transcription event #{event.kind}")
+        end
+
+      {:vxpipe_speech_closed, ^session, _} ->
+        flunk("transcription closed before flush")
     after
-      timeout -> flunk("missing Voxtral acknowledgement")
+      remaining -> flunk("missing Voxtral flush acknowledgement")
     end
   end
 end

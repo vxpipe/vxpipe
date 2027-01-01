@@ -15,12 +15,23 @@ defmodule Vxpipe.Providers.Mistral.STTSocket do
          do: send_json(socket, %{type: "input_audio.append", audio: Base.encode64(audio)})
   end
 
+  def send_audio(socket, audio, allowed?) do
+    with :ok <- STT.validate_audio(audio),
+         do:
+           send_json(socket, %{type: "input_audio.append", audio: Base.encode64(audio)}, allowed?)
+  end
+
+  def flush(socket, allowed?), do: send_json(socket, %{type: "input_audio.flush_now"}, allowed?)
+
   def finish_input(socket), do: send_json(socket, %{type: "input_audio.end"})
 
   def configure(socket, settings),
     do: send_json(socket, %{type: "session.update", session: settings})
 
   defp send_json(socket, message), do: Socket.send_frame(socket, {:text, JSON.encode!(message)})
+
+  defp send_json(socket, message, allowed?),
+    do: Socket.send_frame_if(socket, {:text, JSON.encode!(message)}, allowed?)
 
   @impl true
   def handle_frame({:text, payload}, state), do: notify(state, {:message, payload})

@@ -198,7 +198,7 @@ field to the agent’s `capabilities` object.
 {
   "speech_to_text": {
     "provider": "mistral",
-    "model": "voxtral-mini-transcribe-realtime-3-0"
+    "model": "voxtral-mini-transcribe-realtime-3-1"
   }
 }
 ```
@@ -217,8 +217,18 @@ choice without using its credentials.
    such as Zoe. Set the first message to **Wait for input**.
 3. In **Call settings → Models → Speech to text**, select a caller model.
    Hydra supplies no caller or agent text. To get both transcripts, choose
-   Mistral Voxtral Mini Transcribe Realtime 3 for the caller and explicitly
+   Mistral Voxtral Mini 3.1 Transcribe Realtime for the caller and explicitly
    inherit it on the agent. Use a 16 kHz room.
+
+When you select Mistral under **Speech to text**, Voxtral 3.1 appears first
+and is selected by default. Each participant uses its own connection.
+For example, a Hydra agent can finish one reply, stop midway through the
+next and continue on the same recognition connection. Vxpipe waits for
+the last words of each played reply before sending the next one.
+
+Saved 3.0 selections keep using 3.0, including agents that inherit a
+caller's 3.0 selection. With 3.0, agent recognition closes the connection
+after each reply. Choose 3.1 and publish the Flow to enable reuse.
 
 Hydra detects speech and [decides when to interrupt](https://docs.smallest.ai/models/speech-to-speech/turn-detection-barge-in).
 For example, a brief “yes” can leave the reply playing. When Hydra signals
