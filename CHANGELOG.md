@@ -69,6 +69,10 @@
   text-to-speech process stop together, regardless of which exits first.
 - Inputs, selectors and voice previews in Call settings and participant
   settings now use the same resting border color in both themes.
+- A transfer that changes transcription permissions closes the old speech
+  connection before opening its replacement. Transcription can pause during
+  the switch. If the transfer is cancelled, recognition restarts under the
+  original permissions.
 - Sarvam Bulbul keeps one speech connection across replies. When the caller
   interrupts, the agent discards the leftover audio before speaking again.
   If Sarvam takes more than five seconds to finish that audio, the speech

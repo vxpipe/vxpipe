@@ -26,7 +26,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
     :change,
     :state
   ]
-  defstruct @enforce_keys ++ [failed?: false]
+  defstruct @enforce_keys ++ [failed?: false, paused?: false]
 
   def request(capability, %Candidate{} = candidate, options) do
     with :ok <- validate_options(options),
@@ -56,6 +56,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
   defp begin_current(%{pending_policy: nil} = state, candidate, options) do
     change = change(state, candidate.snapshot)
 
+    paused? = pause_required?(change, not is_nil(state.session))
+    state = pause(state, paused?, Keyword.fetch!(options, :deadline_ms))
+
     with {:ok, session} <- prepare_session(state, candidate.snapshot, change, options) do
       token = make_ref()
       owner = Keyword.fetch!(options, :owner)
@@ -70,12 +73,23 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
         timer: Process.send_after(self(), {:stt_policy_expired, token}, max(deadline - now(), 0)),
         token: token,
         change: change,
+        paused?: paused?,
         state: session
       }
 
       state = %{state | pending_policy: pending}
       {:ok, reply(state), state}
+    else
+      {:error, reason} -> {:error, reason, restore(state, paused?)}
     end
+  end
+
+  # Keep the failed token available to readiness collectors until a fresh
+  # attempt supersedes it. A dead owner cannot be relied on to discard it.
+  defp begin_current(%{pending_policy: %{failed?: true} = pending} = state, candidate, options) do
+    if pending.attempt_id == Keyword.fetch!(options, :attempt_id),
+      do: {:error, :preparation_conflict},
+      else: begin_current(%{state | pending_policy: nil}, candidate, options)
   end
 
   defp begin_current(state, candidate, options) do
@@ -83,7 +97,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
 
     if pending.attempt_id == Keyword.fetch!(options, :attempt_id) and
          pending.owner == Keyword.fetch!(options, :owner) and
-         pending.deadline_ms == Keyword.fetch!(options, :deadline_ms) and not pending.failed? and
+         pending.deadline_ms == Keyword.fetch!(options, :deadline_ms) and
          pending.change == change(state, candidate.snapshot) and
          same_preview?(state, pending.candidate.snapshot, candidate.snapshot) and
          Intervals.unchanged?(
@@ -129,8 +143,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
   end
 
   def discard(%{pending_policy: %{token: token}} = state, token) do
-    cleanup(state.pending_policy)
-    {:ok, %{state | pending_policy: nil}}
+    pending = state.pending_policy
+    cleanup(pending)
+    {:ok, restore(%{state | pending_policy: nil}, pending.paused?)}
   end
 
   def discard(_state, _token), do: {:error, :stale_preparation}
@@ -216,8 +231,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
          not State.source_authority_changed?(state, state.policy, snapshot) do
       state
     else
-      {:ok, state} = discard(state, state.pending_policy.token)
-      state
+      # The incoming policy owns any restart. Never reopen the revoked source.
+      cleanup(state.pending_policy)
+      %{state | pending_policy: nil}
     end
   end
 
@@ -243,7 +259,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
         %{pending.state | session: nil, usage: nil, readiness_status: :failed}
       end
 
-    %{state | pending_policy: %{pending | state: session, failed?: true}}
+    failed = %{pending | state: session, failed?: true, paused?: false}
+    restore(%{state | pending_policy: failed}, pending.paused?)
   end
 
   def close(%{pending_policy: nil}), do: :ok
@@ -283,41 +300,42 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
 
   defp commit_adopted_replacement(state, pending, adopted) do
     if handoff_valid?(pending) do
-      case State.retire_active(state, pending.deadline_ms) do
-        {:ok, retired} -> finish_adopted_replacement(retired, pending, adopted)
-        {:error, _reason} -> reject_adopted_replacement(state, pending, adopted)
-      end
-    else
-      reject_adopted_replacement(state, pending, adopted)
-    end
-  end
-
-  defp finish_adopted_replacement(retired, pending, adopted) do
-    if handoff_valid?(pending) do
-      _finished = Usage.finish_session(retired, :cancelled)
       release_lease(pending)
 
       {:ok,
-       %{adopted | adopted_policy_token: pending.token, source_cutover?: retired.source_cutover?}}
+       %{adopted | adopted_policy_token: pending.token, source_cutover?: state.source_cutover?}}
     else
-      _closed = adopted |> Usage.finish_session(:cancelled) |> State.close()
-      failed = Usage.finish_session(retired, :failed)
-      release_lease(pending)
-
-      {:error, :policy_not_ready,
-       %{
-         failed
-         | adopted_policy_token: nil,
-           pending_policy: nil,
-           readiness_status: :failed
-       }}
+      {:error, :policy_not_ready, fail(state)}
     end
   end
 
-  defp reject_adopted_replacement(state, pending, adopted) do
-    _closed = adopted |> Usage.finish_session(:cancelled) |> State.close()
-    release_lease(pending)
-    {:error, :policy_not_ready, %{state | pending_policy: nil}}
+  @doc false
+  def pause_required?(:replace, active?), do: active?
+  def pause_required?(_change, _active?), do: false
+
+  defp pause(state, false, _deadline), do: state
+
+  defp pause(state, true, deadline) do
+    closed = state |> State.close(deadline) |> Usage.finish_session(:cancelled)
+
+    send(
+      state.owner,
+      {:vxpipe_stt_policy_bound, self(), state.identity, state.session.generation}
+    )
+
+    reporter_ready? =
+      state.reporter_ready? or (state.reporting_only? and state.readiness_status == :ready)
+
+    %{closed | next_turn_index: state.next_turn_index, reporter_ready?: reporter_ready?}
+  end
+
+  defp restore(state, false), do: state
+
+  defp restore(state, true) do
+    case State.restart_stalled(state) do
+      {:ok, restored} -> Usage.start_session(restored)
+      {:error, _, _} -> exit(:speech_restore_failed)
+    end
   end
 
   defp install_live(state, snapshot) do
@@ -379,8 +397,10 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
     )
   end
 
-  defp prepare_session(state, snapshot, :replace, options),
-    do: State.prepare_session(state, snapshot, Keyword.fetch!(options, :deadline_ms))
+  defp prepare_session(state, snapshot, :replace, options) do
+    with :ok <- validate_options(options),
+         do: State.prepare_session(state, snapshot, Keyword.fetch!(options, :deadline_ms))
+  end
 
   defp prepare_session(_state, _snapshot, _change, _options), do: {:ok, nil}
 
@@ -404,7 +424,8 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.PolicyPreparation do
     attempt = Keyword.get(options, :attempt_id)
     deadline = Keyword.get(options, :deadline_ms)
 
-    if is_pid(owner) and is_binary(attempt) and byte_size(attempt) in 1..128 and
+    if is_pid(owner) and Process.alive?(owner) and is_binary(attempt) and
+         byte_size(attempt) in 1..128 and
          is_integer(deadline) and deadline > now(), do: :ok, else: {:error, :invalid_preparation}
   end
 

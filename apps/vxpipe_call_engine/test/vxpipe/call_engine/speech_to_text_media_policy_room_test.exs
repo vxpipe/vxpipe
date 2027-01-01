@@ -1,12 +1,10 @@
 defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
   use ExUnit.Case, async: false
 
+  import Vxpipe.CallEngine.TestSpeechPolicyRoom
   alias Vxpipe.CallEngine
 
   alias Vxpipe.CallEngine.{
-    Flow,
-    CallInvocation,
-    FlowCompiler,
     TestCallLifecycleTimer,
     TestSpeechToTextTransport
   }
@@ -23,7 +21,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
   alias Vxpipe.Providers.Deepgram.STTSession, as: FluxSession
   alias Vxpipe.CallEngine.Speech.Channel
 
-  test "prepares changed speech policy without replacing the live session until commit" do
+  test "closes the old recognizer before preparing a replacement and fences audio until commit" do
     context = preparation_room()
     %{capability: capability, transport: transport, candidate: candidate} = context
     assert {:ok, original, :ready} = SpeechToText.readiness(capability)
@@ -55,19 +53,24 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
 
     refute_receive {:test_stt_transport_started, _, _}
     assert Authority.snapshot(context.authority) == candidate.base_snapshot
-    assert {:ok, ^original, :ready} = SpeechToText.readiness(capability)
+    assert {:ok, paused, :preparing} = SpeechToText.readiness(capability)
+    refute paused.generation == original.generation
     assert {:error, :policy_not_ready} = Enforcer.apply(capability, candidate.snapshot, 500)
-    refute_transport_stopped(transport)
+    assert_transport_stopped(transport)
 
-    assert :ok = CallEngine.push_audio(context.attachment, preparation_frame(context, 1))
-    assert_receive {:test_stt_audio, ^transport, <<1>>}
+    assert {:error, :policy_denied} =
+             SpeechToText.push_audio(capability, preparation_frame(context, 1))
+
+    refute_received {:test_stt_audio, ^transport, _}
     refute_receive {:test_stt_audio, ^replacement, _audio}
 
     assert :ok = Ingress.prepare_track(ingress, track, resource)
     assert {:ok, [prepared_input, ^resource]} = Ingress.readiness_resources(ingress, resource)
     assert prepared_input.policy_interval == resource.policy_interval
     assert prepared_input.generation == original_input.generation
-    assert {:ok, ^original_input, :ready} = Ingress.readiness(ingress)
+    assert {:ok, held_input, :preparing} = Ingress.readiness(ingress)
+    assert held_input.generation == original_input.generation
+    refute held_input.configuration == original_input.configuration
     collector = collect([prepared_input, resource], context.room.incarnation_id)
     assert_receive {:vxpipe_readiness_changed, ^collector, %{status: :preparing}}, 1_000
     TestSpeechToTextTransport.deliver(replacement, connected_message())
@@ -110,7 +113,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     refute_receive {:vxpipe_event, %ParticipantTranscription{text: "still not admitted"}}
   end
 
-  test "discarding a prepared speech policy closes only its replacement session" do
+  test "discard closes the candidate, then restores the installed policy with fresh readiness" do
     context = preparation_room()
     %{capability: capability, transport: transport, candidate: candidate} = context
     assert {:ok, original, :ready} = SpeechToText.readiness(capability)
@@ -127,8 +130,10 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     monitor = Process.monitor(replacement)
     assert :ok = SpeechToText.discard_policy(capability, prepared.token)
     assert_receive {:DOWN, ^monitor, :process, ^replacement, _reason}, 1_000
-    assert {:ok, ^original, :ready} = SpeechToText.readiness(capability)
-    refute_transport_stopped(transport)
+    assert_transport_stopped(transport)
+    restored = assert_restored(context, original)
+    assert :ok = CallEngine.push_audio(context.attachment, preparation_frame(context, 1))
+    assert_receive {:test_stt_audio, ^restored, <<1>>}
     assert {:error, :unavailable} = SpeechToText.readiness_binding(hd(prepared.resources))
     assert {:error, :unavailable} = Ingress.readiness_binding(prepared_input)
     assert {:error, :unavailable} = Ingress.prepare_track(ingress, track, resource)
@@ -217,7 +222,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     refute_receive {:test_stt_transport_started, _, _}
   end
 
-  test "preparation owner loss cancels only its pending speech session" do
+  test "preparation owner loss restores the original permissions on a fresh recognizer" do
     context = preparation_room()
     owner = start_supervised!({Agent, fn -> :owner end}, id: :preparation_owner)
     options = Keyword.put(preparation_options(), :owner, owner)
@@ -230,11 +235,13 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     monitor = Process.monitor(replacement)
     stop_supervised!(:preparation_owner)
     assert_receive {:DOWN, ^monitor, :process, ^replacement, _reason}, 1_000
-    assert {:ok, ^original, :ready} = SpeechToText.readiness(context.capability)
+    assert_restored(context, original)
     assert {:ok, _resource, :failed} = SpeechToText.readiness_binding(hd(prepared.resources))
 
     assert {:error, :policy_not_ready} =
              Enforcer.apply(context.capability, context.candidate.snapshot, 500)
+
+    assert_can_retry(context, prepared)
   end
 
   test "an unrelated membership revision retains and rebinds an already ready replacement" do
@@ -291,7 +298,8 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     }
 
     assert {:ok, _participant} = CallEngine.join_participant(join)
-    assert {:ok, ^original, :ready} = SpeechToText.readiness(context.capability)
+    assert {:ok, paused, :preparing} = SpeechToText.readiness(context.capability)
+    refute paused.generation == original.generation
     assert {:error, :unavailable} = SpeechToText.readiness_binding(hd(prepared.resources))
     assert {:error, :unavailable} = Ingress.readiness_binding(prepared_input)
     current = Authority.snapshot(context.authority)
@@ -355,11 +363,13 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     assert_receive {:test_stt_transport_started, replacement, _connection}
     monitor = Process.monitor(replacement)
     assert_receive {:DOWN, ^monitor, :process, ^replacement, _reason}, 1_500
-    assert {:ok, ^original, :ready} = SpeechToText.readiness(context.capability)
+    assert_restored(context, original)
     assert {:error, :unavailable} = SpeechToText.readiness_binding(hd(prepared.resources))
 
     assert {:error, :policy_not_ready} =
              Enforcer.apply(context.capability, context.candidate.snapshot, 500)
+
+    assert_can_retry(context, prepared)
   end
 
   test "prepared session adoption cannot commit after its policy deadline" do
@@ -394,7 +404,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
       :ok = :sys.resume(channel)
 
       assert {:error, :policy_not_ready} = Task.await(apply, 1_000)
-      assert {:ok, ^original, :ready} = SpeechToText.readiness(context.capability)
+      assert_restored(context, original)
     after
       try do
         :sys.resume(channel)
@@ -435,7 +445,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
       :ok = :sys.resume(channel)
 
       assert {:error, :policy_not_ready} = Task.await(apply, 1_000)
-      assert {:ok, ^original, :ready} = SpeechToText.readiness(context.capability)
+      assert_restored(context, original)
     after
       try do
         :sys.resume(channel)
@@ -447,42 +457,50 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     end
   end
 
-  test "policy commit waits only for old session retirement acceptance" do
+  test "a dead owner cannot interrupt the installed source" do
     context = preparation_room()
-    deadline = now() + 4_000
-    options = Keyword.put(preparation_options(), :deadline_ms, deadline)
+    owner = start_supervised!({Agent, fn -> :owner end}, id: :dead_owner)
+    monitor = Process.monitor(owner)
+    stop_supervised!(:dead_owner)
+    assert_receive {:DOWN, ^monitor, :process, ^owner, _}
+    assert {:ok, original, :ready} = SpeechToText.readiness(context.capability)
+    options = Keyword.put(preparation_options(), :owner, owner)
 
-    assert {:ok, prepared} =
+    assert {:error, :invalid_preparation} =
              SpeechToText.prepare_policy(context.capability, context.candidate, options)
 
-    assert_receive {:test_stt_transport_started, replacement, _connection}, 1_000
-    collector = collect(prepared.resources, context.room.incarnation_id)
-    TestSpeechToTextTransport.deliver(replacement, connected_message())
-    assert_receive {:vxpipe_readiness_changed, ^collector, %{status: :ready}}, 1_000
+    assert {:ok, ^original, :ready} = SpeechToText.readiness(context.capability)
+    refute_transport_stopped(context.transport)
+    refute_received {:test_stt_transport_started, _, _}
+  end
 
+  test "a replacement cannot start until the retired session tree is down" do
+    context = preparation_room()
     source = :sys.get_state(context.capability).session
-    source_channel = GenServer.whereis(Channel.address(source))
-    :ok = :sys.suspend(source_channel)
+    tree = CallEngine.Speech.Session.tree(source)
+    :ok = :sys.suspend(tree)
+    transport = context.transport
+    monitor = Process.monitor(transport)
+    options = preparation_options()
 
-    apply =
+    task =
       Task.async(fn ->
-        Enforcer.apply(context.capability, context.candidate.snapshot, 3_000)
+        SpeechToText.prepare_policy(context.capability, context.candidate, options)
       end)
 
     try do
-      assert {:ok, :ok} = Task.yield(apply, 500)
+      assert_receive {:DOWN, ^monitor, :process, ^transport, _}, 1_000
+      refute_received {:test_stt_transport_started, _, _}
+      assert Task.yield(task, 50) == nil
     after
-      try do
-        :sys.resume(source_channel)
-      catch
-        :exit, _reason -> :ok
-      end
-
-      Task.shutdown(apply, :brutal_kill)
+      :ok = :sys.resume(tree)
     end
+
+    assert {:ok, _prepared} = Task.await(task, 2_000)
+    assert_receive {:test_stt_transport_started, _, _}, 1_000
   end
 
-  test "pending provider failure leaves the source ready and a new attempt rejects old cleanup" do
+  test "failed preparation restores the source once and a retry rejects stale cleanup" do
     context = preparation_room()
     assert {:ok, original, :ready} = SpeechToText.readiness(context.capability)
 
@@ -500,7 +518,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     TestSpeechToTextTransport.disconnect(replacement, :closed)
     assert_receive {:DOWN, ^monitor, :process, ^replacement, _reason}, 1_000
     assert_receive {:vxpipe_readiness_changed, ^collector, %{status: :failed}}, 1_000
-    assert {:ok, ^original, :ready} = SpeechToText.readiness(context.capability)
+    assert_restored(context, original)
     assert {:ok, _resource, :failed} = SpeechToText.readiness_binding(hd(first.resources))
     assert :ok = SpeechToText.discard_policy(context.capability, first.token)
     options = Keyword.put(preparation_options(), :attempt_id, "next-policy-attempt")
@@ -573,10 +591,12 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
 
     assert_receive {:replacement_connecting, connector}
     monitor = Process.monitor(connector)
-    assert {:ok, ^original, :ready} = SpeechToText.readiness(context.capability)
+    assert {:ok, paused, :preparing} = SpeechToText.readiness(context.capability)
+    refute paused.generation == original.generation
     assert {:ok, _resource, :preparing} = SpeechToText.readiness_binding(hd(prepared.resources))
     assert :ok = SpeechToText.discard_policy(context.capability, prepared.token)
     assert_receive {:DOWN, ^monitor, :process, ^connector, _reason}, 1_000
+    assert_restored(context, original)
   end
 
   test "a privately initialized speech pair prepares one provider session and keeps input closed through adoption" do
@@ -1289,119 +1309,6 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     :ok = TestCallLifecycleTimer.fire(maximum_timer)
   end
 
-  defp compile_plan(options \\ []) do
-    media_policy =
-      Keyword.get(options, :media_policy, %{transcript_routes: %{}, save_transcripts: false})
-
-    caller_stt = %{
-      provider: "deepgram",
-      model: "flux-general-multi",
-      options: %{encoding: "opus", sample_rate: 48_000}
-    }
-
-    participants = %{"caller" => human_participant(), "receiver" => human_participant()}
-
-    participants =
-      if Keyword.get(options, :observer?, false),
-        do: Map.put(participants, "observer", human_participant()),
-        else: participants
-
-    participants =
-      if Keyword.get(options, :restrictor?, false) do
-        Map.put(
-          participants,
-          "restrictor",
-          Map.put(
-            human_participant(),
-            :while_present,
-            Keyword.get(options, :restriction, %{
-              transcript_routes: %{},
-              save_transcripts: false
-            })
-          )
-        )
-      else
-        participants
-      end
-
-    input = %{
-      schema_version: Flow.schema_version(),
-      incoming_call: %{caller: "caller", handled_by: "receiver"},
-      defaults: %{model_type: "llm", capabilities: %{speech_to_text: caller_stt}},
-      media_policy: media_policy,
-      call_variables: %{sections: %{}},
-      participants: participants,
-      limits: %{max_duration_ms: 60_000}
-    }
-
-    assert {:ok, flow} =
-             Flow.new(input, resource_id: "stt-policy-room", revision: 1)
-
-    assert {:ok, invocation} =
-             CallInvocation.new(
-               %{
-                 flow: %{id: "stt-policy-room", revision: 1},
-                 initial_variables: %{},
-                 transport: %{type: "web"}
-               },
-               tenant_id: "tenant-stt-policy",
-               actor_id: "actor-stt-policy",
-               call_id: unique_id("call-stt-policy"),
-               room_id: unique_id("room-stt-policy")
-             )
-
-    registries = %{
-      host_tools: %{}
-    }
-
-    assert {:ok, plan} = FlowCompiler.compile(flow, invocation, registries)
-
-    # These policy transitions exercise one live recognizer. Other speakers are
-    # optional in a prepared plan and the private-allocation cases add their own.
-    participants =
-      Map.new(plan.participants, fn
-        {key, %{kind: :human} = human} when key != plan.entry_caller ->
-          {key, %{human | capabilities: %{human.capabilities | speech_to_text: nil}}}
-
-        binding ->
-          binding
-      end)
-
-    %{plan | participants: participants}
-  end
-
-  defp human_participant() do
-    %{
-      type: "human",
-      connection: %{service: "web", mode: "receive", admission: "start_call"}
-    }
-  end
-
-  defp attach(plan, room, participant, connection_id) do
-    assert {:ok, command} =
-             AttachConnection.new(
-               tenant_id: plan.tenant_id,
-               actor_id: plan.actor_id,
-               room_id: plan.room_id,
-               incarnation_id: room.incarnation_id,
-               participant_id: participant.participant_id,
-               connection_id: connection_id,
-               deadline: DateTime.add(DateTime.utc_now(), 5, :second)
-             )
-
-    assert {:ok, attachment} =
-             Vxpipe.CallEngine.TestTransferConnection.attach(command, nil,
-               input_track: %{
-                 track_id: "track-stt-policy",
-                 codec: :opus,
-                 sample_rate: 48_000,
-                 channels: 1
-               }
-             )
-
-    attachment
-  end
-
   defp audio_frame(plan, room, participant, connection_id, sequence_number) do
     %AudioFrame{
       tenant_id: plan.tenant_id,
@@ -1434,6 +1341,41 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
       "words" => [],
       "end_of_turn_confidence" => 0.8
     })
+  end
+
+  defp assert_can_retry(context, failed) do
+    options = Keyword.put(preparation_options(), :attempt_id, "new-transfer")
+
+    assert {:ok, retry} =
+             SpeechToText.prepare_policy(context.capability, context.candidate, options)
+
+    refute retry.token == failed.token
+
+    assert {:error, :stale_preparation} =
+             SpeechToText.discard_policy(context.capability, failed.token)
+
+    assert_receive {:test_stt_transport_started, replacement, _}, 1_000
+    [resource] = retry.resources
+    collector = collect([resource], context.room.incarnation_id)
+    TestSpeechToTextTransport.deliver(replacement, connected_message())
+    assert_receive {:vxpipe_readiness_changed, ^collector, %{status: :ready}}, 1_000
+    assert {:ok, _} = CallEngine.join_participant(context.join)
+    assert :ok = CallEngine.push_audio(context.attachment, preparation_frame(context, 1))
+    assert_receive {:test_stt_audio, ^replacement, <<1>>}
+  end
+
+  defp assert_restored(context, original) do
+    assert_receive {:test_stt_transport_started, restored, _}, 1_000
+    refute restored == context.transport
+    assert {:ok, resource, :preparing} = SpeechToText.readiness(context.capability)
+    refute resource.generation == original.generation
+    assert resource.policy_interval == original.policy_interval
+    collector = collect([resource], context.room.incarnation_id)
+    TestSpeechToTextTransport.deliver(restored, connected_message())
+    assert_receive {:vxpipe_readiness_changed, ^collector, %{status: :ready}}, 1_000
+    assert {:ok, ^resource, :ready} = SpeechToText.readiness(context.capability)
+    refute_received {:test_stt_transport_started, _, _}
+    restored
   end
 
   defp assert_transport_stopped(transport) do
@@ -1475,9 +1417,5 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     on_exit(fn ->
       Application.put_env(:vxpipe_call_engine, Vxpipe.CallEngine.Application, original)
     end)
-  end
-
-  defp unique_id(prefix) do
-    "#{prefix}-#{System.unique_integer([:positive, :monotonic])}"
   end
 end

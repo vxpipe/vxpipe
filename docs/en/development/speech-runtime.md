@@ -44,6 +44,17 @@ STS agent requests a transfer, the room keeps the source subtree until the
 tool completion is acknowledged. Replacing the same agent's input origin
 replaces only the STS allocation.
 
+When a permission change requires a new human recognizer, the capability
+first waits for the old speech tree to stop. It drops the unfinished turn
+and holds recognition while preparing the replacement. Audio from this gap
+is never replayed. Only the adopted session receives new audio. An unrelated
+policy update keeps the existing connection. A denial takes effect on commit.
+
+On cancellation or expiry, the capability closes the candidate before
+restarting recognition with the installed permissions and a fresh generation.
+If shutdown cannot be confirmed within the deadline, the capability stops
+without opening another connection.
+
 The room still controls admission, policy and publication. An allocation handle
 identifies the room incarnation, purpose, generation and control identity.
 Its event consumer and temporary preparation lease can differ from its lifetime
