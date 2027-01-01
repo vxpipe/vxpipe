@@ -576,9 +576,9 @@ defmodule Vxpipe.CallEngine.RoomAuthority.STSTransferRoomTest do
     if timing != :interval do
       refute current.capability == original.capability
 
-      assert {:ok, %{status: :ready, allocation_generation: fresh}} =
-               CallEngine.Capability.SpeechToText.input_binding(current.capability)
-
+      # The transport readiness request can precede the recognizer connection.
+      deadline = state.pending_participant_transfer.deadline_ms
+      fresh = await_replacement(current.capability, deadline)
       refute fresh == first.generation
       # Equivalent to the connection signal arriving before the capability was bound.
       :sys.replace_state(ctx.authority, fn state ->
