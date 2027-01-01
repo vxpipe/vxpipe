@@ -61,6 +61,30 @@ defmodule Vxpipe.CallEngine.Speech.ClipAdmissionTest do
     refute_received {:vxpipe_clip, _, _}
   end
 
+  test "a newly arriving reply cannot overtake the one waiting for a slot", %{server: server} do
+    {ref, job} = reserve(server)
+    reserve(server)
+    waiting = make_ref()
+    latest = make_ref()
+    ClipAdmission.reserve(server, waiting, deadline(3_000))
+    _ = :sys.get_state(server)
+    :ok = :sys.suspend(server)
+
+    try do
+      ClipAdmission.reserve(server, latest, deadline(3_000))
+      monitor = Process.monitor(job)
+      ClipLifetime.cancel(job, ref)
+      assert_receive {:DOWN, ^monitor, :process, ^job, _}, 1_000
+    after
+      :ok = :sys.resume(server)
+    end
+
+    assert_receive {:vxpipe_sts_clip_reserved, ^server, first, {:ok, other}}, 1_000
+    assert first == waiting
+    ClipLifetime.cancel(other, waiting)
+    assert_receive {:vxpipe_sts_clip_reserved, ^server, ^latest, {:ok, _}}, 1_000
+  end
+
   test "a stopped supervisor cannot block the owner or start a late reservation", %{
     server: server,
     jobs: jobs

@@ -19,23 +19,34 @@ defmodule Vxpipe.CallEngine.Speech.ClipAdmission do
     do: GenServer.cast(server, {:reserve, self(), ref, deadline})
 
   @impl true
-  def init(jobs), do: {:ok, jobs}
+  def init(jobs), do: {:ok, {jobs, :queue.new()}}
+
+  # A newer request must never take a just-released slot ahead of the
+  # first waiting reply. Only the head of the queue schedules a retry.
+  @impl true
+  def handle_cast({:reserve, _, _, _} = request, {jobs, queue}) do
+    pending = :queue.in(request, queue)
+    if :queue.is_empty(queue), do: admit(jobs, pending), else: {:noreply, {jobs, pending}}
+  end
 
   @impl true
-  def handle_cast({:reserve, _, _, _} = request, jobs), do: admit(request, jobs)
+  def handle_info(:retry, {jobs, queue}), do: admit(jobs, queue)
 
-  @impl true
-  def handle_info({:retry, request}, jobs), do: admit(request, jobs)
+  defp admit(jobs, queue) do
+    case :queue.out(queue) do
+      {:empty, _} ->
+        {:noreply, {jobs, queue}}
 
-  defp admit({:reserve, owner, ref, deadline} = request, jobs) do
-    case ClipJob.reserve(jobs, owner, ref, deadline) do
-      {:error, :max_children} ->
-        Process.send_after(self(), {:retry, request}, 10)
+      {{:value, {:reserve, owner, ref, deadline}}, rest} ->
+        case ClipJob.reserve(jobs, owner, ref, deadline) do
+          {:error, :max_children} ->
+            Process.send_after(self(), :retry, 10)
+            {:noreply, {jobs, queue}}
 
-      result ->
-        send(owner, {:vxpipe_sts_clip_reserved, self(), ref, result})
+          result ->
+            send(owner, {:vxpipe_sts_clip_reserved, self(), ref, result})
+            admit(jobs, rest)
+        end
     end
-
-    {:noreply, jobs}
   end
 end
