@@ -5,8 +5,10 @@
 ### Fixed
 
 - Concurrent calls for the same tenant can now save usage independently.
-  Retrying a usage event leaves unchanged amounts in place and still repairs
-  missing amounts, reducing database work during busy calls.
+  Usage calculations now cover only the affected provider attempt. Retrying
+  an event repairs missing amounts for that attempt and leaves unchanged rows
+  in place. [Allow time for the usage index to build](docs/en/usage/upgrade.md)
+  when upgrading.
 
 ## 0.9.0-rc.3 - 2027-01-01
 
