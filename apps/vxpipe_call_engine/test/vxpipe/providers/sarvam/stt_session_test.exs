@@ -55,6 +55,24 @@ defmodule Vxpipe.Providers.Sarvam.STTSessionTest do
     refute_received {:vxpipe_speech, %Event{kind: :input_finished}}
   end
 
+  test "an automatic final can be the first text while the stream stays open" do
+    {session, peer} = start_session([])
+    assert :ok = Session.push_audio(session, <<1, 0>>)
+    assert frame(peer) == %{"event" => "audio_input", "audio" => "AQA="}
+    deliver(peer, %{event: "transcript.final", text: "Yes."})
+    assert %Event{kind: :speech_started, turn_ref: turn} = event(session)
+
+    assert %Event{
+             kind: :turn_ended,
+             turn_ref: ^turn,
+             text: "Yes.",
+             endpointing: :provider_semantic
+           } = event(session)
+
+    assert :ok = Session.push_audio(session, <<2, 0>>)
+    assert frame(peer) == %{"event" => "audio_input", "audio" => "AgA="}
+  end
+
   test "manual finalization keeps the stream open and is distinct from shutdown" do
     {session, peer} = start_session(turn_detection: :manual)
 

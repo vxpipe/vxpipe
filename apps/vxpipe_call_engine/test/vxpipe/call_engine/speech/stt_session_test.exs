@@ -66,6 +66,31 @@ defmodule Vxpipe.CallEngine.Speech.STTSessionTest do
     assert_receive {:DOWN, ^monitor, :process, ^tree, _reason}
   end
 
+  test "a decoded letter arrives before the next tone and both letters share a turn" do
+    session = start_session(provider: MorseSession, owner: self())
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :ready} = ready}
+    assert :ok = Session.ack(session, ready)
+    assert {:ok, config} = Config.new()
+    assert :ok = Session.push_audio(session, reference_pcm([tone: 1, silence: 3], config))
+
+    assert_receive {:vxpipe_speech,
+                    %Event{session: ^session, kind: :speech_started, turn_ref: turn} = start}
+
+    assert :ok = Session.ack(session, start)
+
+    assert_receive {:vxpipe_speech,
+                    %Event{session: ^session, kind: :transcript, turn_ref: ^turn, text: "E"} =
+                      letter}
+
+    assert :ok = Session.ack(session, letter)
+    assert :ok = Session.push_audio(session, reference_pcm([tone: 3, silence: 14], config))
+
+    assert [
+             %Event{kind: :transcript, turn_ref: ^turn, text: "ET"},
+             %Event{kind: :turn_ended, turn_ref: ^turn, text: "ET", endpointing: :provider_gap}
+           ] = receive_turn(session, [])
+  end
+
   test "configuration is closed, pure and truthful about local evidence" do
     for options <- [
           [auth: "private-value"],
