@@ -12,6 +12,7 @@ defmodule Vxpipe.CallEngine.LiveMiniMaxProbe do
     case TTSRequest.decode(body, state.sample_rate) do
       {:ok, {:chunk, pcm, final, _timing}} -> chunk(state, body, pcm, final)
       {:ok, {:chunk, pcm, final}} -> chunk(state, body, pcm, final)
+      {:ok, event} when event in ["sentence_start", "sentence_end"] -> {:ok, state}
       {:ok, event} when is_binary(event) -> report(state, {:probe_event, event})
       {:error, _} -> report(state, {:probe_failed, status(body)})
     end

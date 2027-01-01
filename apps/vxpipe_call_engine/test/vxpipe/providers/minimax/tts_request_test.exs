@@ -1,7 +1,16 @@
 defmodule Vxpipe.Providers.MiniMax.TTSRequestTest do
   use ExUnit.Case, async: true
   alias Vxpipe.CallEngine.TestSpeechWireServer
-  alias Vxpipe.CallEngine.Speech.ConversationLanguages
+
+  alias Vxpipe.CallEngine.Speech.{
+    Audio,
+    CapabilityTree,
+    ConversationLanguages,
+    Event,
+    PlaybackText,
+    Session
+  }
+
   alias Vxpipe.Providers.MiniMax.{TTS, TTSRequest}
 
   test "one supported preference controls boost independently of the saved voice" do
@@ -19,91 +28,103 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequestTest do
     end
   end
 
-  @tag :integration
-  test "streams credited PCM between continuations and waits for task_finished" do
-    server = start_supervised!({TestSpeechWireServer, owner: self()})
-    {:ok, config} = TTS.new(api_key: "synthetic")
-    owner = self()
+  test "one task streams repeated phrases and waits for each flush before completing" do
+    {session, wire} = ready_session()
 
-    task =
-      Task.async(fn ->
-        TTSRequest.run(
-          %{config | endpoint: TestSpeechWireServer.endpoint(server)},
-          String.duplicate("A", 300),
-          fn pcm ->
-            send(owner, {:pcm, pcm})
-            :ok
-          end
-        )
-      end)
+    for text <- [String.duplicate("A", 300), "Another phrase."] do
+      {:ok, %{ref: ref} = handle} = Session.speak(session, text)
+      assert %{request_ref: ^ref} = event(session, :input_submitted)
+      assert %{"event" => "task_continue", "text" => ^text} = frame(wire)
+      assert %{"event" => "task_flush"} = frame(wire)
+      push(wire, %{event: "sentence_start"})
+      pcm = :binary.copy(<<250, 0>>, 80_000)
 
-    assert_receive {:speech_wire_connected, wire}, 2000
-    push(wire, %{event: "connected_success"})
+      push(wire, %{
+        event: "task_continued",
+        data: %{audio: Base.encode16(pcm)},
+        extra_info: %{audio_sample_rate: 16000},
+        is_final: false
+      })
 
-    assert %{
-             "event" => "task_start",
-             "audio_setting" => %{"channel" => 1, "format" => "pcm", "sample_rate" => 16000}
-           } = frame(wire)
+      assert collect_pcm(session, ref, byte_size(pcm), []) == pcm
+      push(wire, %{event: "task_continued", is_final: true})
+      push(wire, %{event: "sentence_end"})
+      refute_receive {:vxpipe_speech, %Event{kind: :completed}}, 20
+      push(wire, %{event: "task_flushed"})
+      assert %{request_ref: ^ref} = event(session, :completed)
+      assert :ok = Session.settle_output(session, handle, 0)
+      push(wire, %{event: "sentence_end"})
+      refute_receive {:vxpipe_speech_closed, ^session, _}, 50
+    end
 
-    push(wire, %{event: "task_started"})
-    assert %{"event" => "task_continue", "text" => first} = frame(wire)
-    pcm = :binary.copy(<<250, 0>>, 80_000)
-
-    push(wire, %{
-      event: "task_continued",
-      data: %{audio: Base.encode16(pcm)},
-      extra_info: %{audio_sample_rate: 16000},
-      is_final: false
-    })
-
-    assert collect_pcm(byte_size(pcm), []) == pcm
-    push(wire, %{event: "task_continued", is_final: true})
-    assert %{"event" => "task_continue", "text" => second} = frame(wire)
-    assert first <> second == String.duplicate("A", 300)
-    push(wire, %{event: "task_continued", is_final: true})
+    refute_received {:speech_wire_connected, _}
+    assert :ok = Session.close(session)
     assert %{"event" => "task_finish"} = frame(wire)
-    assert Task.yield(task, 0) == nil
-    push(wire, %{event: "task_finished"})
-    assert Task.await(task) == :ok
   end
 
-  @tag :integration
+  test "cancel receipt before flush cannot release the old request early" do
+    {session, wire} = ready_session()
+    {:ok, %{ref: first}} = Session.speak(session, "First.")
+    event(session, :input_submitted)
+    assert %{"event" => "task_continue"} = frame(wire)
+    assert %{"event" => "task_flush"} = frame(wire)
+    push(wire, %{event: "task_continued", data: %{audio: "0100"}})
+    assert_receive {:vxpipe_speech_audio, %Audio{request_ref: ^first}}, 1000
+    {:ok, ticket} = Session.fence_output(session, first)
+    {:ok, _} = Session.cancel(session, ticket, 0)
+    assert %{"event" => "task_cancel"} = frame(wire)
+    push(wire, %{event: "task_canceled"})
+    refute_receive {:vxpipe_speech, %Event{kind: :cancelled}}, 50
+    push(wire, %{event: "task_flushed"})
+    assert %{request_ref: ^first} = event(session, :cancelled)
+    assert {:ok, _} = Session.speak(session, "Second.")
+    assert %{"event" => "task_continue", "text" => "Second."} = frame(wire)
+    assert :ok = Session.close(session)
+  end
+
+  test "cancel waits for its own acknowledgement and drops remaining audio on the same socket" do
+    {session, wire} = ready_session()
+    {:ok, %{ref: first}} = Session.speak(session, "First.")
+    event(session, :input_submitted)
+    assert %{"event" => "task_continue"} = frame(wire)
+    assert %{"event" => "task_flush"} = frame(wire)
+    push(wire, %{event: "task_continued", data: %{audio: "0100"}})
+    assert_receive {:vxpipe_speech_audio, %Audio{request_ref: ^first} = pending}, 1000
+    {:ok, ticket} = Session.fence_output(session, first)
+    {:ok, _} = Session.cancel(session, ticket, 0)
+    assert %{"event" => "task_cancel"} = frame(wire)
+    push(wire, %{event: "task_continued", data: %{audio: "0200"}, is_final: true})
+    push(wire, %{event: "task_flushed"})
+    refute_receive {:vxpipe_speech, %Event{kind: :cancelled}}, 20
+    push(wire, %{event: "task_canceled"})
+    assert %{request_ref: ^first} = event(session, :cancelled)
+    assert {:error, _} = Session.validate_audio(session, pending)
+    {:ok, %{ref: second}} = Session.speak(session, "Second.")
+    event(session, :input_submitted)
+    assert %{"event" => "task_continue", "text" => "Second."} = frame(wire)
+    assert %{"event" => "task_flush"} = frame(wire)
+    push(wire, %{event: "task_continued", data: %{audio: "0300"}, is_final: true})
+
+    assert_receive {:vxpipe_speech_audio,
+                    %Audio{request_ref: ^second, payload: <<3, 0>>} = current},
+                   1000
+
+    assert :ok = Session.ack_audio(session, current)
+    push(wire, %{event: "task_flushed"})
+    assert %{request_ref: ^second} = event(session, :completed)
+    refute_received {:vxpipe_speech_audio, _}
+    refute_received {:speech_wire_connected, _}
+    assert :ok = Session.close(session)
+  end
+
   @tag :timed_interruption
   test "streaming word updates precede their PCM and survive cancellation while audio drains" do
-    alias Vxpipe.CallEngine.Speech.{Audio, CapabilityTree, Event, PlaybackText, Session}
-    server = start_supervised!({TestSpeechWireServer, owner: self()})
-    tree = start_supervised!({CapabilityTree, owner: self()})
-    {:ok, config} = TTS.new(api_key: "fixture")
-    config = %{config | endpoint: TestSpeechWireServer.endpoint(server)}
-
-    assert {:ok, session, :starting} =
-             Session.start(CapabilityTree.scope(tree),
-               provider: Vxpipe.Providers.MiniMax.TTSSession,
-               options: TTS.settings(config),
-               usage: true,
-               private: [config: config]
-             )
-
-    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :ready} = ready}, 2000
-    :ok = Session.ack(session, ready)
+    {session, wire} = ready_session()
     text = "Quick brown fox"
     assert {:ok, %{ref: ref}} = Session.speak(session, text)
-
-    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :input_submitted} = event},
-                   2000
-
-    :ok = Session.ack(session, event)
-    assert_receive {:speech_wire_connected, wire}, 2000
-    push(wire, %{event: "connected_success"})
-
-    assert %{
-             "event" => "task_start",
-             "subtitle_type" => "word_streaming",
-             "subtitle_enable" => true
-           } = frame(wire)
-
-    push(wire, %{event: "task_started"})
+    event(session, :input_submitted)
     assert %{"event" => "task_continue", "text" => ^text} = frame(wire)
+    assert %{"event" => "task_flush"} = frame(wire)
 
     words = [
       %{word: "Qu", time_begin: 0.0, time_end: 30},
@@ -136,8 +157,7 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequestTest do
       end)
 
     push(wire, %{event: "task_continued", is_final: true})
-    assert %{"event" => "task_finish"} = frame(wire)
-    push(wire, %{event: "task_finished"})
+    push(wire, %{event: "task_flushed"})
     assert_receive {:vxpipe_speech, %Event{session: ^session, kind: :completed} = event}, 2000
     :ok = Session.ack(session, event)
     assert event.request_ref == ref
@@ -194,32 +214,63 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequestTest do
     end
   end
 
-  @tag :integration
   test "an unacknowledged connection times out and closes the socket without submitting text" do
-    server = start_supervised!({TestSpeechWireServer, owner: self()})
-    {:ok, config} = TTS.new(api_key: "synthetic")
-
-    task =
-      Task.async(fn ->
-        TTSRequest.run(
-          %{config | endpoint: TestSpeechWireServer.endpoint(server)},
-          "Test",
-          fn _ -> :ok end
-        )
-      end)
-
-    assert_receive {:speech_wire_connected, wire}, 2000
-    assert Task.await(task, 12_000) == {:error, :provider_timeout}
-    assert_receive {:speech_wire_closed, ^wire}
+    {session, wire} = start_session()
+    provider = Session.provider(session)
+    send(provider, {:setup_timeout, :sys.get_state(provider).wire})
+    assert_receive {:vxpipe_speech_closed, ^session, _}, 1000
+    assert_receive {:speech_wire_closed, ^wire}, 1000
     refute_received {:speech_wire_frame, ^wire, :text, _}
   end
 
-  defp collect_pcm(0, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+  defp start_session do
+    server = start_supervised!({TestSpeechWireServer, owner: self()})
+    tree = start_supervised!({CapabilityTree, owner: self()})
+    {:ok, config} = TTS.new(api_key: "fixture")
+    config = %{config | endpoint: TestSpeechWireServer.endpoint(server)}
 
-  defp collect_pcm(remaining, acc) do
-    assert_receive {:pcm, chunk}, 1000
+    assert {:ok, session, :starting} =
+             Session.start(CapabilityTree.scope(tree),
+               provider: Vxpipe.Providers.MiniMax.TTSSession,
+               options: TTS.settings(config),
+               usage: true,
+               private: [config: config]
+             )
+
+    assert_receive {:speech_wire_connected, wire}, 2000
+    {session, wire}
+  end
+
+  defp ready_session do
+    {session, wire} = start_session()
+    push(wire, %{event: "connected_success"})
+
+    assert %{
+             "event" => "task_start",
+             "subtitle_type" => "word_streaming",
+             "subtitle_enable" => true,
+             "audio_setting" => %{"channel" => 1, "format" => "pcm", "sample_rate" => 16000}
+           } = frame(wire)
+
+    refute_received {:vxpipe_speech, %Event{kind: :ready}}
+    push(wire, %{event: "task_started"})
+    assert %{readiness: :provider_acknowledged} = event(session, :ready)
+    {session, wire}
+  end
+
+  defp event(session, kind) do
+    assert_receive {:vxpipe_speech, %Event{session: ^session, kind: ^kind} = event}, 2000
+    :ok = Session.ack(session, event)
+    event
+  end
+
+  defp collect_pcm(_, _, 0, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
+
+  defp collect_pcm(session, ref, remaining, acc) do
+    assert_receive {:vxpipe_speech_audio, %Audio{request_ref: ^ref, payload: chunk} = audio}, 1000
     assert byte_size(chunk) in 2..3200
-    collect_pcm(remaining - byte_size(chunk), [chunk | acc])
+    :ok = Session.ack_audio(session, audio)
+    collect_pcm(session, ref, remaining - byte_size(chunk), [chunk | acc])
   end
 
   defp push(wire, message), do: send(wire, {:send, [text: JSON.encode!(message)]})
