@@ -17,7 +17,6 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
   alias Vxpipe.Providers.{FishAudio, Google, Sarvam, Zenmux}
 
   @hosts [
-    {:fish_audio, "s2.1-pro", FishAudio.TTSSession, FishAudio.TTSRequest, Google.TTSRequest},
     {:google, "gemini-3.1-flash-tts-preview", Google.TTSSession, Google.TTSRequest,
      Zenmux.TTSRequest},
     {:zenmux, "google/gemini-3.1-flash-tts-preview", Zenmux.TTSSession, Zenmux.TTSRequest,
@@ -294,51 +293,56 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
   end
 
   def timing, do: :untimed_socket
-  def accepts?(protocol), do: protocol in [FishAudio.TTS, Google.TTS, Zenmux.TTS]
+  def accepts?(protocol), do: protocol in [Google.TTS, Zenmux.TTS]
 
   def run(config, text, consume) do
     [{pid, _}] = Registry.lookup(RoomRegistry, {__MODULE__, config.api_key})
     TestRequestTTS.run(%{config | endpoint: pid}, text, consume)
   end
 
-  test "Bulbul pins its transport and credential before the socket opens", ctx do
-    ctx =
-      Map.merge(ctx, %{provider: :sarvam, model: "bulbul:v4-flash", session: Sarvam.TTSSession})
+  for {provider, model, session, wire} <- [
+        {:fish_audio, "s2.1-pro", FishAudio.TTSSession, FishAudio.TTSSocket},
+        {:sarvam, "bulbul:v4-flash", Sarvam.TTSSession, Sarvam.TTSSocket}
+      ] do
+    @tag provider: provider, model: model, session: session, wire: wire
+    test "#{provider} pins its transport and credential before the socket opens", ctx do
+      for invalid <- [
+            [request_module: __MODULE__],
+            [wire_module: Google.TTSRequest],
+            [wire_options: :invalid]
+          ] do
+        assert {:error, :unsupported_text_to_speech_configuration} = prepare(ctx, invalid)
+      end
 
-    for invalid <- [
-          [request_module: __MODULE__],
-          [wire_module: Google.TTSRequest],
-          [wire_options: :invalid]
-        ] do
-      assert {:error, :unsupported_text_to_speech_configuration} = prepare(ctx, invalid)
-    end
+      refute_received {:tenant_credential_resolved, _, _, _}
+      assert {:ok, {session, config} = selected, settings} = prepare(ctx, [])
+      assert settings[:wire_module] == ctx.wire
 
-    refute_received {:tenant_credential_resolved, _, _, _}
-    assert {:ok, {session, config} = selected, settings} = prepare(ctx, [])
-    assert settings[:wire_module] == Sarvam.TTSSocket
+      assert {:ok, {^session, public}, private, descriptor} =
+               TextToSpeechRuntime.provider(selected, settings)
 
-    assert {:ok, {^session, public}, private, descriptor} =
-             TextToSpeechRuntime.provider(selected, settings)
+      assert descriptor.usage_identity.provider == ctx.provider
+      assert descriptor.usage_identity.model == ctx.model
+      assert config.api_key == ctx.key
+      refute inspect({public, private, settings, descriptor}) =~ ctx.key
+      assert {:ok, {^session, other}, _} = prepare(ctx, [], "tenant", 2)
+      assert {:ok, {^session, foreign}, _} = prepare(ctx, [], "other", 1)
 
-    assert descriptor.usage_identity.provider == :sarvam
-    refute inspect({public, private, settings, descriptor}) =~ ctx.key
-    assert {:ok, {^session, other}, _} = prepare(ctx, [], "tenant", 2)
-    assert {:ok, {^session, foreign}, _} = prepare(ctx, [], "other", 1)
+      for replacement <- [other, foreign, %{config | api_key: "other"}] do
+        assert {:error, _} = TextToSpeechRuntime.provider({session, replacement}, settings)
+      end
 
-    for replacement <- [other, foreign, %{config | api_key: "other"}] do
-      assert {:error, _} = TextToSpeechRuntime.provider({session, replacement}, settings)
-    end
+      for tampered <- [
+            Keyword.delete(private, :speech_binding),
+            Keyword.put(private, :wire_module, __MODULE__),
+            Keyword.put(private, :request_module, __MODULE__)
+          ] do
+        assert {:ok, id, :starting} =
+                 Session.start(ctx.scope, provider: session, options: public, private: tampered)
 
-    for tampered <- [
-          Keyword.delete(private, :speech_binding),
-          Keyword.put(private, :wire_module, __MODULE__),
-          Keyword.put(private, :request_module, __MODULE__)
-        ] do
-      assert {:ok, id, :starting} =
-               Session.start(ctx.scope, provider: session, options: public, private: tampered)
-
-      assert_receive {:vxpipe_speech_closed, ^id, :initialization_failed}, 1000
-      refute_received {:vxpipe_speech, %Event{session: ^id, kind: :ready}}
+        assert_receive {:vxpipe_speech_closed, ^id, :initialization_failed}, 1000
+        refute_received {:vxpipe_speech, %Event{session: ^id, kind: :ready}}
+      end
     end
   end
 

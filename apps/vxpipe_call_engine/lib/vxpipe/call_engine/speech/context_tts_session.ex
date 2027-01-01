@@ -35,6 +35,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     :context,
     :last_terminal_request,
     :request_timer,
+    :finish_text_timer,
     :receive_timer,
     :awaiting,
     :wire,
@@ -167,6 +168,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
            flush_ms: 0,
            audio_ended?: false,
            request_timer: timer,
+           finish_text_timer: schedule_finish_text(state.provider, reference),
            last_terminal_request: nil,
            idle_timer: nil
        }}
@@ -191,6 +193,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
         _from,
         %{request: reference} = state
       ) do
+    if state.finish_text_timer, do: send(self(), {:finish_text, reference})
     state = state |> release_awaiting() |> cancel_receive()
     state = %{state | cancelling?: true}
 
@@ -367,6 +370,17 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
   def handle_info({:timeout, timer, :provider_inactivity}, %{receive_timer: timer} = state)
       when is_reference(timer), do: fail(state)
 
+  def handle_info({:finish_text, request}, %{request: request, finish_text_timer: timer} = state)
+      when is_reference(timer) do
+    Process.cancel_timer(timer)
+    payload = state.provider.close_utterance(state.config, state.context)
+
+    case state.wire_module.send_control(state.wire, payload) do
+      :ok -> {:noreply, %{state | finish_text_timer: nil}}
+      _ -> fail(state)
+    end
+  end
+
   def handle_info({:request_timeout, request}, %{request: request} = state),
     do: {:stop, :normal, state}
 
@@ -455,6 +469,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
 
     with :ok <- result do
       state = cancel_receive(state)
+      if state.finish_text_timer, do: Process.cancel_timer(state.finish_text_timer)
       if state.request_timer, do: Process.cancel_timer(state.request_timer)
       if state.cancel_timer, do: Process.cancel_timer(state.cancel_timer)
 
@@ -465,6 +480,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
            last_context: state.context,
            context: nil,
            request_timer: nil,
+           finish_text_timer: nil,
            cancel_timer: nil,
            last_terminal_request: request,
            cancelling?: false,
@@ -512,7 +528,16 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
   def credit_bytes(rate) when rate <= 65_536, do: 2 * div(rate, 2)
   def credit_bytes(_rate), do: 65_536
 
+  # Some services can stream after flush but need an explicit end of input
+  # to complete. Finish after first credit, cancellation or a bounded wait.
+  defp schedule_finish_text(provider, request) do
+    if function_exported?(provider, :finish_text_after, 0) do
+      Process.send_after(self(), {:finish_text, request}, provider.finish_text_after())
+    end
+  end
+
   defp submit_frame(state, wire_ref, "") do
+    if state.finish_text_timer, do: send(self(), {:finish_text, state.request})
     acknowledge_wire(state, wire_ref)
     {:ok, await_provider(state)}
   end

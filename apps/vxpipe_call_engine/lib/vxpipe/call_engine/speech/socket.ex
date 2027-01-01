@@ -283,6 +283,14 @@ defmodule Vxpipe.CallEngine.Speech.Socket do
     SocketConnection.close(state.connection)
   end
 
+  def terminate(
+        :shutdown,
+        %{callback_state: %{shutdown_payload: {:close, 1000, ""} = frame}} = state
+      ) do
+    _ = SocketConnection.send_frame(state.connection, frame)
+    SocketConnection.close(state.connection)
+  end
+
   def terminate(_reason, state), do: SocketConnection.close(state.connection)
 
   defp before_control({:text, _payload}, state) do

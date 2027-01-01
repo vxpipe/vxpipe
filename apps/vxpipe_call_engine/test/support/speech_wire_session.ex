@@ -26,7 +26,8 @@ defmodule Vxpipe.CallEngine.TestSpeechWireSession do
   def handle_info(:close, owner), do: {:stop, :normal, owner}
 
   @impl true
-  def terminate(_reason, owner) do
+  def terminate(reason, owner) do
+    send(owner, {:speech_wire_terminated, self(), reason})
     send(owner, {:speech_wire_closed, self()})
     :ok
   end

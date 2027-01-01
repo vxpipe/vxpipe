@@ -10,7 +10,8 @@ defmodule Vxpipe.CallEngine.Integration.FishAudioTextToSpeechTest do
   @moduletag :capture_log
   @moduletag timeout: 60_000
 
-  test "interruption and successive phrases deliver credited 24 kHz PCM" do
+  @tag :live_fish_audio_tts_reuse
+  test "an interrupted phrase and follow-up share one connection at 24 kHz" do
     {config, options, descriptor} =
       LiveTTSProfile.prepare(:fish_audio, TTS, TTSSession,
         api_key: System.fetch_env!("FISHAUDIO_API_KEY")
@@ -32,16 +33,16 @@ defmodule Vxpipe.CallEngine.Integration.FishAudioTextToSpeechTest do
     assert :ok = Session.ack(session, ready)
     assert {:ok, ^descriptor} = Session.describe(session)
 
+    wire = :sys.get_state(Session.provider(session)).wire
+    assert is_pid(wire)
     Vxpipe.CallEngine.LiveTTSCancellation.check(session)
-
-    for phrase <- ["Hello from Vxpipe.", "One more phrase."] do
-      assert {:ok, %{ref: request} = playback} = Session.speak(session, phrase)
-      deadline = System.monotonic_time(:millisecond) + 30_000
-      bytes = await_completion(session, request, deadline, 0)
-      assert bytes > 0
-      assert :ok = Session.settle_output(session, playback, div(bytes, 48))
-    end
-
+    assert :sys.get_state(Session.provider(session)).wire == wire
+    assert {:ok, %{ref: request} = playback} = Session.speak(session, "Hello again.")
+    deadline = System.monotonic_time(:millisecond) + 30_000
+    bytes = await_completion(session, request, deadline, 0)
+    assert bytes > 0
+    assert :ok = Session.settle_output(session, playback, div(bytes, 48))
+    assert :sys.get_state(Session.provider(session)).wire == wire
     assert :ok = Session.close(session)
   end
 

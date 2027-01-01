@@ -1,7 +1,7 @@
 defmodule Vxpipe.Providers.FishAudio.TTS do
   @moduledoc false
   alias Vxpipe.CallEngine.Speech.{ModelLanguages, Models.FishS2, Offering, Synthesis}
-  alias Vxpipe.Providers.FishAudio.{TTSRequest, TTSSession, Voices}
+  alias Vxpipe.Providers.FishAudio.{TTSSession, Voices}
   @model "s2.1-pro"
 
   @endpoint "wss://api.fish.audio/v1/tts/live"
@@ -17,7 +17,7 @@ defmodule Vxpipe.Providers.FishAudio.TTS do
 
   def speech_protocol,
     do:
-      Synthesis.request_protocol(TTSSession, TTSRequest, {:fish_audio_tts, 1},
+      Synthesis.context_protocol(TTSSession, {:fish_audio_tts, 1},
         sample_rates: [16_000, 24_000],
         language_source: :parameter,
         named_only: false,
