@@ -35,6 +35,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     :context,
     :last_terminal_request,
     :request_timer,
+    :receive_timer,
     :awaiting,
     :wire,
     :wire_module,
@@ -159,7 +160,9 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
 
       {:reply, :ok,
        %{
-         cancel_idle(state)
+         (state
+          |> cancel_idle()
+          |> await_provider())
          | request: reference,
            context: context,
            last_context: nil,
@@ -191,7 +194,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
         _from,
         %{request: reference} = state
       ) do
-    state = release_awaiting(state)
+    state = state |> release_awaiting() |> cancel_receive()
     state = %{state | cancelling?: true}
 
     case state.provider.cancel_utterance(state.config, state.context) do
@@ -231,7 +234,18 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
         {:vxpipe_socket_connected, wire},
         %{wire: wire, readiness: :initialized, setup_timer: timer} = state
       )
-      when is_reference(timer), do: ready(state)
+      when is_reference(timer) do
+    if function_exported?(state.provider, :configure_socket, 1) do
+      payload = state.provider.configure_socket(state.config)
+
+      case state.wire_module.send_control(wire, payload) do
+        :ok -> ready(state)
+        _ -> fail(state)
+      end
+    else
+      ready(state)
+    end
+  end
 
   def handle_info(
         {:vxpipe_tts_transport, wire, {:configure, payload}},
@@ -282,7 +296,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
         %{wire: wire} = state
       ) do
     cond do
-      state.request == nil or state.cancelling? or context != state.context ->
+      not accept_audio?(state.request != nil, state.cancelling?, context == state.context) ->
         acknowledge_wire(state, wire_ref)
         {:noreply, state}
 
@@ -294,7 +308,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
           {:audio, audio} ->
             state = %{state | audio_bytes: state.audio_bytes + byte_size(audio)}
 
-            case submit_frame(state, wire_ref, audio) do
+            case submit_frame(cancel_receive(state), wire_ref, audio) do
               {:ok, state} -> {:noreply, state}
               _failure -> fail(state)
             end
@@ -359,6 +373,9 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
 
   def handle_info({:vxpipe_tts_transport, wire, {:closed, _reason}}, %{wire: wire} = state),
     do: {:stop, :normal, state}
+
+  def handle_info({:timeout, timer, :provider_inactivity}, %{receive_timer: timer} = state)
+      when is_reference(timer), do: fail(state)
 
   def handle_info({:request_timeout, request}, %{request: request} = state),
     do: {:stop, :normal, state}
@@ -447,6 +464,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
       end
 
     with :ok <- result do
+      state = cancel_receive(state)
       if state.request_timer, do: Process.cancel_timer(state.request_timer)
       if state.cancel_timer, do: Process.cancel_timer(state.cancel_timer)
 
@@ -495,6 +513,9 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     end
   end
 
+  @doc false
+  def accept_audio?(active?, cancelling?, matches?), do: active? and not cancelling? and matches?
+
   # Mono linear16 carries two bytes per sample. Half a second of audio
   # leaves room for playout backpressure within a single sink deadline.
   @doc false
@@ -504,7 +525,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
 
   defp submit_frame(state, wire_ref, "") do
     acknowledge_wire(state, wire_ref)
-    {:ok, state}
+    {:ok, await_provider(state)}
   end
 
   defp submit_frame(state, wire_ref, audio) do
@@ -533,6 +554,24 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
 
   defp acknowledge_wire(state, reference) do
     send(state.wire, {:vxpipe_tts_audio_result, self(), reference, :ok})
+  end
+
+  # While output is waiting for playback credit, the socket deliberately
+  # stops reading. Its credit deadline applies until we resume the wire.
+  defp await_provider(state) do
+    if function_exported?(state.provider, :receive_timeout, 0) do
+      timer = :erlang.start_timer(state.provider.receive_timeout(), self(), :provider_inactivity)
+      %{state | receive_timer: timer}
+    else
+      state
+    end
+  end
+
+  defp cancel_receive(%{receive_timer: nil} = state), do: state
+
+  defp cancel_receive(state) do
+    Process.cancel_timer(state.receive_timer)
+    %{state | receive_timer: nil}
   end
 
   defp schedule_idle do

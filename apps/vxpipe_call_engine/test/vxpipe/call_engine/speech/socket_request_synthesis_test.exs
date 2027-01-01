@@ -97,8 +97,10 @@ defmodule Vxpipe.CallEngine.Speech.SocketRequestSynthesisTest do
 
     assert {:ok, config} = offer.protocol.new(api_key: "offline", language: "or-IN")
 
-    assert [%{data: %{language_code: "od-IN", speaker: @sarvam_voice}}, _, %{type: "flush"}] =
-             offer.protocol.frames(config, "Hello")
+    assert %{data: %{language_code: "od-IN", speaker: @sarvam_voice}} =
+             offer.protocol.configuration(config)
+
+    assert [%{type: "text"}, %{type: "flush"}] = offer.protocol.frames("Hello")
 
     assert URI.decode_query(URI.parse(offer.protocol.connection_options(config).url).query)[
              "model"

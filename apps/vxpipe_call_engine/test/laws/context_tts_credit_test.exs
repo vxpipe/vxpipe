@@ -14,4 +14,12 @@ defmodule Vxpipe.CallEngine.ContextTTSCreditTest do
     law(minimum(), expects: ContextTTSSession.credit_bytes(1) == 2)
     law(high_rate(), expects: ContextTTSSession.credit_bytes(96_000) == 65_536)
   end
+
+  # The socket associates untagged audio with the current utterance until final.
+  laws "only the active, uncancelled context can submit audio" do
+    law(active(), expects: ContextTTSSession.accept_audio?(true, false, true))
+    law(draining(), expects: not ContextTTSSession.accept_audio?(true, true, true))
+    law(idle(), expects: not ContextTTSSession.accept_audio?(false, false, true))
+    law(stale(), expects: not ContextTTSSession.accept_audio?(true, false, false))
+  end
 end

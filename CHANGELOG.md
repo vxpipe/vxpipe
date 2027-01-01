@@ -67,6 +67,10 @@
   text-to-speech process stop together, regardless of which exits first.
 - Inputs, selectors and voice previews in Call settings and participant
   settings now use the same resting border color in both themes.
+- Sarvam Bulbul keeps one speech connection across replies. When the caller
+  interrupts, the agent discards the leftover audio before speaking again.
+  If Sarvam takes more than five seconds to finish that audio, the speech
+  session ends.
 - If a [Dialer test call](docs/en/usage/flows/index.md#test-an-incoming-draft)
   expires just as a phone hangup starts, the Dialer gives the pending
   request up to one second to finish without sending a second one.
