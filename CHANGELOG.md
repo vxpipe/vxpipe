@@ -71,6 +71,9 @@
 
 ### Fixed
 
+- Private phone transfers no longer report a transcription cleanup failure
+  when the recognizer finishes shutting down within the existing deadline
+  after its controller exits.
 - Google text-to-speech now discards audio from rejected requests, including
   responses that report a quota limit.
 - Agents can speak a long approved sentence across several synthesis requests

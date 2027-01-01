@@ -33,6 +33,60 @@ defmodule Vxpipe.CallEngine.Speech.DeadlineTest do
              end)
   end
 
+  test "controller loss cannot extend the close budget while a tree remains", context do
+    allocation = start(context, provider: MorseSession)
+    channel = Channel.address(allocation)
+    :ok = :sys.suspend(context.scope.tree)
+    :ok = :sys.suspend(channel)
+
+    try do
+      :ok = GenServer.stop(context.scope.control)
+      deadline = System.monotonic_time(:millisecond) + 5_000
+      job = invoke(context, fn -> Session.close(allocation, deadline) end)
+      assert_receive {:operation_result, {:error, :close_timeout}}, 500
+      Task.await(job)
+    after
+      :ok = :sys.resume(channel)
+      :ok = :sys.resume(context.scope.tree)
+    end
+  end
+
+  test "close before admission needs the sessions supervisor to stop after controller loss",
+       %{scope: scope} = context do
+    sessions = scope.sessions
+    monitor = Process.monitor(sessions)
+    :ok = :sys.suspend(scope.tree)
+    :ok = :sys.suspend(scope.admissions)
+
+    {allocation, retry} =
+      try do
+        assert {:ok, allocation, :starting} =
+                 Session.start(scope,
+                   provider: SpeechSessionProbe,
+                   private: [observer: self()],
+                   owner: context.owner
+                 )
+
+        :ok = GenServer.stop(scope.control)
+        assert is_nil(Session.tree(allocation))
+        deadline = System.monotonic_time(:millisecond) + 100
+        job = invoke(context, fn -> Session.close(allocation, deadline) end)
+        assert_receive {:operation_result, {:error, :close_timeout}}, 500
+        Task.await(job)
+
+        {allocation, invoke(context, fn -> Session.close(allocation) end)}
+      after
+        :ok = :sys.resume(scope.admissions)
+        :ok = :sys.resume(scope.tree)
+      end
+
+    assert_receive {:operation_result, :ok}, 1_000
+    Task.await(retry)
+    assert_receive {:DOWN, ^monitor, :process, ^sessions, _}, 1_000
+    assert is_nil(Session.tree(allocation))
+    refute_received {:probe_initializing, _, _}
+  end
+
   test "input timeout retires owned work without a fresh scope-control cleanup wait", context do
     allocation =
       start(context,

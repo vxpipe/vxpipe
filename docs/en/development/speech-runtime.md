@@ -63,6 +63,13 @@ restarting recognition with the installed permissions and a fresh generation.
 If shutdown cannot be confirmed within the deadline, the capability stops
 without opening another connection.
 
+A live speech controller can cancel a queued admission before it creates a
+session tree. If the controller exits during cleanup, Vxpipe waits for the
+specific session tree to stop. When no tree is registered at that point,
+Vxpipe waits for the original sessions supervisor to stop. Both paths use the
+time left on the same close deadline. An explicit timeout or ownership
+rejection still fails the close.
+
 The room still controls admission, policy and publication. An allocation handle
 identifies the room incarnation, purpose, generation and control identity.
 Its event consumer and temporary preparation lease can differ from its lifetime
