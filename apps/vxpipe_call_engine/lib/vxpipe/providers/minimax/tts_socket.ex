@@ -69,7 +69,8 @@ defmodule Vxpipe.Providers.MiniMax.TTSSocket do
 
   defp receive_event(event, %{phase: phase} = state)
        when phase in [:ready, :speaking, :cancelling] and
-              event in ["sentence_start", "sentence_end"], do: {:ok, state}
+              event in ["sentence_start", "sentence_end"],
+       do: {:ok, state}
 
   defp receive_event({:chunk, _, _, _}, %{phase: :cancelling} = state), do: {:ok, state}
   defp receive_event({:chunk, _, _}, %{phase: :cancelling} = state), do: {:ok, state}
