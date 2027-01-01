@@ -81,6 +81,10 @@
   when its readiness confirmation takes longer than one second. The original
   startup deadline still applies. After a keypad transfer, staff see the
   call become active only once caller input opens.
+- Fish Audio S2.1-Pro keeps the same speech connection between phrases.
+  When the caller interrupts, the agent discards the remaining audio and
+  waits for completion before starting another phrase. If completion takes
+  longer than five seconds, the speech session ends.
 - MiniMax speech now uses one connection throughout the call. After a
   caller interrupts, the agent waits for MiniMax to confirm cancellation
   and finish the earlier request before speaking again.

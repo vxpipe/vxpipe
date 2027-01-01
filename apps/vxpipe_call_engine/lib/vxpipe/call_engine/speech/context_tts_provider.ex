@@ -13,11 +13,11 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSProvider do
             }
   @callback new_context_id() :: {:ok, String.t()} | {:error, atom()}
   @callback open_utterance(struct(), String.t(), String.t()) :: [
-              String.t() | {:generate | :append, String.t(), String.t()}
+              binary() | {:generate | :append, String.t(), binary()}
             ]
   @callback cancel_utterance(struct(), String.t()) ::
               String.t() | {:cancel, String.t(), String.t()} | nil | :replace_socket
-  @callback close_utterance(struct(), String.t()) :: String.t()
+  @callback close_utterance(struct(), String.t()) :: binary() | {:finish, String.t(), binary()}
   @callback close_socket(struct()) :: String.t() | nil
   @callback keepalive_payload(struct(), String.t()) :: String.t() | nil
   @callback decode_frame(binary()) ::
@@ -35,8 +35,13 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSProvider do
               | {:error, atom()}
   @callback configure_socket(struct()) :: binary()
   @callback receive_timeout() :: pos_integer()
+  @callback finish_text_after() :: pos_integer()
   @callback credit_bytes(pos_integer()) :: pos_integer()
-  @optional_callbacks credit_bytes: 1, decode_frame: 1, configure_socket: 1, receive_timeout: 0
+  @optional_callbacks finish_text_after: 0,
+                      credit_bytes: 1,
+                      decode_frame: 1,
+                      configure_socket: 1,
+                      receive_timeout: 0
   @callback validate_audio(binary()) :: {:audio, binary()} | {:error, atom()}
 
   alias Vxpipe.CallEngine.Speech.{ContextTTSSocket, NativeBinding, Offering}
