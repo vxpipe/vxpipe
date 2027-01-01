@@ -296,7 +296,7 @@ defmodule Vxpipe.Calls.FlowVoiceSummaries do
   end
 
   defp default_resolver(authority, tenant, scope, id, options),
-    do: Vxpipe.Calls.VoiceCatalog.request(authority, tenant, scope, {:get, id}, %{}, options)
+    do: Vxpipe.Calls.VoiceCatalog.saved_voice(authority, tenant, scope, id, options)
 
   defp voice_field(selection, capability, key, participant) do
     with provider when is_binary(provider) <- value(selection, "provider"),

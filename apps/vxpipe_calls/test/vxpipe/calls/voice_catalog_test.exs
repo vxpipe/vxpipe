@@ -1,5 +1,5 @@
 defmodule Vxpipe.Calls.VoiceCatalogTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias Vxpipe.Calls.{
     InstallationOperator,
@@ -19,6 +19,17 @@ defmodule Vxpipe.Calls.VoiceCatalogTest do
     capability: "text_to_speech",
     credential_name: "speech"
   }
+
+  setup do
+    Vxpipe.Identity.TestMorseDiagnostics.enable()
+  end
+
+  test "malformed discovery scopes cannot fetch credentials" do
+    assert {:error, :invalid_voice_scope} =
+             VoiceCatalog.request(actor(), @tenant, %{}, :list, %{}, options(:crash))
+
+    refute_received {:resolved, _, _, _}
+  end
 
   test "tone-only and hidden local models cannot request a voice or tenant credential" do
     for {kind, model} <- [{"text_to_speech", "morse"}, {"speech_to_speech", "morse-duplex"}] do

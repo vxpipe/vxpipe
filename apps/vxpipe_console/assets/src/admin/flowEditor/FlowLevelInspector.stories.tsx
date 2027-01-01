@@ -1,3 +1,5 @@
+import { connectedSpeech, savedDiagnosticDefaults } from "./speechProviderFixtures";
+import type { ModelCatalog } from "../modelCatalog";
 import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
 import { emptyStoryPhoneNumbers, occupiedStoryPhoneNumbers, storyPhoneNumbers, storyTelnyx, storyTwilio } from "./phone-number-fixtures";
 import type { PhoneNumberLoader } from "./inspectorTypes";
@@ -34,12 +36,12 @@ outgoing.source.outgoing_call = { callee: "caller", handled_by: "intake", ring_t
 outgoing.source.participants.caller = { type: "human", name: "Callee", connection: { service: "telnyx", mode: "dial" } };
 outgoing.source.participants.__entry__ = { type: "entry", opening: { type: "file_url", url: "https://example.test/welcome.wav" } };
 
-type Props = { theme: "dark" | "light"; initial?: SourceDocument; initialTab?: CallSettingsTab; noPhoneServices?: boolean; phoneNumbers?: PhoneNumberLoader };
-function CallSettingsStory({ theme, initial = editorFixture, initialTab = "connection", noPhoneServices = false, phoneNumbers = storyPhoneNumbers }: Props) {
+type Props = { catalog?: ModelCatalog; theme: "dark" | "light"; initial?: SourceDocument; initialTab?: CallSettingsTab; noPhoneServices?: boolean; phoneNumbers?: PhoneNumberLoader };
+function CallSettingsStory({ catalog = modelCatalogFixture, theme, initial = editorFixture, initialTab = "connection", noPhoneServices = false, phoneNumbers = storyPhoneNumbers }: Props) {
   const [document, onChange] = useState(initial);
   const [tab, onTabChange] = useState(initialTab);
   return <EditorTheme theme={theme}><main className="min-h-screen bg-muted p-0 sm:p-6"><div className="mx-auto h-dvh min-h-[32rem] w-full max-w-[34rem] overflow-hidden border border-border sm:h-[calc(100dvh-3rem)] sm:rounded-md">
-    <FlowLevelInspector document={document} onChange={onChange} issues={validateSource(document.source)} catalog={modelCatalogFixture}
+    <FlowLevelInspector document={document} onChange={onChange} issues={validateSource(document.source)} catalog={catalog}
       lookups={{ phoneNumbers, telephonyServices: noPhoneServices ? [] : initial.source.outgoing_call ? [storyTelnyx, storyTwilio] : [storyTelnyx] }}
       tab={tab} onTabChange={onTabChange} />
   </div></main></EditorTheme>;
@@ -185,3 +187,12 @@ entryMenu.source.participants.__entry__ = {
 entryMenu.source.media_policy = { record_audio: true };
 export const EntryKeypadMenu: Story = { args: { initial: entryMenu, initialTab: "connection" } };
 export const RecordDuringEntry: Story = { args: { initial: entryMenu, initialTab: "media" } };
+
+const savedDiagnostic = { ...incoming, source: { ...incoming.source, defaults: savedDiagnosticDefaults } };
+export const SavedDiagnosticOpening: Story = {
+  args: { theme: "light", initialTab: "connection", initial: savedDiagnostic, catalog: connectedSpeech },
+  play: async ({ canvasElement }) => {
+    const fields = await within(canvasElement).findAllByRole("combobox", { name: "Provider" });
+    await expect(fields.filter(field => field.textContent === "MorseCode Local (saved)")).toHaveLength(1);
+  },
+};

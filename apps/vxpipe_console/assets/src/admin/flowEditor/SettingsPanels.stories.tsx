@@ -12,7 +12,8 @@ import { WaitSoundsPanel } from "./wait-sounds-panel";
 import { AdvancedPanel } from "./advanced-panel";
 import { DefaultsPanel } from "./defaults-panel";
 import { modelCatalogFixture } from "../modelCatalogFixtures";
-import { recommendedSelection } from "./seed";
+import { newFlow, recommendedSelection } from "./seed";
+import { connectedSpeech, diagnosticSpeech } from "./speechProviderFixtures";
 import type { ModelCatalog } from "../modelCatalog";
 import { editorStoryFixture as editorFixture, fishSpeechFixture, googleFlashLite } from "./editorFixtures";
 import { validateSource } from "./validation";
@@ -207,5 +208,36 @@ export const Voxtral31: Story = {
   play: async ({ canvasElement }) => {
     const field = within(await within(canvasElement).findByRole("region", { name: "Speech to text" }));
     await expect(field.getByRole("combobox", { name: "Model" })).toHaveTextContent("Voxtral Mini 3.1");
+  },
+};
+
+const noSpeech: ModelCatalog = { llm: connectedSpeech.llm, speech_to_text: {}, text_to_speech: {}, speech_to_speech: {} };
+function newCallSettings(catalog: ModelCatalog) {
+  return { panel: "defaults", theme: "light", catalog, initial: newFlow(catalog, { direction: "incoming" }) } as const;
+}
+export const DiagnosticsOff: Story = {
+  args: newCallSettings(connectedSpeech),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const tts = within(await canvas.findByRole("region", { name: "Text-to-Speech (TTS)" }));
+    const stt = within(canvas.getByRole("region", { name: "Speech to text" }));
+    await expect(tts.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Rime");
+    await expect(stt.getByRole("combobox", { name: "Provider" })).toHaveTextContent("Soniox");
+  },
+};
+export const DiagnosticsOn: Story = {
+  args: newCallSettings(diagnosticSpeech),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    for (const name of ["Speech to text", "Text-to-Speech (TTS)"]) {
+      const field = within(await canvas.findByRole("region", { name }));
+      await expect(field.getByRole("combobox", { name: "Provider" })).toHaveTextContent("MorseCode Local");
+    }
+  },
+};
+export const NoSpeechProviders: Story = {
+  args: newCallSettings(noSpeech),
+  play: async ({ canvasElement }) => {
+    await expect(await within(canvasElement).findAllByText(/Connect one in Integrations/)).toHaveLength(3);
   },
 };

@@ -8,14 +8,25 @@ defmodule Vxpipe.Calls.VoiceCatalog do
     FlowCredentials,
     EffectiveServiceBindings,
     Principal,
+    ProviderVisibility,
     UserAuthorization
   }
 
   alias Vxpipe.Identity.Principal, as: UserPrincipal
 
   def request(authority, tenant, scope, operation, query, options \\ []) do
+    fetch(authority, tenant, scope, {:discovery, operation}, query, options)
+  end
+
+  # Existing revisions can still resolve the display name for their exact voice.
+  def saved_voice(authority, tenant, scope, id, options) do
+    fetch(authority, tenant, scope, {:saved, {:get, id}}, %{}, options)
+  end
+
+  defp fetch(authority, tenant, scope, {source, operation}, query, options) do
     with :ok <- FlowAuthorization.authorize(authority, :read, tenant),
          :ok <- Catalog.validate(scope, operation),
+         :ok <- visible(source, scope.provider),
          {:ok, payload} <- credential(authority, tenant, scope, options) do
       dispatch(tenant, scope, operation, query, payload, options)
     end
@@ -24,6 +35,9 @@ defmodule Vxpipe.Calls.VoiceCatalog do
   catch
     _, _ -> {:error, :voice_catalog_unavailable}
   end
+
+  defp visible(:saved, _provider), do: :ok
+  defp visible(:discovery, provider), do: ProviderVisibility.discover(provider)
 
   defp credential(authority, tenant, scope, options) do
     if ModelCatalog.credential_required?(scope.provider, scope.capability, scope.model) do

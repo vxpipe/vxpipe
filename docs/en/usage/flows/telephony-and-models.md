@@ -449,13 +449,16 @@ Each utterance requests raw mono PCM at 24 kHz on a fresh streaming connection.
 
 ### MorseCode API
 
+Both **MorseCode Local** and **MorseCode API** are diagnostic providers. An
+operator must [enable MorseCode](../operations.md#morsecode-api-provider)
+before either appears in a new flow. Local runs without credentials.
+
 Connect **MorseCode API** under **Integrations → AI models** with a **Base URL**.
 For the hosted service enter `https://morsecode.vxpipe.com/`. A self-hosted
 server must first be trusted by the operator through `MORSE_CODE_API_BASE_URL`;
 enter that same origin as the connection's Base URL. The connection test checks
 reachability at the chosen origin with no API key. Existing compatibility-key
-connections keep working without changes. The provider is hidden until an
-operator [enables it](../operations.md#morsecode-api-provider).
+connections keep working without changes.
 
 Select `morse_stt_v1` for recognition and `morse_v1` with the Morse voice for
 synthesis. The service exchanges Morse tones, not human speech.

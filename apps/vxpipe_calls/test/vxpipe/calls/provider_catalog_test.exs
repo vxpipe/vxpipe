@@ -1,10 +1,14 @@
 defmodule Vxpipe.Calls.ProviderCatalogTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
   alias Vxpipe.Calls.{InstallationOperator, Principal, TestOperatorCredentialRepository}
   alias Vxpipe.Identity.Principal, as: UserPrincipal
 
   @tenant "AAAAAAAAAAAAAAAA"
   @other "BBBBBBBBBBBBBBBB"
+
+  setup do
+    Vxpipe.Identity.TestMorseDiagnostics.enable()
+  end
 
   test "lists usable tenant and inherited bindings without returning credential metadata" do
     bindings = [

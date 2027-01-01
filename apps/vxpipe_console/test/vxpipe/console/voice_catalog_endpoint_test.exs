@@ -30,6 +30,10 @@ defmodule Vxpipe.Console.VoiceCatalogEndpointTest do
     :ok
   end
 
+  setup do
+    Vxpipe.Identity.TestMorseDiagnostics.enable()
+  end
+
   test "authenticated descriptors, paged list and direct lookup share the scoped contract" do
     auth =
       post(build_conn(), "https://localhost/auth/api/login", %{

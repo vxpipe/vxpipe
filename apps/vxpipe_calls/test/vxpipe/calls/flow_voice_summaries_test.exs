@@ -264,6 +264,36 @@ defmodule Vxpipe.Calls.FlowVoiceSummariesTest do
     assert %{"id" => "morse", "name" => "Stored"} = summaries[entry]
   end
 
+  test "hidden diagnostic voices still resolve for a stored revision", %{
+    tenant: tenant,
+    options: options
+  } do
+    assert {:ok, draft} = Flows.save(tenant.key, voice_source(%{}), options)
+
+    scope =
+      Map.put(
+        Map.take(@tts, [:provider, :model, :credential_name]),
+        :capability,
+        "text_to_speech"
+      )
+
+    assert {:error, :unsupported_provider} =
+             Vxpipe.Calls.voice_catalog(
+               author(tenant.key),
+               tenant.key,
+               scope,
+               {:get, "morse"},
+               %{},
+               options
+             )
+
+    assert {:ok, %{summaries: summaries}} =
+             FlowVoiceSummaries.list(author(tenant.key), tenant.key, draft.flow_id, 1, options)
+
+    key = FlowVoiceSummaries.field_key("assistant", "text_to_speech")
+    assert %{"id" => "morse", "name" => "Morse 700 Hz"} = Map.fetch!(summaries, key)
+  end
+
   test "a miss resolves through the voice path and upserts", %{tenant: tenant, options: options} do
     {:ok, draft} = Flows.save(tenant.key, voice_source(%{}), options)
     key = FlowVoiceSummaries.field_key("assistant", "text_to_speech")

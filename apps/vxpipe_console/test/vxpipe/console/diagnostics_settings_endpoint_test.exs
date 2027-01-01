@@ -131,6 +131,7 @@ defmodule Vxpipe.Console.DiagnosticsSettingsEndpointTest do
       |> get("https://localhost/api/platform/services")
       |> json_response(200)
 
+    assert directory["provider_capabilities"]["morse_code"] == ["sts", "stt", "tts"]
     assert "stt" in directory["provider_capabilities"]["morse_code_api"]
     assert directory["model_catalog"]["text_to_speech"]["morse_code_api"]
 
@@ -196,6 +197,96 @@ defmodule Vxpipe.Console.DiagnosticsSettingsEndpointTest do
            |> recycle()
            |> get("https://localhost/api/installation/diagnostics")
            |> json_response(503) == %{"error" => %{"code" => "unavailable"}}
+  end
+
+  test "the MorseCode opt-in controls new speech choices independently of Silero" do
+    {session, _} = setup_superadmin()
+    mount = @endpoint.config(:gateway_mount)
+    calls = Application.fetch_env!(:vxpipe_calls, Vxpipe.Calls)
+    tenant = "AAAAAAAAAAAAAAAA"
+
+    repository =
+      {Vxpipe.Console.Test.OperatorCredentialRepository,
+       {self(), {:ok, %{tenant: %{key: tenant, name: "Example"}, bindings: []}}}}
+
+    on_exit(fn ->
+      Phoenix.Config.put(@endpoint, :gateway_mount, mount)
+      Application.put_env(:vxpipe_calls, Vxpipe.Calls, calls)
+    end)
+
+    Phoenix.Config.put(
+      @endpoint,
+      :gateway_mount,
+      put_in(mount, [:endpoint, :router, :flow_authoring, :enabled], true)
+    )
+
+    Application.put_env(
+      :vxpipe_calls,
+      Vxpipe.Calls,
+      Keyword.put(calls, :provider_credential_repository, repository)
+    )
+
+    path = "https://localhost/api/installation/diagnostics"
+    base = "https://localhost/api/tenants/#{tenant}/providers"
+
+    assert %{"morse_provider_enabled" => false} =
+             session |> recycle() |> get(path) |> json_response(200)
+
+    assert_morse_hidden(session, base)
+
+    assert %{"enabled" => false, "morse_provider_enabled" => true} =
+             session
+             |> recycle()
+             |> patch(path, %{enabled: false, morse_provider_enabled: true, revision: 0})
+             |> json_response(200)
+
+    for kind <- ~w(speech_to_text text_to_speech speech_to_speech) do
+      %{"providers" => providers} =
+        session |> recycle() |> get(base <> "?capability=" <> kind) |> json_response(200)
+
+      assert %{"credential_required" => false, "credential_available" => true} =
+               Enum.find(providers, &(&1["id"] == "morse_code"))
+
+      if kind != "speech_to_speech" do
+        assert %{"credential_required" => true, "credential_available" => false} =
+                 Enum.find(providers, &(&1["id"] == "morse_code_api"))
+      end
+
+      assert %{"models" => [%{"id" => "morse"}]} =
+               session
+               |> recycle()
+               |> get(base <> "/morse_code/models?capability=" <> kind)
+               |> json_response(200)
+    end
+
+    assert %{"enabled" => true, "morse_provider_enabled" => false} =
+             session
+             |> recycle()
+             |> patch(path, %{enabled: true, morse_provider_enabled: false, revision: 1})
+             |> json_response(200)
+
+    assert_morse_hidden(session, base)
+  end
+
+  defp assert_morse_hidden(session, base) do
+    for kind <- ~w(speech_to_text text_to_speech speech_to_speech) do
+      %{"providers" => providers} =
+        session |> recycle() |> get(base <> "?capability=" <> kind) |> json_response(200)
+
+      refute Enum.any?(providers, &(&1["id"] in ~w(morse_code morse_code_api)))
+      assert Enum.any?(providers, &(&1["id"] == "google"))
+    end
+
+    admin = String.replace(base, "/api/", "/admin/api/")
+
+    for url <- [
+          base <> "/morse_code/models?capability=text_to_speech",
+          base <> "/morse_code_api/models?capability=text_to_speech",
+          admin <> "/morse_code_api/voices/descriptor?capability=text_to_speech&model=morse_v1"
+        ] do
+      assert %{"error" => %{"code" => "provider_not_found"}} =
+               session |> recycle() |> get(url) |> json_response(404)
+    end
   end
 
   defp setup_superadmin do

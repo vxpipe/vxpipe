@@ -1,5 +1,5 @@
 defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   import Plug.Conn
   import Plug.Test
@@ -265,7 +265,27 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
     refute_received {:list_specs, _, _, _}
   end
 
+  test "hidden diagnostic models and voices stay out of MCP discovery", ctx do
+    session = initialize(ctx.endpoint)
+
+    for {name, args} <- [
+          {"list_provider_models", %{provider: "morse_code"}},
+          {"list_provider_models", %{provider: "morse_code_api"}},
+          {"list_flow_voices",
+           %{provider: "morse_code_api", model: "morse_v1", credential_name: "speech"}}
+        ] do
+      params = Map.merge(args, %{tenant_key: ctx.tenant.key, capability: "text_to_speech"})
+      response = invoke(ctx.endpoint, session, System.unique_integer([:positive]), name, params)
+
+      assert %{
+               "isError" => true,
+               "structuredContent" => %{"error" => %{"code" => "provider_not_found"}}
+             } = result(response)
+    end
+  end
+
   test "an author saves and edits a draft using discovered tool and model identifiers", ctx do
+    Vxpipe.Identity.TestMorseDiagnostics.enable()
     session = initialize(ctx.endpoint)
 
     call = fn name, args ->
@@ -408,6 +428,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
   end
 
   test "a named speech account resolves a voice for a new flow and handles an unknown ID", ctx do
+    Vxpipe.Identity.TestMorseDiagnostics.enable()
     session = initialize(ctx.endpoint)
 
     args = %{
@@ -740,7 +761,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
     models =
       invoke(ctx.endpoint, session, 4, "list_provider_models", %{
         tenant_key: ctx.tenant.key,
-        provider: "morse_code",
+        provider: "deepgram",
         capability: "text_to_speech"
       })
       |> result()
@@ -751,7 +772,7 @@ defmodule Vxpipe.Gateway.MCP.FlowToolsTest do
     out_of_range =
       invoke(ctx.endpoint, session, 5, "list_provider_models", %{
         tenant_key: ctx.tenant.key,
-        provider: "morse_code",
+        provider: "deepgram",
         capability: "text_to_speech",
         page: 99
       })

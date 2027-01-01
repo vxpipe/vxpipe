@@ -51,6 +51,74 @@ test("JSON preloads a new agent speech descriptor while allowing an incomplete d
   expect(client.models).toHaveBeenCalledWith("fish_audio", "speech_to_speech");
 });
 
+function hiddenMorseClient() {
+  const client = mockClient();
+  client.providers.mockResolvedValue([]);
+  client.models.mockRejectedValue(new Error("Model catalog access is unavailable"));
+  return client;
+}
+
+test("flow JSON allows a rename with hidden local Morse speech", async () => {
+  const client = hiddenMorseClient();
+  const onChange = vi.fn();
+  const next = { ...editorFixture.source, name: "Renamed" };
+  render(<ModelCatalogClientContext value={client as unknown as ModelCatalogClient}>
+    <SourceView open onOpenChange={vi.fn()} source={editorFixture.source} catalog={{}} onChange={onChange} onFeedback={vi.fn()} />
+  </ModelCatalogClientContext>);
+  fireEvent.change(screen.getByRole("textbox", { name: "Flow JSON" }), { target: { value: JSON.stringify(next) } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply JSON" }));
+  await waitFor(() => expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ source: next })));
+  expect(client.models).not.toHaveBeenCalled();
+});
+
+test("agent JSON preserves a hidden hosted Morse voice when editing a prompt", async () => {
+  const client = hiddenMorseClient();
+  const document = structuredClone(editorFixture);
+  const agent = document.source.participants.intake!;
+  agent.capabilities = { text_to_speech: { provider: "morse_code_api", model: "morse_v1", options: { voice: "morse" } } };
+  const onChange = vi.fn();
+  render(<ModelCatalogClientContext value={client as unknown as ModelCatalogClient}>
+    <ParticipantSource document={document} onChange={onChange} participantKey="intake" catalog={{}} heading="Agent" focusRequest={undefined}>{"child"}</ParticipantSource>
+  </ModelCatalogClientContext>);
+  fireEvent.click(screen.getByRole("button", { name: "Agent JSON" }));
+  if (agent.type !== "agent") throw new Error("Missing intake agent");
+  const next = { ...agent, prompt: agent.prompt + " Use the new booking system." };
+  fireEvent.change(screen.getByRole("textbox", { name: "Agent JSON" }), { target: { value: JSON.stringify(next) } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply JSON" }));
+  await waitFor(() => expect(onChange).toHaveBeenCalledOnce());
+  expect(onChange.mock.calls[0]![0].source.participants.intake).toEqual(next);
+  expect(client.models).not.toHaveBeenCalled();
+});
+
+test("a new override cannot borrow a hidden default's provider to bypass voice validation", async () => {
+  const client = hiddenMorseClient();
+  const onChange = vi.fn();
+  const next = structuredClone(editorFixture.source);
+  next.participants.intake!.capabilities = { text_to_speech: next.defaults!.capabilities!.text_to_speech! };
+  render(<ModelCatalogClientContext value={client as unknown as ModelCatalogClient}>
+    <SourceView open onOpenChange={vi.fn()} source={editorFixture.source} catalog={{}} onChange={onChange} onFeedback={vi.fn()} />
+  </ModelCatalogClientContext>);
+  fireEvent.change(screen.getByRole("textbox", { name: "Flow JSON" }), { target: { value: JSON.stringify(next) } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply JSON" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Model catalog access is unavailable"));
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+test("a disconnected commercial voice still needs validation on a rename", async () => {
+  const client = mockClient();
+  client.providers.mockResolvedValue([]);
+  const source = structuredClone(editorFixture.source);
+  source.defaults!.capabilities!.text_to_speech = { provider: "elevenlabs", model: "eleven_flash_v2_5" };
+  const onChange = vi.fn();
+  render(<ModelCatalogClientContext value={client as unknown as ModelCatalogClient}>
+    <SourceView open onOpenChange={vi.fn()} source={source} catalog={{}} onChange={onChange} onFeedback={vi.fn()} />
+  </ModelCatalogClientContext>);
+  fireEvent.change(screen.getByRole("textbox", { name: "Flow JSON" }), { target: { value: JSON.stringify({ ...source, name: "Renamed" }) } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply JSON" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/options\.voice|Choose a voice/i));
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 test("flow JSON dialog fetches a previously unloaded TTS model and blocks missing voice", async () => {
   const client = mockClient() as unknown as ModelCatalogClient;
   let current: SourceDocument = structuredClone(editorFixture);

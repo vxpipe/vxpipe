@@ -157,10 +157,19 @@ or deployment changes.
 
 ## MorseCode API provider
 
-To make MorseCode API available in onboarding and integrations, open
-**Installation → Diagnostics**, check **Enable MorseCode provider**, and select
-**Save changes**. New installations keep this option off. To connect the hosted
-service, enter `https://morsecode.vxpipe.com/` in the **Base URL** field.
+Open **Installation → Diagnostics**, check **Enable MorseCode provider**, and
+select **Save changes**. This option starts off and works independently of
+**Benchmark using Silero VAD**. Reopen the flow editor to refresh the list.
+
+- **MorseCode Local** runs without a connection or credentials.
+- **MorseCode API** also needs a connection under **Integrations → AI models**.
+  For the hosted service, enter `https://morsecode.vxpipe.com/` as the **Base URL**.
+
+Turning the option off hides both providers from new choices and automatic
+selection. Saved flows keep their models and voices. The editor marks a hidden
+selection as **(saved)** until you replace it or enable the provider again.
+If there are no available providers, connect one in **Integrations** and reopen
+the flow.
 
 ## MCP catalog maintenance
 

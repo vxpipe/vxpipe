@@ -1,3 +1,5 @@
+import { connectedSpeech, savedDiagnosticDefaults } from "./speechProviderFixtures";
+import type { ModelCatalog } from "../modelCatalog";
 import { modelCatalogFixture } from "../modelCatalogFixtures";
 import { recommendedSelection } from "./seed";
 import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
@@ -12,14 +14,14 @@ import { editorStoryFixture as editorFixture, googleFlashLite } from "./editorFi
 import type { SourceDocument } from "./types";
 import "../admin.css";
 
-type Props = { ringMs?: number; theme: "light" | "dark"; initial: SourceDocument; initialTab?: HumanInspectorTab };
-function HumanInspectorStory({ ringMs, theme, initial, initialTab = "connection" }: Props) {
+type Props = { catalog?: ModelCatalog; ringMs?: number; theme: "light" | "dark"; initial: SourceDocument; initialTab?: HumanInspectorTab };
+function HumanInspectorStory({ catalog = modelCatalogFixture, ringMs, theme, initial, initialTab = "connection" }: Props) {
   const fixture = structuredClone(initial);
   const target = fixture.source.participants.specialist;
   if (ringMs !== undefined && target?.type === "human") target.connection.ring_timeout_ms = ringMs;
   const props = useInspectorFixture(fixture, "specialist", initialTab);
   return <EditorTheme theme={theme}><main className="min-h-screen bg-muted p-0 sm:p-6"><div className="mx-auto h-dvh min-h-[32rem] w-full max-w-[34rem] overflow-hidden border border-border bg-background sm:h-[calc(100dvh-3rem)] sm:rounded-md">
-    <Inspector {...props} lookups={{ phoneNumbers: storyPhoneNumbers, telephonyServices: [storyTelnyx, { key: "twilio", name: "Twilio", provider: "twilio" }], credentialNames: { deepgram: ["production"] }, mcpIntegrations: [] }} />
+    <Inspector {...props} catalog={catalog} lookups={{ phoneNumbers: storyPhoneNumbers, telephonyServices: [storyTelnyx, { key: "twilio", name: "Twilio", provider: "twilio" }], credentialNames: { deepgram: ["production"] }, mcpIntegrations: [] }} />
   </div></main></EditorTheme>;
 }
 const phone = structuredClone(editorFixture);
@@ -127,5 +129,14 @@ export const InvalidRingTime: Story = {
   args: { initial: librarian, ringMs: 65000, theme: "light" },
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).findByText(/whole number/)).resolves.toBeVisible();
+  },
+};
+
+const savedDiagnostic = { ...phone, source: { ...phone.source, defaults: savedDiagnosticDefaults } };
+export const SavedDiagnosticBriefing: Story = {
+  args: { theme: "light", initialTab: "voice", initial: savedDiagnostic, catalog: connectedSpeech },
+  play: async ({ canvasElement }) => {
+    const fields = await within(canvasElement).findAllByRole("combobox", { name: "Provider" });
+    await expect(fields.filter(field => field.textContent === "MorseCode Local (saved)")).toHaveLength(2);
   },
 };
