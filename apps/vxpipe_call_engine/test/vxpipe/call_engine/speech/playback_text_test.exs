@@ -77,6 +77,147 @@ defmodule Vxpipe.CallEngine.Speech.PlaybackTextTest do
     end
   end
 
+  test "a provider receipt cuts the active part only and keeps confirmed speech on unknown playback" do
+    alias Vxpipe.CallEngine.Capability.TextToSpeech.Interruption
+    ref = make_ref()
+    request = %{text: "Hello. Quick brown"}
+
+    current = %{
+      handle: %{ref: ref},
+      request: request,
+      prefix_bytes: 7,
+      utterance: %{text: "Quick brown"},
+      timing: PlaybackText.add(nil, {:receipt, "Quick", "brown"}),
+      receipt_pending?: false
+    }
+
+    cancellation = %{
+      interrupted: [{request, 120}],
+      played_ms: 20,
+      playback_known?: true,
+      discarded?: false
+    }
+
+    assert [{^request, 120, {:cut, "Hello. Quick", :receipt}}] =
+             Interruption.segments(current, cancellation)
+
+    assert [{^request, 120, {:cut, "Hello.", :playback}}] =
+             Interruption.segments(current, %{cancellation | playback_known?: false})
+
+    current = %{current | receipt_pending?: true}
+
+    assert [{^request, 120, {:pending, ^ref, {:cut, "Hello.", :playback}}}] =
+             Interruption.segments(current, cancellation)
+
+    Interruption.terminal(%{current: current, cancellation: cancellation, owner: self()})
+    assert_received {:vxpipe_tts_receipt, _, ^ref, {:cut, "Hello. Quick", :receipt}}
+  end
+
+  test "an untimed part boundary does not confirm half a word or erase a complete CJK grapheme" do
+    alias Vxpipe.CallEngine.Capability.TextToSpeech.Interruption
+
+    for {prefix, next, expected} <- [{"Hello. unfin", "ished", "Hello."}, {"世界", "你好", "世界"}] do
+      request = %{text: prefix <> next}
+
+      current = %{
+        request: request,
+        prefix_bytes: byte_size(prefix),
+        utterance: %{text: next},
+        timing: nil,
+        receipt_pending?: false
+      }
+
+      cancellation = %{interrupted: [{request, 120}], played_ms: 0, playback_known?: true}
+
+      assert [{^request, 120, {:cut, ^expected, :playback}}] =
+               Interruption.segments(current, cancellation)
+    end
+  end
+
+  test "a boundary before a connector keeps contractions and hyphenated words whole" do
+    assert PlaybackText.confirmed_prefix("Yes, don", "’t wait") == "Yes,"
+    assert PlaybackText.confirmed_prefix("I said part", "-time") == "I said"
+    assert PlaybackText.confirmed_prefix("I said part", "- ") == "I said part"
+    assert PlaybackText.confirmed_prefix("Hello á", "b") == "Hello"
+  end
+
+  test "cutting a partial word never slices a joiner or its grapheme" do
+    for {prefix, next} <- [{"OK a\u200D", "b"}, {"OK می\u200C", "روم"}] do
+      confirmed = PlaybackText.confirmed_prefix(prefix, next)
+      assert String.valid?(confirmed)
+      assert confirmed == "OK"
+    end
+  end
+
+  test "an active part cannot confirm a word ending in the unsent part" do
+    alias Vxpipe.CallEngine.Capability.TextToSpeech.Interruption
+    request = %{text: "Hello. unfinished"}
+    active = "Hello. unfin"
+
+    current = %{
+      request: request,
+      prefix_bytes: 0,
+      utterance: %{text: active},
+      receipt_pending?: false,
+      timing: PlaybackText.add(nil, {:receipt, active, ""})
+    }
+
+    cancellation = %{interrupted: [{request, 120}], played_ms: 120, playback_known?: true}
+
+    assert [{^request, 120, {:cut, "Hello.", :receipt}}] =
+             Interruption.segments(current, cancellation)
+  end
+
+  test "a late empty receipt does not turn an unfinished word into a confirmed prefix" do
+    alias Vxpipe.CallEngine.Capability.TextToSpeech.Interruption
+    ref = make_ref()
+    request = %{text: "Hello. unfinished"}
+
+    current = %{
+      handle: %{ref: ref},
+      request: request,
+      prefix_bytes: 12,
+      utterance: %{text: "ished"},
+      receipt_pending?: true,
+      timing: PlaybackText.add(nil, {:receipt, "", "ished"})
+    }
+
+    cancellation = %{played_ms: 0, discarded?: false}
+    Interruption.terminal(%{current: current, cancellation: cancellation, owner: self()})
+    assert_received {:vxpipe_tts_receipt, _, ^ref, {:cut, "Hello.", :playback}}
+  end
+
+  test "failure after accepted cancellation settles a pending prefix before retiring the renderer" do
+    alias Vxpipe.CallEngine.Capability.TextToSpeech
+    ref = make_ref()
+    session = make_ref()
+
+    current = %{
+      handle: %{ref: ref},
+      request: %{text: "Hello. Quick"},
+      prefix_bytes: 7,
+      utterance: %{text: "Quick"},
+      receipt_pending?: true,
+      timing: nil,
+      usage: nil
+    }
+
+    state = %{
+      owner: self(),
+      provider: Vxpipe.Providers.Deepgram.TTSSession,
+      session: session,
+      current: current,
+      cancellation: %{accepted?: true, discarded?: false, played_ms: 0}
+    }
+
+    assert {:stop, :provider_failed, _} =
+             TextToSpeech.handle_info({:vxpipe_speech_closed, session, :closed}, state)
+
+    assert_received {:vxpipe_tts_receipt, _, ^ref, {:cut, "Hello.", :playback}}
+    assert_received {:vxpipe_tts_unavailable, _, :provider_failed}
+    refute_received {:vxpipe_tts_partial, _, _, _}
+  end
+
   test "a retired sink turn cannot confirm silence" do
     alias Vxpipe.CallEngine.Capability.TextToSpeech.Interruption
     timing = PlaybackText.add(nil, {:word, @words})

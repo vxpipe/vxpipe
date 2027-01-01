@@ -40,6 +40,19 @@ When the first sentence is approved while the next is still being written,
 submit it immediately. Preserve any checks that need the full reply.
 Appending text to an active generation is optional.
 
+For dynamic replies, expose the model’s text limit through `validate_text/1`
+when it is stricter than the session limit of 4,096 UTF-8 bytes. The engine
+validates each part before it submits the first. It prefers spaces and
+punctuation, keeps graphemes intact and requires the parts to reconstruct
+the approved text exactly. A single grapheme that exceeds a limit rejects
+the sentence before playback.
+
+Keep one output ID and queue slot per sentence. Submit the next part on the
+same session after the sink confirms playback of the previous part. Verify
+usage for each submission. Interrupt during a later part and check that
+history keeps the confirmed prefix, excludes unsent text and counts the
+active part’s timing from its own start. Measure the gap between parts.
+
 Verify cold, warm and post-idle calls, including a second reply after an
 interruption. Measure caller turn end to first played audio, approved text
 to first playable audio, gaps between phrases, time to silence and time to

@@ -48,9 +48,12 @@ policy. A later receipt can update the same conversation row.
 
 Vxpipe prefers a provider's spoken and remaining text, then word timings,
 character timings and finally estimated word timings. Timings can be approximate.
-If the model sends no usable alignment or playback cannot be confirmed,
-Vxpipe leaves the transcript unchanged. The displayed words alone cannot
-prove that a caller heard them.
+When Vxpipe splits a long sentence into several requests, a completed part
+can confirm the first words even if the model supplies no timing for the
+next part. A later receipt can extend that text in the same row.
+
+If Vxpipe cannot confirm any words or a cutoff, **Conversation** keeps
+the original generated message. It can include words the caller never heard.
 
 ## Audio quality
 

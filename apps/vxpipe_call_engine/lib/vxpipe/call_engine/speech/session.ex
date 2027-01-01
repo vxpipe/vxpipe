@@ -22,6 +22,10 @@ defmodule Vxpipe.CallEngine.Speech.Session do
 
   @timeout 5_000
   @maximum_audio_bytes 131_072
+  @maximum_text_bytes 4_096
+
+  @doc false
+  def maximum_text_bytes, do: @maximum_text_bytes
 
   def start(%Scope{} = scope, options) do
     budget = Keyword.get(options, :start_timeout, @timeout)
@@ -163,7 +167,8 @@ defmodule Vxpipe.CallEngine.Speech.Session do
   Actual submission arrives as `input_submitted`; clean provider rejection is a
   correlated `failed` event. Synchronous errors mean engine admission failed.
   """
-  def speak(allocation, text) when is_binary(text) and byte_size(text) in 1..4_096 do
+  def speak(allocation, text)
+      when is_binary(text) and byte_size(text) in 1..@maximum_text_bytes do
     command = command(allocation)
     reference = make_ref()
 

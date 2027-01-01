@@ -35,6 +35,12 @@ defmodule Vxpipe.Providers.Rime.TTSSession do
 
   defdelegate offerings(), to: TTS
 
+  def validate_text(text) do
+    if Vxpipe.CallEngine.Speech.Models.Coda.valid_text?(text),
+      do: :ok,
+      else: {:error, :invalid_text}
+  end
+
   @impl true
   def stream do
     %{

@@ -173,6 +173,30 @@ defmodule Vxpipe.CallEngine.Speech.PlaybackText do
     end
   end
 
+  @word_tail Regex.compile!("^['’-]?#{@letter}", "u")
+  @word_cluster Regex.compile!("^(?:#{@letter}|\\p{M}|['’-])", "u")
+
+  @doc "Keep only whole words when a hard request boundary falls inside a spaced word."
+  def confirmed_prefix(prefix, rest) do
+    # Count whole graphemes back from the split. Reversing a grapheme keeps
+    # joiners in their original order, so a regex byte offset is unsafe here.
+    if Regex.match?(@word_tail, rest) do
+      size =
+        prefix
+        |> String.graphemes()
+        |> Enum.reverse()
+        |> Enum.reduce_while(byte_size(prefix), fn cluster, bytes ->
+          if Regex.match?(@word_cluster, cluster),
+            do: {:cont, bytes - byte_size(cluster)},
+            else: {:halt, bytes}
+        end)
+
+      String.trim_trailing(binary_part(prefix, 0, size))
+    else
+      String.trim_trailing(prefix)
+    end
+  end
+
   @doc "Complete the final started grapheme and, for spaced scripts, the rest of its word."
   def round_word("", _), do: ""
 

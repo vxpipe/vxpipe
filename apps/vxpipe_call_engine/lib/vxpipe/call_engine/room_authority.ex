@@ -662,6 +662,10 @@ defmodule Vxpipe.CallEngine.RoomAuthority do
     {:noreply, CallerIdle.reconcile(state)}
   end
 
+  def handle_info({:vxpipe_tts_partial, capability, request, cut}, state) do
+    {:noreply, InterruptedSpeech.partial(state, capability, request, cut)}
+  end
+
   def handle_info({:vxpipe_tts_receipt, capability, ref, result}, state) do
     {:noreply, InterruptedSpeech.resolve(state, capability, ref, result)}
   end

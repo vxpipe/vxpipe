@@ -31,7 +31,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.IdleScopedCancellationTest do
     assert {:error, :stale} = AgentOutput.interrupt_idle(origin, state)
     refute_receive {:probe_cancel, _, _}
     assert :sys.get_state(capability).current.request == old_request
-    assert :queue.to_list(:sys.get_state(capability).pending) == [acknowledgment]
+    assert [%{request: ^acknowledgment}] = :queue.to_list(:sys.get_state(capability).pending)
     assert TurnState.active?(state, newer)
   end
 
