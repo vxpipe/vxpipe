@@ -331,12 +331,24 @@ defmodule Vxpipe.CallEngine.Speech.SynthesisBindingTest do
       for replacement <- [other, foreign, %{config | api_key: "other"}] do
         assert {:error, _} = TextToSpeechRuntime.provider({session, replacement}, settings)
       end
+    end
 
-      for tampered <- [
-            Keyword.delete(private, :speech_binding),
-            Keyword.put(private, :wire_module, __MODULE__),
-            Keyword.put(private, :request_module, __MODULE__)
-          ] do
+    # A close notification can precede release of the scope's admission slot.
+    for change <- [:missing_proof, :different_wire, :unexpected_request] do
+      @tag provider: provider, model: model, session: session, change: change
+      test "#{provider} rejects #{change} before socket readiness", ctx do
+        assert {:ok, selected, settings} = prepare(ctx, [])
+
+        assert {:ok, {session, public}, private, _} =
+                 TextToSpeechRuntime.provider(selected, settings)
+
+        tampered =
+          case ctx.change do
+            :missing_proof -> Keyword.delete(private, :speech_binding)
+            :different_wire -> Keyword.put(private, :wire_module, __MODULE__)
+            :unexpected_request -> Keyword.put(private, :request_module, __MODULE__)
+          end
+
         assert {:ok, id, :starting} =
                  Session.start(ctx.scope, provider: session, options: public, private: tampered)
 
