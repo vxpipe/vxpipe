@@ -153,6 +153,7 @@ defmodule Vxpipe.CallEngine.ParticipantCapabilitySupervisor do
         owner: room_authority,
         incarnation_id: command.incarnation_id,
         connection_id: command.connection_id,
+        attachment: Keyword.get(initialization_options, :attachment),
         capability_options: capability_options,
         ingress_options:
           identity ++
@@ -173,6 +174,32 @@ defmodule Vxpipe.CallEngine.ParticipantCapabilitySupervisor do
         {:error, _reason} = error ->
           error
       end
+    end
+  end
+
+  def stop_unbound_speech_to_text(attachment) do
+    case ConnectionTree.for_attachment(attachment) do
+      nil -> :ok
+      tree -> stop_starting_tree(tree)
+    end
+  end
+
+  # A child may fail initialization while the stop request is queued.
+  # Only accept a concurrent failure after the exact tree has exited.
+  defp stop_starting_tree(tree) do
+    ref = Process.monitor(tree)
+
+    try do
+      Supervisor.stop(tree, :shutdown, 5_000)
+    catch
+      :exit, reason ->
+        receive do
+          {:DOWN, ^ref, :process, ^tree, _} -> :ok
+        after
+          100 -> exit(reason)
+        end
+    after
+      Process.demonitor(ref, [:flush])
     end
   end
 

@@ -1,12 +1,11 @@
 defmodule Vxpipe.Providers.ElevenLabs.STTRoomTest do
   use ExUnit.Case, async: false
 
-  alias Vxpipe.CallEngine
-  alias Vxpipe.CallEngine.{CallInvocation, Flow, FlowCompiler, TestCallStartup}
+  import Vxpipe.CallEngine.TestScribeRoom
+  alias Vxpipe.CallEngine.TestCallStartup
   alias Vxpipe.CallEngine.{TestTenantCredentialSource, TestTransferConnection}
-  alias Vxpipe.CallEngine.Command.AttachConnection
   alias Vxpipe.CallEngine.Event.ParticipantTranscription
-  alias Vxpipe.CallEngine.Media.{AudioFrame, Ingress}
+  alias Vxpipe.CallEngine.Media.Ingress
   alias Vxpipe.CallEngine.Readiness.Collector
   alias Vxpipe.CallEngine.TestElevenLabsScribeTransport, as: Wire
   alias Vxpipe.Providers.ElevenLabs.STTSession
@@ -120,88 +119,194 @@ defmodule Vxpipe.Providers.ElevenLabs.STTRoomTest do
     refute_received {:scribe_commit, ^wire}
   end
 
-  defp plan do
-    human = %{
-      type: "human",
-      connection: %{service: "web", mode: "receive", admission: "start_call"}
-    }
+  test "one remote microphone is reserved through startup and released on detach" do
+    plan = plan()
+    bindings = %{{plan.tenant_id, "elevenlabs", "default"} => %{"api_key" => "synthetic-key"}}
 
-    assert {:ok, spec} =
-             Flow.new(
-               %{
-                 schema_version: Flow.schema_version(),
-                 incoming_call: %{caller: "caller", handled_by: "receiver"},
-                 defaults: %{
-                   model_type: "llm",
-                   capabilities: %{
-                     speech_to_text: %{provider: "elevenlabs", model: "scribe_v2_realtime"}
-                   }
-                 },
-                 media_policy: %{save_transcripts: true},
-                 call_variables: %{sections: %{}},
-                 participants: %{"caller" => human, "receiver" => human},
-                 limits: %{max_duration_ms: 60_000}
-               },
-               resource_id: "scribe-room-spec",
-               revision: 1
+    assert {:ok, room} =
+             TestCallStartup.start_call(plan,
+               credential_source: {TestTenantCredentialSource, {self(), bindings}}
              )
 
-    assert {:ok, invocation} =
-             CallInvocation.new(
-               %{flow: %{id: "scribe-room-spec", revision: 1}, transport: %{type: "web"}},
-               tenant_id: "scribe-room-tenant",
-               actor_id: "scribe-room-actor"
-             )
+    caller = attach(plan, room, plan.entry_caller)
+    assert_receive {:scribe_started, first}, 1_000
 
-    assert {:ok, plan} = FlowCompiler.compile(spec, invocation, %{host_tools: %{}})
-    plan
-  end
+    assert {:error, %{code: :stt_source_already_attached}} =
+             TestCallStartup.attach_caller(plan, room, nil)
 
-  defp attach(plan, room, participant_id) do
-    participant = Map.fetch!(plan.participants, participant_id)
+    refute_received {:scribe_started, _}
+    _receiver = attach(plan, room, plan.entry_receiver)
+    assert_receive {:scribe_started, other}, 1_000
+    refute first == other
+    assert :ok = Wire.deliver(first, {:ready, "caller"})
+    assert :ok = Wire.deliver(other, {:ready, "receiver"})
+    TestCallStartup.await_ready(plan.room_id)
 
-    assert {:ok, command} =
-             AttachConnection.new(
-               tenant_id: plan.tenant_id,
-               actor_id: plan.actor_id,
-               room_id: plan.room_id,
-               incarnation_id: room.incarnation_id,
-               participant_id: participant.participant_id,
-               connection_id: "scribe-room-#{participant_id}",
-               deadline: DateTime.add(DateTime.utc_now(), 5, :second)
-             )
+    assert {:error, %{code: :stt_source_already_attached}} =
+             TestCallStartup.attach_caller(plan, room, nil)
 
-    assert {:ok, attachment} =
-             TestTransferConnection.attach(command, nil,
-               input_track: %{
-                 track_id: "scribe-room-track",
-                 codec: :linear16,
-                 sample_rate: 16_000,
-                 channels: 1
-               }
-             )
+    refute_received {:scribe_started, _}
+    push(plan, room, caller, 1, :binary.copy(<<1, 0>>, 2_048))
+    assert_receive {:scribe_audio, ^first, _}, 1_000
 
-    attachment
-  end
-
-  defp push(plan, room, attachment, sequence, audio) do
-    participant = Map.fetch!(plan.participants, plan.entry_caller)
+    command = command(plan, room, plan.entry_caller)
+    monitor = Process.monitor(first)
 
     assert :ok =
-             CallEngine.push_audio(attachment, %AudioFrame{
-               tenant_id: plan.tenant_id,
-               room_id: plan.room_id,
-               incarnation_id: room.incarnation_id,
-               participant_id: participant.participant_id,
-               connection_id: "scribe-room-#{plan.entry_caller}",
-               track_id: "scribe-room-track",
-               codec: :linear16,
-               sample_rate: 16_000,
-               channels: 1,
-               sequence_number: sequence,
-               timestamp: sequence * 16_000,
-               payload: audio,
-               received_at: System.monotonic_time(:millisecond)
-             })
+             TestTransferConnection.run(command, fn ->
+               Vxpipe.CallEngine.RoomAuthority.detach_connection(
+                 caller.room_authority,
+                 command,
+                 self()
+               )
+             end)
+
+    assert_receive {:DOWN, ^monitor, :process, ^first, _}, 1_000
+    assert {:ok, _} = TestCallStartup.attach_caller(plan, room, nil)
+    assert_receive {:scribe_started, replacement}, 1_000
+    refute replacement in [first, other]
+  end
+
+  test "detachment retires a recognizer started outside the room before it can bind" do
+    plan = plan()
+    bindings = %{{plan.tenant_id, "elevenlabs", "default"} => %{"api_key" => "synthetic-key"}}
+
+    opts = [
+      credential_source: {TestTenantCredentialSource, {self(), bindings}},
+      speech_runtime: TestCallStartup.speech_runtime()
+    ]
+
+    assert {:ok, room} = TestCallStartup.start_call(plan, opts)
+    caller = attach(plan, room, plan.entry_caller)
+    assert_receive {:scribe_started, wire}, 1_000
+    assert :ok = Wire.deliver(wire, {:ready, "caller"})
+
+    authority = caller.room_authority
+    command = command(plan, room, plan.entry_receiver)
+
+    assert {:ok, :human, {:planned, selected, participant, supervisor, token}, :main, _, _, _} =
+             Vxpipe.CallEngine.RoomAuthority.attach_connection(
+               authority,
+               command,
+               self(),
+               nil,
+               Process.monitor(authority)
+             )
+
+    assert {:error, %{code: :stt_source_already_attached}} =
+             Vxpipe.CallEngine.attach_connection(%{command | connection_id: "other-receiver"})
+
+    assert {:ok, runtime} =
+             Vxpipe.CallEngine.PlanStartup.connection_speech_to_text(
+               plan,
+               participant,
+               selected.startup_options
+             )
+
+    policy =
+      room.incarnation_id
+      |> Vxpipe.CallEngine.MediaPolicy.Authority.whereis()
+      |> Vxpipe.CallEngine.MediaPolicy.Authority.snapshot()
+
+    start = fn ->
+      Vxpipe.CallEngine.ParticipantCapabilitySupervisor.start_speech_to_text(
+        supervisor,
+        authority,
+        command,
+        runtime.provider,
+        runtime.media_ingress,
+        nil,
+        provider_private: runtime.provider_private,
+        initial_policy: policy,
+        attachment: token
+      )
+    end
+
+    assert {:ok, capability, _} = start.()
+    assert_receive {:scribe_started, pending}, 1_000
+    ref = Process.monitor(capability)
+    pending_ref = Process.monitor(pending)
+    assert :ok = Vxpipe.CallEngine.RoomAuthority.detach_connection(authority, command, self())
+    assert_receive {:DOWN, ^ref, :process, ^capability, _}, 1_000
+    assert_receive {:DOWN, ^pending_ref, :process, ^pending, _}, 1_000
+    assert {:error, _} = start.()
+    refute_received {:scribe_started, _}
+  end
+
+  test "a failed child start during detach leaves the room available for reattachment" do
+    plan = plan()
+    bindings = %{{plan.tenant_id, "elevenlabs", "default"} => %{"api_key" => "synthetic-key"}}
+
+    assert {:ok, room} =
+             TestCallStartup.start_call(plan,
+               credential_source: {TestTenantCredentialSource, {self(), bindings}}
+             )
+
+    caller = attach(plan, room, plan.entry_caller)
+    assert_receive {:scribe_started, wire}, 1_000
+    assert :ok = Wire.deliver(wire, {:ready, "caller"})
+    authority = caller.room_authority
+    command = command(plan, room, plan.entry_receiver)
+
+    assert {:ok, :human, {:planned, _, _, supervisor, token}, :main, _, _, _} =
+             Vxpipe.CallEngine.RoomAuthority.attach_connection(
+               authority,
+               command,
+               self(),
+               nil,
+               Process.monitor(authority)
+             )
+
+    # Hold the real supervisor in initialization until detach reaches the tree.
+    claim = make_ref()
+
+    options = [
+      attachment: token,
+      owner: authority,
+      incarnation_id: command.incarnation_id,
+      connection_id: command.connection_id,
+      capability_options: [
+        tenant_id: command.tenant_id,
+        room_id: command.room_id,
+        participant_id: command.participant_id,
+        connection_id: command.connection_id,
+        provider_private: %Vxpipe.CallEngine.Speech.PrivateInit{pid: self(), token: claim}
+      ],
+      ingress_options: []
+    ]
+
+    tasks = start_supervised!(Task.Supervisor)
+
+    start =
+      Task.Supervisor.async_nolink(tasks, fn ->
+        Vxpipe.CallEngine.ParticipantCapabilitySupervisor.start_child(
+          supervisor,
+          {Vxpipe.CallEngine.Capability.SpeechToText.ConnectionTree, options}
+        )
+      end)
+
+    assert_receive {:"$gen_call", {tree, _} = from, {:claim, ^claim}}, 1_000
+    request = :gen_server.send_request(authority, {:detach_connection, command, self()})
+    await_stop(tree, System.monotonic_time(:millisecond) + 1_000)
+    GenServer.reply(from, {:error, :unavailable})
+    assert {:error, _} = Task.await(start)
+    assert {:reply, :ok} = :gen_server.receive_response(request, 1_000)
+    _receiver = attach(plan, room, plan.entry_receiver)
+    assert_receive {:scribe_started, replacement}, 1_000
+    assert :ok = Wire.deliver(replacement, {:ready, "replacement"})
+    TestCallStartup.await_ready(plan.room_id)
+  end
+
+  defp await_stop(tree, deadline) do
+    {:messages, messages} = Process.info(tree, :messages)
+
+    unless Enum.any?(messages, &match?({:system, _, {:terminate, :shutdown}}, &1)) do
+      assert System.monotonic_time(:millisecond) < deadline
+
+      receive do
+      after
+        1 -> await_stop(tree, deadline)
+      end
+    end
   end
 end

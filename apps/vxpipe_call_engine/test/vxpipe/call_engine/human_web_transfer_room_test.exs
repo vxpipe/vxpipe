@@ -788,6 +788,9 @@ defmodule Vxpipe.CallEngine.HumanWebTransferRoomTest do
     assert {:ok, %ConnectionAttachment{transfer_attempt_id: attempt_id}} =
              attach(plan, room, support, "support-connection", support_sink)
 
+    assert {:error, %{code: :stt_source_already_attached}} =
+             attach(plan, room, support, "second-support", nil)
+
     authority = room_authority(plan)
     command = attachment_command(plan, room, support, "support-connection")
 

@@ -38,6 +38,14 @@ check these boundaries, transfer ownership and release before retirement.
 | Native STS, tools and MCP sessions | The agent, even when the caller's connection carries both audio directions. |
 | Opening TTS and playback | Entry's dedicated `Entry.CapabilitySupervisor`. |
 
+A human using remote STT can attach one connection at a time. The room
+allocates speech at attachment, including for listen-only clients. A second
+attachment returns `stt_source_already_attached` even during startup or
+private transfer preparation. Wait for the original connection to detach
+before reconnecting. Different participants may use the same credentials.
+Local Morse recognition and participants without STT keep their existing
+attachment rules.
+
 A transfer prepares the destination in its final subtree before admitting it.
 A successful handoff changes media authority without moving processes. When an
 STS agent requests a transfer, the room keeps the source subtree until the

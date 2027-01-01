@@ -12,6 +12,7 @@ defmodule Vxpipe.CallEngine.Error do
           | :flow_resolution_failed
           | :call_variables_forbidden
           | :call_variables_revision_conflict
+          | :stt_source_already_attached
           | :connection_already_attached
           | :connection_not_attached
           | :deadline_exceeded
