@@ -71,6 +71,8 @@
 
 ### Fixed
 
+- Google text-to-speech now discards audio from rejected requests, including
+  responses that report a quota limit.
 - Agents can speak a long approved sentence across several synthesis requests
   in one speech session. If a caller interrupts, Vxpipe cancels the unsent
   parts and keeps confirmed speech in conversation history.

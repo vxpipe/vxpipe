@@ -80,6 +80,20 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
         refute_received {:tts_http_request, _, _, _, _}
       end
 
+      @tag :integration
+      test "a quota rejection cannot play audio or trigger another POST", ctx do
+        # A well-formed audio stream must still be rejected on a failed HTTP response.
+        chunks = [delta(ctx.host, @pcm), done(ctx.host)]
+        session = start(ctx, server(ctx.host, chunks, 429))
+        assert {:ok, %{ref: request}} = Session.speak(session, "Hello")
+        assert %Event{request_ref: ^request} = event(session, :input_submitted)
+        assert_request(ctx)
+        assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 2_000
+        refute_received {:tts_http_request, _, _, _, _}
+        refute_received {:vxpipe_speech_audio, %Audio{request_ref: ^request}}
+        refute_received {:vxpipe_speech, %Event{request_ref: ^request, kind: :completed}}
+      end
+
       test "the sibling response cannot generate audio or signal completion", ctx do
         session = start(ctx, fragmented_server(ctx.host, ctx.other))
         assert {:ok, %{ref: request}} = Session.speak(session, "Hello")
@@ -116,10 +130,14 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
     session
   end
 
-  defp server(host, chunks) do
+  defp server(host, chunks, status \\ 200) do
     start_supervised!(
       {Server,
-       owner: self(), chunks: chunks, type: "text/event-stream", check_headers: headers(host)}
+       owner: self(),
+       status: status,
+       chunks: chunks,
+       type: "text/event-stream",
+       check_headers: headers(host)}
     )
   end
 
