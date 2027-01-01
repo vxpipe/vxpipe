@@ -127,10 +127,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
            shutdown: state.wire_shutdown
          }) do
       {:ok, wire} ->
-        remaining =
-          if state.cancelling?,
-            do: state.cancel_timeout_ms,
-            else: max(state.allocation.deadline - System.monotonic_time(:millisecond), 1)
+        remaining = max(state.allocation.deadline - System.monotonic_time(:millisecond), 1)
 
         {:noreply,
          %{
@@ -194,24 +191,17 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     state = release_awaiting(state)
     state = %{state | cancelling?: true}
 
-    case state.provider.cancel_utterance(state.config, state.context) do
-      :replace_socket ->
-        Process.demonitor(state.wire_monitor, [:flush])
-        :ok = DynamicSupervisor.terminate_child(state.providers, state.wire)
-        {:reply, :ok, %{state | wire: nil, wire_monitor: nil}, {:continue, :connect}}
+    payload = state.provider.cancel_utterance(state.config, state.context)
 
-      payload ->
-        with {:ok, state} <- send_cancel(state, payload),
-             {:ok, state} <- maybe_finish(state) do
-          timer =
-            if state.request,
-              do:
-                Process.send_after(self(), {:cancel_timeout, reference}, state.cancel_timeout_ms)
+    with {:ok, state} <- send_cancel(state, payload),
+         {:ok, state} <- maybe_finish(state) do
+      timer =
+        if state.request,
+          do: Process.send_after(self(), {:cancel_timeout, reference}, state.cancel_timeout_ms)
 
-          {:reply, :ok, %{state | cancel_timer: timer}}
-        else
-          _failure -> fail_call(state)
-        end
+      {:reply, :ok, %{state | cancel_timer: timer}}
+    else
+      _failure -> fail_call(state)
     end
   end
 
@@ -482,16 +472,9 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
     Process.cancel_timer(state.setup_timer)
     state = %{state | setup_timer: nil}
 
-    if state.cancelling? do
-      case maybe_finish(%{state | pending_done?: true}) do
-        {:ok, next} -> {:noreply, next}
-        _failure -> fail(state)
-      end
-    else
-      case Event.emit(state.channel, :ready, readiness: state.readiness) do
-        :ok -> {:noreply, %{state | idle_timer: schedule_idle()}}
-        _failure -> fail(state)
-      end
+    case Event.emit(state.channel, :ready, readiness: state.readiness) do
+      :ok -> {:noreply, %{state | idle_timer: schedule_idle()}}
+      _failure -> fail(state)
     end
   end
 
