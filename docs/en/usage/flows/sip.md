@@ -139,3 +139,20 @@ and retries registration. This can end active calls. It does not redial.
 To move a receiving number back to Call Control, drain active calls,
 restore its Telnyx application assignment, and publish the matching
 Call Control Flow without a SIP login.
+
+## Listener capacity
+
+With one Asterisk or Telnyx SIP login, all calls to that login share one
+incoming listener. Set `SIP_LISTENER_CALL_LIMIT=1000` on the Gateway host to let
+that listener retain up to 1,000 incoming invitations. If you have multiple
+logins, each listener gets the same limit independently. The setting also
+applies to local SIP trunks. Drain calls and restart Gateway to apply it.
+
+If you omit the setting or leave it blank, Sipper uses 128. A value outside
+the integer range 1 to 1024 prevents startup. Pending invitations, connected
+calls and entries retained for retransmissions all count. When the listener
+is full it replies to a new eligible INVITE with SIP 503.
+
+Raising the limit does not preallocate calls. The separate limit of 16
+pending decisions still applies. Check CPU use, memory, media ports and
+call completion under load before choosing a production limit.

@@ -236,7 +236,7 @@ defmodule Vxpipe.Gateway.Telephony.SIP.Trunk do
         Keyword.take(options, [:advertised])
 
     with {:ok, pid} <- start_account(settings) do
-      case Sipper.listen(pid, self(), peers: config.peers, routing: :loose_proxy) do
+      case SIP.Listener.listen(pid, config.peers) do
         {:ok, port} ->
           {:ok,
            Map.merge(config, %{account: pid, monitor: Sipper.monitor(pid), local_port: port})}

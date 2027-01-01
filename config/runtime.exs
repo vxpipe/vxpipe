@@ -728,6 +728,16 @@ config :vxpipe_gateway,
          do: provider
        )
 
+if limit = nonempty_env.("SIP_LISTENER_CALL_LIMIT") do
+  case Integer.parse(limit) do
+    {entries, ""} when entries in 1..1024 ->
+      config :vxpipe_gateway, :sip_entry_limit, entries
+
+    _ ->
+      raise "invalid SIP_LISTENER_CALL_LIMIT: expected an integer from 1 to 1024"
+  end
+end
+
 if trunks = nonempty_env.("VXPIPE_SIP_TRUNKS") do
   case JSON.decode(trunks) do
     {:ok, entries} when is_list(entries) ->

@@ -4,6 +4,7 @@ defmodule Vxpipe.Gateway.Telephony.SIP.Registration do
   alias Vxpipe.Calls.SIPCredentials
   alias Vxpipe.Gateway.Telephony.LegRegistry
   alias Vxpipe.Gateway.Telephony.SIP.Asterisk.Login
+  alias Vxpipe.Gateway.Telephony.SIP.Listener
 
   @domain "sip.telnyx.eu"
 
@@ -62,8 +63,7 @@ defmodule Vxpipe.Gateway.Telephony.SIP.Registration do
   def listen(pid, peers, provider, timeout \\ 8000) do
     with {:ok, binding} <- Sipper.register(pid, options(provider)),
          :ok <- await_grant(binding, timeout),
-         {:ok, port} <-
-           Sipper.listen(pid, self(), binding: binding, peers: peers, routing: :loose_proxy) do
+         {:ok, port} <- Listener.listen(pid, peers, binding) do
       {:ok, binding, port}
     else
       {:error, :rejected} -> {:error, :rejected}

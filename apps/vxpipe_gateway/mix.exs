@@ -75,7 +75,7 @@ defmodule Vxpipe.Gateway.MixProject do
        only: :test,
        compile:
          "MIX_ENV=test mix do compile.erlang + compile.elixir + compile.app && ln -sfn _build/test/lib/lynx/ebin ebin"},
-      {:sipper, "~> 0.8.0"},
+      {:sipper, "~> 0.8.1"},
       {:ex_libsrtp, "~> 0.7.4"},
       {:ex_rtp, "~> 0.4.1"},
       {:ex_rtcp, "~> 0.4.2"},
