@@ -339,6 +339,128 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
     refute_received {:billing_lookup_started, _, _}
   end
 
+  test "a new delta and retry read only the affected attempt", %{call: call, options: options} do
+    for i <- 1..24 do
+      event = observation("usage-#{i}", "other-#{i}", i, 1, :final)
+      assert :ok = EctoStorage.write(options, engine_fact(event, i))
+    end
+
+    first = observation("first", "target", 10, 1, :final, mode: :delta)
+    second = observation("second", "target", 15, 2, :final, mode: :delta)
+    assert :ok = EctoStorage.write(options, engine_fact(first, 25))
+    before = Repo.get_by!(UsageAmount, call_id: call.id, attempt_id: "target")
+    assert before.quantity == Decimal.new(10)
+    assert before.observation_ids == [first.id]
+
+    fact = engine_fact(second, 26)
+    {changes, reads} = measure_usage_reads(fn -> measured_write(fact, options) end)
+    assert changes == %{facts: {1, 0, 0}, observations: {1, 0, 0}, amounts: {0, 1, 0}}
+    updated = Repo.get!(UsageAmount, before.id)
+    assert updated.quantity == Decimal.new(25)
+    assert updated.observation_ids == [first.id, second.id]
+
+    {retry_changes, retry_reads} = measure_usage_reads(fn -> measured_write(fact, options) end)
+    assert retry_changes == %{facts: {0, 0, 0}, observations: {0, 0, 0}, amounts: {0, 0, 0}}
+    assert Repo.get!(UsageAmount, before.id) == updated
+
+    # Only the two target observations are needed. A retry also reads its
+    # original observation to validate the immutable event identity.
+    assert {reads, retry_reads} ==
+             {%{observations: 2, amounts: 0}, %{observations: 3, amounts: 0}}
+
+    assert {:ok, observations} = UsageStore.fetch_usage_observations(Repo, @tenant_key, @call_id)
+    assert length(observations) == 26
+    assert {:ok, amounts} = UsageStore.fetch_usage_amounts(Repo, @tenant_key, @call_id)
+    assert length(amounts) == 25
+  end
+
+  test "an event without a measurement stores evidence without recalculating amounts" do
+    first = observation("measured", "attempt", 100, 1, :final)
+    assert {:ok, _} = UsageStore.store_usage_observation(Repo, first)
+
+    event = %{first | id: "status-only", measurement: nil, source_sequence: 2}
+
+    assert {{:ok, stored}, %{amounts: 0, observations: 0}} =
+             measure_usage_reads(fn -> UsageStore.store_usage_observation(Repo, event) end)
+
+    assert stored.measurement == nil
+    assert {:ok, [amount]} = UsageStore.fetch_usage_amounts(Repo, @tenant_key, @call_id)
+    assert amount.quantity == 100
+    assert amount.observation_ids == [first.id]
+  end
+
+  test "replay repairs just its attempt and rejects a reused ID across attempts", %{call: call} do
+    a = observation("event-A", "attempt-A", 10, 1, :final)
+    b = observation("event-B", "attempt-B", 20, 1, :final)
+    assert {:ok, _} = UsageStore.store_usage_observation(Repo, a)
+    assert {:ok, _} = UsageStore.store_usage_observation(Repo, b)
+
+    assert {:error, :usage_observation_conflict} =
+             UsageStore.store_usage_observation(Repo, %{b | id: a.id})
+
+    amount = Repo.get_by!(UsageAmount, call_id: call.id, attempt_id: a.attempt_id)
+    obsolete = copy_amount(amount, call.id, "obsolete")
+    Repo.delete!(amount)
+    assert {:ok, _} = UsageStore.store_usage_observation(Repo, b)
+    assert Repo.get!(UsageAmount, obsolete.id) == obsolete
+    refute Repo.get_by(UsageAmount, call_id: call.id, public_id: amount.public_id)
+
+    assert {:ok, _} = UsageStore.store_usage_observation(Repo, a)
+    refute Repo.get(UsageAmount, obsolete.id)
+    assert {:ok, amounts} = UsageStore.fetch_usage_amounts(Repo, @tenant_key, @call_id)
+
+    assert Enum.sort(Enum.map(amounts, &{&1.attempt_id, &1.quantity})) ==
+             [{a.attempt_id, 10}, {b.attempt_id, 20}]
+  end
+
+  test "a new measurement removes an obsolete amount key from the same attempt", context do
+    first = observation("old", "attempt", 10, 1, :estimate)
+    final = observation("new", "attempt", 25, 2, :final)
+    assert :ok = EctoStorage.write(context.options, engine_fact(first, 1))
+
+    amount = Repo.get_by!(UsageAmount, call_id: context.call.id)
+    Repo.update!(Ecto.Changeset.change(amount, public_id: "legacy-key"))
+
+    changes = measured_write(engine_fact(final, 2), context.options)
+    assert changes.amounts == {1, 0, 1}
+    assert_usage(context.call, [first, final], [final])
+  end
+
+  test "replaying an unmeasured attempt deletes only its stray amount", %{call: call} do
+    a = observation("event-A", "attempt-A", 10, 1, :final)
+    b = %{observation("event-B", "attempt-B", 20, 1, :final) | measurement: nil}
+    assert {:ok, _} = UsageStore.store_usage_observation(Repo, a)
+    assert {:ok, _} = UsageStore.store_usage_observation(Repo, b)
+    amount = Repo.get_by!(UsageAmount, call_id: call.id)
+    stray = copy_amount(%{amount | attempt_id: b.attempt_id}, call.id, "stray")
+    assert {:ok, _} = UsageStore.store_usage_observation(Repo, b)
+    refute Repo.get(UsageAmount, stray.id)
+    assert Repo.get!(UsageAmount, amount.id) == amount
+  end
+
+  test "a correction leaves the other amounts for the same turn and attempt untouched",
+       %{call: call, options: options} do
+    input = observation("input", "model", 10, 1, :final, component: "input_tokens")
+    output = observation("output", "model", 15, 1, :final, component: "output_tokens")
+
+    correction =
+      observation("correction", "model", 17, 2, :correction, component: "output_tokens")
+
+    assert :ok = EctoStorage.write(options, engine_fact(input, 1))
+    assert :ok = EctoStorage.write(options, engine_fact(output, 2))
+    sibling = Repo.get_by!(UsageAmount, call_id: call.id, component: "input_tokens")
+    assert sibling.quantity == Decimal.new(10)
+    assert sibling.observation_ids == [input.id]
+
+    fact = engine_fact(correction, 3)
+    assert %{amounts: {0, 1, 0}} = measured_write(fact, options)
+    assert %{amounts: {0, 0, 0}} = measured_write(fact, options)
+    assert Repo.get!(UsageAmount, sibling.id) == sibling
+    updated = Repo.get_by!(UsageAmount, call_id: call.id, component: "output_tokens")
+    assert updated.quantity == Decimal.new(17)
+    assert updated.observation_ids == [correction.id]
+  end
+
   test "usage updates and retries write only changed rows", %{call: call, options: options} do
     estimate = observation("usage-A", "attempt-A", 100, 1, :estimate)
     other = observation("usage-B", "attempt-B", 40, 1, :final)
@@ -917,6 +1039,40 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
       included_in: measurement.included_in,
       observation_ids: [event.id]
     }
+  end
+
+  defp measure_usage_reads(fun) do
+    ref = make_ref()
+    event = [:vxpipe, :persistence, :repo, :query]
+    :ok = :telemetry.attach(ref, event, &__MODULE__.observe_usage_query/4, {self(), ref})
+
+    try do
+      result = fun.()
+      {result, count_reads(ref, %{observations: 0, amounts: 0})}
+    after
+      :telemetry.detach(ref)
+    end
+  end
+
+  def observe_usage_query(
+        _event,
+        _measurements,
+        %{source: source, result: {:ok, %{command: :select, num_rows: rows}}},
+        {owner, ref}
+      )
+      when owner == self() and source in ["usage_observations", "usage_amounts"] do
+    field = if source == "usage_observations", do: :observations, else: :amounts
+    send(owner, {ref, field, rows})
+  end
+
+  def observe_usage_query(_event, _measurements, _metadata, _owner), do: :ok
+
+  defp count_reads(ref, totals) do
+    receive do
+      {^ref, field, rows} -> count_reads(ref, Map.update!(totals, field, &(&1 + rows)))
+    after
+      0 -> totals
+    end
   end
 
   defp measured_write(fact, options) do

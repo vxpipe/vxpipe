@@ -6,7 +6,7 @@ defmodule Vxpipe.Persistence.UsageStore do
   import Ecto.Query
 
   alias Vxpipe.CallEngine.Usage.{Observation, Settlement}
-  alias Vxpipe.Persistence.{UsageAmountRecord, UsageObservationRecord}
+  alias Vxpipe.Persistence.{UsageAmountRecord, UsageAmountWriter, UsageObservationRecord}
   alias Vxpipe.Persistence.Schema.{Call, Tenant}
   alias Vxpipe.Persistence.Schema.UsageAmount, as: StoredAmount
   alias Vxpipe.Persistence.Schema.UsageObservation, as: StoredObservation
@@ -22,10 +22,10 @@ defmodule Vxpipe.Persistence.UsageStore do
       with %Call{} = call <- fetch_call(repo, observation.tenant_id, observation.call_id, true),
            :ok <- storage_available(call),
            :ok <- incarnation_matches(call, observation),
-           {:ok, stored} <- insert_or_deduplicate(repo, call, observation),
+           {:ok, stored, delivery} <- insert_or_deduplicate(repo, call, observation),
            {:ok, archived} <-
              UsageObservationRecord.decode(stored, observation.tenant_id, observation.call_id),
-           :ok <- rebuild_amounts(repo, call, observation.tenant_id) do
+           :ok <- settle_attempt(repo, call, archived, delivery) do
         archived
       else
         nil -> repo.rollback(:call_not_found)
@@ -110,8 +110,13 @@ defmodule Vxpipe.Persistence.UsageStore do
              where: stored.call_id == ^call.id and stored.public_id == ^observation.id
            )
          ) do
-      nil -> insert_observation(repo, call, observation)
-      stored -> deduplicate(stored, observation)
+      nil ->
+        with {:ok, stored} <- insert_observation(repo, call, observation) do
+          {:ok, stored, :new}
+        end
+
+      stored ->
+        deduplicate(stored, observation)
     end
   end
 
@@ -125,7 +130,7 @@ defmodule Vxpipe.Persistence.UsageStore do
     case UsageObservationRecord.decode(stored, observation.tenant_id, observation.call_id) do
       {:ok, archived} ->
         if same_observation?(archived, observation),
-          do: {:ok, stored},
+          do: {:ok, stored, :retry},
           else: {:error, :usage_observation_conflict}
 
       {:error, _reason} = error ->
@@ -140,92 +145,42 @@ defmodule Vxpipe.Persistence.UsageStore do
       %{archived | observed_at: observation.observed_at} == observation
   end
 
-  defp rebuild_amounts(repo, call, tenant_key) do
-    with {:ok, observations} <- decode_call_observations(repo, call, tenant_key),
-         {:ok, amounts} <- Settlement.effective_amounts(observations) do
-      reconcile_amounts(repo, call.id, amounts)
+  # Every settlement group and its delivery checks belong to one attempt.
+  # The event ID check above stays call-wide, including for a reused ID.
+  defp settle_attempt(repo, call, observation, delivery) do
+    if settle?(delivery, not is_nil(observation.measurement)) do
+      query =
+        from(o in observation_query(call.id), where: o.attempt_id == ^observation.attempt_id)
+
+      with {:ok, events} <-
+             decode_observations(repo.all(query), observation.tenant_id, call.public_id),
+           {:ok, amounts} <- Settlement.effective_amounts(events) do
+        UsageAmountWriter.write(repo, call.id, observation.attempt_id, amounts)
+      end
+    else
+      :ok
     end
   end
 
-  defp decode_call_observations(repo, call, tenant_key) do
-    stored =
-      repo.all(
-        from(observation in StoredObservation,
-          where: observation.call_id == ^call.id,
-          order_by: [asc: observation.observed_at, asc: observation.id]
-        )
-      )
+  @doc false
+  @spec settle?(:new | :retry, boolean()) :: boolean()
+  def settle?(:new, measured?), do: measured?
+  def settle?(:retry, _measured?), do: true
 
-    decode_observations(stored, tenant_key, call.public_id)
+  defp observation_query(call_id) do
+    from(observation in StoredObservation,
+      where: observation.call_id == ^call_id,
+      order_by: [asc: observation.observed_at, asc: observation.id]
+    )
+  end
+
+  defp decode_call_observations(repo, call, tenant_key) do
+    decode_observations(repo.all(observation_query(call.id)), tenant_key, call.public_id)
   end
 
   defp decode_observations(stored, tenant_key, call_id) do
     decode(stored, &UsageObservationRecord.decode(&1, tenant_key, call_id))
   end
-
-  # Recompute even on replay so a retry can repair missing or stale amounts.
-  # The public ID identifies a settlement group within this call.
-  defp reconcile_amounts(repo, call_id, amounts) do
-    existing = Map.new(repo.all(amount_query(call_id)), &{&1.public_id, &1})
-    desired = Enum.map(amounts, &UsageAmountRecord.attributes(call_id, &1))
-    obsolete = Map.keys(existing) -- Enum.map(desired, & &1.public_id)
-
-    with :ok <- delete_obsolete(repo, call_id, obsolete) do
-      Enum.reduce_while(desired, :ok, fn attributes, :ok ->
-        stored = Map.get(existing, attributes.public_id, %StoredAmount{})
-
-        case persist_amount(repo, stored, attributes) do
-          {:ok, _amount} -> {:cont, :ok}
-          {:error, _changeset} -> {:halt, {:error, :usage_amount_insert_failed}}
-        end
-      end)
-    end
-  end
-
-  defp delete_obsolete(_repo, _call_id, []), do: :ok
-
-  defp delete_obsolete(repo, call_id, ids) do
-    query =
-      from(amount in StoredAmount,
-        where: amount.call_id == ^call_id and amount.public_id in ^ids
-      )
-
-    case repo.delete_all(query) do
-      {_count, nil} -> :ok
-      _unexpected -> {:error, :usage_amount_delete_failed}
-    end
-  end
-
-  defp persist_amount(repo, stored, attributes) do
-    changeset =
-      stored
-      |> StoredAmount.changeset(attributes)
-      |> preserve_precision(stored.quantity, attributes.quantity)
-
-    if changeset.valid? do
-      case amount_write(not is_nil(stored.id), changeset.changes != %{}) do
-        :insert -> repo.insert(changeset)
-        :update -> repo.update(changeset)
-        :keep -> {:ok, stored}
-      end
-    else
-      {:error, changeset}
-    end
-  end
-
-  # Ecto treats equal decimals with different scales as unchanged. Published
-  # charges retain the provider's precision, including trailing zeros.
-  defp preserve_precision(changeset, %Decimal{exp: old}, %Decimal{exp: new} = value)
-       when old != new,
-       do: Ecto.Changeset.force_change(changeset, :quantity, value)
-
-  defp preserve_precision(changeset, _stored, _desired), do: changeset
-
-  @doc false
-  @spec amount_write(boolean(), boolean()) :: :insert | :update | :keep
-  def amount_write(false, _changed?), do: :insert
-  def amount_write(true, true), do: :update
-  def amount_write(true, false), do: :keep
 
   defp amount_query(call_id) do
     from(amount in StoredAmount,

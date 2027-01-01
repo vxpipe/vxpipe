@@ -6,11 +6,12 @@ defmodule Vxpipe.Persistence.UsageStoreLawsTest do
 
   @moduletag :laws
 
-  # The call row is locked and the amount changeset is valid. PostgreSQL tests
-  # check identity matching, row changes, and isolation between calls.
-  laws "applying settled usage preserves unchanged amounts and repairs missing ones" do
-    law(replay(), expects: UsageStore.amount_write(true, false) == :keep)
-    law(correction(), expects: UsageStore.amount_write(true, true) == :update)
-    law(missing(), expects: UsageStore.amount_write(false, true) == :insert)
+  # Identity validation and the call lock precede this decision. Integration
+  # tests check attempt isolation, actual SQL reads and conditional writes.
+  laws "only new evidence without a measurement can skip settlement" do
+    law(new_evidence(), expects: UsageStore.settle?(:new, false) == false)
+    law(new_measurement(), expects: UsageStore.settle?(:new, true) == true)
+    law(retry_measurement(), expects: UsageStore.settle?(:retry, true) == true)
+    law(retry_evidence(), expects: UsageStore.settle?(:retry, false) == true)
   end
 end
