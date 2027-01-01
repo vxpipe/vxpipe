@@ -1,7 +1,7 @@
 defmodule Vxpipe.Providers.Sarvam.TTS do
   @moduledoc false
   alias Vxpipe.CallEngine.Speech.{Models.Bulbul, Offering, Synthesis}
-  alias Vxpipe.Providers.Sarvam.{TTSRequest, TTSSession, Voices}
+  alias Vxpipe.Providers.Sarvam.{TTSSession, Voices}
   @model "bulbul:v4-flash"
 
   @endpoint "wss://api.sarvam.ai/text-to-speech/ws"
@@ -17,7 +17,7 @@ defmodule Vxpipe.Providers.Sarvam.TTS do
 
   def speech_protocol,
     do:
-      Synthesis.request_protocol(TTSSession, TTSRequest, {:sarvam_tts, 1},
+      Synthesis.context_protocol(TTSSession, {:sarvam_tts, 1},
         sample_rates: [16_000, 24_000],
         language_source: :parameter,
         named_only: true,
@@ -57,10 +57,10 @@ defmodule Vxpipe.Providers.Sarvam.TTS do
     %{url: config.endpoint <> "?" <> query, headers: [{"api-subscription-key", config.api_key}]}
   end
 
-  def frames(config, text) do
+  def configuration(config) do
     language = if config.language == "or-IN", do: "od-IN", else: config.language
 
-    first = %{
+    %{
       type: "config",
       data: %{
         language_code: language,
@@ -69,13 +69,15 @@ defmodule Vxpipe.Providers.Sarvam.TTS do
         speech_sample_rate: Integer.to_string(config.sample_rate)
       }
     }
+  end
 
+  def frames(text) do
     chunks =
       text
       |> String.codepoints()
       |> Enum.chunk_every(2500)
       |> Enum.map(&%{type: "text", data: %{text: Enum.join(&1)}})
 
-    [first | chunks] ++ [%{type: "flush"}]
+    chunks ++ [%{type: "flush"}]
   end
 end

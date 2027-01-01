@@ -33,7 +33,9 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSProvider do
                   :audio_truncated | :provider_timeout | :provider_capacity | :session_failed}}
               | {:ok, :ignore}
               | {:error, atom()}
-  @optional_callbacks decode_frame: 1
+  @callback configure_socket(struct()) :: binary()
+  @callback receive_timeout() :: pos_integer()
+  @optional_callbacks decode_frame: 1, configure_socket: 1, receive_timeout: 0
   @callback validate_audio(binary()) :: {:audio, binary()} | {:error, atom()}
 
   alias Vxpipe.CallEngine.Speech.{ContextTTSSocket, NativeBinding, Offering}

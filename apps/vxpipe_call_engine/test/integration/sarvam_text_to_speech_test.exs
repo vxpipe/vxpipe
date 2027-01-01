@@ -10,7 +10,8 @@ defmodule Vxpipe.CallEngine.Integration.SarvamTextToSpeechTest do
   @moduletag :capture_log
   @moduletag timeout: 60_000
 
-  test "interrupted and successive phrases produce credited PCM" do
+  @tag :live_sarvam_tts_reuse
+  test "an interrupted phrase and its follow-up share one Bulbul socket" do
     {config, options, descriptor} =
       LiveTTSProfile.prepare(:sarvam, TTS, TTSSession,
         api_key: System.fetch_env!("SARVAM_API_KEY")
@@ -33,16 +34,17 @@ defmodule Vxpipe.CallEngine.Integration.SarvamTextToSpeechTest do
 
     assert {:ok, ^descriptor} = Session.describe(session)
 
+    wire = :sys.get_state(Session.provider(session)).wire
+    assert is_pid(wire)
     Vxpipe.CallEngine.LiveTTSCancellation.check(session)
+    assert :sys.get_state(Session.provider(session)).wire == wire
 
-    for phrase <- ["Hello from Vxpipe.", "One more phrase."] do
-      assert {:ok, %{ref: request} = playback} = Session.speak(session, phrase)
-      deadline = System.monotonic_time(:millisecond) + 30_000
-      bytes = await_completion(session, request, deadline, 0)
-      assert bytes > 0
-      assert :ok = Session.settle_output(session, playback, div(bytes, 48))
-    end
-
+    assert {:ok, %{ref: request} = playback} = Session.speak(session, "Hello again.")
+    deadline = System.monotonic_time(:millisecond) + 30_000
+    bytes = await_completion(session, request, deadline, 0)
+    assert bytes > 0
+    assert :ok = Session.settle_output(session, playback, div(bytes, 48))
+    assert :sys.get_state(Session.provider(session)).wire == wire
     assert :ok = Session.close(session)
   end
 
