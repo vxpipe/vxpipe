@@ -173,6 +173,21 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
     producer = Session.provider(inner)
 
     hook = fn
+      observer,
+      {:out, :ok, _,
+       %{
+         events: %{
+           awaiting: %Event{
+             kind: :ready,
+             readiness: :provider_acknowledged,
+             provider_request_id: "early"
+           }
+         }
+       }},
+      _ ->
+        send(observer, :ready_in_flight)
+        observer
+
       observer, {:in, {:DOWN, _, :process, ^producer, _}}, _ ->
         send(observer, :recognizer_down)
         :done
@@ -190,6 +205,9 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.FluxAttributionTest do
         ~s({"type":"Connected","request_id":"early","sequence_id":0})
       )
 
+      # The transport can receive Connected before the channel has started.
+      # Only a ready event dispatched to the suspended wrapper is in flight.
+      assert_receive :ready_in_flight, 2_000
       TestSpeechToTextTransport.disconnect(transport, :closed)
       assert_receive :recognizer_down, 2_000
     after
