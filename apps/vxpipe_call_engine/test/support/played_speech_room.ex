@@ -308,7 +308,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
       end
 
     input =
-      if mode == :hydra do
+      if mode in [:hydra, :hydra_mistral] do
         put_in(input, [:defaults, :capabilities], %{
           speech_to_speech: %{
             provider: "smallest_ai",
@@ -336,6 +336,19 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
         do: put_in(input, [:participants, "assistant", :capabilities], %{}),
         else: input
 
+    input =
+      if mode == :hydra_mistral do
+        selection = %{
+          @agent_stt
+          | provider: "mistral",
+            model: "voxtral-mini-transcribe-realtime-3-0"
+        }
+
+        put_in(input, [:participants, "assistant", :capabilities, :speech_to_text], selection)
+      else
+        input
+      end
+
     assert {:ok, flow} = Flow.new(input, resource_id: "flow", revision: 1)
 
     assert {:ok, invocation} =
@@ -358,6 +371,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     credentials = %{
       {@tenant, "smallest_ai", "default"} => %{"api_key" => "local-hydra-test"},
       {@tenant, "google", "default"} => %{"api_key" => "guest-key"},
+      {@tenant, "mistral", "output"} => %{"api_key" => "local-mistral-test"},
       {@tenant, "google", "output"} => %{"api_key" => "test-transcription"}
     }
 
@@ -396,7 +410,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     end
 
     {provider, accept} =
-      if mode == :hydra do
+      if mode in [:hydra, :hydra_mistral] do
         TestCallStartup.install_sts_fixture(authority,
           wire_module: CallEngine.TestHydraWire,
           wire_options: [observer: self()]

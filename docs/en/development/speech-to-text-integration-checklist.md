@@ -117,6 +117,30 @@ refuses to roll back. Keep a reader that understands `samples` for these calls.
 Before a downgrade, stop sample writers and drain queued writes. Keep those
 writers stopped until you restore support for samples.
 
+### Check whether an agent can reuse a recognition socket
+
+The speech-to-speech model marks the end of the reply. A recognizer can
+produce several segments before that point. Stream only confirmed playback.
+On the final playback receipt or interruption, flush pending words and
+wait for acknowledgement before submitting the next range.
+
+The installed Voxtral Realtime 3.0 adapter ends input per reply. Mistral
+introduced [on-demand flush in Realtime 3.1](https://docs.mistral.ai/resources/release-notes/2026-12-21-voxtral-3-1-audio-family).
+Run this paid compatibility check from the repository root to verify
+the 3.1 protocol independently of the installed catalog.
+
+```sh
+bin/livetests run --only live_mistral_agent_flush \
+  apps/vxpipe_call_engine/test/integration/mistral_agent_flush_test.exs
+bin/livetests release
+```
+
+The check uses one WebSocket and two existing recordings, with turn
+detection disabled. It checks each phrase after its own
+[`transcription.flush_done`](https://docs.mistral.ai/studio/audio/speech-to-text/transcribe-in-realtime#flush-pending-text-on-demand).
+A session terminal, a missing acknowledgement or words from the other
+phrase fail the check. It makes no synthesis requests and never retries.
+
 ## Serve an existing model through another provider
 
 First compare the host's supported variants, audio formats, authentication,
