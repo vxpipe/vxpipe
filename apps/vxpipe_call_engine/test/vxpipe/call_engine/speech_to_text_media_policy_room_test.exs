@@ -19,7 +19,7 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
   alias Vxpipe.CallEngine.Readiness.Collector
   alias Vxpipe.Providers.Deepgram.Flux
   alias Vxpipe.Providers.Deepgram.STTSession, as: FluxSession
-  alias Vxpipe.CallEngine.Speech.Channel
+  alias Vxpipe.CallEngine.Speech.{Channel, Session}
 
   test "closes the old recognizer before preparing a replacement and fences audio until commit" do
     context = preparation_room()
@@ -685,6 +685,70 @@ defmodule Vxpipe.CallEngine.SpeechToTextMediaPolicyRoomTest do
     assert Authority.snapshot(context.authority) == private.base
     assert {:ok, ^original, :ready} = SpeechToText.readiness(context.capability)
     refute_receive {:test_stt_transport_started, _, _}
+  end
+
+  test "private owner loss waits for the prepared recognizer when its controller is gone" do
+    context = preparation_room()
+    assert {:ok, original, :ready} = SpeechToText.readiness(context.capability)
+    owner = start_supervised!({Agent, fn -> :phase end}, id: :private_phase)
+    options = Keyword.put(preparation_options(), :owner, owner)
+    private = prepare_private_speech(context, options)
+    %{capability: capability, transport: transport, ingress: ingress} = private
+    allocation = :sys.get_state(capability).pending_policy.state.session
+    tree = Session.tree(allocation)
+    scope = GenServer.whereis(allocation.scope.tree)
+    channel = Channel.address(allocation)
+    monitor = Process.monitor(capability)
+    ingress_monitor = Process.monitor(ingress)
+
+    children =
+      for pid <- [tree, Session.provider(allocation), transport, scope],
+          do: {pid, Process.monitor(pid)}
+
+    # Ingress loss also shuts down the connection. Hold the exact scope PID
+    # through its parent's exit signal, which :sys.suspend/1 would still handle.
+    true = :erlang.suspend_process(scope)
+
+    try do
+      :ok = :sys.suspend(channel)
+
+      try do
+        :ok = GenServer.stop(allocation.scope.control)
+        stop_supervised!(:private_phase)
+        await_private_close(tree, capability, monitor, now() + 1_000)
+      after
+        :ok = :sys.resume(channel)
+      end
+
+      assert_receive {:DOWN, ^monitor, :process, ^capability, :shutdown}, 1_000
+      assert_receive {:DOWN, ^ingress_monitor, :process, ^ingress, :capability_unavailable}, 1_000
+    after
+      true = :erlang.resume_process(scope)
+    end
+
+    for {pid, ref} <- children do
+      assert_receive {:DOWN, ^ref, :process, ^pid, _reason}, 1_000
+    end
+
+    assert Authority.snapshot(context.authority) == private.base
+    assert {:ok, ^original, :ready} = SpeechToText.readiness(context.capability)
+    refute_received {:test_stt_transport_started, _, _}
+    refute_received {:test_stt_audio, ^transport, _}
+  end
+
+  defp await_private_close(tree, capability, monitor, deadline) do
+    {:monitored_by, watchers} = Process.info(tree, :monitored_by)
+
+    unless capability in watchers do
+      assert now() < deadline, "private recognizer did not wait for its tree"
+
+      receive do
+        {:DOWN, ^monitor, :process, ^capability, reason} ->
+          flunk("private recognizer exited before its tree stopped: #{inspect(reason)}")
+      after
+        1 -> await_private_close(tree, capability, monitor, deadline)
+      end
+    end
   end
 
   test "private allocation deadline closes the pair and its unacknowledged provider" do

@@ -442,23 +442,32 @@ defmodule Vxpipe.CallEngine.Speech.Session do
   def close(allocation, deadline) when is_integer(deadline) do
     deadline = min(deadline, System.monotonic_time(:millisecond) + allocation.call_timeout)
 
-    case ScopeControl.close(allocation, :closed, deadline) do
-      {:ok, tree} -> await_closed(tree, deadline)
-      error -> error
+    with {:ok, target} <- request_close(allocation, deadline) do
+      await_closed(target, deadline)
     end
+  end
+
+  defp request_close(allocation, deadline) do
+    ScopeControl.close(allocation, :closed, deadline)
   catch
     :exit, {:timeout, _call} -> {:error, :close_timeout}
-    :exit, _reason -> if(tree(allocation), do: {:error, :unavailable}, else: :ok)
+    :exit, _reason -> {:ok, controller_exit_target(tree(allocation), allocation.scope.sessions)}
   end
+
+  # Control is a significant child. Its exit shuts down the sessions supervisor.
+  # A missing registration alone cannot prove that admission or teardown finished.
+  @doc false
+  def controller_exit_target(nil, sessions), do: sessions
+  def controller_exit_target(tree, _sessions), do: tree
 
   defp await_closed(nil, _deadline), do: :ok
 
-  defp await_closed(tree, deadline) do
-    monitor = Process.monitor(tree)
+  defp await_closed(target, deadline) do
+    monitor = Process.monitor(target)
 
     try do
       receive do
-        {:DOWN, ^monitor, :process, ^tree, _reason} -> :ok
+        {:DOWN, ^monitor, :process, ^target, _reason} -> :ok
       after
         remaining(deadline) -> {:error, :close_timeout}
       end
