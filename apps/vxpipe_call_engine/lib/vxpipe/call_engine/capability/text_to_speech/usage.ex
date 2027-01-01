@@ -67,7 +67,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech.Usage do
          media_format
        ) do
     current
-    |> Map.put(:usage, start(request, context, media_format))
+    |> Map.put(:usage, start(%{request | text: current.utterance.text}, context, media_format))
     |> apply_snapshot(usage)
   end
 

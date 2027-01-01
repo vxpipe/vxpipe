@@ -71,6 +71,9 @@
 
 ### Fixed
 
+- Agents can speak a long approved sentence across several synthesis requests
+  in one speech session. If a caller interrupts, Vxpipe cancels the unsent
+  parts and keeps confirmed speech in conversation history.
 - Callers and staff using remote transcription can connect once per person,
   including during a private transfer. Disconnect the original session before
   reconnecting, even from a listen-only client. This prevents duplicate

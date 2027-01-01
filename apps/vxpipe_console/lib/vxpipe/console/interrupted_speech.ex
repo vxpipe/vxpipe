@@ -24,10 +24,10 @@ defmodule Vxpipe.Console.InterruptedSpeech do
 
     Enum.reduce(generated, %{}, fn {id, entry}, acc ->
       case Map.get(cuts, scope(entry)) do
-        {^id, receipt, text} ->
-          Map.put(acc, id, {text, receipt.sequence})
+        {^id, _first, text, revision} ->
+          Map.put(acc, id, {text, revision})
 
-        {original, receipt, _} ->
+        {original, receipt, _, _} ->
           if same_turn?(entry, receipt) and
                queued?(Map.fetch!(generated, original).sequence, entry.sequence, receipt.sequence),
              do: Map.put(acc, id, {"", receipt.sequence}),
@@ -47,17 +47,35 @@ defmodule Vxpipe.Console.InterruptedSpeech do
          %{text: text} <-
            MessagePayload.project(output.kind, output.payload, output.participant_id),
          true <- String.starts_with?(text, prefix) do
-      Map.put_new(
-        acc,
-        scope(output),
-        {output.id, fact, prefix}
-      )
+      Map.update(acc, scope(output), {output.id, fact, prefix, fact.sequence}, fn prior ->
+        correct_playback(prior, output.id, fact, prefix)
+      end)
     else
       _ -> acc
     end
   end
 
   defp record(acc, _, _, _), do: acc
+
+  # A completed part can be archived while waiting for the active part's
+  # receipt. Keep the first cut as the boundary for hiding queued outputs.
+  defp correct_playback(
+         {id, %{payload: %{"cutoff" => "playback"}, sequence: seq} = first, heard, seq} = prior,
+         id,
+         %{payload: %{"cutoff" => basis}} = fact,
+         prefix
+       )
+       when basis in ~w(receipt word character estimated_word) do
+    if extends?(seq, fact.sequence, byte_size(heard), byte_size(prefix)) and
+         String.starts_with?(prefix, heard) and CompletedSpeech.consistent_policy?([first, fact]),
+       do: {id, first, prefix, fact.sequence},
+       else: prior
+  end
+
+  defp correct_playback(prior, _, _, _), do: prior
+
+  @doc false
+  def extends?(first, later, heard, confirmed), do: later > first and confirmed > heard
 
   defp same_turn?(a, b) do
     a.sequence < b.sequence and scope(a) == scope(b) and

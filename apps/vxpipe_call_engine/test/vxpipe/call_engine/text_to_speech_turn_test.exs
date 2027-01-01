@@ -226,6 +226,39 @@ defmodule Vxpipe.CallEngine.TextToSpeechTurnTest do
     assert JSON.decode!(speak)["text"] == "Ready."
   end
 
+  test "one long approved output plays in order on one socket and completes once" do
+    sink = start_supervised!({TestAudioOutputSink, observer: self()})
+    room_id = unique_id("room")
+    {_plan, room, participant} = TestTurnCall.start(room_id, text_to_speech: true)
+    {participant, connection} = attach(room, participant, "conn-long", sink)
+    TestCallStartup.await_ready(room_id, sink)
+    assert_receive {:test_tts_transport_started, transport, _}
+
+    prompt = String.duplicate("語", 1_365)
+    output = "Echo: " <> prompt
+    command = send_command(room, participant, connection, "long-reply", prompt)
+    assert :ok = TestTransferConnection.send_text(command)
+    assert_receive {:vxpipe_event, %TextOutput{sequence: 3, text: ^output, will_be_spoken: true}}
+
+    submissions =
+      for number <- [1, 2] do
+        assert_receive {:test_tts_control, ^transport, speak}, 1_000
+        assert_receive {:test_tts_control, ^transport, _flush}
+        refute_received {:vxpipe_event, %AgentTurnCompleted{}}
+        refute_received {:test_tts_control, _, _}
+        finish_synthesis(transport, sink, "part-#{number}", <<number, 0>>, :part)
+        JSON.decode!(speak)["text"]
+      end
+
+    assert Enum.join(submissions) == output
+    assert_receive {:vxpipe_event, %AgentSpeechStarted{sequence: 4}}
+    assert_receive {:vxpipe_event, %AgentTurnCompleted{sequence: 5}}
+    refute_received {:vxpipe_event, %TextOutput{}}
+    refute_received {:vxpipe_event, %AgentSpeechStarted{}}
+    refute_received {:test_tts_transport_started, _, _}
+    refute_received {:test_tts_control, _, _}
+  end
+
   test "routes agent text to PCM and sequences speaking events around sink playout" do
     sink = start_supervised!({TestAudioOutputSink, observer: self()})
     room_id = unique_id("room")
@@ -513,7 +546,7 @@ defmodule Vxpipe.CallEngine.TextToSpeechTurnTest do
     assert_receive {:test_agent_runtime_delta_result, :ok}
   end
 
-  defp finish_synthesis(transport, sink, speech_id, audio) do
+  defp finish_synthesis(transport, sink, speech_id, audio, turn \\ "turn-stream") do
     TestTextToSpeechTransport.deliver_control(
       transport,
       JSON.encode!(%{type: "SpeechStarted", request_id: "req", speech_id: speech_id})
@@ -527,7 +560,8 @@ defmodule Vxpipe.CallEngine.TextToSpeechTurnTest do
       JSON.encode!(%{type: "SpeechMetadata", request_id: "req", speech_id: speech_id})
     )
 
-    assert_receive {:test_audio_output_finish, ^sink, "turn-stream"}
+    assert_receive {:test_audio_output_finish, ^sink, token}
+    if turn == :part, do: refute(token == "long-reply"), else: assert(token == turn)
     :ok = TestAudioOutputSink.playback_started(sink)
     :ok = TestAudioOutputSink.playback_completed(sink)
   end

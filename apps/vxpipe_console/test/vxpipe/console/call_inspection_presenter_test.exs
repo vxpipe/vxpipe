@@ -510,7 +510,7 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
 
     project = fn last ->
       history =
-        CallHistory.new([generated, queued, last], %VariableSnapshotHistory{
+        CallHistory.new([generated, queued | List.wrap(last)], %VariableSnapshotHistory{
           snapshots: [],
           latest: nil
         })
@@ -527,6 +527,36 @@ defmodule Vxpipe.Console.CallInspectionPresenterTest do
                "value" => %{"text" => "Quick brown", "agent_mode" => "speaker"}
              }
            ] = project.(delivered)
+
+    fallback = %{
+      delivered
+      | payload: %{"text" => "Quick", "cutoff" => "playback", "output_id" => generated.id}
+    }
+
+    correction = event.(:agent_output_delivered, 4, %{delivered.payload | "cutoff" => "receipt"})
+
+    assert [%{"id" => "fact-1", "revision" => 4, "value" => %{"text" => "Quick brown"}}] =
+             project.([fallback, correction])
+
+    for other <- [
+          %{correction | activation_id: "new"},
+          %{correction | source_policy: %{"save_transcripts" => false}},
+          %{correction | payload: %{correction.payload | "text" => "Qui"}},
+          %{correction | payload: %{correction.payload | "text" => "wrong"}},
+          %{
+            correction
+            | payload: %{correction.payload | "output_id" => queued.id, "text" => "Later"}
+          },
+          %{correction | payload: %{correction.payload | "cutoff" => "playback"}}
+        ] do
+      assert [%{"revision" => 3, "value" => %{"text" => "Quick"}}] = project.([fallback, other])
+    end
+
+    assert [%{"revision" => 3, "value" => %{"text" => "Quick brown"}}] =
+             project.([
+               delivered,
+               %{correction | payload: %{correction.payload | "text" => "Quick brown fox"}}
+             ])
 
     changed = %{
       queued

@@ -5,7 +5,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
 
   @behaviour Vxpipe.CallEngine.Readiness.Adapter
 
-  alias Vxpipe.CallEngine.Capability.TextToSpeech.{Interruption, Output, Usage}
+  alias Vxpipe.CallEngine.Capability.TextToSpeech.{Interruption, Output, Parts, Usage}
   alias Vxpipe.CallEngine.Media.{AudioOutputFrame, PCMResampler, PlaybackDownsampler, RoomFormat}
   alias Vxpipe.CallEngine.Readiness.{Resource, Watch}
   alias Vxpipe.CallEngine.Speech.{Audio, Event, PlaybackText, Session}
@@ -15,7 +15,6 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
   @call_timeout 5_000
   @doc false
   def default_maximum_requests, do: 8
-  @maximum_text_bytes 65_536
 
   def start_link(options) do
     GenServer.start_link(__MODULE__, options, Keyword.take(options, [:name]))
@@ -115,31 +114,27 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     do: {:reply, {:ok, state.readiness_resource, state.readiness_status}, state}
 
   def handle_call({:synthesize, request}, _from, state) do
-    cond do
-      not valid_request?(request) ->
-        {:reply, {:error, :invalid_request}, state}
+    with {:ok, plan} <- Parts.plan(request, state.provider) do
+      cond do
+        state.current == nil ->
+          case start_request(plan, state) do
+            {:ok, state} -> {:reply, :ok, state}
+            {:error, reason, state} -> stop_unavailable(reason, {:error, :unavailable}, state)
+          end
 
-      state.current == nil ->
-        case start_request(request, state) do
-          {:ok, state} ->
-            {:reply, :ok, state}
+        :queue.len(state.pending) >= state.maximum_requests ->
+          {:reply, {:error, :queue_full}, state}
 
-          {:error, reason, state} ->
-            stop_unavailable(reason, {:error, :unavailable}, state)
-        end
-
-      :queue.len(state.pending) >= state.maximum_requests ->
-        {:reply, {:error, :queue_full}, state}
-
-      true ->
-        {:reply, :ok, %{state | pending: :queue.in(request, state.pending)}}
+        true ->
+          {:reply, :ok, %{state | pending: :queue.in(plan, state.pending)}}
+      end
+    else
+      _ -> {:reply, {:error, :invalid_request}, state}
     end
   end
 
   def handle_call({:interrupt, requests}, from, state) do
-    {selected, retained} = Enum.split_with(:queue.to_list(state.pending), &(&1 in requests))
-    pending = Enum.map(selected, &{&1, 0})
-    retained = :queue.from_list(retained)
+    {pending, retained} = Parts.interrupt(state.pending, requests)
 
     cond do
       state.current == nil or state.current.request not in requests ->
@@ -157,24 +152,26 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     if state.current == nil or state.cancellation != nil do
       handle_call(:interrupt, from, state)
     else
-      pending = Enum.map(:queue.to_list(state.pending), &{&1, 0})
+      pending = Parts.unplayed(state.pending)
       interrupt_selected(from, state, pending, :queue.new(), context)
     end
   end
 
   def handle_call(:interrupt, _from, %{current: nil} = state) do
-    interrupted = Enum.map(:queue.to_list(state.pending), &{&1, 0})
+    interrupted = Parts.unplayed(state.pending)
+
     {:reply, {:ok, interrupted}, %{state | pending: :queue.new()}}
   end
 
   def handle_call(:interrupt, _from, %{cancellation: cancellation} = state)
       when not is_nil(cancellation) do
-    interrupted = Enum.map(:queue.to_list(state.pending), &{&1, 0})
+    interrupted = Parts.unplayed(state.pending)
+
     {:reply, {:ok, interrupted}, %{state | pending: :queue.new()}}
   end
 
   def handle_call(:interrupt, from, state) do
-    pending = Enum.map(:queue.to_list(state.pending), &{&1, 0})
+    pending = Parts.unplayed(state.pending)
     interrupt_selected(from, state, pending, :queue.new())
   end
 
@@ -189,7 +186,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
         discarded?: false,
         from: from,
         playback_known?: known?,
-        interrupted: [{current.request, played_ms} | pending],
+        interrupted: [{current.request, current.offset_ms + played_ms} | pending],
         played_ms: played_ms,
         request_id: request_id,
         terminal?: current.phase in [:finishing, :draining],
@@ -285,7 +282,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
         {:noreply, state}
 
       result == :ok ->
-        :ok = Output.finish(output, self(), reference, current.request)
+        :ok = Output.finish(output, self(), reference, current.utterance)
         {:noreply, state}
 
       true ->
@@ -324,29 +321,33 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
 
   def handle_info(
         {:vxpipe_audio_playback, sink, turn, :started},
-        %{current: %{phase: phase, request: request} = current} = state
+        %{current: %{phase: phase, utterance: request} = current} = state
       )
       when sink == request.output_sink and turn == request.correlation_id and
              phase != :cancelling do
     current = Map.put_new(current, :playback_started_at, System.monotonic_time(:microsecond))
-    send(state.owner, {:vxpipe_tts_playback, self(), request, :started})
-    {:noreply, %{state | current: current}}
+
+    if not current.started? or current.utterance == current.request,
+      do: send(state.owner, {:vxpipe_tts_playback, self(), current.request, :started})
+
+    {:noreply, %{state | current: %{current | started?: true}}}
   end
 
   def handle_info(
-        {:vxpipe_audio_playback, sink, turn, {:progress, played_ms, total_ms} = progress},
-        %{current: %{phase: phase, request: request} = current} = state
+        {:vxpipe_audio_playback, sink, turn, {:progress, played_ms, total_ms}},
+        %{current: %{phase: phase, utterance: request} = current} = state
       )
       when sink == request.output_sink and turn == request.correlation_id and
              is_integer(played_ms) and played_ms > 0 and is_integer(total_ms) and
              total_ms > played_ms and phase != :cancelling do
-    send(state.owner, {:vxpipe_tts_playback, self(), request, progress})
+    progress = {:progress, current.offset_ms + played_ms, current.offset_ms + total_ms}
+    send(state.owner, {:vxpipe_tts_playback, self(), current.request, progress})
     {:noreply, %{state | current: Map.put(current, :played_ms, played_ms)}}
   end
 
   def handle_info(
         {:vxpipe_audio_playback, sink, turn, {:completed, total_ms}},
-        %{current: %{phase: :draining, request: request}} = state
+        %{current: %{phase: :draining, utterance: request}} = state
       )
       when sink == request.output_sink and turn == request.correlation_id and
              is_integer(total_ms) and total_ms >= 0,
@@ -354,7 +355,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
 
   def handle_info(
         {:vxpipe_audio_playback, sink, turn, {:completed, total_ms}},
-        %{current: %{phase: :finishing, request: request} = current} = state
+        %{current: %{phase: :finishing, utterance: request} = current} = state
       )
       when sink == request.output_sink and turn == request.correlation_id and
              is_integer(total_ms) and total_ms >= 0 do
@@ -421,7 +422,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
 
   defp handle_event(%Event{kind: :completed} = event, state) do
     case state.current do
-      %{handle: %{ref: reference}, request: request} = current
+      %{handle: %{ref: reference}, utterance: request} = current
       when reference == event.request_ref ->
         current =
           Usage.observe_event(current, event, state.usage_context, state.descriptor.format)
@@ -487,7 +488,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
 
   defp handle_audio(%Audio{request_ref: reference} = audio, state) do
     case state.current do
-      %{handle: %{ref: ^reference}, phase: phase, request: request} = current
+      %{handle: %{ref: ^reference}, phase: phase, utterance: request} = current
       when phase not in [:cancelling, :finishing, :draining] ->
         current = Usage.observe_audio(current, audio)
         state = %{state | current: current}
@@ -513,31 +514,32 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     end
   end
 
-  defp start_request(request, state) do
-    case Session.speak(state.session, request.text) do
+  defp start_request(plan, state) do
+    case Session.speak(state.session, plan.utterance.text) do
       {:ok, handle} ->
-        current = %{
-          timing: nil,
-          receipt_pending?: false,
-          first_audio_observed?: false,
-          handle: handle,
-          input_samples: 0,
-          filter:
-            if(
-              state.descriptor.format.sample_rate == 24_000 and
-                state.room_format.sample_rate == 16_000,
-              do: PlaybackDownsampler.new()
-            ),
-          phase: :submitted,
-          played_ms: 0,
-          request: request,
-          started_at: Telemetry.started_at(),
-          usage: nil
-        }
+        current =
+          Map.merge(plan, %{
+            timing: nil,
+            receipt_pending?: false,
+            first_audio_observed?: plan.prefix_bytes > 0,
+            handle: handle,
+            input_samples: 0,
+            filter:
+              if(
+                state.descriptor.format.sample_rate == 24_000 and
+                  state.room_format.sample_rate == 16_000,
+                do: PlaybackDownsampler.new()
+              ),
+            phase: :submitted,
+            played_ms: 0,
+            started_at: Telemetry.started_at(),
+            usage: nil
+          })
 
         {:ok, %{state | current: current}}
 
       {:error, reason} ->
+        Interruption.partial(state.owner, plan)
         {:error, reason, state}
     end
   end
@@ -555,7 +557,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     requested_at = System.monotonic_time(:microsecond)
 
     result =
-      Output.interrupt_with_receipt(state.output, current.handle.ref, current.request, self())
+      Output.interrupt_with_receipt(state.output, current.handle.ref, current.utterance, self())
 
     Vxpipe.CallEngine.Diagnostics.InterruptionTiming.observe(
       observation,
@@ -572,7 +574,7 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
   end
 
   defp interrupt_output(current, state) do
-    case Output.interrupt(state.output, current.handle.ref, current.request, self()) do
+    case Output.interrupt(state.output, current.handle.ref, current.utterance, self()) do
       {:ok, played_ms} -> {:ok, speech_played_ms(state, played_ms), true}
       {:error, :wrong_turn} -> {:ok, 0, false}
       {:error, _reason} -> {:error, :audio_output_failed, state}
@@ -637,16 +639,14 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
   defp maybe_finish_cancellation(state), do: {:noreply, state}
 
   defp complete_playback(total_ms, state) do
-    request = state.current.request
-    handle = state.current.handle
+    current = state.current
+    played_ms = speech_played_ms(state, total_ms)
 
-    case Session.settle_output(state.session, handle, speech_played_ms(state, total_ms)) do
+    case Session.settle_output(state.session, current.handle, played_ms) do
       :ok ->
-        _current = Usage.finish(state.current, :succeeded, state.owner)
-        send(state.owner, {:vxpipe_tts_playback, self(), request, :completed})
-        state = %{state | current: nil}
+        current = Usage.finish(current, :succeeded, state.owner)
 
-        case start_next(state) do
+        case advance(current, played_ms, %{state | current: nil}) do
           {:ok, state} -> {:noreply, state}
           {:error, reason, state} -> stop_unavailable(reason, state)
         end
@@ -654,6 +654,15 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
       {:error, _reason} ->
         stop_unavailable(:provider_failed, state)
     end
+  end
+
+  defp advance(%{remaining: []} = current, _played_ms, state) do
+    send(state.owner, {:vxpipe_tts_playback, self(), current.request, :completed})
+    start_next(state)
+  end
+
+  defp advance(current, played_ms, state) do
+    start_request(Parts.next(current, played_ms), state)
   end
 
   defp convert_audio(payload, %{current: %{filter: %PlaybackDownsampler{} = filter}}) do
@@ -739,23 +748,6 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
     }
   end
 
-  defp valid_request?(request) do
-    Enum.all?(
-      [
-        request.tenant_id,
-        request.room_id,
-        request.incarnation_id,
-        request.participant_id,
-        request.source_participant_id,
-        request.connection_id,
-        request.command_id,
-        request.correlation_id
-      ],
-      &(is_binary(&1) and byte_size(&1) > 0)
-    ) and is_binary(request.text) and byte_size(request.text) > 0 and
-      byte_size(request.text) <= @maximum_text_bytes and is_pid(request.output_sink)
-  end
-
   defp observe_first_audio(%{first_audio_observed?: false} = current, provider) do
     Telemetry.tts_first_audio(current.started_at, provider)
     %{current | first_audio_observed?: true}
@@ -772,16 +764,19 @@ defmodule Vxpipe.CallEngine.Capability.TextToSpeech do
   defp output_origin(_purpose), do: :participant
 
   defp stop_unavailable(reason, state) do
-    _current = Usage.finish(state.current, :failed, state.owner)
-    Telemetry.provider_failure(:tts, state.provider, reason)
-    send(state.owner, {:vxpipe_tts_unavailable, self(), reason})
+    report_failure(reason, state)
     {:stop, reason, state}
   end
 
   defp stop_unavailable(reason, reply, state) do
+    report_failure(reason, state)
+    {:stop, reason, reply, state}
+  end
+
+  defp report_failure(reason, state) do
+    Interruption.failure(state)
     _current = Usage.finish(state.current, :failed, state.owner)
     Telemetry.provider_failure(:tts, state.provider, reason)
     send(state.owner, {:vxpipe_tts_unavailable, self(), reason})
-    {:stop, reason, reply, state}
   end
 end

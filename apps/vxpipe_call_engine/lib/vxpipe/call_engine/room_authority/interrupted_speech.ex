@@ -4,6 +4,20 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InterruptedSpeech do
   alias Vxpipe.CallEngine.Archive.Recorder
   alias Vxpipe.CallEngine.RoomAuthority.{EventPublisher, OutputHistory, State, TurnState}
 
+  def partial(
+        %{text_to_speech_capability: %{pid: capability}} = state,
+        capability,
+        %Vxpipe.CallEngine.TextToSpeechRequest{} = request,
+        {:cut, text, :playback} = cut
+      )
+      when is_binary(text) and text != "" do
+    if String.starts_with?(request.text, text),
+      do: capture(state, [{request, 0, cut}]),
+      else: state
+  end
+
+  def partial(state, _, _, _), do: state
+
   # Only the playing utterance can be waiting on a provider. Queued utterances
   # have no playback. The coordinator already queues inference behind settlement.
   @receipt_timeout 350
@@ -19,12 +33,16 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InterruptedSpeech do
 
   def capture(state, _), do: state
 
-  defp capture(state, request, {:pending, ref}) do
+  defp capture(state, request, {:pending, ref}),
+    do: capture(state, request, {:pending, ref, :no_cut})
+
+  defp capture(state, request, {:pending, ref, fallback}) do
     state = expire_previous(state)
     pid = state.text_to_speech_capability.pid
     message = {:vxpipe_tts_receipt, pid, ref, :history_timeout}
 
     pending = %{
+      fallback: fallback,
       ref: ref,
       pid: pid,
       request: request,
@@ -75,7 +93,13 @@ defmodule Vxpipe.CallEngine.RoomAuthority.InterruptedSpeech do
     current_coordinator? =
       match?(%{pid: coordinator} when coordinator == pending.coordinator, state.text_capability)
 
-    result = if current_coordinator? and valid_pending?(state, pending), do: result, else: :no_cut
+    result =
+      cond do
+        not current_coordinator? or not valid_pending?(state, pending) -> :no_cut
+        pending.turn != nil and result == :no_cut -> pending.fallback
+        is_nil(pending.turn) and result == pending.fallback -> :no_cut
+        true -> result
+      end
 
     cond do
       is_nil(pending.turn) ->
