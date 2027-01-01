@@ -53,6 +53,27 @@ defmodule Vxpipe.Providers.Cartesia.STTSessionTest do
     assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 1_000
   end
 
+  test "a short answer needs no update or stream close before the next utterance" do
+    {session, wire} = start_session()
+    ready(session, wire)
+    assert :ok = Session.push_audio(session, <<1, 0>>)
+    assert_receive {:cartesia_stt_audio, ^wire, <<1, 0>>}
+    deliver(wire, "turn.start")
+    assert %Event{kind: :speech_started, turn_ref: turn} = next_event(session)
+    deliver(wire, "turn.end", "Yes.")
+
+    assert %Event{
+             kind: :turn_ended,
+             turn_ref: ^turn,
+             text: "Yes.",
+             endpointing: :provider_semantic,
+             provider_request_id: "connection"
+           } = next_event(session)
+
+    assert :ok = Session.push_audio(session, <<2, 0>>)
+    assert_receive {:cartesia_stt_audio, ^wire, <<2, 0>>}
+  end
+
   test "finite input drains final recognition before terminal evidence and is idempotent" do
     {session, wire} = start_session()
     ready(session, wire)

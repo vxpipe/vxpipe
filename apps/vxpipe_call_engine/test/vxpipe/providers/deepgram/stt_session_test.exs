@@ -6,6 +6,25 @@ defmodule Vxpipe.Providers.Deepgram.STTSessionTest do
   alias Vxpipe.CallEngine.TestSpeechToTextTransport, as: Wire
   alias Vxpipe.Providers.Deepgram.{Flux, STTSession}
 
+  test "a short answer can arrive entirely at turn end while audio input stays open" do
+    {session, wire} = start_session()
+    assert :ok = Session.push_audio(session, <<1, 0>>)
+    assert_receive {:test_stt_audio, ^wire, <<1, 0>>}
+    Wire.deliver(wire, turn_info("StartOfTurn", 1, ""))
+    turn = event(session, :speech_started).turn_ref
+    Wire.deliver(wire, turn_info("EndOfTurn", 2, "yes", "model"))
+
+    assert %Event{
+             turn_ref: ^turn,
+             text: "yes",
+             endpointing: :provider_semantic,
+             provider_request_id: "request-1"
+           } = event(session, :turn_ended)
+
+    assert :ok = Session.push_audio(session, <<2, 0>>)
+    assert_receive {:test_stt_audio, ^wire, <<2, 0>>}
+  end
+
   test "a finalize request during a turn asks Flux to force its end of turn" do
     {session, wire} = start_session()
     assert {:ok, descriptor} = Session.describe(session)

@@ -36,6 +36,29 @@ defmodule Vxpipe.Providers.AssemblyAI.STTSessionTest do
     assert %Event{kind: :input_finished} = event(session)
   end
 
+  test "the first words can arrive at turn end while audio input stays open" do
+    {session, wire} = start_session([])
+    begin_session(session, wire)
+    audio = :binary.copy(<<1, 0>>, 800)
+    assert :ok = Session.push_audio(session, audio)
+    assert_receive {:cartesia_stt_audio, ^wire, ^audio}
+    deliver(wire, %{type: "SpeechStarted"})
+    assert %Event{kind: :speech_started, turn_ref: turn} = event(session)
+    turn(wire, 0, true, "Yes.")
+
+    assert %Event{
+             kind: :turn_ended,
+             turn_ref: ^turn,
+             text: "Yes.",
+             endpointing: :provider_semantic,
+             provider_request_id: "fake-session"
+           } = event(session)
+
+    next_audio = :binary.copy(<<2, 0>>, 800)
+    assert :ok = Session.push_audio(session, next_audio)
+    assert_receive {:cartesia_stt_audio, ^wire, ^next_audio}
+  end
+
   test "manual endpoint flushes accepted audio first, tolerating an early final" do
     {session, wire} = start_session(mode: :manual)
     begin_session(session, wire)
