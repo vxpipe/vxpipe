@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0-rc.1 - 2027-01-01
 
 ### Added
 
@@ -35,7 +35,6 @@
   use the same model.
   When an estimate is unavailable, you can still see saved IDs, known prices
   and **Unknown** for missing prices or names.
-
 - Authorized call inspections now identify the caller and agent transcript
   sources for each speech-to-speech agent, including transfer destinations.
 - Check whether a speech-to-speech model needs a separate speech-to-text model
@@ -45,6 +44,46 @@
   that agent](docs/en/usage/flows/telephony-and-models.md#agent-transcripts).
   Choose a model with `supports_agent_transcription`. The caller and agent can
   use the same model independently. Each published version keeps its choices.
+- [Test an incoming draft](docs/en/usage/flows/index.md#test-an-incoming-draft)
+  from **Dialer** in the flow editor. Talk through
+  your browser, press keys to navigate menus, and follow the transcript,
+  variables and transfers as they happen. Choose **End call** to review
+  the result, then try another draft. Changes save before dialing.
+  Test calls stay out of Calls and expire one hour after creation.
+  Staff phones can ring, models can incur charges, and tools can update
+  external systems.
+  [Signed webhooks](docs/en/usage/integrations.md#verify-a-delivery)
+  identify the draft and include the deadline for a response.
+- Try a prerelease with its exact container image tag, such as
+  `ghcr.io/vxpipe/vxpipe:0.9.0-rc.1`. Publishing a GitHub prerelease leaves
+  `latest`, Railway and the documentation website unchanged.
+- Check the latest stable VxPipe release at `https://vxpipe.com/latest-version.txt`.
+  The documentation workflow publishes the version as one line of plain text.
+- During tenant setup, see which voice, decision model and telephony
+  capabilities your services cover. Hover over a service or focus it with the
+  keyboard to see what it provides. Platform service managers can also
+  connect a service for all tenants from the same screen.
+- Superadmins and users who can create tenants now see a sidebar notice
+  when a newer stable VxPipe release is available. Select **How to update**
+  to open the [upgrade guide](docs/en/usage/upgrade.md).
+- When a caller interrupts an agent, Call Details can show the spoken part
+  of the reply. Vxpipe uses the model's timing or interruption receipt and
+  the confirmed playback position to keep the next reply in context.
+  GPT-Live accounts for silence before speech and keeps delayed captions
+  with the right reply when their timestamps identify it. Character timing
+  from ElevenLabs and Soniox respects punctuation between Arabic and Hindi
+  words. This also applies to Hebrew on Soniox. MiniMax keeps a started word
+  intact even when its subtitles split that word across several timestamps.
+- Run a speech-to-speech agent with Fish Audio Realtime1-Mini, or pair
+  Live 3 with your own language model for replies and tools. Both support
+  voices from your Fish Audio workspace.
+- Check `requires_llm` in the speech-to-speech model catalog to see whether
+  an agent needs a separate language model.
+- Choose Gemini Live 1 (recommended) or Gemini 4 Live for turn-based calls,
+  or Gemini Live Duplex 1 for continuous conversation. Search Google AI Studio’s
+  expanded voice library with all three models.
+- Choose OpenAI GPT-Live 1.1 or 1.2 for speech-to-speech agents. You can
+  keep the same connection and choose the voice and delegated model separately.
 
 ### Changed
 
@@ -68,6 +107,15 @@
 - Flow validation groups missing models by editable field and lists the agents
   that require caller recognition, including transfer and fallback destinations.
   The publish command reports every current validation issue with its field path.
+- The handbook publishes automatically with stable GitHub releases. Use
+  **Actions → Publish documentation → Run workflow** to publish corrections
+  between releases without running application CI.
+- Use `morse_code` as the provider for built-in Morse speech in test Flows.
+  The model remains `morse`. Existing Flows open with the new provider ID.
+  Remote speech still uses `morse_code_api`.
+- Configure the language model with `defaults.capabilities.llm` or override it
+  for one agent with `participants.<agent>.capabilities.llm`. Provider discovery
+  and validation use the same `llm` key.
 
 ### Fixed
 
@@ -160,66 +208,6 @@
   agent or a new caller connection.
 - If caller speech-to-text restarts during a turn, agents that use it to
   detect turn boundaries can hear the repeated question.
-
-## 0.9.0-rc.1 - 2026-12-30
-
-### Added
-
-- [Test an incoming draft](docs/en/usage/flows/index.md#test-an-incoming-draft)
-  from **Dialer** in the flow editor. Talk through
-  your browser, press keys to navigate menus, and follow the transcript,
-  variables and transfers as they happen. Choose **End call** to review
-  the result, then try another draft. Changes save before dialing.
-  Test calls stay out of Calls and expire one hour after creation.
-  Staff phones can ring, models can incur charges, and tools can update
-  external systems.
-  [Signed webhooks](docs/en/usage/integrations.md#verify-a-delivery)
-  identify the draft and include the deadline for a response.
-- Try a prerelease with its exact container image tag, such as
-  `ghcr.io/vxpipe/vxpipe:0.9.0-rc.1`. Publishing a GitHub prerelease leaves
-  `latest`, Railway and the documentation website unchanged.
-- Check the latest stable VxPipe release at `https://vxpipe.com/latest-version.txt`.
-  The documentation workflow publishes the version as one line of plain text.
-- During tenant setup, see which voice, decision model and telephony
-  capabilities your services cover. Hover over a service or focus it with the
-  keyboard to see what it provides. Platform service managers can also
-  connect a service for all tenants from the same screen.
-- Superadmins and users who can create tenants now see a sidebar notice
-  when a newer stable VxPipe release is available. Select **How to update**
-  to open the [upgrade guide](docs/en/usage/upgrade.md).
-- When a caller interrupts an agent, Call Details can show the spoken part
-  of the reply. Vxpipe uses the model's timing or interruption receipt and
-  the confirmed playback position to keep the next reply in context.
-  GPT-Live accounts for silence before speech and keeps delayed captions
-  with the right reply when their timestamps identify it. Character timing
-  from ElevenLabs and Soniox respects punctuation between Arabic and Hindi
-  words. This also applies to Hebrew on Soniox. MiniMax keeps a started word
-  intact even when its subtitles split that word across several timestamps.
-- Run a speech-to-speech agent with Fish Audio Realtime1-Mini, or pair
-  Live 3 with your own language model for replies and tools. Both support
-  voices from your Fish Audio workspace.
-- Check `requires_llm` in the speech-to-speech model catalog to see whether
-  an agent needs a separate language model.
-- Choose Gemini Live 1 (recommended) or Gemini 4 Live for turn-based calls,
-  or Gemini Live Duplex 1 for continuous conversation. Search Google AI Studio’s
-  expanded voice library with all three models.
-- Choose OpenAI GPT-Live 1.1 or 1.2 for speech-to-speech agents. You can
-  keep the same connection and choose the voice and delegated model separately.
-
-### Changed
-
-- The handbook publishes automatically with stable GitHub releases. Use
-  **Actions → Publish documentation → Run workflow** to publish corrections
-  between releases without running application CI.
-- Use `morse_code` as the provider for built-in Morse speech in test Flows.
-  The model remains `morse`. Existing Flows open with the new provider ID.
-  Remote speech still uses `morse_code_api`.
-- Configure the language model with `defaults.capabilities.llm` or override it
-  for one agent with `participants.<agent>.capabilities.llm`. Provider discovery
-  and validation use the same `llm` key.
-
-### Fixed
-
 - When audio output fails, Vxpipe alerts the connection and shuts down the
   affected playback workers without waiting for a crash report.
 - SIP calls can retain short sounds when the previous audio delivery has
