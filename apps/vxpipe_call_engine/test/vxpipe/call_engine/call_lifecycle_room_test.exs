@@ -419,16 +419,19 @@ defmodule Vxpipe.CallEngine.CallLifecycleRoomTest do
     assert {:ok, _} = attach(plan, room, caller, "lost-input")
     assert_receive {:test_agent_runtime_model_preparing, preparer}, 2_000
     speech = Map.fetch!(:sys.get_state(authority).connections, "lost-input").speech_to_text
-    monitor = speech.capability_monitor
-    capability = speech.capability
     send(preparer, :release_test_agent_runtime_model)
 
     try do
       assert_receive {:ready_waiting, ^gate, _}, 2_000
       :erlang.trace(authority, true, [:receive])
-      Process.exit(capability, :kill)
+      Process.exit(speech.capability, :kill)
 
-      assert_receive {:trace, ^authority, :receive, {:DOWN, ^monitor, :process, ^capability, _}},
+      # Either half of this binding can go down first. The room flushes the other monitor.
+      assert_receive {:trace, ^authority, :receive, {:DOWN, monitor, :process, pid, _}}
+                     when {monitor, pid} in [
+                            {speech.capability_monitor, speech.capability},
+                            {speech.ingress_monitor, speech.ingress}
+                          ],
                      2_000
     after
       send(lifecycle, gate)
