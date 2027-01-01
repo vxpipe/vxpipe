@@ -1,7 +1,7 @@
 defmodule Vxpipe.Providers.MiniMax.TTS do
   @moduledoc false
   alias Vxpipe.CallEngine.Speech.{Models.MiniMaxSpeech, Offering, Synthesis}
-  alias Vxpipe.Providers.MiniMax.{TTSRequest, TTSSession, Voices}
+  alias Vxpipe.Providers.MiniMax.{TTSSession, Voices}
   alias Vxpipe.Providers.MiniMax
 
   @model "speech-2.8-turbo"
@@ -72,12 +72,11 @@ defmodule Vxpipe.Providers.MiniMax.TTS do
 
   def speech_protocol,
     do:
-      Synthesis.request_protocol(TTSSession, TTSRequest, {:minimax_tts, 1},
+      Synthesis.context_protocol(TTSSession, {:minimax_tts, 1},
         sample_rates: [16_000, 24_000],
         language_source: :parameter,
         named_only: false,
         auth: :optional_region,
-        timing: :word,
         voice_catalog: Voices
       )
 

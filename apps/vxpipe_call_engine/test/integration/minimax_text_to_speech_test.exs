@@ -6,11 +6,13 @@ defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
   alias Vxpipe.Providers.MiniMax.{TTS, TTSSession}
 
   @moduletag :integration
+  @moduletag :live_providers
   @moduletag :live_minimax
   @moduletag :capture_log
   @moduletag timeout: 60_000
 
-  test "an interrupted international synthesis is followed by credited mono PCM" do
+  @tag :live_minimax_tts_reuse
+  test "an interrupted international synthesis and a timed follow-up share one connection" do
     {config, options, descriptor} =
       LiveTTSProfile.prepare(:minimax, TTS, TTSSession,
         api_key: System.fetch_env!("MINIMAX_API_KEY")
@@ -26,26 +28,34 @@ defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
              )
 
     assert_receive {:vxpipe_speech,
-                    %Event{session: ^session, kind: :ready, readiness: :initialized} = ready},
+                    %Event{session: ^session, kind: :ready, readiness: :provider_acknowledged} =
+                      ready},
                    5_000
 
     assert :ok = Session.ack(session, ready)
     assert {:ok, ^descriptor} = Session.describe(session)
 
+    wire = :sys.get_state(Session.provider(session)).wire
+    assert is_pid(wire)
     Vxpipe.CallEngine.LiveTTSCancellation.check(session)
+    assert :sys.get_state(Session.provider(session)).wire == wire
+    assert {:ok, %{ref: request} = playback} = Session.speak(session, "Hello again.")
+    deadline = System.monotonic_time(:millisecond) + 30_000
+    bytes = await_completion(session, request, deadline, 0)
+    assert bytes > 0
 
-    for phrase <- ["Hello from Vxpipe.", "One more phrase."] do
-      assert {:ok, %{ref: request} = playback} = Session.speak(session, phrase)
-      deadline = System.monotonic_time(:millisecond) + 30_000
-      bytes = await_completion(session, request, deadline, 0)
-      assert bytes > 0
-      assert :ok = Session.settle_output(session, playback, div(bytes, 48))
-    end
+    assert_receive {:vxpipe_tts_timing, ^session, ^request,
+                    {:cumulative, _, {:word, [{_, start, _} | _]}}},
+                   1000
 
+    assert start >= 0 and start < bytes / 48
+    assert :ok = Session.settle_output(session, playback, div(bytes, 48))
+    assert :sys.get_state(Session.provider(session)).wire == wire
     assert :ok = Session.close(session)
   end
 
-  test "international endpoint reports the negotiated PCM format and supplies audio before finish" do
+  @tag :live_minimax_cancel_after_flush
+  test "international endpoint confirms a cancellation after the last audio and flush" do
     {config, _, _} =
       LiveTTSProfile.prepare(:minimax, TTS, TTSSession,
         api_key: System.fetch_env!("MINIMAX_API_KEY")
@@ -80,7 +90,9 @@ defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
         {:text, JSON.encode!(%{event: "task_continue", text: "Hello from Vxpipe."})}
       )
 
+    :ok = Socket.send_frame(socket, {:text, ~s({"event":"task_flush"})})
     assert {:audio, bytes, at, format} = probe_event(20_000)
+    assert "task_flushed" = probe_event(10_000)
     assert bytes > 0 and rem(bytes, 2) == 0
     elapsed = at - started
 
@@ -90,6 +102,10 @@ defmodule Vxpipe.CallEngine.Integration.MiniMaxTextToSpeechTest do
              "audio_sample_rate" => 24_000
            } = format
 
+    # A caller can interrupt while the provider has finished but the local
+    # audio credit is still held. Require the late cancel receipt as well.
+    :ok = Socket.send_frame(socket, {:text, ~s({"event":"task_cancel"})})
+    assert "task_canceled" = probe_event(5_000)
     :ok = Socket.send_frame(socket, {:text, ~s({"event":"task_finish"})})
     assert "task_finished" = probe_event(10_000)
 

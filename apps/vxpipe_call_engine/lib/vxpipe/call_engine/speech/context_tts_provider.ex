@@ -35,7 +35,8 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSProvider do
               | {:error, atom()}
   @callback configure_socket(struct()) :: binary()
   @callback receive_timeout() :: pos_integer()
-  @optional_callbacks decode_frame: 1, configure_socket: 1, receive_timeout: 0
+  @callback credit_bytes(pos_integer()) :: pos_integer()
+  @optional_callbacks credit_bytes: 1, decode_frame: 1, configure_socket: 1, receive_timeout: 0
   @callback validate_audio(binary()) :: {:audio, binary()} | {:error, atom()}
 
   alias Vxpipe.CallEngine.Speech.{ContextTTSSocket, NativeBinding, Offering}

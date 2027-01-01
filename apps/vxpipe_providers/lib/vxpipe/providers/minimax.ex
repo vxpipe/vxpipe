@@ -21,7 +21,7 @@ defmodule Vxpipe.Providers.MiniMax do
   def endpoints(region) do
     case Map.fetch(@hosts, region) do
       {:ok, host} ->
-        {:ok, %{voices: "https://#{host}/v1/get_voice", tts: "wss://#{host}/ws/v1/t2a_v2"}}
+        {:ok, %{voices: "https://#{host}/v1/get_voice", tts: "wss://#{host}/ws/v1/t2a_v2_bidi"}}
 
       :error ->
         {:error, :invalid_provider_auth}

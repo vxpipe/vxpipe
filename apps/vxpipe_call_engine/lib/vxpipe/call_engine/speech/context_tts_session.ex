@@ -97,7 +97,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
          allocation: allocation,
          providers: SessionTree.providers(allocation),
          channel: channel,
-         credit_bytes: credit_bytes(descriptor.format.sample_rate),
+         credit_bytes: credit_bytes(provider, descriptor.format.sample_rate),
          provider: provider,
          readiness: descriptor.readiness,
          config: config,
@@ -498,6 +498,12 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSSession do
 
   @doc false
   def accept_audio?(active?, cancelling?, matches?), do: active? and not cancelling? and matches?
+
+  defp credit_bytes(provider, rate) do
+    if function_exported?(provider, :credit_bytes, 1),
+      do: min(provider.credit_bytes(rate), credit_bytes(rate)),
+      else: credit_bytes(rate)
+  end
 
   # Mono linear16 carries two bytes per sample. Half a second of audio
   # leaves room for playout backpressure within a single sink deadline.

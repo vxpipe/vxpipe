@@ -11,20 +11,21 @@ defmodule Vxpipe.Providers.MiniMax.SynthesisOfferingTest do
   @id "speech-2.8-turbo"
   @voice "Chinese (Mandarin)_Executive"
 
-  test "the selected request driver must supply the declared timing" do
+  test "the selected socket must supply the declared timing" do
     assert {:ok, offer} = Offerings.resolve(:tts, "minimax", @id)
     assert offer.model == MiniMaxSpeech and offer.variant == :turbo_2_8
     assert offer.rules.timing == :word
     profile = offer.protocol.speech_protocol()
     assert profile.auth == :optional_region
     assert profile.voice_catalog == MiniMax.Voices
-    assert profile.transport == {:request, MiniMax.TTSRequest}
+    assert profile.transport == {:context, MiniMax.TTSSocket}
     assert Synthesis.protocol?(profile)
     refute Synthesis.protocol?(%{profile | timing: :untimed_socket})
     refute Synthesis.protocol?(%{profile | timing: :receipt})
     refute Synthesis.protocol?(%{profile | transport: {:request, Google.TTSRequest}})
     refute Synthesis.protocol?(%{Google.TTS.speech_protocol() | timing: :word})
     assert {:error, _} = prepare(%{}, request_module: __MODULE__)
+    assert {:error, _} = prepare(%{}, wire_module: __MODULE__)
     refute_received {:tenant_credential_resolved, _, _, _}
   end
 
@@ -48,7 +49,7 @@ defmodule Vxpipe.Providers.MiniMax.SynthesisOfferingTest do
   test "the identical voice and word timing use the selected regional account and usage ID" do
     for {payload, host} <- [{%{}, "api.minimax.io"}, {%{"region" => "cn"}, "api.minimax.cn"}] do
       assert {:ok, {MiniMax.TTSSession, config} = selected, settings} = prepare(payload)
-      assert URI.parse(config.endpoint).host == host
+      assert config.endpoint == "wss://#{host}/ws/v1/t2a_v2_bidi"
 
       assert {:ok, {MiniMax.TTSSession, public}, private, descriptor} =
                TextToSpeechRuntime.provider(selected, settings)
@@ -57,10 +58,10 @@ defmodule Vxpipe.Providers.MiniMax.SynthesisOfferingTest do
       assert descriptor.usage_identity.provider == :minimax
       assert descriptor.usage_identity.model == @id
       assert descriptor.format.sample_rate == 24_000
-      assert private[:request_module] == MiniMax.TTSRequest
+      assert private[:wire_module] == MiniMax.TTSSocket
       assert %{descriptor: ^descriptor} = private[:speech_binding]
 
-      assert {:ok, ^descriptor, MiniMax.TTSRequest} =
+      assert {:ok, ^descriptor} =
                MiniMax.TTSSession.request_configuration(config)
 
       assert %{

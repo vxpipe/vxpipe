@@ -1,106 +1,6 @@
 defmodule Vxpipe.Providers.MiniMax.TTSRequest do
-  @moduledoc "One supervised request task owns the WebSocket and waits for downstream PCM credit."
-  alias Vxpipe.CallEngine.Speech.{SocketConnection, TimingSpans}
-  alias Vxpipe.Providers.MiniMax.TTS
-
-  def timing, do: :word
-  def accepts?(protocol), do: protocol == TTS
-
-  def run(config, text, consume) do
-    connection = %{
-      url: config.endpoint,
-      headers: [{"authorization", "Bearer " <> config.api_key}]
-    }
-
-    with {:ok, socket, frames} <- SocketConnection.open(connection, receive_timeout: 10_000) do
-      try do
-        chunks = text |> String.graphemes() |> Enum.chunk_every(256) |> Enum.map(&Enum.join/1)
-
-        deliver = fn
-          {:timing, _} = event -> consume.(event)
-          pcm -> credit(pcm, div(config.sample_rate, 10) * 2, consume)
-        end
-
-        pump(
-          socket,
-          frames,
-          {:connecting, TTS.start_message(config), chunks},
-          deliver,
-          config.sample_rate
-        )
-      after
-        SocketConnection.close(socket)
-      end
-    end
-  end
-
-  defp pump(socket, [], phase, consume, rate) do
-    receive do
-      message ->
-        with {:ok, socket, frames} <- SocketConnection.receive_frames(socket, message) do
-          pump(socket, frames, phase, consume, rate)
-        end
-    after
-      10_000 -> {:error, :provider_timeout}
-    end
-  end
-
-  defp pump(socket, [{:ping, body} | rest], phase, consume, rate) do
-    with {:ok, socket} <- SocketConnection.send_frame(socket, {:pong, body}),
-         do: pump(socket, rest, phase, consume, rate)
-  end
-
-  defp pump(socket, [{:text, body} | rest], phase, consume, rate) do
-    with {:ok, signal} <- decode(body, rate) do
-      case advance(signal, phase, consume) do
-        {:send, message, next} ->
-          with {:ok, socket} <-
-                 SocketConnection.send_frame(socket, {:text, JSON.encode!(message)}),
-               do: pump(socket, rest, next, consume, rate)
-
-        {:wait, next} ->
-          pump(socket, rest, next, consume, rate)
-
-        terminal ->
-          terminal
-      end
-    end
-  end
-
-  defp pump(_, _, _, _, _), do: {:error, :provider_failure}
-
-  defp advance("connected_success", {:connecting, start, chunks}, _),
-    do: {:send, start, {:starting, chunks}}
-
-  defp advance("task_started", {:starting, chunks}, _), do: submit(chunks)
-
-  defp advance({:chunk, audio, final, timing}, {:speaking, _} = phase, consume) do
-    with :ok <- consume.({:timing, timing}), do: advance({:chunk, audio, final}, phase, consume)
-  end
-
-  defp advance({:chunk, audio, final}, {:speaking, chunks} = phase, consume) do
-    with :ok <- consume.(audio) do
-      if final, do: submit(chunks), else: {:wait, phase}
-    end
-  end
-
-  defp advance("task_finished", :draining, _), do: :ok
-  defp advance(_, _, _), do: {:error, :provider_failure}
-
-  defp credit(<<>>, _, _), do: :ok
-  # Limit each delivery to 100 ms so cancellation remains responsive even when
-  # the upstream server coalesces an entire segment into one message.
-  defp credit(pcm, limit, consume) when byte_size(pcm) > limit do
-    <<frame::binary-size(^limit), rest::binary>> = pcm
-    with :ok <- consume.(frame), do: credit(rest, limit, consume)
-  end
-
-  defp credit(pcm, _limit, consume), do: consume.(pcm)
-
-  defp submit([text | rest]),
-    do: {:send, %{event: "task_continue", text: text}, {:speaking, rest}}
-
-  defp submit([]), do: {:send, %{event: "task_finish"}, :draining}
+  @moduledoc "Decode MiniMax task events, mono PCM and optional word timing."
+  alias Vxpipe.CallEngine.Speech.TimingSpans
 
   def decode(body, rate \\ 24_000)
 
@@ -128,8 +28,17 @@ defmodule Vxpipe.Providers.MiniMax.TTSRequest do
 
   defp expected_format?(_, _), do: false
 
-  defp signal(event, _) when event in ["connected_success", "task_started", "task_finished"],
-    do: {:ok, event}
+  defp signal(event, _)
+       when event in [
+              "connected_success",
+              "task_started",
+              "task_finished",
+              "task_canceled",
+              "task_flushed",
+              "sentence_start",
+              "sentence_end"
+            ],
+       do: {:ok, event}
 
   defp signal("task_continued", message) do
     with final when is_boolean(final) <- Map.get(message, "is_final", false),

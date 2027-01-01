@@ -336,7 +336,7 @@
     "integration_id": "61ae335a55a7b68f694df700fe76bdd6db06af8565f5a614311075dc07baad44",
     "settings": {"sample_rate": 16000, "model": "speech-2.8-turbo", "voice": "English_expressive_narrator"},
     "usage": {"provider": "minimax", "model": "speech-2.8-turbo", "provenance": "locally_measured"},
-    "sample_rate": 16000, "readiness": "initialized", "endpointing": "none",
+    "sample_rate": 16000, "readiness": "provider_acknowledged", "endpointing": "none",
     "turn_control": [], "requires_llm": false
   },
   {
