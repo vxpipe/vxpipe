@@ -19,6 +19,17 @@ defmodule Vxpipe.CallEngine.TestSpeechWireServer do
 
   @impl true
   def call(conn, options) do
+    if Enum.any?(
+         Plug.Conn.get_req_header(conn, "upgrade"),
+         &(String.downcase(&1, :ascii) == "websocket")
+       ) do
+      handshake(conn, options)
+    else
+      Plug.Conn.send_resp(conn, 404, "")
+    end
+  end
+
+  defp handshake(conn, options) do
     owner = Keyword.fetch!(options, :owner)
     send(owner, {:speech_wire_authorization, Plug.Conn.get_req_header(conn, "authorization")})
 

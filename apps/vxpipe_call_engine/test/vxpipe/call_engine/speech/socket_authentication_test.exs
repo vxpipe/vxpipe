@@ -3,6 +3,17 @@ defmodule Vxpipe.CallEngine.Speech.SocketAuthenticationTest do
   alias Vxpipe.CallEngine.Speech.SocketConnection
   alias Vxpipe.CallEngine.TestSpeechWireServer
 
+  test "a plain HTTP request does not count as a speech handshake" do
+    conn =
+      Plug.Test.conn(:get, "/speech")
+      |> Plug.Conn.put_req_header("connection", "close")
+      |> TestSpeechWireServer.call(owner: self(), response: :reject)
+
+    refute_received {:speech_wire_authorization, _}
+    refute_received {:speech_wire_model, _}
+    assert conn.status == 404
+  end
+
   test "an upgrade check authenticates without sending a configuration or audio" do
     for {response, expected} <- [
           {:upgrade, :ok},
