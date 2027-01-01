@@ -66,7 +66,9 @@ defmodule Vxpipe.Persistence.UsageStore do
         select: call
       )
 
-    repo.one(if(lock?, do: lock(query, "FOR UPDATE"), else: query))
+    # Keep settlement serial per call. Locking the joined tenant also blocks
+    # every other call for that tenant until all amount writes finish.
+    repo.one(if(lock?, do: lock(query, "FOR UPDATE OF c0"), else: query))
   end
 
   defp storage_available(%Call{state: state}) when state in [:admitting, :running, :ended],
@@ -140,14 +142,8 @@ defmodule Vxpipe.Persistence.UsageStore do
 
   defp rebuild_amounts(repo, call, tenant_key) do
     with {:ok, observations} <- decode_call_observations(repo, call, tenant_key),
-         {:ok, amounts} <- Settlement.effective_amounts(observations),
-         {_, nil} <-
-           repo.delete_all(from(amount in StoredAmount, where: amount.call_id == ^call.id)),
-         :ok <- insert_amounts(repo, call, amounts) do
-      :ok
-    else
-      {count, _returning} when is_integer(count) -> {:error, :usage_amount_delete_failed}
-      {:error, reason} -> {:error, reason}
+         {:ok, amounts} <- Settlement.effective_amounts(observations) do
+      reconcile_amounts(repo, call.id, amounts)
     end
   end
 
@@ -167,19 +163,69 @@ defmodule Vxpipe.Persistence.UsageStore do
     decode(stored, &UsageObservationRecord.decode(&1, tenant_key, call_id))
   end
 
-  defp insert_amounts(repo, call, amounts) do
-    Enum.reduce_while(amounts, :ok, fn amount, :ok ->
-      result =
-        %StoredAmount{}
-        |> StoredAmount.changeset(UsageAmountRecord.attributes(call.id, amount))
-        |> repo.insert()
+  # Recompute even on replay so a retry can repair missing or stale amounts.
+  # The public ID identifies a settlement group within this call.
+  defp reconcile_amounts(repo, call_id, amounts) do
+    existing = Map.new(repo.all(amount_query(call_id)), &{&1.public_id, &1})
+    desired = Enum.map(amounts, &UsageAmountRecord.attributes(call_id, &1))
+    obsolete = Map.keys(existing) -- Enum.map(desired, & &1.public_id)
 
-      case result do
-        {:ok, _stored} -> {:cont, :ok}
-        {:error, %Ecto.Changeset{}} -> {:halt, {:error, :usage_amount_insert_failed}}
-      end
-    end)
+    with :ok <- delete_obsolete(repo, call_id, obsolete) do
+      Enum.reduce_while(desired, :ok, fn attributes, :ok ->
+        stored = Map.get(existing, attributes.public_id, %StoredAmount{})
+
+        case persist_amount(repo, stored, attributes) do
+          {:ok, _amount} -> {:cont, :ok}
+          {:error, _changeset} -> {:halt, {:error, :usage_amount_insert_failed}}
+        end
+      end)
+    end
   end
+
+  defp delete_obsolete(_repo, _call_id, []), do: :ok
+
+  defp delete_obsolete(repo, call_id, ids) do
+    query =
+      from(amount in StoredAmount,
+        where: amount.call_id == ^call_id and amount.public_id in ^ids
+      )
+
+    case repo.delete_all(query) do
+      {_count, nil} -> :ok
+      _unexpected -> {:error, :usage_amount_delete_failed}
+    end
+  end
+
+  defp persist_amount(repo, stored, attributes) do
+    changeset =
+      stored
+      |> StoredAmount.changeset(attributes)
+      |> preserve_precision(stored.quantity, attributes.quantity)
+
+    if changeset.valid? do
+      case amount_write(not is_nil(stored.id), changeset.changes != %{}) do
+        :insert -> repo.insert(changeset)
+        :update -> repo.update(changeset)
+        :keep -> {:ok, stored}
+      end
+    else
+      {:error, changeset}
+    end
+  end
+
+  # Ecto treats equal decimals with different scales as unchanged. Published
+  # charges retain the provider's precision, including trailing zeros.
+  defp preserve_precision(changeset, %Decimal{exp: old}, %Decimal{exp: new} = value)
+       when old != new,
+       do: Ecto.Changeset.force_change(changeset, :quantity, value)
+
+  defp preserve_precision(changeset, _stored, _desired), do: changeset
+
+  @doc false
+  @spec amount_write(boolean(), boolean()) :: :insert | :update | :keep
+  def amount_write(false, _changed?), do: :insert
+  def amount_write(true, true), do: :update
+  def amount_write(true, false), do: :keep
 
   defp amount_query(call_id) do
     from(amount in StoredAmount,

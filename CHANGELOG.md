@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0-rc.4 - 2027-01-01
+
+### Fixed
+
+- Concurrent calls for the same tenant can now save usage independently.
+  Retrying a usage event leaves unchanged amounts in place and still repairs
+  missing amounts, reducing database work during busy calls.
+
 ## 0.9.0-rc.3 - 2027-01-01
 
 ### Added
