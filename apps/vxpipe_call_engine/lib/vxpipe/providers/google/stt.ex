@@ -111,6 +111,9 @@ defmodule Vxpipe.Providers.Google.STT do
 
   def decode(_payload), do: {:error, :invalid_message}
 
+  defp decode_message(%{"setupComplete" => setup}) when not is_map(setup),
+    do: {:error, :invalid_message}
+
   defp decode_message(message) do
     with {:ok, activity} <- activity(message),
          {:ok, content} <- content(message) do
