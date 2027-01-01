@@ -31,6 +31,25 @@ defmodule Vxpipe.CallEngine.Speech.SocketPlaybackTest do
         {Soniox.TTSSession, Soniox.TTS, [model: "tts-rt-v2"]}
       ] do
     @tag provider: provider, driver: driver, options: options
+    test "#{Keyword.fetch!(options, :model)} stops on a rate-limited upgrade", ctx do
+      session = start_session(ctx, :rate_limit)
+      assert_receive :speech_wire_rate_limited, 1_000
+      assert_receive {:vxpipe_speech_closed, ^session, _reason}, 2_000
+      assert_closed(session)
+    end
+
+    @tag provider: provider, driver: driver, options: options
+    test "#{Keyword.fetch!(options, :model)} reports a peer that expires between requests", ctx do
+      %{session: session, socket: socket} = peer = connect(ctx)
+      play(peer, 0, "One", :completed)
+      refute_receive {:vxpipe_speech_closed, ^session, _}, 100
+      send(socket, {:close_with_status, 1001})
+      assert_receive {:speech_wire_closed, ^socket}, 1_000
+      assert_receive {:vxpipe_speech_closed, ^session, _reason}, 2_000
+      assert_closed(session)
+    end
+
+    @tag provider: provider, driver: driver, options: options
     test "#{Keyword.fetch!(options, :model)} plays again on one socket after a credited interruption",
          ctx do
       peer = connect(ctx)
@@ -49,8 +68,16 @@ defmodule Vxpipe.CallEngine.Speech.SocketPlaybackTest do
     end
   end
 
-  defp connect(ctx) do
-    server = start_supervised!({Server, owner: self()})
+  defp assert_closed(session) do
+    assert {:error, :closed} = Session.speak(session, "Next")
+    refute_receive {:speech_wire_authorization, _}, 100
+    refute_received {:speech_wire_connected, _}
+    refute_received {:vxpipe_speech, %Event{session: ^session}}
+    refute_received {:vxpipe_speech_audio, _}
+  end
+
+  defp start_session(ctx, response) do
+    server = start_supervised!({Server, owner: self(), response: response})
     tree = start_supervised!({CapabilityTree, owner: self()})
     url = Server.endpoint(server)
     assert "ws://127.0.0.1:" <> _ = url
@@ -65,6 +92,11 @@ defmodule Vxpipe.CallEngine.Speech.SocketPlaybackTest do
              )
 
     assert_receive {:speech_wire_authorization, _}, 1_000
+    session
+  end
+
+  defp connect(ctx) do
+    session = start_session(ctx, :upgrade)
     assert_receive {:speech_wire_connected, socket}, 1_000
     peer = %{session: session, socket: socket, driver: ctx.driver}
     ready(peer)

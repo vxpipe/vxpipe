@@ -43,6 +43,11 @@ defmodule Vxpipe.CallEngine.TestSpeechWireServer do
           {Vxpipe.CallEngine.TestSpeechWireSession, owner, []}
         )
 
+      :rate_limit ->
+        response = Plug.Conn.send_resp(conn, 429, "")
+        send(owner, :speech_wire_rate_limited)
+        response
+
       :reject ->
         conn
         |> Plug.Conn.put_resp_header("x-provider-detail", "synthetic-rejected-secret")
