@@ -1,6 +1,7 @@
 defmodule Vxpipe.Console.OAuth.ConnectionsController do
   @moduledoc "Session-only connected client management for the current account."
   use Phoenix.Controller, formats: [:json]
+  alias Vxpipe.Console.PlatformMcp
   alias Vxpipe.Identity.Principal
 
   def index(conn, _params) do
@@ -12,7 +13,7 @@ defmodule Vxpipe.Console.OAuth.ConnectionsController do
           &Map.take(&1, [:public_id, :client_name, :resource, :inserted_at, :expires_at])
         )
 
-      json(conn, %{connections: connections})
+      json(conn, %{connections: connections, mcp_endpoint: PlatformMcp.endpoint()})
     else
       {:error, reason} -> failure(conn, reason)
     end

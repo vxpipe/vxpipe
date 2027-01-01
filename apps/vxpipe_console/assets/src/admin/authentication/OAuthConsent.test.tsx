@@ -36,7 +36,7 @@ test("reserved user permissions have readable labels while retaining their exact
 test("production consent submits the opaque request with CSRF and the selected decision", () => {
   render(<OAuthConsent consent={consent} requestId="opaque-request" csrfToken="csrf-value" />);
   expect(screen.getByText("member@real.test")).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Connect Real client to Vxpipe?" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Connect Real client to VxPipe?" })).toBeInTheDocument();
   const allow = screen.getByRole("button", { name: "Allow connection" });
   const form = allow.closest("form")!;
   expect(form).toHaveAttribute("action", "/oauth/authorize/opaque-request");
@@ -64,7 +64,7 @@ test("consent keeps all-tenant actions distinct from assigned-tenant authority",
 test("empty authority never invents actions and unsafe branding is omitted", () => {
   render(<OAuthConsent consent={{ ...consent, client_name: "<script>client</script>", client_uri: "javascript:alert(1)", logo_uri: "https://user:pass@client.example/logo", authority: { grants: [], all_tenant_actions: [], assigned_tenants: {} } }} requestId="id" csrfToken="csrf" />);
   expect(screen.getByText("No action permissions available")).toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Connect <script>client</script> to Vxpipe?" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Connect <script>client</script> to VxPipe?" })).toBeInTheDocument();
   expect(document.querySelector("script")).toBeNull();
   expect(screen.getByRole("img", { name: "Client icon" })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /alert/ })).not.toBeInTheDocument();

@@ -124,16 +124,24 @@ device.
 
 Failure to validate the request stays at Vxpipe without a redirect. Expired,
 consumed or otherwise rejected requests use the shared recovery screen with a
-Back to Vxpipe link. Missing or unsafe callback results also fail locally. The
+**Back to VxPipe** link. Missing or unsafe callback results also fail locally. The
 response retains its HTTP error status and does not invent an approval receipt.
 
-**Vxpipe → Console → Settings → Your connections** includes a complete
-revocation journey with connected, empty, loading, unavailable, revoking and
-failed-revocation states. The consent screen links to it.
-Storybook navigation reaches the separate Your connections page, using an
-in-memory adapter for the real component. Revocation requires confirmation; a
-successful revoke removes only the selected client and announces the result,
-while failure keeps it listed and leaves the dialog available for retry.
+In Storybook, **Vxpipe → Console → Your Account → Platform MCP** uses the
+same setup instructions as onboarding. With no configured endpoint, **Connections**
+opens first and **Setup** explains that instructions are unavailable.
+The session-only `GET /api/account/connections` returns `mcp_endpoint` alongside
+the account’s grants. Both pages resolve the current installation URL and
+respect an explicit resource override. If setup is disabled or the URL cannot
+be resolved, the endpoint is `null` and existing grants can still be revoked.
+A previous grant’s resource URL is never used to generate setup commands.
+
+Storybook uses in-memory client data to show the connected, empty, loading,
+unavailable, revoking and failed-revocation states. The consent screen links
+to the account page. Cancelling revocation returns focus to the client’s
+button. A successful revoke removes only the selected client and announces
+the result. Failure leaves the dialog open for retry.
+
 Production exposes the standalone `/account/connections` page under Settings →
 For you. `/account` contains only the self-account form. Both use the same shared
 components as Storybook; production connects them to the session-bound APIs.
@@ -189,7 +197,7 @@ authorization codes keep their existing expiry and one-time-use rules.
 
 ### Personal settings follow-through
 
-The Settings sidebar groups **Your account** and **Your connections**
+The Settings sidebar groups **Your account** and **Platform MCP**
 under **For you**, below the administrative links the user may access. Ordinary
 members retain these personal destinations even without any administrative
 permissions. Account editing and connection management are separate pages, and

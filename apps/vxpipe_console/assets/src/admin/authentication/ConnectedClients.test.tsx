@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, test, vi } from "vitest";
 import { AuthenticationApi } from "./authenticationApi";
 import { ConnectedClients } from "./ConnectedClients";
+import { ConnectedClientsView } from "./ConnectedClientsView";
 
 afterEach(cleanup);
 const connection = { public_id: "grant-1", client_name: "Research client", resource: "https://vxpipe.test/mcp", inserted_at: "2026-10-16T00:00:00Z", expires_at: "2026-11-15T00:00:00Z" };
@@ -85,4 +86,47 @@ test("the connections region is busy only while the list loads", async () => {
   expect(region).toHaveAttribute("aria-busy", "true");
   expect(await screen.findByText("No connected clients.")).toBeVisible();
   expect(region).not.toHaveAttribute("aria-busy", "true");
+});
+
+test("Platform MCP opens setup with the installation URL and separates the account's clients", () => {
+  const endpoint = "https://gateway.example.test/custom/mcp";
+  render(<ConnectedClientsView headingLevel={1} mcpEndpoint={endpoint} connections={[connection]}
+    onRetry={vi.fn()} onRevoke={vi.fn()} />);
+  expect(screen.getByRole("heading", { name: "Platform MCP", level: 1 })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Setup", selected: true })).toBeVisible();
+  expect(screen.queryByText(connection.client_name)).not.toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Codex", selected: true })).toBeVisible();
+  const codex = within(screen.getByRole("tabpanel", { name: "Codex" }));
+  expect(codex.getByText(`codex mcp add vxpipe --url ${endpoint}`)).toBeVisible();
+  expect(codex.getByRole("button", { name: "Copy Codex setup command" })).toBeVisible();
+  expect(codex.getByRole("button", { name: "Copy Codex sign-in command" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copy example prompt" })).not.toBeInTheDocument();
+  expect(screen.getByText("Install this skill to help your agent use the VxPipe Platform MCP to create and edit flows.")).toBeVisible();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Others" }));
+  expect(screen.getByText(endpoint)).toBeVisible();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Connections" }));
+  expect(screen.getByRole("tabpanel", { name: "Connections" })).toHaveTextContent(
+    "MCP clients such as coding agents can use Platform MCP to act on your behalf. Revoke access to prevent further requests from a client.",
+  );
+  expect(screen.getByRole("button", { name: "Revoke access for Research client" })).toBeEnabled();
+});
+
+test("connections stay accessible when the installation has no MCP endpoint", () => {
+  render(<ConnectedClientsView headingLevel={1} connections={[connection]} onRetry={vi.fn()} onRevoke={vi.fn()} />);
+  expect(screen.getByRole("tab", { name: "Connections", selected: true })).toBeVisible();
+  expect(screen.getByText(connection.client_name)).toBeVisible();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Setup" }));
+  expect(screen.getByText("Platform MCP setup is unavailable on this installation.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copy MCP URL" })).not.toBeInTheDocument();
+});
+
+test("an older grant never supplies the setup URL when the installation has disabled MCP", async () => {
+  const fetch = vi.fn().mockResolvedValue(Response.json({ connections: [connection], mcp_endpoint: null }));
+  render(<ConnectedClients headingLevel={1} api={new AuthenticationApi("csrf", fetch)} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Loading Platform MCP");
+  expect(await screen.findByText("Research client")).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Connections", selected: true })).toBeVisible();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Setup" }));
+  expect(screen.getByText("Platform MCP setup is unavailable on this installation.")).toBeVisible();
+  expect(screen.queryByText(connection.resource)).not.toBeInTheDocument();
 });

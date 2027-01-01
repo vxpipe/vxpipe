@@ -10,7 +10,7 @@ export function OAuthUnavailable({ clientName, theme = "dark", onBack }: {
 }) {
   return <div className="vx-admin oauth-preview" data-theme={theme}>
     <header className="oauth-preview-header">
-      <span className="oauth-preview-wordmark">Vxpipe</span>
+      <span className="oauth-preview-wordmark">VxPipe</span>
       <span>MCP connection</span>
     </header>
     <main className="oauth-preview-main">
@@ -20,7 +20,7 @@ export function OAuthUnavailable({ clientName, theme = "dark", onBack }: {
       <div className="oauth-preview-outcome-actions">
         <Button asChild>
           <a href="/" onClick={onBack ? (event) => { event.preventDefault(); onBack(); } : undefined}>
-            Back to Vxpipe <ArrowRight size={16} aria-hidden />
+            Back to VxPipe <ArrowRight size={16} aria-hidden />
           </a>
         </Button>
       </div>

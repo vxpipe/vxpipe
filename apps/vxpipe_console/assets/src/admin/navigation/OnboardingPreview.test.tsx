@@ -120,17 +120,24 @@ test("Platform MCP setup explains authoring and keeps the dashboard accessible",
   expect(screen.queryByRole("heading", { name: "Set up your first call" })).toBeNull();
   expect(screen.getByRole("heading", { level: 1, name: /Use a coding agent/ })).toBeVisible();
   expect(screen.getByRole("heading", { name: /Use a coding agent/ })).toHaveFocus();
-  expect(screen.getByText("https://vxpipe.example/mcp")).toBeVisible();
+  const clients = within(screen.getByRole("tablist", { name: "Coding agent" }));
+  expect(clients.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Codex", "Claude Code", "OpenCode CLI", "Others"]);
   expect(screen.getByRole("link", { name: /vxpipe-flow-editor/ })).toHaveAttribute("href", "https://vxpipe.com/docs/skills");
-  for (const [name, command] of [
-    ["Codex", "codex mcp add vxpipe --url https://vxpipe.example/mcp"],
-    ["Claude Code", "claude mcp add --transport http vxpipe https://vxpipe.example/mcp"],
-    ["OpenCode CLI", "opencode mcp add vxpipe --url https://vxpipe.example/mcp"],
+  for (const [name, add, login] of [
+    ["Codex", "codex mcp add vxpipe --url https://vxpipe.example/mcp", "codex mcp login vxpipe"],
+    ["Claude Code", "claude mcp add --transport http vxpipe https://vxpipe.example/mcp", "/mcp"],
+    ["OpenCode CLI", "opencode mcp add vxpipe --url https://vxpipe.example/mcp", "opencode mcp auth vxpipe"],
+    ["Others", "https://vxpipe.example/mcp", "sign in"],
   ]) {
-    fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
-    expect(screen.getByRole("tabpanel")).toHaveTextContent(command);
-    expect(screen.queryByRole("button", { name: "Copy MCP URL" })).toBeNull();
+    fireEvent.mouseDown(clients.getByRole("tab", { name }), { button: 0 });
+    const panel = within(screen.getByRole("tabpanel", { name }));
+    const steps = within(panel.getByRole("list")).getAllByRole("listitem");
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toHaveTextContent(add);
+    expect(steps[1]).toHaveTextContent(login);
+    expect(steps[2]).toHaveTextContent("Allow connection");
   }
+  expect(screen.getByRole("button", { name: "Copy MCP URL" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Go to dashboard" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Services" }));
   expect(screen.getByRole("heading", { name: "Connect your services" })).toBeVisible();

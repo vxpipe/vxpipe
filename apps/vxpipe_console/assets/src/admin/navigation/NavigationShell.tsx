@@ -29,7 +29,7 @@ export function NavigationShell({ children, availableUpdate, tenants, selected, 
       <a href={href("/tenants")} className="navigation-back" onClick={event => { if (!shouldInterceptNavigation(event)) return; event.preventDefault(); navigate("/tenants"); }}><ArrowLeft size={17} aria-hidden />Back to tenants</a>
       <div className="navigation-settings-title">Settings</div>
     </> : <>
-      <a href={href("/")} className="navigation-brand" onClick={event => { if (!shouldInterceptNavigation(event)) return; event.preventDefault(); navigate("/"); }}>Vxpipe</a>
+      <a href={href("/")} className="navigation-brand" onClick={event => { if (!shouldInterceptNavigation(event)) return; event.preventDefault(); navigate("/"); }}>VxPipe</a>
       {picker ?? <TenantPicker tenants={tenants} selected={selected} directoryPath={directoryPath ?? "/tenants"} onNavigate={navigate} state={pickerState} onRetry={onRetry} realLinks={realLinks} />}
     </>}
     <div className={`navigation-groups${settings ? " navigation-settings-groups" : ""}`}>
@@ -41,7 +41,7 @@ export function NavigationShell({ children, availableUpdate, tenants, selected, 
       {settings ? <nav aria-label="For you">
         <h2>For you</h2>
         <a href={href("/account")} aria-current={path === "/account" ? "page" : undefined} onClick={event => { if (!shouldInterceptNavigation(event)) return; event.preventDefault(); navigate("/account"); }}><UserRound size={17} aria-hidden />Your account</a>
-        <a href={href("/account/connections")} aria-current={path === "/account/connections" ? "page" : undefined} onClick={event => { if (!shouldInterceptNavigation(event)) return; event.preventDefault(); navigate("/account/connections"); }}><Plug size={17} aria-hidden />Your connections</a>
+        <a href={href("/account/connections")} aria-current={path === "/account/connections" ? "page" : undefined} onClick={event => { if (!shouldInterceptNavigation(event)) return; event.preventDefault(); navigate("/account/connections"); }}><Plug size={17} aria-hidden />Platform MCP</a>
       </nav> : null}
     </div>
     {availableUpdate && <UpdateNotice {...availableUpdate} />}
@@ -54,7 +54,7 @@ export function NavigationShell({ children, availableUpdate, tenants, selected, 
     <a className="navigation-skip" href="#navigation-content">Skip to content</a>
     <aside inert={overlay || undefined} className="navigation-rail" aria-label="Console navigation">{rail}</aside>
     <div className="navigation-workspace">
-      <Dialog.Root open={open} onOpenChange={setOpen}><div inert={overlay || undefined} className="navigation-mobile"><Dialog.Trigger asChild><button><Menu size={18} aria-hidden />Menu</button></Dialog.Trigger><span>{settings ? "Settings" : selected?.name ?? "Vxpipe"}</span></div>
+      <Dialog.Root open={open} onOpenChange={setOpen}><div inert={overlay || undefined} className="navigation-mobile"><Dialog.Trigger asChild><button><Menu size={18} aria-hidden />Menu</button></Dialog.Trigger><span>{settings ? "Settings" : selected?.name ?? "VxPipe"}</span></div>
         <Dialog.Portal><Dialog.Overlay className="navigation-backdrop" /><Dialog.Content className="navigation-drawer vx-admin" data-theme={theme} aria-describedby={undefined}>
           <Dialog.Title className="sr-only">Console navigation</Dialog.Title><Dialog.Close className="navigation-close" aria-label="Close navigation"><X size={18} /></Dialog.Close>{rail}
         </Dialog.Content></Dialog.Portal>

@@ -9,13 +9,16 @@ export function ConnectedClients({ api, onSessionExpired, headingLevel = 2, onMa
   onManage?: () => void;
 }) {
   const [connections, setConnections] = useState<ConnectedClient[]>();
+  const [mcpEndpoint, setMcpEndpoint] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let current = true;
-    api.connectedClients().then(({ connections }) => {
-      if (current) setConnections(connections);
+    api.connectedClients().then(({ connections, mcp_endpoint }) => {
+      if (!current) return;
+      setMcpEndpoint(mcp_endpoint ?? undefined);
+      setConnections(connections);
     }).catch((error: unknown) => {
       if (!current) return;
       if (isSessionExpired(error)) onSessionExpired?.();
@@ -34,7 +37,7 @@ export function ConnectedClients({ api, onSessionExpired, headingLevel = 2, onMa
     }
   }
 
-  return <ConnectedClientsView connections={connections} loadError={loadError}
+  return <ConnectedClientsView connections={connections} loadError={loadError} mcpEndpoint={mcpEndpoint}
     headingLevel={headingLevel} onManage={onManage} onRevoke={revoke}
     onRetry={() => { setLoadError(undefined); setAttempt(value => value + 1); }} />;
 }

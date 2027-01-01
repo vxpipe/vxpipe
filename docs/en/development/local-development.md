@@ -156,17 +156,17 @@ workflow summary and verify anonymous pulls before announcing the image.
 #### Prerelease
 
 Use a [SemVer prerelease](https://semver.org/spec/v2.0.0.html#spec-item-9)
-such as `0.9.0-alpha.1`, `0.9.0-beta.2` or `0.9.0-rc.1` (release candidate).
+such as `0.9.0-alpha.1`, `0.9.0-beta.2` or `0.9.0-rc.2` (release candidate).
 Increment the final number for another build. Leave the Railway example
-pinned to its stable image. For a committed `VERSION` of `0.9.0-rc.1`,
+pinned to its stable image. For a committed `VERSION` of `0.9.0-rc.2`,
 publish the tag created above as a GitHub prerelease.
 
 ```shell
-git push origin refs/tags/v0.9.0-rc.1
-gh release create v0.9.0-rc.1 --verify-tag --prerelease --generate-notes
+git push origin refs/tags/v0.9.0-rc.2
+gh release create v0.9.0-rc.2 --verify-tag --prerelease --generate-notes
 ```
 
-This publishes only `ghcr.io/vxpipe/vxpipe:0.9.0-rc.1`. The floating
+This publishes only `ghcr.io/vxpipe/vxpipe:0.9.0-rc.2`. The floating
 `latest` tag, Railway template, website, handbook and `latest-version.txt`
 stay unchanged. To ship the final version, prepare a new release commit and
 tag such as `v0.9.0`.

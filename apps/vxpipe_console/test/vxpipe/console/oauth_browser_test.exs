@@ -57,6 +57,8 @@ defmodule Vxpipe.Console.OAuthBrowserTest do
     assert get_session(signed_in, "vxpipe_oauth_browser") == binding
     consent = signed_in |> recycle() |> get("https://localhost/oauth/authorize/#{@id}")
     assert html_response(consent, 200) =~ "Connect Research client"
+    assert html_response(consent, 200) =~ "VxPipe · MCP connection"
+    assert html_response(consent, 200) =~ "Settings → Platform MCP → Connections"
     assert html_response(consent, 200) =~ "https://client.example/oauth/client.json"
     assert get_resp_header(consent, "cache-control") == ["private, no-store"]
     assert get_resp_header(consent, "referrer-policy") == ["no-referrer"]
@@ -397,6 +399,33 @@ defmodule Vxpipe.Console.OAuthBrowserTest do
     assert get_resp_header(conn, "cache-control") == ["private, no-store"]
     assert get_resp_header(conn, "referrer-policy") == ["no-referrer"]
     refute_received {:begin, _, _, _}
+  end
+
+  test "account setup follows the current installation independently of existing grants" do
+    options = Application.fetch_env!(:vxpipe_console, :oauth)
+    configured = Keyword.put(options, :public_url_provider, __MODULE__)
+
+    for {changes, origin, expected} <- [
+          {[], {:ok, "https://new.example.test"}, "https://new.example.test/mcp"},
+          {[resource_override: true], {:ok, "https://new.example.test"}, @resource},
+          {[enabled: false], {:ok, "https://new.example.test"}, nil},
+          {[], {:error, :unavailable}, nil},
+          {[issuer: "invalid"], {:ok, "https://new.example.test"}, nil}
+        ] do
+      Application.put_env(:vxpipe_console, :oauth, Keyword.merge(configured, changes))
+      Process.put(:installation_origin, origin)
+
+      response =
+        build_conn()
+        |> init_test_session(%{"vxpipe_user_session" => @token})
+        |> get("https://localhost/api/account/connections")
+        |> json_response(200)
+
+      assert %{
+               "mcp_endpoint" => ^expected,
+               "connections" => [%{"resource" => @resource, "public_id" => "grant-id"}]
+             } = response
+    end
   end
 
   test "connected clients are session-only and revocation is scoped to the current principal" do

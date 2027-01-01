@@ -50,7 +50,7 @@ defmodule Vxpipe.Console.ConsoleLandingController do
     conn
     |> put_status(503)
     |> html("""
-    <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Workspace unavailable · Vxpipe</title></head>
+    <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Workspace unavailable · VxPipe</title></head>
     <body><main><h1>Workspace unavailable</h1><p>We could not load your workspace. Please try again.</p><a href="/">Try again</a></main></body></html>
     """)
   end

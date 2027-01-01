@@ -32,6 +32,7 @@ defmodule Vxpipe.Console.OperatorLoginFlowTest do
     for path <- ["/auth/login", "/auth/setup"] do
       response = get(build_conn(), "https://localhost#{path}")
       assert html_response(response, 200) =~ ~s(id="admin-root")
+      assert html_response(response, 200) =~ "<title>Admin · VxPipe</title>"
       assert private_auth_response?(response)
     end
   end

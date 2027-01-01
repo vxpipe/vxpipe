@@ -31,7 +31,7 @@ defmodule Vxpipe.Console.AdminPageController do
           <link rel="icon" href="data:," />
           <link rel="stylesheet" href="#{Endpoint.static_path("/assets/admin.css")}" />
           <link rel="stylesheet" href="#{Endpoint.static_path("/assets/admin-ui.css")}" />
-          <title>Admin · Vxpipe</title>
+          <title>Admin · VxPipe</title>
         </head>
         <body><div id="admin-root"></div><script type="module" src="#{Endpoint.static_path("/assets/admin.js")}"></script></body>
       </html>

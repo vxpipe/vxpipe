@@ -214,8 +214,12 @@ test("uses the trusted MCP resource and allows skipping services and OAuth", asy
   );
   render(<App csrfToken="csrf" fetchImpl={withSession(fetchImpl)} />);
   fireEvent.click(await screen.findByRole("button", { name: "Continue to MCP (optional)" }));
+  expect(screen.getByRole("tab", { name: "Codex", selected: true })).toBeVisible();
+  expect(screen.getByRole("tabpanel", { name: "Codex" })).toHaveTextContent("codex mcp add vxpipe --url https://install.example.com/mcp");
+  expect(screen.queryByRole("button", { name: "Copy example prompt" })).not.toBeInTheDocument();
+  expect(screen.getByText("Install this skill to help your agent use the VxPipe Platform MCP to create and edit flows.")).toBeVisible();
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Others" }), { button: 0 });
   expect(screen.getByText("https://install.example.com/mcp")).toBeVisible();
-  expect(screen.getByText(/Installing the skill grants no access/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Go to dashboard" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", {name: /Services/}));
   expect(screen.queryByRole("button", {name: "Go to dashboard"})).toBeNull();
@@ -231,6 +235,7 @@ test.each(["https://[::1]:4000/mcp+v1", "http://[::1]:4000/mcp"])("quotes the sh
       response({ tenant, model_catalog: modelCatalogFixture, provider_capabilities: {}, bindings: [] }));
   render(<App csrfToken="csrf" fetchImpl={withSession(fetchImpl)} />);
   fireEvent.click(await screen.findByRole("button", { name: "Continue to MCP (optional)" }));
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Others" }), { button: 0 });
   expect(screen.getByText(endpoint)).toBeVisible();
   fireEvent.mouseDown(screen.getByRole("tab", {name: "Codex"}), {button: 0});
   expect(screen.getByRole("tabpanel")).toHaveTextContent(`--url '${endpoint}'`);
