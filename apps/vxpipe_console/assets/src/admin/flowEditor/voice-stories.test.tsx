@@ -8,17 +8,19 @@ const { SavedVoice, KnownVoicesFixture } = composeStories(panels);
 const { VoiceAndModel } = composeStories(agents);
 afterEach(cleanup);
 
-test("Google recommends Flash-Lite for new synthesis and leaves the preview selectable", async () => {
+test("Google recommends Flash for new synthesis and keeps Flash-Lite and the preview selectable", async () => {
   render(<SavedVoice />);
   const field = within(screen.getByRole("region", { name: "Text-to-Speech (TTS)" }));
   fireEvent.keyDown(field.getByRole("combobox", { name: "Provider" }), { key: "ArrowDown" });
   fireEvent.click(await screen.findByRole("option", { name: "Google AI Studio" }));
   const model = field.getByRole("combobox", { name: "Model" });
-  expect(model).toHaveTextContent("Gemini 3.8 Flash-Lite TTS");
+  expect(model).toHaveTextContent("Gemini 3.8 Flash TTS");
   fireEvent.keyDown(model, { key: "ArrowDown" });
   const choices = await screen.findAllByRole("option");
-  expect(choices[0]).toHaveAccessibleName("Gemini 3.8 Flash-Lite TTS (selected)");
+  expect(choices[0]).toHaveAccessibleName("Gemini 3.8 Flash TTS (selected)");
   expect(choices[0]).toHaveTextContent("Recommended");
+  expect(choices[1]).toHaveAccessibleName("Gemini 3.8 Flash-Lite TTS");
+  expect(choices[1]).not.toHaveTextContent("Recommended");
   fireEvent.click(screen.getByRole("option", { name: "Gemini 3.1 Flash TTS Preview" }));
   expect(model).toHaveTextContent("Gemini 3.1 Flash TTS Preview");
   expect(field.getByRole("button", { name: "Voice: Choose a voice" })).toBeVisible();
