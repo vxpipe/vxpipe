@@ -3888,7 +3888,12 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
 
     assert_receive {:vxpipe_readiness_changed, ^collector, %{status: :ready}}, 2_000
 
-    verify_prepared_speech_graph(output.instance, identity, graph, policy, plan, room)
+    original = Process.monitor(support_stt)
+
+    restored_stt =
+      verify_prepared_speech_graph(output.instance, identity, graph, policy, plan, room)
+
+    assert_receive {:DOWN, ^original, :process, ^support_stt, _}, 1_000
 
     # RTP time advances during the private briefing even when this fixture is silent.
     # The unchanged caller normalizer retains its original clock alignment.
@@ -3905,14 +3910,14 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
     )
 
     assert caller_client |> await_audio(5_000) |> decodable_pcm_size() == 1_920
-    assert_receive {:test_stt_audio, ^support_stt, _audio}, 2_000
+    assert_receive {:test_stt_audio, ^restored_stt, _audio}, 2_000
 
     for {event, sequence} <- [{"StartOfTurn", 1}, {"EndOfTurn", 2}] do
       TestSpeechToTextTransport.deliver(
-        support_stt,
+        restored_stt,
         JSON.encode!(%{
           "type" => "TurnInfo",
-          "request_id" => "support-request",
+          "request_id" => "restored-request",
           "sequence_id" => sequence,
           "event" => event,
           "turn_index" => 0,
@@ -4122,7 +4127,8 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
 
     assert provider in graph.resources
     refute speech in graph.resources
-    assert {:ok, ^speech, :ready} = SpeechToText.readiness(speech.instance)
+    assert {:ok, paused, :preparing} = SpeechToText.readiness(speech.instance)
+    refute paused.generation == speech.generation
     assert Authority.snapshot(authority) == policy
 
     collector =
@@ -4150,9 +4156,31 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
     assert :ok = SpeechToText.discard_policy(speech.instance, prepared_speech.token)
     assert_receive {:DOWN, ^monitor, :process, ^replacement, _reason}, 1_000
     assert :ok = RoomMixer.discard_policy(mixer, prepared_mixer.token)
-    assert {:ok, ^speech, :ready} = SpeechToText.readiness(speech.instance)
     assert Authority.snapshot(authority) == policy
-    verify_prepared_room(plan, room, speech, options)
+    assert_receive {:test_stt_transport_started, restored, _}, 1_000
+    assert {:ok, recovering, :preparing} = SpeechToText.readiness(speech.instance)
+    refute recovering.generation in [speech.generation, provider.generation]
+    assert recovering.policy_interval == speech.policy_interval
+
+    recovery =
+      start_supervised!(
+        {Collector,
+         owner: self(),
+         incarnation_id: room.incarnation_id,
+         attempt_id: "restored-speech",
+         resources: [recovering],
+         deadline_ms: Keyword.fetch!(options, :deadline_ms)},
+        id: :restored_speech
+      )
+
+    TestSpeechToTextTransport.deliver(
+      restored,
+      ~s({"type":"Connected","request_id":"restored-request","sequence_id":0})
+    )
+
+    assert_receive {:vxpipe_readiness_changed, ^recovery, %{status: :ready}}, 1_000
+    verify_prepared_room(plan, room, recovering, options)
+    restored
   end
 
   defp verify_prepared_room(plan, room, speech, options) do
