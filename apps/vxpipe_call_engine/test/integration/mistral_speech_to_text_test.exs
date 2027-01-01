@@ -8,7 +8,16 @@ defmodule Vxpipe.CallEngine.Integration.MistralSpeechToTextTest do
   alias Vxpipe.Providers.Mistral.{STT, STTSession}
   alias Vxpipe.CallEngine.RecognitionFixture
 
-  test "two paced sentences end semantically and drains finite input" do
+  test "Voxtral 3.0 ends two paced sentences semantically and drains finite input" do
+    check_turns("voxtral-mini-transcribe-realtime-3-0")
+  end
+
+  @tag :live_mistral_31_human
+  test "Voxtral 3.1 ends two paced sentences semantically and drains finite input" do
+    check_turns("voxtral-mini-transcribe-realtime-3-1")
+  end
+
+  defp check_turns(model) do
     pcm = RecognitionFixture.sentence_pcm() <> :binary.copy(<<0, 0>>, 16_000 * 4)
     assert byte_size(pcm) <= 16_000 * 2 * 10
     assert rem(byte_size(pcm), 640) == 0
@@ -16,7 +25,7 @@ defmodule Vxpipe.CallEngine.Integration.MistralSpeechToTextTest do
     {:ok, config} =
       STT.new(
         api_key: System.fetch_env!("MISTRAL_API_KEY"),
-        model: "voxtral-mini-transcribe-realtime-3-0"
+        model: model
       )
 
     tree = start_supervised!({CapabilityTree, owner: self()})

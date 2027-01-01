@@ -340,11 +340,23 @@
     "turn_control": [], "requires_llm": false
   },
   {
-    "provider": "mistral", "capability": "stt", "model": "voxtral-mini-transcribe-realtime-3-0", "default": true,
+    "provider": "mistral", "capability": "stt", "model": "voxtral-mini-transcribe-realtime-3-1", "default": true,
     "supports_agent_transcription": true, "supports_streaming_agent_transcription": true,
     "hints": ["fr"],
-    "name": "Voxtral Mini Transcribe Realtime 3 (preview)", "options": {},
-    "session": "Vxpipe.Providers.Mistral.STTSession", "omitted": "voxtral-mini-transcribe-realtime-3-0",
+    "name": "Voxtral Mini 3.1 Transcribe Realtime (preview)", "options": {},
+    "session": "Vxpipe.Providers.Mistral.STTSession", "omitted": "voxtral-mini-transcribe-realtime-3-1",
+    "integration_id": "66ed4660582eac38bc1b3186bd3ed8a4bfdcb9ced9e4412546fd562708962b6a",
+    "settings": {"encoding": "linear16", "language": null, "sample_rate": 16000, "model": "voxtral-mini-transcribe-realtime-3-1"},
+    "usage": {"provider": "mistral", "model": "voxtral-mini-transcribe-realtime-3-1", "provenance": "locally_measured"},
+    "sample_rate": 16000, "readiness": "provider_acknowledged", "endpointing": "provider_semantic",
+    "turn_control": [], "requires_llm": false
+  },
+  {
+    "provider": "mistral", "capability": "stt", "model": "voxtral-mini-transcribe-realtime-3-0", "default": false,
+    "supports_agent_transcription": true, "supports_streaming_agent_transcription": true,
+    "hints": ["fr"],
+    "name": "Voxtral Mini 3.0 Transcribe Realtime (preview)", "options": {},
+    "session": "Vxpipe.Providers.Mistral.STTSession", "omitted": "voxtral-mini-transcribe-realtime-3-1",
     "integration_id": "7608e1173d1a6d875d9a4c4e3aae484402ab6f4c1d65eeff5a1476b04dd97847",
     "settings": {"encoding": "linear16", "language": null, "sample_rate": 16000, "model": "voxtral-mini-transcribe-realtime-3-0"},
     "usage": {"provider": "mistral", "model": "voxtral-mini-transcribe-realtime-3-0", "provenance": "locally_measured"},

@@ -50,6 +50,11 @@ defmodule Vxpipe.CallEngine.Speech.Socket do
 
   def send_frame(socket, frame), do: request(socket, {:send, frame})
   def send_frame(socket, frame, context), do: request(socket, {:send, frame, context})
+  # The socket can outlive the requesting job. Check its local, nonblocking
+  # permission immediately before writing, including after a mailbox delay.
+  def send_frame_if(socket, frame, allowed?) when is_function(allowed?, 0),
+    do: request(socket, {:send_if, frame, allowed?})
+
   def send_frame_with_receipt(socket, frame), do: request(socket, {:send_with_receipt, frame})
   def close(socket, payload), do: request(socket, {:close, payload})
 
@@ -132,6 +137,12 @@ defmodule Vxpipe.CallEngine.Speech.Socket do
   end
 
   @impl true
+  def handle_call({:send_if, frame, allowed?}, from, state) do
+    if allowed?.(),
+      do: handle_call({:send, frame}, from, state),
+      else: {:reply, {:error, :revoked}, state}
+  end
+
   def handle_call({:send, frame, context}, from, state) do
     case handle_call({:send, frame}, from, state) do
       {:reply, :ok, next} ->

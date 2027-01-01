@@ -14,6 +14,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToSpeech.Capture do
         output
 
       origin ->
+        ClipRecognition.warm(state.agent_transcription)
         deadline = now() + @capture_ms
         buffer = PlayedAudio.open(origin, state.room_format.sample_rate, deadline)
         message = {:vxpipe_sts_capture_expired, output.sink_turn}

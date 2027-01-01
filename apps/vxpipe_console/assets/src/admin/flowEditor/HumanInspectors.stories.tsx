@@ -1,3 +1,5 @@
+import { modelCatalogFixture } from "../modelCatalogFixtures";
+import { recommendedSelection } from "./seed";
 import { withStoryVoiceCatalog } from "./withStoryVoiceCatalog";
 import { storyPhoneNumbers, storyTelnyx } from "./phone-number-fixtures";
 import { useInspectorFixture } from "./useInspectorFixture";
@@ -66,6 +68,16 @@ inboundPhone.source.participants.caller = {type: "human", connection: {service: 
 export const IncomingNumberCallerId: Story = {args: {initial: inboundPhone}};
 export const VariableDestination: Story = { args: { initial: variable } };
 export const VoiceAndModel: Story = { name: "Models", args: { initial: overrides, initialTab: "voice" } };
+const specialistWithVoxtral31 = structuredClone(overrides);
+specialistWithVoxtral31.source.participants.specialist!.capabilities = { speech_to_text: recommendedSelection(modelCatalogFixture, "speech_to_text", "mistral") };
+export const Voxtral31: Story = {
+  name: "Models · Voxtral 3.1",
+  args: { theme: "light", initial: specialistWithVoxtral31, initialTab: "voice" },
+  play: async ({ canvasElement }) => {
+    const field = within(await within(canvasElement).findByRole("region", { name: "Speech to text" }));
+    await expect(field.getByRole("combobox", { name: "Model" })).toHaveTextContent("Voxtral Mini 3.1");
+  },
+};
 export const Presence: Story = { name: "Media", args: { initial: overrides, initialTab: "presence" } };
 export const ReadOnly: Story = { args: { initial: { ...phone, readOnly: true } } };
 

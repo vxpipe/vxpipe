@@ -31,6 +31,22 @@ defmodule Vxpipe.CallEngine.Speech.ClipPermit do
   def active?(permit), do: :atomics.get(permit.values, @revoked) == 0
   def samples(permit), do: :atomics.get(permit.values, @samples)
 
+  # Only the two atomic references cross into a longer-lived transport.
+  # The room, its grant and the authority stay with the finite input owner.
+  def dispatch_guard(%__MODULE__{values: values, grant: %{stream: stream}})
+      when not is_nil(stream) do
+    fn ->
+      dispatchable?(
+        :atomics.get(values, @revoked),
+        ClipGrant.deadline(%{stream: stream}),
+        System.monotonic_time(:millisecond)
+      )
+    end
+  end
+
+  @doc false
+  def dispatchable?(revoked, deadline, now), do: revoked == 0 and now < deadline
+
   def allowed?(%__MODULE__{} = permit, deadline) do
     remaining =
       min(deadline, ClipGrant.deadline(permit.grant)) - System.monotonic_time(:millisecond)

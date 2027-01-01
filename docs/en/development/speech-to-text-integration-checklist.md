@@ -124,10 +124,10 @@ produce several segments before that point. Stream only confirmed playback.
 On the final playback receipt or interruption, flush pending words and
 wait for acknowledgement before submitting the next range.
 
-The installed Voxtral Realtime 3.0 adapter ends input per reply. Mistral
+Voxtral Realtime 3.0 ends input per agent reply. Mistral
 introduced [on-demand flush in Realtime 3.1](https://docs.mistral.ai/resources/release-notes/2026-12-21-voxtral-3-1-audio-family).
-Run this paid compatibility check from the repository root to verify
-the 3.1 protocol independently of the installed catalog.
+Run this paid check from the repository root to verify that the installed
+3.1 adapter reuses its connection across two agent replies.
 
 ```sh
 bin/livetests run --only live_mistral_agent_flush \
@@ -139,7 +139,17 @@ The check uses one WebSocket and two existing recordings, with turn
 detection disabled. It checks each phrase after its own
 [`transcription.flush_done`](https://docs.mistral.ai/studio/audio/speech-to-text/transcribe-in-realtime#flush-pending-text-on-demand).
 A session terminal, a missing acknowledgement or words from the other
-phrase fail the check. It makes no synthesis requests and never retries.
+phrase fail the check. The test makes no synthesis requests. It resubmits
+a frame only when local backpressure prevented the provider from receiving it.
+
+To check the separate human recognition path, use one connection and two
+recorded sentences with provider turn detection enabled.
+
+```sh
+bin/livetests run --only live_mistral_31_human \
+  apps/vxpipe_call_engine/test/integration/mistral_speech_to_text_test.exs
+bin/livetests release
+```
 
 ## Serve an existing model through another provider
 

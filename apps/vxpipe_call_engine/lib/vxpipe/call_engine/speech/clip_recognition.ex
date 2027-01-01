@@ -12,6 +12,7 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognition do
   alias Vxpipe.CallEngine.Speech.{
     Descriptor,
     LocalBinding,
+    NativeBinding,
     Offering,
     Offerings,
     Recognition,
@@ -21,7 +22,7 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognition do
 
   @enforce_keys [:provider, :private, :descriptor]
   @derive {Inspect, only: []}
-  defstruct @enforce_keys ++ [permit: nil, streaming?: false]
+  defstruct @enforce_keys ++ [permit: nil, streaming?: false, stream_module: nil]
 
   @invalid {:error, :unsupported_clip_recognition}
 
@@ -163,12 +164,33 @@ defmodule Vxpipe.CallEngine.Speech.ClipRecognition do
          provider: provider,
          private: private,
          descriptor: descriptor,
-         streaming?: streaming?(offer)
+         streaming?: streaming?(offer),
+         stream_module: stream_module(offer)
        }}
     else
       _ -> @invalid
     end
   end
+
+  defp stream_module(offer) do
+    if streaming?(offer) do
+      offer.protocol.speech_protocol() |> Map.get(:agent_streams, %{}) |> Map.get(offer.id)
+    end
+  end
+
+  def warm(%__MODULE__{stream_module: module, provider: {adapter, _}} = binding)
+      when not is_nil(module) do
+    if NativeBinding.authorized?(adapter, binding.descriptor, binding.private) do
+      module.warm(binding.private)
+    end
+  end
+
+  def warm(_binding), do: :ok
+
+  def revoke(%__MODULE__{stream_module: module, private: private}) when not is_nil(module),
+    do: module.revoke(private)
+
+  def revoke(_binding), do: :ok
 
   defp matches?(%STTOffering{} = offer, options, descriptor),
     do: STTOffering.configure(offer, options) == {:ok, descriptor}

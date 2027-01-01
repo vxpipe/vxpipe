@@ -308,7 +308,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
       end
 
     input =
-      if mode in [:hydra, :hydra_mistral] do
+      if mode in [:hydra, :hydra_mistral, :hydra_mistral_31] do
         put_in(input, [:defaults, :capabilities], %{
           speech_to_speech: %{
             provider: "smallest_ai",
@@ -337,11 +337,15 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
         else: input
 
     input =
-      if mode == :hydra_mistral do
+      if mode in [:hydra_mistral, :hydra_mistral_31] do
         selection = %{
           @agent_stt
           | provider: "mistral",
-            model: "voxtral-mini-transcribe-realtime-3-0"
+            model:
+              if(mode == :hydra_mistral_31,
+                do: "voxtral-mini-transcribe-realtime-3-1",
+                else: "voxtral-mini-transcribe-realtime-3-0"
+              )
         }
 
         put_in(input, [:participants, "assistant", :capabilities, :speech_to_text], selection)
@@ -410,7 +414,7 @@ defmodule Vxpipe.CallEngine.TestPlayedSpeechRoom do
     end
 
     {provider, accept} =
-      if mode in [:hydra, :hydra_mistral] do
+      if mode in [:hydra, :hydra_mistral, :hydra_mistral_31] do
         TestCallStartup.install_sts_fixture(authority,
           wire_module: CallEngine.TestHydraWire,
           wire_options: [observer: self()]

@@ -276,7 +276,10 @@
         "voices": null
       }
     ],
-    "mistral": [{"id": "voxtral-mini-transcribe-realtime-3-0", "supports_agent_transcription": true, "supports_streaming_agent_transcription": true, "name": "Voxtral Mini Transcribe Realtime 3 (preview)", "default": true, "voices": null, "languages": {"multiple": false, "default": "automatic", "values": ["en", "fr"]}}],
+    "mistral": [
+      {"id": "voxtral-mini-transcribe-realtime-3-1", "supports_agent_transcription": true, "supports_streaming_agent_transcription": true, "name": "Voxtral Mini 3.1 Transcribe Realtime (preview)", "default": true, "voices": null, "languages": {"multiple": false, "default": "automatic", "values": ["en", "fr"]}},
+      {"id": "voxtral-mini-transcribe-realtime-3-0", "supports_agent_transcription": true, "supports_streaming_agent_transcription": true, "name": "Voxtral Mini 3.0 Transcribe Realtime (preview)", "default": false, "voices": null, "languages": {"multiple": false, "default": "automatic", "values": ["en", "fr"]}}
+    ],
     "cartesia": [
       {
         "default": true,

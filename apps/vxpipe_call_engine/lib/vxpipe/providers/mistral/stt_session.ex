@@ -2,8 +2,16 @@ defmodule Vxpipe.Providers.Mistral.STTSession do
   @moduledoc false
   use GenServer
   @behaviour Vxpipe.CallEngine.Speech.STTProvider
-  alias Vxpipe.CallEngine.Speech.{Channel, Event, Recognition, SessionTree, STTProvider}
-  alias Vxpipe.Providers.Mistral.{STT, STTSocket}
+  alias Vxpipe.CallEngine.Speech.{
+    Allocation,
+    Channel,
+    Event,
+    Recognition,
+    SessionTree,
+    STTProvider
+  }
+
+  alias Vxpipe.Providers.Mistral.{AgentStream, STT, STTSocket}
   @setup_timeout 15_000
   @drain_timeout 15_000
 
@@ -74,9 +82,28 @@ defmodule Vxpipe.Providers.Mistral.STTSession do
          wire_module: wire_module,
          wire_options: wire_options,
          socket_supervisor: SessionTree.providers(allocation)
-       }, {:continue, :connect}}
+       }, {:continue, connection(private, allocation)}}
     else
       _invalid -> {:stop, :initialization_failed}
+    end
+  end
+
+  defp connection(private, allocation) do
+    case Keyword.fetch(private, :agent_stream) do
+      :error ->
+        :connect
+
+      {:ok, stream} ->
+        deadline = allocation.finite_input_deadline
+        check = Keyword.get(private, :agent_guard, fn -> true end)
+        job = self()
+
+        allowed? = fn ->
+          is_integer(deadline) and System.monotonic_time(:millisecond) < deadline and
+            Allocation.valid?(allocation) and Process.alive?(job) and check.()
+        end
+
+        {:agent, stream, allowed?}
     end
   end
 
@@ -105,6 +132,24 @@ defmodule Vxpipe.Providers.Mistral.STTSession do
 
       _failure ->
         {:stop, {:shutdown, :session_failed}, state}
+    end
+  end
+
+  def handle_continue({:agent, name, allowed?}, state) do
+    with AgentStream <- Map.get(STT.speech_protocol().agent_streams, state.config.model),
+         stream when is_pid(stream) <- GenServer.whereis(name),
+         :ok <-
+           AgentStream.attach(
+             stream,
+             state.config,
+             state.wire_module,
+             state.wire_options,
+             allowed?
+           ) do
+      {:noreply,
+       %{state | wire: stream, wire_module: AgentStream, wire_monitor: Process.monitor(stream)}}
+    else
+      _ -> {:stop, {:shutdown, :session_failed}, state}
     end
   end
 
@@ -146,11 +191,23 @@ defmodule Vxpipe.Providers.Mistral.STTSession do
   def handle_call(:finish_input, _from, state), do: {:reply, {:error, :session_failed}, state}
 
   def handle_call(:close, _from, state) do
-    if state.wire, do: DynamicSupervisor.terminate_child(state.socket_supervisor, state.wire)
+    if state.wire && state.wire_module != AgentStream,
+      do: DynamicSupervisor.terminate_child(state.socket_supervisor, state.wire)
+
     {:stop, :normal, :ok, state}
   end
 
   @impl true
+  def handle_info(
+        {:mistral_agent, stream, message},
+        %{wire_module: AgentStream, wire: stream} = state
+      ) do
+    case agent_event(state, message) do
+      {:ok, next} -> {:noreply, next}
+      _ -> {:stop, {:shutdown, :session_failed}, state}
+    end
+  end
+
   def handle_info({:vxpipe_stt_transport, wire, {:message, payload}}, %{wire: wire} = state) do
     with true <- is_binary(payload) and byte_size(payload) <= 262_144,
          {:ok, message} <- JSON.decode(payload),
@@ -193,6 +250,32 @@ defmodule Vxpipe.Providers.Mistral.STTSession do
     |> Map.put(:reason, :redacted)
     |> Map.put(:log, [])
   end
+
+  defp agent_event(%{ready?: false} = state, :ready) do
+    with :ok <- Event.emit(state.channel, :ready, readiness: :provider_acknowledged),
+         do: {:ok, %{state | ready?: true}}
+  end
+
+  defp agent_event(state, {:delta, ""}), do: {:ok, state}
+
+  defp agent_event(%{turn: nil} = state, {:delta, _} = delta) do
+    with {:ok, started} <- advance(state, %{"type" => "turn.start"}),
+         do: agent_event(started, delta)
+  end
+
+  defp agent_event(state, {:delta, text}),
+    do: advance(state, %{"type" => "transcription.text.delta", "text" => text})
+
+  defp agent_event(%{finishing?: true} = state, :flushed) do
+    with {:ok, state} <- finish_turn(state),
+         :ok <- Event.emit(state.channel, :input_finished) do
+      Process.cancel_timer(state.drain_timer)
+      Process.demonitor(state.wire_monitor, [:flush])
+      {:ok, %{state | wire: nil, wire_monitor: nil, finished?: true, finishing?: false}}
+    end
+  end
+
+  defp agent_event(_, _), do: :error
 
   defp advance(%{ready?: false, configuring?: false} = state, %{
          "type" => "session.created",

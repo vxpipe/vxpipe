@@ -4,6 +4,10 @@
 
 ### Added
 
+- Choose [Mistral Voxtral Mini 3.1 Transcribe Realtime](docs/en/usage/flows/telephony-and-models.md#smallestai-hydra)
+  for callers, human participants and voice agents. New Mistral speech-to-text
+  selections default to 3.1. Hydra agents reuse one recognition connection
+  across replies and interruptions. Saved 3.0 selections keep using 3.0.
 - Connect [Smallest.ai Hydra v1.1](docs/en/usage/flows/telephony-and-models.md#smallestai-hydra)
   for voice conversations. Keep agent transcription off, inherit the call’s
   speech-to-text model, or select a compatible model for that agent. With

@@ -2,17 +2,19 @@ defmodule Vxpipe.CallEngine.Speech.Models.VoxtralTranscribe do
   @moduledoc "Voxtral Mini Realtime with a single optional language and resumable turns."
   alias Vxpipe.CallEngine.Speech.Recognition
 
-  def variant(:mini_3) do
+  def variant(:mini_3_1), do: realtime("3.1")
+  def variant(:mini_3), do: realtime("3.0")
+  def variant(_), do: nil
+
+  defp realtime(version) do
     %Recognition{
-      name: "Voxtral Mini Transcribe Realtime 3 (preview)",
+      name: "Voxtral Mini #{version} Transcribe Realtime (preview)",
       languages: ~w(en fr),
       max_hints: 1,
       input: __MODULE__,
       controls: [:finite_input, :eager_end, :resume]
     }
   end
-
-  def variant(_), do: nil
 
   def selection(offer, selection) do
     with {:ok, options} <- Recognition.selection(offer, selection),

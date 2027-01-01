@@ -238,7 +238,15 @@ recognition only when an authorized recipient, saved transcript or conversation
 history needs the words.
 
 Independent recognition leaves the playback slot free for the next reply.
-Two workers can run concurrently. A third streamed reply can wait for a worker.
+Voxtral Realtime 3.1 opens a connection when authorized output starts.
+It sends only confirmed playback, then flushes the played range on completion
+or interruption. One job at a time owns the connection. Up to two following
+replies can wait in order. A lost acknowledgement leaves a transcript gap.
+The next authorized reply can open a fresh connection without replaying audio.
+Holds and permission changes retire the affected connection.
+
+Saved Voxtral 3.0 selections end input per reply. Two workers can run
+concurrently and a third streamed reply can wait for a worker.
 For [buffered clips](speech-to-text-integration-checklist.md#recognize-a-finite-clip)
 the limit is two pending replies with five seconds each including queue time.
 Beyond these bounds the room records a capacity gap and keeps playing.
@@ -246,6 +254,9 @@ Beyond these bounds the room records a capacity gap and keeps playing.
 Upgrade the database and all call workers before publishing these settings.
 Earlier readers lack the disabled source and explicit inheritance options.
 The database guard prevents old writers from dropping pinned transcript sources.
+Finish upgrading all workers before publishing any Flow with Voxtral 3.1.
+Before rolling back to workers that only support 3.0, republish affected
+Flows with 3.0 and drain calls using 3.1.
 
 For interrupted speech, use the local receipt for the same listener and
 output. If an interruption races a completed 20 ms packet, the packet still

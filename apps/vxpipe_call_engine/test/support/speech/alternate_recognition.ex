@@ -20,6 +20,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateRecognition do
     {"transcribe-stream-1", Models.FishTranscribe, :stream_1, __MODULE__.Automatic},
     {"gemini-3.5-transcribe-live", Models.GeminiTranscribe, :live_3_5, __MODULE__.Gemini},
     {"inworld/inworld-stt-1", Models.InworldSTT, :v1, __MODULE__.TurnDetection},
+    {"voxtral-mini-transcribe-realtime-3-1", Models.VoxtralTranscribe, :mini_3_1,
+     __MODULE__.Voxtral},
     {"voxtral-mini-transcribe-realtime-3-0", Models.VoxtralTranscribe, :mini_3,
      __MODULE__.Voxtral},
     {"morse", Models.MorseSTT, :local, __MODULE__.Morse},

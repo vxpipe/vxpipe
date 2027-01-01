@@ -8,10 +8,12 @@ defmodule Vxpipe.CallEngine.Speech.NativeRecognizersTest do
   alias Vxpipe.Providers.{FishAudio, Google, Mistral}
 
   @voxtral "voxtral-mini-transcribe-realtime-3-0"
+  @new_voxtral "voxtral-mini-transcribe-realtime-3-1"
   @fish "transcribe-stream-1"
   @gemini "gemini-3.5-transcribe-live"
 
   for {provider, id, model, languages, invalid} <- [
+        {"mistral", @new_voxtral, Models.VoxtralTranscribe, ["fr"], ["en", "fr"]},
         {"mistral", @voxtral, Models.VoxtralTranscribe, ["fr"], ["en", "fr"]},
         {"fish_audio", @fish, Models.FishTranscribe, [], ["en"]},
         {"google", @gemini, Models.GeminiTranscribe, ["fr-FR", "en-US"], ["fr-FR", "fr-FR"]}
@@ -22,7 +24,7 @@ defmodule Vxpipe.CallEngine.Speech.NativeRecognizersTest do
       hints = unquote(languages)
       assert {:ok, offer} = Offerings.resolve(:stt, provider, id)
       assert offer.model == unquote(model)
-      assert offer.default
+      assert offer.default == (id != @voxtral)
       assert {:error, _} = select(provider, id, unquote(invalid), false)
       assert {:error, _} = select(provider, id <> "-alt", [], false)
       assert {:error, _} = offer.session.configure(model: id, sample_rate: 16_000.0)
@@ -96,7 +98,9 @@ defmodule Vxpipe.CallEngine.Speech.NativeRecognizersTest do
     assert descriptor.endpointing == :provider_semantic
     assert descriptor.usage_identity.provenance == :locally_measured
     assert Mistral.STT.session_settings(config)["language"] == "fr"
-    assert URI.parse(Mistral.STT.connection_options(config).url).query == "model=" <> @voxtral
+
+    assert URI.parse(Mistral.STT.connection_options(config).url).query ==
+             "model=" <> descriptor.usage_identity.model
   end
 
   defp assert_protocol(%FishAudio.STT{} = config, descriptor) do

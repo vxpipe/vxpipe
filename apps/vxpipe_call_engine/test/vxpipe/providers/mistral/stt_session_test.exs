@@ -7,10 +7,12 @@ defmodule Vxpipe.Providers.Mistral.STTSessionTest do
   test "acknowledges settings, drains two consecutive turns and ends finite input once" do
     server = start_supervised!({Wire, owner: self()})
     tree = start_supervised!({CapabilityTree, owner: self()})
-    model = "voxtral-mini-transcribe-realtime-3-0"
+    model = "voxtral-mini-transcribe-realtime-3-1"
     assert ["fr"] == ConversationLanguages.resolve(["de", "fr-CA", "en"], :stt, "mistral", model)
     assert [] == ConversationLanguages.resolve(["de"], :stt, "mistral", model)
     {:ok, config} = STT.new(api_key: "synthetic-key", language: "fr")
+
+    assert config.model == model
 
     assert {:ok, session, :starting} =
              Session.start(CapabilityTree.scope(tree),
