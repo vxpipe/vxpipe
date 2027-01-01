@@ -14,7 +14,8 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisTest do
     assert {:ok, hosted} = Offerings.resolve(:tts, "zenmux", @hosted)
     assert direct.model == Models.GeminiTTS and hosted.model == direct.model
     assert direct.variant == hosted.variant
-    assert direct.default and hosted.default
+    refute direct.default
+    assert hosted.default
     assert direct.protocol == Google.TTS and hosted.protocol == Zenmux.TTS
     assert direct.session == Google.TTSSession and hosted.session == Zenmux.TTSSession
     assert direct.upstream == @id and hosted.upstream == @hosted
@@ -25,7 +26,7 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisTest do
     assert {:error, _} = Offerings.resolve(:stt, "google", @id)
 
     for offer <- [direct, hosted] do
-      assert {:ok, descriptor} = offer.session.configure([])
+      assert {:ok, descriptor} = offer.session.configure(model: offer.id)
       assert descriptor.settings.model == offer.id
       assert descriptor.settings.voice == "Kore"
       assert descriptor.format.sample_rate == 24_000

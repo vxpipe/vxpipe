@@ -375,9 +375,29 @@ Conversation languages select the first supported normalization locale. Mexican 
 
 [Fish Audio key scopes](https://docs.fish.audio/developer-guide/getting-started/api-keys-and-scopes) · [Duplex Converse](https://docs.fish.audio/features/duplex-api) · [Realtime](https://docs.fish.audio/api-reference/endpoint/websocket/realtime) · [Streaming synthesis](https://docs.fish.audio/api-reference/endpoint/websocket/tts-live) · [Preview transcription](https://docs.fish.audio/api-reference/endpoint/websocket/asr-realtime)
 
+### Google Gemini text-to-speech
+
+Select **Google AI Studio** for text-to-speech, then choose a voice such as
+**Kore** or **Puck**. New selections use **Gemini 3.8 Flash TTS**.
+[Google recommends Flash-Lite for low latency](https://aistudio.google.com/docs/models/gemini-3.8-flash-tts#when-to-use-which-tts-model).
+Both stream audio as they generate it. Vxpipe sends the first supported conversation language
+as a hint. If none matches, Google detects the language from the text.
+Check [language coverage](https://aistudio.google.com/docs/speech-generation#languages)
+before switching. For example, use Flash for Thai.
+
+Saved selections keep **Gemini 3.1 Flash TTS Preview** and their voice.
+[Google plans to retire the preview](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-tts-preview)
+on **30 January 2027 at 9 AM Pacific**. To migrate, update the call default
+and any participant overrides in a draft. Choose a voice after changing the
+model. Review opening messages and briefings for spoken directions. For example,
+replace “Say welcome cheerfully” with “Welcome!” because
+[3.8 reads the text literally](https://aistudio.google.com/docs/models/gemini-3.8-flash-tts#migration-guide).
+Test and publish the draft. You can republish the earlier revision while
+Google still serves the preview. ZenMux has a separate model selection.
+
 ### Google Gemini Live
 
-For turn-based speech, connect Google AI Studio. New Google speech selections
+For turn-based speech, connect Google AI Studio. New speech-to-speech selections
 recommend `gemini-live-1`. You can also choose `gemini-4-live`. The picker searches
 [Google’s prebuilt voices](https://aistudio.google.com/api-reference/voices/list-voices).
 Choose a preset such as `Kore` or `Puck`. The first supported conversation

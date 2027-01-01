@@ -295,10 +295,32 @@
     "turn_control": [], "requires_llm": false
   },
   {
-    "provider": "google", "capability": "tts", "model": "gemini-3.1-flash-tts-preview", "default": true,
+    "provider": "google", "capability": "tts", "model": "gemini-3.8-flash-tts", "default": true,
+    "hints": [],
+    "name": "Gemini 3.8 Flash TTS", "options": {"voice": "Kore"},
+    "session": "Vxpipe.Providers.Google.TTSSession", "omitted": "gemini-3.8-flash-tts",
+    "integration_id": "9ed8c27f99132c94f444bed79ffaaf56d69eb65b52537b7d50535bea1725321a",
+    "settings": {"sample_rate": 24000, "model": "gemini-3.8-flash-tts", "voice": "Kore"},
+    "usage": {"provider": "google", "model": "gemini-3.8-flash-tts", "provenance": "locally_measured"},
+    "sample_rate": 24000, "readiness": "initialized", "endpointing": "none",
+    "turn_control": [], "requires_llm": false
+  },
+  {
+    "provider": "google", "capability": "tts", "model": "gemini-3.8-flash-lite-tts", "default": false,
+    "hints": [],
+    "name": "Gemini 3.8 Flash-Lite TTS", "options": {"voice": "Kore"},
+    "session": "Vxpipe.Providers.Google.TTSSession", "omitted": "gemini-3.8-flash-tts",
+    "integration_id": "a91ecc03923e35ee66192895e3ffcf7d6a492ae54dae578294558085027a70c8",
+    "settings": {"sample_rate": 24000, "model": "gemini-3.8-flash-lite-tts", "voice": "Kore"},
+    "usage": {"provider": "google", "model": "gemini-3.8-flash-lite-tts", "provenance": "locally_measured"},
+    "sample_rate": 24000, "readiness": "initialized", "endpointing": "none",
+    "turn_control": [], "requires_llm": false
+  },
+  {
+    "provider": "google", "capability": "tts", "model": "gemini-3.1-flash-tts-preview", "default": false,
     "hints": [],
     "name": "Gemini 3.1 Flash TTS Preview", "options": {"voice": "Kore"},
-    "session": "Vxpipe.Providers.Google.TTSSession", "omitted": "gemini-3.1-flash-tts-preview",
+    "session": "Vxpipe.Providers.Google.TTSSession", "omitted": "gemini-3.8-flash-tts",
     "integration_id": "8546e5cd6e7cbf0ce5d8ec767b7c8d9a8ca8cec430a95bf45ebf82266ce80f80",
     "settings": {"sample_rate": 24000, "model": "gemini-3.1-flash-tts-preview", "voice": "Kore"},
     "usage": {"provider": "google", "model": "gemini-3.1-flash-tts-preview", "provenance": "locally_measured"},

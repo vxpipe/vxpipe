@@ -11,8 +11,13 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
   @zenmux "zenmux"
   @pcm <<1, 0, 2, 0>>
 
-  for {host, model, other} <- [{@google, @model, @zenmux}, {@zenmux, @hosted, @google}] do
-    describe "#{host} event stream" do
+  for {host, model, other} <- [
+        {@google, "gemini-3.8-flash-tts", @zenmux},
+        {@google, "gemini-3.8-flash-lite-tts", @zenmux},
+        {@google, @model, @zenmux},
+        {@zenmux, @hosted, @google}
+      ] do
+    describe "#{host} #{model} event stream" do
       @describetag host: host, model: model, other: other
 
       test "authenticates only for the chosen host and credits audio for that request", ctx do
@@ -134,11 +139,11 @@ defmodule Vxpipe.CallEngine.Speech.GeminiSynthesisProtocolTest do
       "accept" => ["text/event-stream"]
     }
 
-  defp assert_request(%{host: @google}) do
+  defp assert_request(%{host: @google, model: model}) do
     assert_receive {:tts_http_request, _, "/v1beta/interactions", :matched, body}, 2_000
 
     assert body == %{
-             "model" => @model,
+             "model" => model,
              "input" => "Hello",
              "stream" => true,
              "response_format" => %{"type" => "audio"},

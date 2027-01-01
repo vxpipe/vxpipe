@@ -215,6 +215,69 @@ defmodule Vxpipe.Calls.FlowsTest do
            )
   end
 
+  test "publishing a saved 3.1 revision after Google Flash 3.8 restores its model, voice and digest",
+       %{tenant: tenant, options: options} do
+    {TestMemoryRepository, repository} = options[:flow_repository]
+
+    options =
+      Keyword.put(options, :provider_credential_repository, {__MODULE__, :speech_languages})
+
+    authority = InstallationOperator.authority()
+
+    original = %{
+      provider: "google",
+      model: "gemini-3.1-flash-tts-preview",
+      credential_name: "default",
+      options: %{voice: "Puck"}
+    }
+
+    source =
+      flow_input()
+      |> Map.put(:conversation_languages, ["es-MX", "en-US"])
+      |> put_in([:defaults, :capabilities, :text_to_speech], original)
+
+    assert {:ok, first} = FlowAuthoring.save(authority, tenant.key, source, options)
+
+    assert {:ok, _} =
+             FlowAuthoring.publish(authority, tenant.key, first.flow_id, first.revision, options)
+
+    replacement =
+      put_in(source, [:defaults, :capabilities, :text_to_speech], %{
+        original
+        | model: "gemini-3.8-flash-tts",
+          options: %{voice: "Kore"}
+      })
+
+    assert {:ok, second} =
+             FlowAuthoring.save(
+               authority,
+               tenant.key,
+               replacement,
+               Keyword.put(options, :flow_id, first.flow_id)
+             )
+
+    assert {:ok, _} =
+             FlowAuthoring.publish(authority, tenant.key, first.flow_id, second.revision, options)
+
+    assert {:ok, active} =
+             TestMemoryRepository.fetch_published_revision(repository, tenant.key, first.flow_id)
+
+    assert active.source == second.source
+    refute active.source_digest == first.source_digest
+
+    assert {:ok, _} =
+             FlowAuthoring.publish(authority, tenant.key, first.flow_id, first.revision, options)
+
+    assert {:ok, restored} =
+             TestMemoryRepository.fetch_published_revision(repository, tenant.key, first.flow_id)
+
+    assert restored.source == first.source
+    assert restored.source_digest == first.source_digest
+    assert {:ok, archived} = Flows.fetch(tenant.key, first.flow_id, second.revision, options)
+    assert archived.source == second.source
+    assert archived.source_digest == second.source_digest
+  end
+
   test "authorized saves and publishes require an explicit voice for a voice-capable TTS model",
        %{tenant: tenant, options: options} do
     options =

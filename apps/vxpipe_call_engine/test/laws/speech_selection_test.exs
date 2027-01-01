@@ -30,7 +30,7 @@ defmodule Vxpipe.CallEngine.SpeechSelectionTest do
     law(current(), expects: GPTLive.default_backend(:live_1_2) == "gpt-6-luna")
   end
 
-  alias Vxpipe.Providers.Google.Speech
+  alias Vxpipe.Providers.Google.{Speech, TTS}
   alias Vxpipe.CallEngine.Speech.Models.GeminiLive
 
   laws "new Google speech selections recommend Live 1 alone" do
@@ -38,6 +38,13 @@ defmodule Vxpipe.CallEngine.SpeechSelectionTest do
     law(prior(), expects: not Speech.recommended?("gemini-3.8-live"))
     law(turn_based(), expects: not Speech.recommended?("gemini-4-live"))
     law(continuous(), expects: not Speech.recommended?("gemini-live-duplex-1"))
+  end
+
+  laws "new Google synthesis selections recommend only the full Flash model" do
+    law(flash(), expects: TTS.recommended?("gemini-3.8-flash-tts"))
+    law(lite(), expects: not TTS.recommended?("gemini-3.8-flash-lite-tts"))
+    law(saved_preview(), expects: not TTS.recommended?("gemini-3.1-flash-tts-preview"))
+    law(hosted(), expects: not TTS.recommended?("google/gemini-3.1-flash-tts-preview"))
   end
 
   laws "current Gemini models share the extended voice API across speech protocols" do

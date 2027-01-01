@@ -6,17 +6,60 @@ defmodule Vxpipe.Providers.Google.TTSTest do
   alias Vxpipe.CallEngine.Flow.CapabilitySelection
   alias Vxpipe.Providers.Registry
 
+  test "new Google selections use Flash first, and saved models keep their own request and usage" do
+    assert {:ok, models} = Vxpipe.CallEngine.ModelCatalog.models("google", "text_to_speech")
+
+    assert Enum.map(models, &{&1.id, &1.default}) == [
+             {"gemini-3.8-flash-tts", true},
+             {"gemini-3.8-flash-lite-tts", false},
+             {"gemini-3.1-flash-tts-preview", false}
+           ]
+
+    assert {:ok, default} = Vxpipe.Providers.Google.TTSSession.configure([])
+    assert default.settings.model == "gemini-3.8-flash-tts"
+
+    for %{id: model} <- models do
+      options = [model: model, voice: "Puck", language: "es-MX"]
+      assert {:ok, descriptor} = Vxpipe.Providers.Google.TTSSession.configure(options)
+      assert descriptor.usage_identity.model == model
+      assert {:ok, config} = TTS.new([api_key: "offline"] ++ options)
+
+      assert %{
+               model: ^model,
+               input: "Hola.",
+               stream: true,
+               generation_config: %{speech_config: [%{voice: "Puck", language: "es-MX"}]}
+             } = TTS.request_body(config, "Hola.")
+    end
+  end
+
+  test "Flash-Lite skips unsupported Thai and retains the next supported preference" do
+    alias Vxpipe.CallEngine.Speech.ConversationLanguages
+    prefs = ["th-TH", "en-US"]
+
+    assert ConversationLanguages.resolve(prefs, :tts, "google", "gemini-3.8-flash-tts") == [
+             "th-TH"
+           ]
+
+    assert ConversationLanguages.resolve(prefs, :tts, "google", "gemini-3.8-flash-lite-tts") == [
+             "en-US"
+           ]
+
+    assert ConversationLanguages.resolve(prefs, :tts, "google", "gemini-3.1-flash-tts-preview") ==
+             ["th-TH"]
+  end
+
   test "a voice selection yields the dedicated streaming TTS request and fixed PCM format" do
     assert {:ok, config} = TTS.new(api_key: "synthetic-key", voice: "Kore")
     refute inspect(config) =~ "synthetic-key"
 
     assert {:ok, public} =
-             TTS.public_options(model: "gemini-3.1-flash-tts-preview", voice: "Kore")
+             TTS.public_options(model: "gemini-3.8-flash-tts", voice: "Kore")
 
     assert public.sample_rate == 24_000
 
     assert TTS.request_body(config, "Hello") == %{
-             model: "gemini-3.1-flash-tts-preview",
+             model: "gemini-3.8-flash-tts",
              input: "Hello",
              response_format: %{type: "audio"},
              generation_config: %{speech_config: [%{voice: "Kore"}]},
@@ -50,6 +93,9 @@ defmodule Vxpipe.Providers.Google.TTSTest do
     assert {:ok, state, [{:audio, ^pcm}, :completed]} = TTSStream.feed(state, second)
     assert :ok = TTSStream.finish(state)
     assert {:error, :incomplete_stream} = TTSStream.finish(TTSStream.new())
+
+    assert {:error, :invalid_stream} =
+             TTSStream.feed(TTSStream.new(), String.replace(stream, "audio/l16", "audio/wav"))
 
     assert {:error, :invalid_stream} =
              TTSStream.feed(

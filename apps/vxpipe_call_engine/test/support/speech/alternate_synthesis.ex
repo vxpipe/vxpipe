@@ -19,7 +19,11 @@ defmodule Vxpipe.CallEngine.Speech.AlternateSynthesis do
   defstruct [:model, :public, :speech_ref, :api_key]
 
   @variants [
-    {"google", "gemini-3.1-flash-tts-preview", Models.GeminiTTS, :flash_3_1_preview, []},
+    {"gemini-3.8-flash-tts", "gemini-3.8-flash-tts", Models.GeminiTTS, :flash_3_8, []},
+    {"gemini-3.8-flash-lite-tts", "gemini-3.8-flash-lite-tts", Models.GeminiTTS, :flash_lite_3_8,
+     []},
+    {"gemini-3.1-flash-tts-preview", "gemini-3.1-flash-tts-preview", Models.GeminiTTS,
+     :flash_3_1_preview, []},
     {"zenmux", "google/gemini-3.1-flash-tts-preview", Models.GeminiTTS, :flash_3_1_preview,
      [languages: [], language_default: "input_text", named_only: true]},
     {"fish_audio", "s2.1-pro", Models.FishS2, :pro_2_1, [sample_rates: [16_000]]},
@@ -47,7 +51,15 @@ defmodule Vxpipe.CallEngine.Speech.AlternateSynthesis do
   def offerings(order \\ :forward) do
     entries =
       for {host, id, model, variant, settings} <- @variants do
-        entry = Offering.entry("guest-" <> host, model, variant, host == "google", settings)
+        entry =
+          Offering.entry(
+            "guest-" <> host,
+            model,
+            variant,
+            host == "gemini-3.1-flash-tts-preview",
+            settings
+          )
+
         %{entry | upstream: "guest/" <> id}
       end
 
@@ -92,7 +104,8 @@ defmodule Vxpipe.CallEngine.Speech.AlternateSynthesis do
     %{id: offer.rules.voice_default, name: "Guest", attributes: []}
   end
 
-  defp offering(options), do: Offering.for_options(__MODULE__, options, "guest-google")
+  defp offering(options),
+    do: Offering.for_options(__MODULE__, options, "guest-gemini-3.1-flash-tts-preview")
 
   def new(options), do: prepare(__MODULE__, options)
 

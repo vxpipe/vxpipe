@@ -46,7 +46,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
         )
         |> Enum.map(fn {:ok, result} -> result end)
 
-      assert resolved == Enum.map(order, &{&1.id, &1.id == "guest-google"})
+      assert resolved == Enum.map(order, &{&1.id, &1.id == "guest-gemini-3.1-flash-tts-preview"})
     end
   end
 
@@ -55,7 +55,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
     test "#{host} #{model} keeps its variant while the second host owns credentials, protocol and upstream ID",
          ctx do
       assert {:ok, original} = Offerings.resolve(:tts, ctx.host, ctx.model)
-      offer = guest(if(ctx.host == "cartesia", do: ctx.model, else: ctx.host))
+      offer = guest(if(ctx.host in ["cartesia", "google"], do: ctx.model, else: ctx.host))
       assert offer.model == original.model
       assert offer.variant == original.variant
       refute offer.protocol == original.protocol
@@ -122,7 +122,7 @@ defmodule Vxpipe.CallEngine.Speech.RequestSynthesisHostsTest do
     assert original.rules.sample_rates == [16_000, 24_000]
     assert Offering.hints(fish, ["cmn-CN", "es-MX"]) == ["zh-CN"]
     assert Offering.hints(sarvam, ["hi"]) == ["hi-IN"]
-    assert Offering.hints(guest("google"), ["en-US"]) == ["en-US"]
+    assert Offering.hints(guest("gemini-3.1-flash-tts-preview"), ["en-US"]) == ["en-US"]
     assert Offering.hints(guest("zenmux"), ["en-US"]) == []
   end
 

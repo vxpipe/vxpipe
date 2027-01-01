@@ -4,6 +4,10 @@
 
 ### Added
 
+- Choose [Gemini 3.8 Flash or Flash-Lite](docs/en/usage/flows/telephony-and-models.md#google-gemini-text-to-speech)
+  for streaming text-to-speech through Google AI Studio. New selections default
+  to Flash. Saved 3.1 Preview selections keep their model and voice. Switch
+  before Google retires the preview on 30 January 2027.
 - Choose [Mistral Voxtral Mini 3.1 Transcribe Realtime](docs/en/usage/flows/telephony-and-models.md#smallestai-hydra)
   for callers, human participants and voice agents. New Mistral speech-to-text
   selections default to 3.1. Hydra agents reuse one recognition connection
