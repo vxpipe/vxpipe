@@ -10,7 +10,8 @@ defmodule Vxpipe.CallEngine.Integration.MistralTextToSpeechTest do
   @moduletag :capture_log
   @moduletag timeout: 60_000
 
-  test "successive phrases reuse one live socket with credited PCM" do
+  @tag :live_mistral_tts_reuse
+  test "an interrupted phrase and its follow-up share one live socket" do
     {config, options, descriptor} =
       LiveTTSProfile.prepare(:mistral, TTS, TTSSession,
         api_key: System.fetch_env!("MISTRAL_API_KEY")
@@ -34,17 +35,18 @@ defmodule Vxpipe.CallEngine.Integration.MistralTextToSpeechTest do
 
     assert {:ok, ^descriptor} = Session.describe(session)
 
+    # The socket process owns one connection and stops on disconnect.
+    wire = :sys.get_state(Session.provider(session)).wire
+    assert is_pid(wire)
     Vxpipe.CallEngine.LiveTTSCancellation.check(session)
+    assert :sys.get_state(Session.provider(session)).wire == wire
 
-    for phrase <- ["Hello from Vxpipe.", "One more phrase."] do
-      started_at = System.monotonic_time(:millisecond)
-      assert {:ok, %{ref: request} = playback} = Session.speak(session, phrase)
-      deadline = started_at + 30_000
-      bytes = await_completion(session, request, deadline, 0)
-      assert bytes > 0
-      assert :ok = Session.settle_output(session, playback, div(bytes, 48))
-    end
-
+    deadline = System.monotonic_time(:millisecond) + 30_000
+    assert {:ok, %{ref: request} = playback} = Session.speak(session, "Hello again.")
+    bytes = await_completion(session, request, deadline, 0)
+    assert bytes > 0
+    assert :ok = Session.settle_output(session, playback, div(bytes, 48))
+    assert :sys.get_state(Session.provider(session)).wire == wire
     assert :ok = Session.close(session)
   end
 

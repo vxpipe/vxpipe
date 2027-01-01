@@ -16,7 +16,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSProvider do
               binary() | {:generate | :append, String.t(), binary()}
             ]
   @callback cancel_utterance(struct(), String.t()) ::
-              String.t() | {:cancel, String.t(), String.t()} | nil | :replace_socket
+              String.t() | {:cancel, String.t(), String.t()} | nil
   @callback close_utterance(struct(), String.t()) :: binary() | {:finish, String.t(), binary()}
   @callback close_socket(struct()) :: String.t() | nil
   @callback keepalive_payload(struct(), String.t()) :: String.t() | nil
@@ -75,7 +75,7 @@ defmodule Vxpipe.CallEngine.Speech.ContextTTSProvider do
     do:
       completion == :context_end and
         timing in [:word, :character, :untimed_socket, :untimed_control] and
-        interruption in [:cancel, :replace_socket, :drain_context]
+        interruption in [:cancel, :drain_context]
 
   def wire?(session, wire),
     do:

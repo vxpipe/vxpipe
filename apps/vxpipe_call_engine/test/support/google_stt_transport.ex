@@ -20,7 +20,10 @@ defmodule Vxpipe.CallEngine.TestGoogleSTTTransport do
     ready_on_start =
       options |> Keyword.fetch!(:transport_options) |> Keyword.get(:ready_on_start, false)
 
-    {:ok, %{observer: observer, owner: owner, ready_on_start: ready_on_start}}
+    hold_close = Keyword.get(Keyword.fetch!(options, :transport_options), :hold_close, false)
+
+    {:ok,
+     %{observer: observer, owner: owner, ready_on_start: ready_on_start, hold_close: hold_close}}
   end
 
   @impl true
@@ -35,6 +38,11 @@ defmodule Vxpipe.CallEngine.TestGoogleSTTTransport do
 
   def handle_call({:audio, audio}, _from, state) do
     send(state.observer, {:test_google_stt_audio, self(), audio})
+    {:reply, :ok, state}
+  end
+
+  def handle_call(:close, _from, %{hold_close: true} = state) do
+    send(state.observer, {:test_google_stt_closing, self()})
     {:reply, :ok, state}
   end
 

@@ -10,7 +10,8 @@ defmodule Vxpipe.Providers.Google.STTSession do
   @setup_timeout 15_000
   @renew_after 420_000
   @expire_after 570_000
-  @renew_retry 10_000
+  @settle_after 500
+  @buffering [:draining, :sealed, :retiring, :connecting, :configuring]
   @maximum_pending_turns 8
 
   @derive {Inspect, only: [:ready?]}
@@ -23,13 +24,13 @@ defmodule Vxpipe.Providers.Google.STTSession do
     :wire_module,
     :wire_options,
     :setup_timer,
-    :pending_wire,
-    :pending_monitor,
-    :pending_timer,
     :renew_timer,
     :expire_timer,
     ready?: false,
-    pending_ready?: false,
+    renewal: :idle,
+    unconfirmed?: false,
+    buffered: [],
+    buffered_bytes: 0,
     active: nil,
     pending: []
   ]
@@ -101,7 +102,7 @@ defmodule Vxpipe.Providers.Google.STTSession do
   def handle_continue(:connect, state) do
     with {:ok, wire} <- start_socket(state, []),
          :ok <- state.wire_module.send_control(wire, JSON.encode!(STT.setup(state.config))) do
-      timer = Process.send_after(self(), :setup_timeout, @setup_timeout)
+      timer = Process.send_after(self(), {:setup_timeout, wire}, @setup_timeout)
       {:noreply, %{state | wire: wire, wire_monitor: Process.monitor(wire), setup_timer: timer}}
     else
       _failure -> {:stop, {:shutdown, :session_failed}, state}
@@ -109,10 +110,18 @@ defmodule Vxpipe.Providers.Google.STTSession do
   end
 
   @impl true
+  def handle_call({:push_audio, audio}, _from, %{renewal: phase} = state)
+      when phase in @buffering do
+    case STT.encode_audio(audio) do
+      {:ok, _} -> buffer_input(state, :binary.copy(audio), byte_size(audio))
+      _ -> {:reply, {:error, :session_failed}, state}
+    end
+  end
+
   def handle_call({:push_audio, audio}, _from, %{ready?: true} = state) do
     with {:ok, _encoded} <- STT.encode_audio(audio),
          :ok <- state.wire_module.send_audio(state.wire, audio) do
-      {:reply, :ok, state}
+      {:reply, :ok, %{state | unconfirmed?: true}}
     else
       {:error, :invalid_audio} -> {:reply, {:error, :session_failed}, state}
       _failure -> {:stop, {:shutdown, :session_failed}, {:error, :session_failed}, state}
@@ -121,6 +130,13 @@ defmodule Vxpipe.Providers.Google.STTSession do
 
   def handle_call({:push_audio, _audio}, _from, state),
     do: {:reply, {:error, :session_failed}, state}
+
+  def handle_call(:end_audio_stream, _from, %{renewal: phase} = state) when phase in @buffering do
+    case state.buffered do
+      [audio | _] when is_binary(audio) -> buffer_input(state, :end, 0)
+      _ -> {:reply, :ok, state}
+    end
+  end
 
   def handle_call(:end_audio_stream, _from, %{ready?: true, active: active} = state)
       when active != nil do
@@ -136,78 +152,78 @@ defmodule Vxpipe.Providers.Google.STTSession do
     do: {:reply, {:error, :session_failed}, state}
 
   def handle_call(:close, _from, state) do
-    if state.wire, do: state.wire_module.close(state.wire)
+    if state.renewal not in [:retiring, :connecting], do: state.wire_module.close(state.wire)
     {:stop, :normal, :ok, state}
   end
 
   @impl true
+  def handle_info(
+        {:vxpipe_stt_transport, wire, _event},
+        %{wire: wire, renewal: :retiring} = state
+      ),
+      do: {:noreply, state}
+
   def handle_info({:vxpipe_stt_transport, wire, {:message, payload}}, %{wire: wire} = state) do
     with {:ok, events} <- STT.decode(payload),
          {:ok, state} <- Enum.reduce_while(events, {:ok, state}, &reduce_event/2) do
-      {:noreply, maybe_swap(state)}
+      maybe_retire(state)
     else
-      _failure -> {:stop, {:shutdown, :session_failed}, state}
+      _failure -> fail(state)
     end
   end
 
-  def handle_info(
-        {:vxpipe_stt_transport, wire, {:message, payload}},
-        %{pending_wire: wire} = state
-      ) do
-    case STT.decode(payload) do
-      {:ok, events} ->
-        if Enum.member?(events, :ready) do
-          if state.pending_timer, do: Process.cancel_timer(state.pending_timer)
-          {:noreply, maybe_swap(%{state | pending_ready?: true, pending_timer: nil})}
-        else
-          {:noreply, state}
-        end
-
-      _invalid ->
-        {:noreply, discard_pending(state)}
-    end
-  end
-
-  def handle_info({:vxpipe_socket_connected, wire}, %{pending_wire: wire} = state) do
+  def handle_info({:vxpipe_socket_connected, wire}, %{wire: wire, renewal: :connecting} = state) do
     case state.wire_module.send_control(wire, JSON.encode!(STT.setup(state.config))) do
-      :ok ->
-        timer = Process.send_after(self(), {:pending_timeout, wire}, @setup_timeout)
-        {:noreply, %{state | pending_timer: timer}}
-
-      _failure ->
-        {:noreply, discard_pending(state)}
+      :ok -> {:noreply, %{state | renewal: :configuring}}
+      _ -> fail(state)
     end
   end
-
-  def handle_info(
-        {:vxpipe_stt_transport, wire, {:closed, _reason}},
-        %{pending_wire: wire} = state
-      ),
-      do: {:noreply, discard_pending(state)}
 
   def handle_info({:vxpipe_stt_transport, wire, {:closed, _reason}}, %{wire: wire} = state),
-    do: {:stop, {:shutdown, :session_failed}, state}
+    do: fail(state)
 
+  # A close request alone cannot prove the previous socket has gone away.
   def handle_info(
-        {:DOWN, monitor, :process, wire, _reason},
-        %{pending_monitor: monitor, pending_wire: wire} = state
-      ),
-      do: {:noreply, discard_pending(state, false)}
+        {:DOWN, monitor, :process, wire, :normal},
+        %{wire_monitor: monitor, wire: wire, renewal: :retiring} = state
+      ) do
+    case start_socket(state, deferred: true) do
+      {:ok, next} ->
+        Process.cancel_timer(state.expire_timer)
+        timer = Process.send_after(self(), {:setup_timeout, next}, @setup_timeout)
+
+        {:noreply,
+         %{
+           state
+           | wire: next,
+             wire_monitor: Process.monitor(next),
+             renewal: :connecting,
+             setup_timer: timer,
+             expire_timer: nil
+         }}
+
+      _ ->
+        fail(state)
+    end
+  end
 
   def handle_info(
         {:DOWN, monitor, :process, wire, _reason},
         %{wire_monitor: monitor, wire: wire} = state
       ),
-      do: {:stop, {:shutdown, :session_failed}, state}
+      do: fail(state)
 
-  def handle_info(:setup_timeout, %{ready?: false} = state),
-    do: {:stop, {:shutdown, :session_failed}, state}
+  def handle_info({:setup_timeout, wire}, %{wire: wire, setup_timer: timer} = state)
+      when is_reference(timer), do: fail(state)
 
-  def handle_info(:renew, %{ready?: true, pending_wire: nil} = state),
-    do: {:noreply, start_renewal(state)}
+  def handle_info({:renew, wire}, %{ready?: true, wire: wire, renewal: :idle} = state),
+    do: maybe_retire(%{state | renewal: :due})
 
-  def handle_info({:pending_timeout, wire}, %{pending_wire: wire} = state),
-    do: {:noreply, discard_pending(state)}
+  def handle_info({:settled, wire}, %{wire: wire, renewal: :draining} = state),
+    do: maybe_retire(%{state | renewal: :sealed, unconfirmed?: false})
+
+  def handle_info({:handoff_timeout, wire}, %{wire: wire, renewal: phase} = state)
+      when phase in [:draining, :sealed, :retiring], do: fail(state)
 
   def handle_info({:expire, wire}, %{wire: wire} = state),
     do: {:stop, {:shutdown, :session_failed}, state}
@@ -238,7 +254,21 @@ defmodule Vxpipe.Providers.Google.STTSession do
     end
   end
 
+  defp publish(:ready, %{renewal: :configuring} = state) do
+    Process.cancel_timer(state.setup_timer)
+    buffered = state.buffered
+
+    state =
+      %{state | setup_timer: nil, renewal: :idle, buffered: [], buffered_bytes: 0}
+      |> schedule_renewal()
+
+    Enum.reduce_while(Enum.reverse(buffered), {:ok, state}, &forward_input/2)
+  end
+
   defp publish(:ready, state), do: {:ok, state}
+
+  defp publish(_, %{renewal: phase}) when phase in [:connecting, :configuring],
+    do: {:error, :unexpected_message}
 
   defp publish(:activity_start, %{active: nil} = state) do
     turn = make_ref()
@@ -276,68 +306,66 @@ defmodule Vxpipe.Providers.Google.STTSession do
 
   defp publish({:final, _text}, state), do: {:ok, state}
 
-  defp publish(:go_away, state), do: {:ok, start_renewal(state)}
+  defp publish(:go_away, %{ready?: false}), do: {:error, :unexpected_message}
+  defp publish(:go_away, %{renewal: :idle} = state), do: {:ok, %{state | renewal: :due}}
+  defp publish(:go_away, state), do: {:ok, state}
 
-  defp start_renewal(%{pending_wire: nil, wire: wire} = state) when wire != nil do
-    if state.renew_timer, do: Process.cancel_timer(state.renew_timer)
+  # Voice activity can lag submitted PCM. Seal input and allow late activity
+  # to claim its turn. Silence has no acknowledgement on this protocol.
+  defp maybe_retire(%{renewal: :due, active: nil, pending: [], unconfirmed?: true} = state) do
+    case state.wire_module.send_control(state.wire, STT.audio_stream_end()) do
+      :ok ->
+        Process.send_after(self(), {:handoff_timeout, state.wire}, @setup_timeout)
+        Process.send_after(self(), {:settled, state.wire}, @settle_after)
+        {:noreply, %{state | renewal: :draining}}
 
-    case start_socket(state, deferred: true) do
-      {:ok, pending} ->
-        %{
-          state
-          | pending_wire: pending,
-            pending_monitor: Process.monitor(pending),
-            pending_ready?: false,
-            renew_timer: nil
-        }
-
-      _failure ->
-        schedule_retry(%{state | renew_timer: nil})
+      _ ->
+        fail(state)
     end
   end
 
-  defp start_renewal(state), do: state
+  defp maybe_retire(%{renewal: phase, active: nil, pending: []} = state)
+       when phase in [:due, :sealed] do
+    case state.wire_module.close(state.wire) do
+      :ok ->
+        Process.send_after(self(), {:handoff_timeout, state.wire}, @setup_timeout)
+        {:noreply, %{state | renewal: :retiring}}
 
-  defp discard_pending(state, close? \\ true) do
-    if state.pending_timer, do: Process.cancel_timer(state.pending_timer)
-    if state.pending_monitor, do: Process.demonitor(state.pending_monitor, [:flush])
-    if close? and state.pending_wire, do: state.wire_module.close(state.pending_wire)
-
-    state
-    |> Map.merge(%{
-      pending_wire: nil,
-      pending_monitor: nil,
-      pending_ready?: false,
-      pending_timer: nil
-    })
-    |> schedule_retry()
+      _ ->
+        fail(state)
+    end
   end
 
-  defp schedule_retry(state) do
-    if state.renew_timer, do: Process.cancel_timer(state.renew_timer)
-    %{state | renew_timer: Process.send_after(self(), :renew, @renew_retry)}
+  defp maybe_retire(state), do: {:noreply, state}
+
+  # Two seconds at 16 kHz, mono linear16, with a separate message bound.
+  @doc false
+  def fits?(bytes, count), do: bytes <= 64_000 and count <= 200
+
+  defp buffer_input(state, item, bytes) do
+    total = state.buffered_bytes + bytes
+
+    if fits?(total, length(state.buffered) + 1) do
+      {:reply, :ok, %{state | buffered: [item | state.buffered], buffered_bytes: total}}
+    else
+      {:stop, {:shutdown, :session_failed}, {:error, :session_failed}, state}
+    end
   end
 
-  defp maybe_swap(%{pending_ready?: true, active: nil, pending: [], pending_wire: next} = state)
-       when next != nil do
-    if state.expire_timer, do: Process.cancel_timer(state.expire_timer)
-    if state.wire_monitor, do: Process.demonitor(state.wire_monitor, [:flush])
-    _ = state.wire_module.close(state.wire)
+  defp forward_input(item, {:ok, state}) do
+    result =
+      case item do
+        :end -> state.wire_module.send_control(state.wire, STT.audio_stream_end())
+        audio -> state.wire_module.send_audio(state.wire, audio)
+      end
 
-    state
-    |> Map.merge(%{
-      wire: next,
-      wire_monitor: state.pending_monitor,
-      pending_wire: nil,
-      pending_monitor: nil,
-      pending_ready?: false,
-      pending_timer: nil,
-      expire_timer: nil
-    })
-    |> schedule_renewal()
+    case result do
+      :ok -> {:cont, {:ok, %{state | unconfirmed?: state.unconfirmed? or item != :end}}}
+      _ -> {:halt, {:error, :session_failed}}
+    end
   end
 
-  defp maybe_swap(state), do: state
+  defp fail(state), do: {:stop, {:shutdown, :session_failed}, state}
 
   defp schedule_renewal(state) do
     if state.renew_timer, do: Process.cancel_timer(state.renew_timer)
@@ -345,7 +373,7 @@ defmodule Vxpipe.Providers.Google.STTSession do
 
     %{
       state
-      | renew_timer: Process.send_after(self(), :renew, @renew_after),
+      | renew_timer: Process.send_after(self(), {:renew, state.wire}, @renew_after),
         expire_timer: Process.send_after(self(), {:expire, state.wire}, @expire_after)
     }
   end

@@ -12,7 +12,7 @@ defmodule Vxpipe.Providers.Mistral.TTSSession do
       ContextTTSProvider.stream(TTS, :untimed_socket,
         socket: TTSSocket,
         readiness: :provider_acknowledged,
-        interruption: :replace_socket
+        interruption: :drain_context
       )
 
   @impl true
@@ -48,7 +48,8 @@ defmodule Vxpipe.Providers.Mistral.TTSSession do
   @impl true
   defdelegate close_utterance(config, context), to: TTS
   @impl true
-  def cancel_utterance(_config, _context), do: :replace_socket
+  # The flushed WAV ends at speech.audio.done. Keep consuming it without playback.
+  def cancel_utterance(_config, _context), do: nil
   @impl true
   defdelegate close_socket(config), to: TTS
   @impl true
