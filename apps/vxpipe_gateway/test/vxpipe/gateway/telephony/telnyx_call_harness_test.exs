@@ -118,7 +118,12 @@ defmodule Vxpipe.Gateway.Telephony.TelnyxCallHarnessTest do
               else: %{}
             ),
           model: if(outcome == :model, do: "test:blocked-unavailable", else: "test:blocked"),
-          wait_sounds: if(outcome in [:max_duration, :disconnected], do: nil, else: %{})
+          wait_sounds:
+            Map.get(
+              context,
+              :wait_sounds,
+              if(outcome in [:max_duration, :disconnected], do: nil, else: %{})
+            )
         ]
       else
         if mode = context[:transfer_wait_mode],
@@ -1309,6 +1314,30 @@ defmodule Vxpipe.Gateway.Telephony.TelnyxCallHarnessTest do
         after
           10 -> await_open_question(room, deadline)
         end
+    end
+  end
+
+  for {scenario, evidence, idle} <- [
+        {"immediate alignment", :aligned, 60},
+        {"missing alignment", :missing, 60},
+        {"late alignment", :late, 60},
+        {"a second of idle time", :aligned, 1000}
+      ] do
+    @tag initial_outcome: :ready,
+         caller_recovery: true,
+         wait_sounds: nil,
+         phone_playback_contract: true
+    test "a mid-word phone interruption with #{scenario} protects the next answer", context do
+      {speech, socket, voice} = start_recovery_media(context)
+      send_caller_audio(socket)
+      assert_receive {:scribe_audio, ^speech, _}, 2_000
+
+      Vxpipe.Gateway.PhonePlaybackAssertions.interrupt(
+        context.plan,
+        {speech, socket, voice},
+        unquote(evidence),
+        unquote(idle)
+      )
     end
   end
 
