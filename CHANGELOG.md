@@ -63,6 +63,10 @@
 
 ### Fixed
 
+- Callers and staff using remote transcription can connect once per person,
+  including during a private transfer. Disconnect the original session before
+  reconnecting, even from a listen-only client. This prevents duplicate
+  transcription and keeps the first connection active.
 - Mistral Voxtral keeps the same speech connection when a caller interrupts.
   Playback stops immediately and the next reply starts without a new handshake.
 - A caller now receives one notification when a voice agent and its

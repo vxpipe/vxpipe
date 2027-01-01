@@ -13,9 +13,9 @@ defmodule Vxpipe.CallEngine.DataRequest.InputWaitTest do
   alias Vxpipe.CallEngine.RoomAuthority.DataWait
   import Vxpipe.CallEngine.TestVoiceToolRoom
 
-  setup do
+  setup context do
     configure()
-    TestDataRequestVoice.start(speech_to_text: true)
+    TestDataRequestVoice.start(speech_to_text: Map.get(context, :speech_to_text, true))
   end
 
   test "the dispatch freezes only the accepted caller inputs in order", ctx do
@@ -103,6 +103,8 @@ defmodule Vxpipe.CallEngine.DataRequest.InputWaitTest do
     end
   end
 
+  # Text history is attachment-local. Use a local recognizer so both connections are admitted.
+  @tag speech_to_text: %{provider: "morse_code", model: "morse"}
   test "another attachment cannot overwrite the current caller history", ctx do
     alias Vxpipe.CallEngine.Command.AttachConnection
 

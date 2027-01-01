@@ -198,8 +198,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ConnectionLifecycle do
         {:ready, connection.speech_to_text.ingress}
 
       true ->
-        {:start, connection.role,
-         ConnectionSpeechPreparation.select(command.participant_id, state)}
+        {:start, connection.role, ConnectionSpeechPreparation.select(connection, state)}
     end
   end
 
@@ -337,7 +336,8 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ConnectionLifecycle do
         {:error, already_attached(command.connection_id)}
 
       true ->
-        SpeechToSpeech.authorize_connection(state, command.participant_id)
+        with :ok <- SpeechToSpeech.authorize_connection(state, command.participant_id),
+             do: ConnectionSpeechPreparation.authorize(command.participant_id, state)
     end
   end
 
@@ -397,7 +397,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ConnectionLifecycle do
     state = hold_new_connection(state, connection)
     state = SpeechToSpeech.maybe_start(state, Map.put(connection, :attach_command, command))
     if state.startup_ready?, do: send(subscriber, {:vxpipe_call_ready, room_monitor})
-    runtime = ConnectionSpeechPreparation.select(command.participant_id, state)
+    runtime = ConnectionSpeechPreparation.select(connection, state)
 
     {input_mode, output_mode} = media_modes(role, state)
     {:reply, {:ok, role, runtime, :main, input_mode, output_mode, nil}, state}
@@ -606,15 +606,14 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ConnectionLifecycle do
     RecordingBinding.input(state, connection, :detach, connection_id)
     VariableUpdates.track_caller(state, connection, :detach, connection_id)
 
-    # Detachment, replacement and discard invalidate the listener credential
-    # before any further PCM can be enqueued. The room-wide gate alone is not
-    # enough: a removed listener must not be able to queue through a stale
-    # handoff. Revocation is best-effort and never blocks detachment.
+    # Revoke the listener before a stale handoff can queue more PCM. The room
+    # gate alone cannot fence a removed listener. Revocation is best effort.
     _ = RecordingBinding.revoke_connection(state.room_mixer, connection_id)
 
     state = TurnState.retire_connection_output(state, connection_id)
     state = SpeechToSpeech.source_disconnected(state, connection_id)
     state = UsageObservations.detach_speech(state, connection)
+    :ok = ConnectionSpeechPreparation.cancel(connection)
     state = clear_speech_to_text(connection_id, false, state)
     {monitor, connection_monitors} = pop_monitor(connection_id, state)
 
@@ -658,7 +657,7 @@ defmodule Vxpipe.CallEngine.RoomAuthority.ConnectionLifecycle do
         {:error, already_attached(command.connection_id)}
 
       true ->
-        :ok
+        ConnectionSpeechPreparation.authorize(command.participant_id, state)
     end
   end
 

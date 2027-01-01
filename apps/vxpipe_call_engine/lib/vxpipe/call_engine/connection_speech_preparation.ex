@@ -1,33 +1,76 @@
 defmodule Vxpipe.CallEngine.ConnectionSpeechPreparation do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.PlanStartup
+  alias Vxpipe.CallEngine.Capability.SpeechToText.ConnectionTree
+  alias Vxpipe.CallEngine.{Error, ParticipantCapabilitySupervisor, PlanStartup}
+  alias Vxpipe.CallEngine.Speech.{Offering, Offerings}
 
   @supervisor Vxpipe.CallEngine.ReadinessTaskSupervisor
 
-  def select(participant_id, state) do
-    planned_connection_runtime(
-      participant_id,
-      state.participant_transfer_runtime,
-      Map.get(state.participant_supervisors, participant_id)
+  def select(connection, state) do
+    id = connection.participant_id
+
+    if participant = planned_human(id, state.participant_transfer_runtime) do
+      :ok = ConnectionTree.reserve(connection.attachment)
+      owner = Map.get(state.participant_supervisors, id)
+      {:planned, state.participant_transfer_runtime, participant, owner, connection.attachment}
+    end
+  end
+
+  def authorize(participant_id, state) do
+    if source_taken?(participant_id, state) do
+      {:error,
+       Error.new(
+         :stt_source_already_attached,
+         "This participant already has a microphone attached for speech recognition."
+       )}
+    else
+      :ok
+    end
+  end
+
+  def cancel(%{admission: :main, attachment: attachment} = connection) do
+    :ok = ConnectionTree.release(attachment)
+
+    if is_nil(connection.speech_to_text),
+      do: ParticipantCapabilitySupervisor.stop_unbound_speech_to_text(attachment),
+      else: :ok
+  end
+
+  def cancel(_connection), do: :ok
+
+  # Reserve from admission, before asynchronous credential resolution and binding.
+  defp source_taken?(participant_id, state) do
+    existing =
+      Enum.any?(state.connections, fn {_, source} ->
+        source.participant_id == participant_id
+      end)
+
+    conflicts?(
+      existing,
+      remote?(planned_human(participant_id, state.participant_transfer_runtime))
     )
   end
 
-  defp planned_connection_runtime(_participant_id, nil, _owner), do: nil
+  @doc false
+  def conflicts?(same_participant?, remote?), do: same_participant? and remote?
 
-  defp planned_connection_runtime(participant_id, runtime, owner) do
-    plan = runtime.plan
+  defp remote?(nil), do: false
 
-    case Enum.find(Map.values(plan.participants), &(&1.participant_id == participant_id)) do
-      %{kind: :human} = participant ->
-        # Every new speech process resolves current tenant credentials. Established
-        # processes retain their activation snapshot through the :ready branch above.
-        if participant.capabilities.speech_to_text != nil,
-          do: {:planned, runtime, participant, owner}
-
-      _other ->
-        nil
+  defp remote?(participant) do
+    case Offerings.select(participant.capabilities.speech_to_text) do
+      {:ok, _, %Offering{protocol: protocol}, _} -> protocol.speech_protocol().transport != :local
+      _ -> true
     end
+  end
+
+  defp planned_human(_participant_id, nil), do: nil
+
+  defp planned_human(participant_id, runtime) do
+    Enum.find(Map.values(runtime.plan.participants), fn participant ->
+      participant.kind == :human and participant.participant_id == participant_id and
+        participant.capabilities.speech_to_text != nil
+    end)
   end
 
   def run(plan, participant, options, timeout) when is_integer(timeout) and timeout > 0 do

@@ -299,7 +299,7 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
          room_authority,
          command,
          :human,
-         {%SpeechToTextRuntime{} = runtime, participant_supervisor}
+         {%SpeechToTextRuntime{} = runtime, participant_supervisor, attachment}
        ) do
     with {:ok, policy} <- initial_speech_policy(command.incarnation_id),
          {:ok, capability, ingress} <-
@@ -312,6 +312,7 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
              |> Keyword.put(:input_admission, :closed)
              |> Keyword.put(:activity_agent_id, runtime.activity_agent_id),
              speech_to_text_usage(runtime),
+             attachment: attachment,
              provider_private: runtime.provider_private,
              initial_policy: policy,
              reporting_only?: runtime.reporting_only?,
@@ -332,7 +333,7 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
          room_authority,
          command,
          :human,
-         {:planned, runtime, participant, participant_supervisor}
+         {:planned, runtime, participant, participant_supervisor, attachment}
        ) do
     timeout = min(DateTime.diff(command.deadline, DateTime.utc_now(), :millisecond), 5_000)
 
@@ -347,7 +348,7 @@ defmodule Vxpipe.CallEngine.RoomSupervisor do
           room_authority,
           command,
           :human,
-          {selected, participant_supervisor}
+          {selected, participant_supervisor, attachment}
         )
 
       {:error, _reason} ->

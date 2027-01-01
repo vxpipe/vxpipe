@@ -5,6 +5,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.ConnectionTree do
 
   alias Vxpipe.CallEngine.Capability.SpeechToText
   alias Vxpipe.CallEngine.Media.Ingress
+  alias Vxpipe.CallEngine.ProcessNames
   alias Vxpipe.CallEngine.Speech.{CapabilityTree, PrivateInit}
 
   def start_link(options) do
@@ -41,14 +42,36 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.ConnectionTree do
   end
 
   def parent(capability) when is_pid(capability) do
-    case Vxpipe.CallEngine.ProcessNames.entries({__MODULE__, :parent, capability}) do
+    case ProcessNames.entries({__MODULE__, :parent, capability}) do
       [{tree, nil}] -> tree
       [] -> nil
     end
   end
 
+  # Only the admitting room can renew or release this attachment's reservation.
+  def reserve(attachment) do
+    case ProcessNames.register({__MODULE__, :reservation, attachment}, nil) do
+      {:error, {:already_registered, room}} when room == self() -> :ok
+      result -> result
+    end
+  end
+
+  def release(attachment),
+    do: ProcessNames.unregister({__MODULE__, :reservation, attachment})
+
+  def for_attachment(attachment),
+    do: ProcessNames.whereis({__MODULE__, :attachment, attachment})
+
   @impl true
   def init(options) do
+    # Publish before checking. Removal either finds this tree or revokes
+    # its exact reservation before the first provider can start.
+    if attachment = Keyword.get(options, :attachment) do
+      :ok = ProcessNames.register({__MODULE__, :attachment, attachment}, nil)
+      room = ProcessNames.whereis({__MODULE__, :reservation, attachment})
+      if room != Keyword.fetch!(options, :owner), do: exit(:shutdown)
+    end
+
     incarnation_id = Keyword.fetch!(options, :incarnation_id)
     connection_id = Keyword.fetch!(options, :connection_id)
     scope_name = address(incarnation_id, connection_id, :scope)
@@ -92,7 +115,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.ConnectionTree do
            |> Keyword.put(:provider_private, private)
            |> SpeechToText.start_link(),
          :ok <-
-           Vxpipe.CallEngine.ProcessNames.register(
+           ProcessNames.register(
              {__MODULE__, :parent, capability},
              nil
            ) do
@@ -114,7 +137,7 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.ConnectionTree do
   end
 
   defp speech_name(capability_options) do
-    Vxpipe.CallEngine.ProcessNames.name(
+    ProcessNames.name(
       {:speech, Keyword.fetch!(capability_options, :tenant_id),
        Keyword.fetch!(capability_options, :room_id),
        Keyword.fetch!(capability_options, :participant_id), :stt,
@@ -123,6 +146,6 @@ defmodule Vxpipe.CallEngine.Capability.SpeechToText.ConnectionTree do
   end
 
   defp address(incarnation_id, connection_id, kind) do
-    Vxpipe.CallEngine.ProcessNames.name({__MODULE__, incarnation_id, connection_id, kind})
+    ProcessNames.name({__MODULE__, incarnation_id, connection_id, kind})
   end
 end
