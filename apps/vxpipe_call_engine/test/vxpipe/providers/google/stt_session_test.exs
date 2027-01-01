@@ -86,53 +86,213 @@ defmodule Vxpipe.Providers.Google.STTSessionTest do
     assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 1_000
   end
 
-  test "renews on a prepared socket only after the current turn has finalized" do
-    {session, first_wire} = start_session()
-    assert_control(first_wire, %{"setup" => %{"model" => "models/gemini-3.5-transcribe-live"}})
-    TestGoogleSTTTransport.deliver(first_wire, ~s({"setupComplete":{}}))
-    assert %Event{kind: :ready} = next_event(session)
-    TestGoogleSTTTransport.deliver(first_wire, ~s({"voiceActivity":{"type":"ACTIVITY_START"}}))
-    assert %Event{kind: :speech_started, turn_ref: first_turn} = next_event(session)
-
-    send(Session.provider(session), :renew)
-    assert_receive {:test_google_stt_started, second_wire, _connection}, 1_000
-    refute second_wire == first_wire
-    assert_control(second_wire, %{"setup" => %{"model" => "models/gemini-3.5-transcribe-live"}})
-    TestGoogleSTTTransport.deliver(second_wire, ~s({"setupComplete":{}}))
-    # Delivery casts to the wire before it forwards readiness to the provider.
-    _ = :sys.get_state(second_wire)
-    _ = :sys.get_state(Session.provider(session))
+  test "renewal waits for the old turn and closes its socket before the next handshake" do
+    {session, first} = ready_session()
+    provider = Session.provider(session)
+    monitor = Process.monitor(first)
+    TestGoogleSTTTransport.deliver(first, ~s({"voiceActivity":{"type":"ACTIVITY_START"}}))
+    assert %Event{kind: :speech_started, turn_ref: turn} = next_event(session)
+    send(provider, {:renew, first})
+    _ = :sys.get_state(provider)
+    refute_received {:test_google_stt_started, _, _}
     assert :ok = Session.push_audio(session, <<1, 0>>)
-    assert_receive {:test_google_stt_audio, ^first_wire, <<1, 0>>}
+    assert_receive {:test_google_stt_audio, ^first, <<1, 0>>}
 
-    TestGoogleSTTTransport.deliver(first_wire, ~s({"voiceActivity":{"type":"ACTIVITY_END"}}))
+    TestGoogleSTTTransport.deliver(first, ~s({"voiceActivity":{"type":"ACTIVITY_END"}}))
+    _ = :sys.get_state(first)
+    _ = :sys.get_state(provider)
+    refute_received {:test_google_stt_started, _, _}
 
     TestGoogleSTTTransport.deliver(
-      first_wire,
+      first,
       ~s({"serverContent":{"inputTranscription":{"text":"first"}}})
     )
 
-    assert %Event{kind: :turn_ended, turn_ref: ^first_turn, text: "first"} = next_event(session)
-    _ = :sys.get_state(Session.provider(session))
-
+    assert %Event{kind: :turn_ended, turn_ref: ^turn, text: "first"} = next_event(session)
+    second = replacement(monitor, first)
     assert :ok = Session.push_audio(session, <<2, 0>>)
-    assert_receive {:test_google_stt_audio, ^second_wire, <<2, 0>>}
-    refute_receive {:test_google_stt_audio, ^first_wire, <<2, 0>>}, 20
+    assert :ok = Session.push_audio(session, <<3, 0>>)
+    assert :ok = Session.input_activity(session, :ended)
+    refute_received {:test_google_stt_audio, _, _}
+    TestGoogleSTTTransport.deliver(second, ~s({"setupComplete":{}}))
+    assert_receive {:test_google_stt_audio, ^second, <<2, 0>>}
+    assert_receive {:test_google_stt_audio, ^second, <<3, 0>>}
+    assert_receive {:test_google_stt_control, ^second, payload}
+    assert JSON.decode!(payload) == %{"realtimeInput" => %{"audioStreamEnd" => true}}
+
+    send(
+      provider,
+      {:vxpipe_stt_transport, first, {:message, ~s({"voiceActivity":{"type":"ACTIVITY_START"}})}}
+    )
+
+    send(provider, {:expire, first})
+    send(provider, {:renew, first})
+    _ = :sys.get_state(provider)
+    refute_received {:vxpipe_speech, %Event{}}
+    refute_received {:test_google_stt_started, _, _}
+    refute_received {:test_google_stt_audio, _, _}
+    assert :ok = Session.push_audio(session, <<4, 0>>)
+    assert_receive {:test_google_stt_audio, ^second, <<4, 0>>}
   end
 
-  test "replacement socket failure leaves the active transcription socket usable" do
-    {session, first_wire} = start_session()
-    assert_control(first_wire, %{"setup" => %{"model" => "models/gemini-3.5-transcribe-live"}})
-    TestGoogleSTTTransport.deliver(first_wire, ~s({"setupComplete":{}}))
-    assert %Event{kind: :ready} = next_event(session)
-
-    send(Session.provider(session), :renew)
-    assert_receive {:test_google_stt_started, pending_wire, _connection}, 1_000
-    assert_control(pending_wire, %{"setup" => %{"model" => "models/gemini-3.5-transcribe-live"}})
-    GenServer.stop(pending_wire, :simulated_connect_failure)
-
+  test "input sent before activity arrives gets a finalization window at renewal" do
+    {session, first} = ready_session()
+    monitor = Process.monitor(first)
     assert :ok = Session.push_audio(session, <<1, 0>>)
-    assert_receive {:test_google_stt_audio, ^first_wire, <<1, 0>>}
+    assert_receive {:test_google_stt_audio, ^first, <<1, 0>>}
+    TestGoogleSTTTransport.deliver(first, ~s({"goAway":{"timeLeft":"30s"}}))
+    assert_receive {:test_google_stt_control, ^first, payload}, 1000
+    assert JSON.decode!(payload) == %{"realtimeInput" => %{"audioStreamEnd" => true}}
+    assert :ok = Session.push_audio(session, <<2, 0>>)
+    TestGoogleSTTTransport.deliver(first, ~s({"voiceActivity":{"type":"ACTIVITY_START"}}))
+    assert %Event{kind: :speech_started, turn_ref: turn} = next_event(session)
+    send(Session.provider(session), {:settled, first})
+    _ = :sys.get_state(Session.provider(session))
+    assert :ok = Session.push_audio(session, <<3, 0>>)
+    refute_received {:test_google_stt_audio, _, _}
+    refute_received {:test_google_stt_started, _, _}
+
+    TestGoogleSTTTransport.deliver(
+      first,
+      ~s({"serverContent":{"inputTranscription":{"text":"last"}}})
+    )
+
+    TestGoogleSTTTransport.deliver(first, ~s({"voiceActivity":{"type":"ACTIVITY_END"}}))
+    assert %Event{kind: :turn_ended, turn_ref: ^turn, text: "last"} = next_event(session)
+    second = replacement(monitor, first)
+    TestGoogleSTTTransport.deliver(second, ~s({"setupComplete":{}}))
+    assert_receive {:test_google_stt_audio, ^second, <<2, 0>>}
+    assert_receive {:test_google_stt_audio, ^second, <<3, 0>>}
+    refute_received {:test_google_stt_audio, _, _}
+  end
+
+  test "a second onset delayed past the previous final and end still owns the old audio" do
+    {session, first} = ready_session()
+    provider = Session.provider(session)
+    monitor = Process.monitor(first)
+    TestGoogleSTTTransport.deliver(first, ~s({"voiceActivity":{"type":"ACTIVITY_START"}}))
+    assert %Event{kind: :speech_started, turn_ref: a} = next_event(session)
+    send(provider, {:renew, first})
+
+    TestGoogleSTTTransport.deliver(
+      first,
+      ~s({"serverContent":{"inputTranscription":{"text":"A"}}})
+    )
+
+    assert :ok = Session.input_activity(session, :ended)
+    assert_receive {:test_google_stt_control, ^first, _}
+    assert :ok = Session.push_audio(session, <<1, 0>>)
+    assert_receive {:test_google_stt_audio, ^first, <<1, 0>>}
+    TestGoogleSTTTransport.deliver(first, ~s({"voiceActivity":{"type":"ACTIVITY_END"}}))
+    assert %Event{kind: :turn_ended, turn_ref: ^a, text: "A"} = next_event(session)
+    assert_receive {:test_google_stt_control, ^first, _}, 1000
+    TestGoogleSTTTransport.deliver(first, ~s({"voiceActivity":{"type":"ACTIVITY_START"}}))
+    assert %Event{kind: :speech_started, turn_ref: b} = next_event(session)
+    assert :ok = Session.push_audio(session, <<2, 0>>)
+    send(provider, {:settled, first})
+    _ = :sys.get_state(provider)
+    refute_received {:test_google_stt_started, _, _}
+    TestGoogleSTTTransport.deliver(first, ~s({"voiceActivity":{"type":"ACTIVITY_END"}}))
+
+    TestGoogleSTTTransport.deliver(
+      first,
+      ~s({"serverContent":{"inputTranscription":{"text":"B"}}})
+    )
+
+    assert %Event{kind: :turn_ended, turn_ref: ^b, text: "B"} = next_event(session)
+    second = replacement(monitor, first)
+    TestGoogleSTTTransport.deliver(second, ~s({"setupComplete":{}}))
+    assert_receive {:test_google_stt_audio, ^second, <<2, 0>>}
+    refute_received {:test_google_stt_audio, _, _}
+  end
+
+  test "a buffered local end does not confirm the provider received the preceding audio" do
+    {session, first} = ready_session()
+    monitor = Process.monitor(first)
+    send(Session.provider(session), {:renew, first})
+    second = replacement(monitor, first)
+    assert :ok = Session.push_audio(session, <<1, 0>>)
+    assert :ok = Session.input_activity(session, :ended)
+    TestGoogleSTTTransport.deliver(second, ~s({"setupComplete":{}}))
+    assert_receive {:test_google_stt_audio, ^second, <<1, 0>>}
+    assert_receive {:test_google_stt_control, ^second, _}
+    TestGoogleSTTTransport.deliver(second, ~s({"goAway":{"timeLeft":"30s"}}))
+    assert_receive {:test_google_stt_control, ^second, _}, 1000
+    refute_received {:test_google_stt_started, _, _}
+    assert :ok = Session.close(session)
+  end
+
+  test "a malformed setup acknowledgement cannot release queued PCM" do
+    {session, first} = ready_session()
+    monitor = Process.monitor(first)
+    send(Session.provider(session), {:renew, first})
+    second = replacement(monitor, first)
+    assert :ok = Session.push_audio(session, <<1, 0>>)
+    TestGoogleSTTTransport.deliver(second, ~s({"setupComplete":null}))
+    assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 1000
+    refute_received {:test_google_stt_audio, _, _}
+  end
+
+  test "a closing socket must actually terminate before a new one is started" do
+    {session, first} = ready_session(hold_close: true)
+    monitor = Process.monitor(first)
+    send(Session.provider(session), {:renew, first})
+    assert_receive {:test_google_stt_closing, ^first}
+    _ = :sys.get_state(Session.provider(session))
+    refute_received {:test_google_stt_started, _, _}
+    assert :ok = Session.push_audio(session, <<2, 0>>)
+    GenServer.stop(first)
+    second = replacement(monitor, first)
+    TestGoogleSTTTransport.deliver(second, ~s({"setupComplete":{}}))
+    assert_receive {:test_google_stt_audio, ^second, <<2, 0>>}
+  end
+
+  test "a goAway with a failed successor retires the allocation without replay" do
+    {session, first} = ready_session()
+    monitor = Process.monitor(first)
+    TestGoogleSTTTransport.deliver(first, ~s({"goAway":{"timeLeft":"30s"}}))
+    second = replacement(monitor, first)
+    assert :ok = Session.push_audio(session, <<2, 0>>)
+    GenServer.stop(second, :simulated_connect_failure)
+    assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 1000
+    refute_received {:test_google_stt_audio, _, _}
+    refute_received {:test_google_stt_started, _, _}
+  end
+
+  test "missing replacement acknowledgement fails within the setup deadline" do
+    {session, first} = ready_session()
+    monitor = Process.monitor(first)
+    send(Session.provider(session), {:renew, first})
+    second = replacement(monitor, first)
+    send(Session.provider(session), {:setup_timeout, second})
+    assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 1000
+    refute_received {:test_google_stt_started, _, _}
+  end
+
+  test "replacement backlog is bounded to two seconds of 16 kHz audio" do
+    {session, first} = ready_session()
+    monitor = Process.monitor(first)
+    send(Session.provider(session), {:renew, first})
+    _ = replacement(monitor, first)
+    for _ <- 1..2, do: assert(:ok = Session.push_audio(session, :binary.copy(<<0>>, 32_000)))
+    assert {:error, _} = Session.push_audio(session, <<0, 0>>)
+    assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 1000
+    refute_received {:test_google_stt_audio, _, _}
+  end
+
+  defp ready_session(options \\ []) do
+    {session, first} = start_session(options)
+    assert_control(first, %{"setup" => %{"model" => "models/gemini-3.5-transcribe-live"}})
+    TestGoogleSTTTransport.deliver(first, ~s({"setupComplete":{}}))
+    assert %Event{kind: :ready} = next_event(session)
+    {session, first}
+  end
+
+  defp replacement(monitor, first) do
+    assert_receive {:DOWN, ^monitor, :process, ^first, :normal}, 1000
+    assert_receive {:test_google_stt_started, second, _connection}, 1000
+    assert_control(second, %{"setup" => %{"model" => "models/gemini-3.5-transcribe-live"}})
+    second
   end
 
   describe "local VAD finalization" do
@@ -161,7 +321,7 @@ defmodule Vxpipe.Providers.Google.STTSessionTest do
     end
   end
 
-  defp start_session do
+  defp start_session(options \\ []) do
     tree = start_supervised!({CapabilityTree, owner: self()})
     assert {:ok, config} = STT.new(api_key: "synthetic-key")
 
@@ -176,7 +336,7 @@ defmodule Vxpipe.Providers.Google.STTSessionTest do
                private: [
                  config: config,
                  wire_module: TestGoogleSTTTransport,
-                 wire_options: [observer: self()]
+                 wire_options: [observer: self()] ++ options
                ]
              )
 

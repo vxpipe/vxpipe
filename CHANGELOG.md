@@ -75,6 +75,10 @@
 - A speech provider that rejects initialization now reports
   [a startup failure](docs/en/development/speech-runtime.md#ownership-and-startup)
   even when its session stops immediately.
+- Gemini Transcribe Live finishes the caller’s current turn and closes the
+  expiring connection before opening the next one. It buffers up to two
+  seconds of new audio during renewal. If the replacement fails or the
+  buffer fills beyond its limit, transcription stops.
 - A call can now [finish starting](docs/en/development/call-runtime.md#readiness)
   when its readiness confirmation takes longer than one second. The original
   startup deadline still applies. After a keypad transfer, staff see the
