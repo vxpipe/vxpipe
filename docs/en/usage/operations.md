@@ -41,7 +41,6 @@ before replacing processes that share a database.
 | `SECRET_KEY_BASE` | Stable random signing secret, at least 64 bytes. Required in production and for a non-loopback development listener. |
 | `VXPIPE_ENCRYPTION_KEY` | Required with PostgreSQL. Supply 32 random bytes encoded as exactly 64 hex characters. Generate once with `openssl rand -hex 32`. |
 | `VXPIPE_ROOM_SAMPLE_RATE` | Internal mono PCM rate for newly prepared rooms. Set `16000` for 16 kHz (default) or `48000` for 48 kHz. Both use 20 ms frames. To roll back, set `48000` and restart the release. Previously prepared calls and recordings retain their original format. |
-| `VXPIPE_WEBRTC_PCM_REUSE` | Experimental, off by default. Set to `true` and restart to let the mixer reuse mono linear16 transcription audio when both decoders start together at 16 or 48 kHz. Speech goes to the recognizer first. A reordered or missing packet on one path ends reuse until both decoders restart. Unset the variable and restart to disable it. |
 | `VXPIPE_WRITE_TELEPHONY_CONNECTION_TYPES` | Leave unset during a rolling upgrade. After all readers support connection types, set to `true` and restart writers to pin the connection type and configuration revision in new call plans. Unsetting it restores legacy writes. Keep compatible readers for existing extended plans. |
 | `TELEPHONY_HOST` | Optional explicit HTTPS callback/media origin, including a mount prefix when needed. Overrides the Installation URL for telephony. |
 | `MORSE_CODE_API_BASE_URL` | Optional trusted HTTPS origin for a self-hosted MorseCode API. |

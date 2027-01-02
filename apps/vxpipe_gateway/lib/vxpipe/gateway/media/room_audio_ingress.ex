@@ -7,7 +7,6 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
 
   alias Vxpipe.CallEngine.MediaPolicy.Snapshot
   alias Vxpipe.Gateway.Media.PCMFrame
-  alias Vxpipe.Gateway.WebRTC.{AudioPipeline, PCMReuse}
 
   alias Vxpipe.Gateway.Media.RoomAudioIngress.{
     FrameProjection,
@@ -36,9 +35,6 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
           :ok | :disabled | {:error, term()}
   def push(nil, _frame), do: :disabled
   def push(ingress, frame), do: safe_call(ingress, {:push, frame})
-
-  def push(ingress, frame, nil), do: push(ingress, frame)
-  def push(ingress, frame, offer), do: safe_call(ingress, {:push, frame, offer})
 
   @spec await_ready(pid()) :: :ok | {:error, term()}
   def await_ready(ingress), do: safe_call(ingress, :await_ready)
@@ -134,13 +130,24 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
     {:noreply, %{state | ready_waiters: [from | state.ready_waiters]}}
   end
 
-  def handle_call({:push, frame}, from, state), do: handle_call({:push, frame, nil}, from, state)
+  def handle_call({:push, _frame}, _from, %{policy: nil} = state) do
+    {:reply, {:error, :policy_unavailable}, state}
+  end
 
-  def handle_call({:push, frame, offer}, {caller, _}, state) do
-    offer = if caller == state.owner and state.pipeline == AudioPipeline, do: offer
-    result = push_frame(frame, offer, state)
-    if offer && result != :ok, do: PCMReuse.stop(offer.window)
-    {:reply, result, state}
+  def handle_call({:push, frame}, _from, state) do
+    cond do
+      not Snapshot.room_audio_required?(state.policy, state.identity.participant_id) ->
+        {:reply, :ok, state}
+
+      FrameProjection.stale_transport_frame?(frame, state) ->
+        {:reply, {:error, :stale_policy_interval}, state}
+
+      is_nil(state.pipeline_id) ->
+        {:reply, {:error, :pipeline_unavailable}, state}
+
+      true ->
+        {:reply, safe_pipeline_push(state.pipeline, state.pipeline_id, frame), state}
+    end
   end
 
   def handle_call(
@@ -272,26 +279,8 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
     end
   end
 
-  defp push_frame(_frame, _offer, %{policy: nil}), do: {:error, :policy_unavailable}
-
-  defp push_frame(frame, offer, state) do
-    cond do
-      not Snapshot.room_audio_required?(state.policy, state.identity.participant_id) ->
-        if offer, do: PCMReuse.stop(offer.window)
-        :ok
-
-      FrameProjection.stale_transport_frame?(frame, state) ->
-        {:error, :stale_policy_interval}
-
-      is_nil(state.pipeline_id) ->
-        {:error, :pipeline_unavailable}
-
-      offer != nil ->
-        AudioPipeline.push(state.pipeline_id, frame, offer)
-
-      true ->
-        state.pipeline.push(state.pipeline_id, frame)
-    end
+  defp safe_pipeline_push(pipeline, pipeline_id, frame) do
+    pipeline.push(pipeline_id, frame)
   catch
     :exit, _reason -> {:error, :pipeline_unavailable}
   end

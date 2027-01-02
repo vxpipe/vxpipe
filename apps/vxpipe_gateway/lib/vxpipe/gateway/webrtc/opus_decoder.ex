@@ -20,15 +20,4 @@ defmodule Vxpipe.Gateway.WebRTC.OpusDecoder do
   rescue
     _exception -> {:error, :invalid_packet}
   end
-
-  @spec snapshot(reference()) :: {:ok, pos_integer(), reference()} | :miss
-  def snapshot(decoder) do
-    case Native.snapshot(decoder) do
-      {:ok, _, _} = copy -> copy
-      {:error, _} -> :miss
-    end
-  end
-
-  @spec restore(reference(), reference()) :: :ok | :miss
-  def restore(decoder, copy), do: Native.restore(decoder, copy)
 end
