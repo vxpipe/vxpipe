@@ -3,7 +3,7 @@ defmodule Vxpipe.Gateway.WebRTC.SpeechInput do
 
   alias Vxpipe.CallEngine.ConnectionAttachment
   alias Vxpipe.CallEngine.Media.Ingress
-  alias Vxpipe.Gateway.WebRTC.{OpusDecoder, OpusEncoder, OpusInput}
+  alias Vxpipe.Gateway.WebRTC.{OpusDecoder, OpusEncoder, OpusInput, PCMReuse}
 
   def prepare(%ConnectionAttachment{media_ingress: nil}, track, _current),
     do: {:ok, track, nil}
@@ -77,7 +77,7 @@ defmodule Vxpipe.Gateway.WebRTC.SpeechInput do
     output = %{track | codec: :linear16, sample_rate: rate, channels: 1}
 
     with {:ok, normalizer} <- normalizer(:linear16, rate) do
-      configured = Map.merge(normalizer, %{input: track, output: output})
+      configured = Map.merge(normalizer, %{input: track, output: output, window: PCMReuse.new()})
       {:ok, output, configured}
     end
   rescue

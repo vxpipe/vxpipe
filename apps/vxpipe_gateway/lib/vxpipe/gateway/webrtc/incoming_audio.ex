@@ -6,7 +6,7 @@ defmodule Vxpipe.Gateway.WebRTC.IncomingAudio do
   alias Vxpipe.CallEngine
   alias Vxpipe.CallEngine.ConnectionAttachment
   alias Vxpipe.Gateway.Media.{RoomAudioIngress, STSInput}
-  alias Vxpipe.Gateway.WebRTC.{AudioFrame, OpusInput, SpeechInput}
+  alias Vxpipe.Gateway.WebRTC.{AudioFrame, OpusInput, PCMReuse, SpeechInput}
 
   def forward_connection(codec, track_id, packet, state, options \\ [])
 
@@ -96,6 +96,7 @@ defmodule Vxpipe.Gateway.WebRTC.IncomingAudio do
         attachment: state.attachment,
         room_audio_ingress: state.room_audio_ingress,
         speech_input: state.speech_input,
+        reuse_pcm?: Map.get(state, :reuse_pcm?, false),
         sts_input: state.sts_input,
         received_at: Keyword.get(options, :received_at, System.monotonic_time(:millisecond)),
         source_epoch: Keyword.get(options, :source_epoch)
@@ -113,16 +114,17 @@ defmodule Vxpipe.Gateway.WebRTC.IncomingAudio do
   defp deliver_to_inputs(attachment, frame, options) do
     {sts_result, input} = STSInput.push(attachment, frame, Keyword.get(options, :sts_input))
 
-    results = [
-      sts_result,
-      deliver_speech_audio(
-        attachment,
-        frame,
-        Keyword.get(options, :speech_input),
-        STSInput.capture_recognition_normalization?(sts_result)
-      ),
-      RoomAudioIngress.push(Keyword.get(options, :room_audio_ingress), frame)
-    ]
+    speech = Keyword.get(options, :speech_input)
+    observe? = STSInput.capture_recognition_normalization?(sts_result)
+    {speech_result, decoded} = deliver_speech_audio(attachment, frame, speech, observe?)
+    room = Keyword.get(options, :room_audio_ingress)
+
+    offer =
+      if is_nil(input) and is_pid(room) and Keyword.get(options, :reuse_pcm?, false) do
+        PCMReuse.offer(speech, frame, decoded)
+      end
+
+    results = [sts_result, speech_result, RoomAudioIngress.push(room, frame, offer)]
 
     result =
       cond do
@@ -136,11 +138,13 @@ defmodule Vxpipe.Gateway.WebRTC.IncomingAudio do
   end
 
   defp deliver_speech_audio(%ConnectionAttachment{media_ingress: nil}, _frame, _input, _observe?),
-    do: :disabled
+    do: {:disabled, nil}
 
   defp deliver_speech_audio(%ConnectionAttachment{} = attachment, frame, input, observe?) do
-    with {:ok, speech_frame} <- SpeechInput.frame(frame, input, observe?),
-         do: CallEngine.push_audio(attachment, speech_frame)
+    case SpeechInput.frame(frame, input, observe?) do
+      {:ok, speech_frame} -> {CallEngine.push_audio(attachment, speech_frame), speech_frame}
+      error -> {error, nil}
+    end
   end
 
   defp classify(result) when result in [:ok, :drop, :unavailable], do: result

@@ -4,7 +4,7 @@ defmodule Vxpipe.Gateway.Media.OpusMonoDecoder do
   use Membrane.Filter
 
   alias Membrane.{Buffer, Opus, RawAudio}
-  alias Vxpipe.Gateway.WebRTC.OpusDecoder
+  alias Vxpipe.Gateway.WebRTC.{OpusDecoder, PCMReuse}
 
   def_options(sample_rate: [spec: pos_integer(), default: 48_000])
 
@@ -35,9 +35,21 @@ defmodule Vxpipe.Gateway.Media.OpusMonoDecoder do
 
   @impl true
   def handle_buffer(:input, %Buffer{} = buffer, _context, state) do
-    case OpusDecoder.decode(state.decoder, buffer.payload) do
+    {offer, metadata} = Map.pop(buffer.metadata, :pcm_offer)
+    buffer = %{buffer | metadata: metadata}
+
+    case decode(state.decoder, buffer.payload, offer) do
       {:ok, payload} -> {[buffer: {:output, %{buffer | payload: payload}}], state}
       {:error, :invalid_packet} -> {[], state}
+    end
+  end
+
+  defp decode(decoder, packet, nil), do: OpusDecoder.decode(decoder, packet)
+
+  defp decode(decoder, packet, offer) do
+    case PCMReuse.take(offer, decoder, packet) do
+      {:ok, _pcm} = reused -> reused
+      :miss -> OpusDecoder.decode(decoder, packet)
     end
   end
 end
