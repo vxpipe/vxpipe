@@ -4,6 +4,9 @@
 
 ### Changed
 
+- VxPipe reads seven call fields instead of all 41 when saving or reporting
+  usage. A retry no longer loads the entire flow plan again.
+  [#151](https://github.com/vxpipe/vxpipe/pull/151)
 - VxPipe makes fewer PostgreSQL queries when saving call history. Once it
   verifies the room, it can save new events such as playback progress with
   a single insert. Hangup and usage accounting keep their existing checks.
