@@ -112,14 +112,14 @@ defmodule Vxpipe.Providers.Google.STTSession do
   @impl true
   def handle_call({:push_audio, audio}, _from, %{renewal: phase} = state)
       when phase in @buffering do
-    case STT.encode_audio(audio) do
-      {:ok, _} -> buffer_input(state, :binary.copy(audio), byte_size(audio))
+    case STT.validate_audio(audio) do
+      :ok -> buffer_input(state, :binary.copy(audio), byte_size(audio))
       _ -> {:reply, {:error, :session_failed}, state}
     end
   end
 
   def handle_call({:push_audio, audio}, _from, %{ready?: true} = state) do
-    with {:ok, _encoded} <- STT.encode_audio(audio),
+    with :ok <- STT.validate_audio(audio),
          :ok <- state.wire_module.send_audio(state.wire, audio) do
       {:reply, :ok, %{state | unconfirmed?: true}}
     else

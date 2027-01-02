@@ -6,11 +6,13 @@ defmodule Vxpipe.Providers.ElevenLabs.STTProtocol do
     commit_throttled unaccepted_terms rate_limited queue_overflow resource_exhausted
     session_time_limit_exceeded chunk_size_exceeded insufficient_audio_activity)
 
-  def encode_audio(audio)
-      when is_binary(audio) and byte_size(audio) in 2..32_000 and rem(byte_size(audio), 2) == 0,
-      do: {:ok, input_message(audio, false)}
+  def valid_audio?(audio),
+    do: is_binary(audio) and byte_size(audio) in 2..32_000 and rem(byte_size(audio), 2) == 0
 
-  def encode_audio(_audio), do: {:error, :invalid_audio}
+  def encode_audio(audio) do
+    if valid_audio?(audio), do: {:ok, input_message(audio, false)}, else: {:error, :invalid_audio}
+  end
+
   def commit, do: input_message("", true)
   def keepalive, do: input_message("", false)
 

@@ -15,6 +15,10 @@
   verifies the room, it can save new events such as playback progress with
   a single insert. Hangup and usage accounting keep their existing checks.
   [#150](https://github.com/vxpipe/vxpipe/pull/150)
+- VxPipe now encodes each outgoing audio message once for turn-based
+  ElevenLabs Scribe transcription and Google Gemini speech-to-text and
+  speech-to-speech sessions. Providers receive the same audio.
+  [#156](https://github.com/vxpipe/vxpipe/pull/156)
 
 ## 0.9.0-rc.5 - 2027-01-02
 

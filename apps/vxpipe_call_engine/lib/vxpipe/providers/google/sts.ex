@@ -14,7 +14,6 @@ defmodule Vxpipe.Providers.Google.STS do
 
   @endpoint "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
   @maximum_message_bytes 262_144
-  @maximum_audio_bytes 32_000
   @maximum_output_chunk_bytes 131_072
   @maximum_text_bytes 65_536
 
@@ -24,7 +23,7 @@ defmodule Vxpipe.Providers.Google.STS do
               [:speech_ref, endpoint: @endpoint, language: nil, system_prompt: "", tools: []]
 
   alias Vxpipe.CallEngine.Speech.{ModelLanguages, Offering, TwoWay}
-  alias Vxpipe.Providers.Google.{Speech, STSSession, Voices}
+  alias Vxpipe.Providers.Google.{LiveAudio, Speech, STSSession, Voices}
 
   def offerings, do: Speech.offerings(__MODULE__)
   def models, do: Offering.models(__MODULE__)
@@ -133,18 +132,8 @@ defmodule Vxpipe.Providers.Google.STS do
     [%{"functionDeclarations" => declarations}]
   end
 
-  def encode_audio(audio)
-      when is_binary(audio) and byte_size(audio) > 0 and
-             byte_size(audio) <= @maximum_audio_bytes and rem(byte_size(audio), 2) == 0 do
-    {:ok,
-     JSON.encode!(%{
-       "realtimeInput" => %{
-         "audio" => %{"data" => Base.encode64(audio), "mimeType" => "audio/pcm;rate=16000"}
-       }
-     })}
-  end
-
-  def encode_audio(_audio), do: {:error, :invalid_audio}
+  defdelegate validate_audio(audio), to: LiveAudio
+  defdelegate encode_audio(audio), to: LiveAudio
 
   def encode_text(text) when is_binary(text) do
     if String.valid?(text) and byte_size(text) in 1..@maximum_text_bytes do

@@ -3,7 +3,6 @@ defmodule Vxpipe.Providers.Google.STT do
 
   @endpoint "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
   @maximum_message_bytes 262_144
-  @maximum_audio_bytes 32_000
   @maximum_text_bytes 65_536
 
   @enforce_keys [:api_key, :model, :encoding, :sample_rate]
@@ -86,18 +85,8 @@ defmodule Vxpipe.Providers.Google.STT do
     }
   end
 
-  def encode_audio(audio)
-      when is_binary(audio) and byte_size(audio) > 0 and
-             byte_size(audio) <= @maximum_audio_bytes and rem(byte_size(audio), 2) == 0 do
-    {:ok,
-     JSON.encode!(%{
-       "realtimeInput" => %{
-         "audio" => %{"data" => Base.encode64(audio), "mimeType" => "audio/pcm;rate=16000"}
-       }
-     })}
-  end
-
-  def encode_audio(_audio), do: {:error, :invalid_audio}
+  defdelegate validate_audio(audio), to: Google.LiveAudio
+  defdelegate encode_audio(audio), to: Google.LiveAudio
 
   def audio_stream_end, do: JSON.encode!(%{"realtimeInput" => %{"audioStreamEnd" => true}})
 
