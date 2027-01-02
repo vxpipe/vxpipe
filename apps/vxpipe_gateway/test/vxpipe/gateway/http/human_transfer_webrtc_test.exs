@@ -1122,7 +1122,7 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
 
     assert :erlang.suspend_process(worker)
 
-    second_sink =
+    {second_sink, joined} =
       try do
         peer =
           plan
@@ -1136,16 +1136,26 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
         assert match?(%{held?: true}, gate)
         assert {:ok, media} = GenServer.call(connection, :vxpipe_connection_readiness)
         assert :ok = Vxpipe.Gateway.Media.OutputArbiter.confirm_hold(media.output, 1)
-        peer
+        {peer, watch_wait_output(observer_player, worker, peer.connection_id, media.output)}
       after
         :erlang.resume_process(worker)
       end
+
+    # Negotiation only confirms the initial hold. Keep the player paused until
+    # the worker adds the new output, within the original two-second audio budget.
+    deadline = System.monotonic_time(:millisecond) + 2_000
+
+    try do
+      assert_receive {:wait_output_joined, ^joined}, 2_000
+    after
+      :sys.remove(observer_player, joined)
+    end
 
     assert :sys.get_state(observer_player).offset == observer_cursor
     assert :sys.get_state(caller_player).offset == caller_cursor
     CallEngine.WaitSounds.Player.resume(observer_player)
     CallEngine.WaitSounds.Player.resume(caller_player)
-    await_tone(second_sink, 250, 2_000)
+    receive_tone(second_sink, second_sink.morse_opus, 250, deadline)
     players = wait_players(room.incarnation_id)
     assert map_size(players) == 6
 
@@ -4930,6 +4940,29 @@ defmodule Vxpipe.Gateway.HTTP.HumanTransferWebRTCTest do
 
     assert {:ok, session} = SessionSupervisor.issue(binding, 30_000)
     session
+  end
+
+  defp watch_wait_output(player, worker, connection_id, output) do
+    owner = self()
+    token = make_ref()
+
+    :ok =
+      :sys.install(
+        player,
+        {token,
+         fn
+           :waiting,
+           {:out, :ok, {^worker, _}, %{mode: :paused, sinks: %{^connection_id => ^output}}},
+           _ ->
+             send(owner, {:wait_output_joined, token})
+             :done
+
+           state, _, _ ->
+             state
+         end, :waiting}
+      )
+
+    token
   end
 
   # Close one sink after the worker captures the room inventory and before it
