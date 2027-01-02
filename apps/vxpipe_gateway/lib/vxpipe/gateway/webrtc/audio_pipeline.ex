@@ -13,7 +13,8 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline do
   alias Vxpipe.CallEngine.Media.{AudioFrame, RoomFormat}
   alias Vxpipe.CallEngine.Readiness.Resource
   alias Vxpipe.Gateway.Media.{OpusInputPreparation, OpusMonoDecoder, PCMFrame, PCMSink}
-  alias Vxpipe.Gateway.WebRTC.AudioPipeline.{PacketSource, RoomTimestamp}
+  alias Vxpipe.Gateway.WebRTC.AudioPipeline.{OpusParser, PacketSource, RoomTimestamp}
+  alias Vxpipe.Gateway.WebRTC.PCMReuse
 
   @rtp_clock_rate 48_000
   @channels 1
@@ -37,7 +38,11 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline do
 
   @spec push(String.t(), AudioFrame.t()) :: :ok | {:error, atom()}
   def push(pipeline_id, %AudioFrame{} = frame) do
-    Pipeline.call(via(pipeline_id), {:push, frame})
+    push(pipeline_id, frame, nil)
+  end
+
+  def push(pipeline_id, %AudioFrame{} = frame, offer) do
+    Pipeline.call(via(pipeline_id), {:push, frame, offer})
   end
 
   def prepare_track(pipeline, track), do: call(pipeline, {:prepare_track, track})
@@ -59,6 +64,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline do
       participant_id: Keyword.fetch!(options, :participant_id),
       connection_id: Keyword.fetch!(options, :connection_id),
       track_id: nil,
+      reuse: :fresh,
       prepared_track: nil,
       preparation_reference: nil,
       preparation_status: :preparing,
@@ -85,7 +91,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline do
         clock_origin_ms: Keyword.fetch!(options, :clock_origin_ms)
       })
       |> child(:depayloader, Membrane.RTP.Opus.Depayloader)
-      |> child(:parser, Membrane.Opus.Parser)
+      |> child(:parser, OpusParser)
       |> child(:input_preparation, OpusInputPreparation)
       |> child(:decoder, %OpusMonoDecoder{sample_rate: format.sample_rate})
       |> child(:frame_parser, %Membrane.RawAudioParser{
@@ -147,11 +153,19 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline do
     end
   end
 
-  def handle_call({:push, %AudioFrame{} = frame}, _context, state) do
+  def handle_call({:push, _frame, offer}, %{from: {caller, _}}, state)
+      when not is_nil(offer) and caller != state.owner do
+    {[reply: {:error, :wrong_owner}], state}
+  end
+
+  def handle_call({:push, %AudioFrame{} = frame, offer}, _context, state) do
     case validate(frame, state) do
       :ok ->
-        state = %{state | track_id: state.track_id || frame.track_id}
-        {[notify_child: {:source, {:push, frame}}, reply: :ok], state}
+        {reuse, occurrence} =
+          PCMReuse.admit(state.reuse, offer, state.format.sample_rate, frame.source_epoch)
+
+        state = %{state | track_id: state.track_id || frame.track_id, reuse: reuse}
+        {[notify_child: {:source, {:push, frame, occurrence}}, reply: :ok], state}
 
       {:error, reason} ->
         {[reply: {:error, reason}], state}

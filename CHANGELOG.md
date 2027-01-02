@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Set `VXPIPE_WEBRTC_PCM_REUSE=true` to try decoding a WebRTC microphone
+  once for both transcription and the room mixer when their audio histories
+  and sample rates match. This experiment is off by default.
+  [#163](https://github.com/vxpipe/vxpipe/pull/163)
+
 ### Changed
 
 - Live Audio Quality reports read current measurements from memory. VxPipe

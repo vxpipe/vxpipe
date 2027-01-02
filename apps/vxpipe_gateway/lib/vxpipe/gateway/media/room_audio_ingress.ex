@@ -16,6 +16,8 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
     State
   }
 
+  alias Vxpipe.Gateway.WebRTC.{AudioPipeline, PCMReuse}
+
   @call_timeout 5_000
 
   def start_link(options), do: GenServer.start_link(__MODULE__, options)
@@ -35,6 +37,9 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
           :ok | :disabled | {:error, term()}
   def push(nil, _frame), do: :disabled
   def push(ingress, frame), do: safe_call(ingress, {:push, frame})
+
+  def push(ingress, frame, nil), do: push(ingress, frame)
+  def push(ingress, frame, offer), do: safe_call(ingress, {:push_with_pcm, frame, offer})
 
   @spec await_ready(pid()) :: :ok | {:error, term()}
   def await_ready(ingress), do: safe_call(ingress, :await_ready)
@@ -130,25 +135,20 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
     {:noreply, %{state | ready_waiters: [from | state.ready_waiters]}}
   end
 
-  def handle_call({:push, _frame}, _from, %{policy: nil} = state) do
-    {:reply, {:error, :policy_unavailable}, state}
+  def handle_call({:push, frame}, _from, state), do: push_frame(frame, nil, state)
+
+  def handle_call(
+        {:push_with_pcm, frame, offer},
+        {owner, _},
+        %{owner: owner, pipeline: AudioPipeline} = state
+      ) do
+    {:reply, result, state} = push_frame(frame, offer, state)
+    if result != :ok or is_nil(state.pipeline_id), do: PCMReuse.retire(offer)
+    {:reply, result, state}
   end
 
-  def handle_call({:push, frame}, _from, state) do
-    cond do
-      not Snapshot.room_audio_required?(state.policy, state.identity.participant_id) ->
-        {:reply, :ok, state}
-
-      FrameProjection.stale_transport_frame?(frame, state) ->
-        {:reply, {:error, :stale_policy_interval}, state}
-
-      is_nil(state.pipeline_id) ->
-        {:reply, {:error, :pipeline_unavailable}, state}
-
-      true ->
-        {:reply, safe_pipeline_push(state.pipeline, state.pipeline_id, frame), state}
-    end
-  end
+  def handle_call({:push_with_pcm, _frame, _offer}, _from, state),
+    do: {:reply, {:error, :wrong_owner}, state}
 
   def handle_call(
         {:vxpipe_apply_media_policy, %Snapshot{room_audio_sources: %MapSet{}} = snapshot},
@@ -279,8 +279,30 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
     end
   end
 
-  defp safe_pipeline_push(pipeline, pipeline_id, frame) do
-    pipeline.push(pipeline_id, frame)
+  defp push_frame(_frame, _offer, %{policy: nil} = state) do
+    {:reply, {:error, :policy_unavailable}, state}
+  end
+
+  defp push_frame(frame, offer, state) do
+    cond do
+      not Snapshot.room_audio_required?(state.policy, state.identity.participant_id) ->
+        {:reply, :ok, state}
+
+      FrameProjection.stale_transport_frame?(frame, state) ->
+        {:reply, {:error, :stale_policy_interval}, state}
+
+      is_nil(state.pipeline_id) ->
+        {:reply, {:error, :pipeline_unavailable}, state}
+
+      true ->
+        {:reply, safe_pipeline_push(state.pipeline, state.pipeline_id, frame, offer), state}
+    end
+  end
+
+  defp safe_pipeline_push(pipeline, pipeline_id, frame, offer) do
+    if offer,
+      do: AudioPipeline.push(pipeline_id, frame, offer),
+      else: pipeline.push(pipeline_id, frame)
   catch
     :exit, _reason -> {:error, :pipeline_unavailable}
   end

@@ -14,10 +14,33 @@ defmodule Vxpipe.Gateway.WebRTC.OpusDecoder do
 
   def new(_sample_rate), do: {:error, :unsupported_audio}
 
-  @spec decode(reference(), binary()) :: {:ok, binary()} | {:error, :invalid_packet}
+  @spec decode(reference() | {:candidate, reference()}, binary()) ::
+          {:ok, binary()} | {:error, :invalid_packet}
+  def decode({:candidate, decoder}, payload) when is_binary(payload) do
+    {:ok, Native.decode_candidate(decoder, payload)}
+  rescue
+    _exception -> {:error, :invalid_packet}
+  end
+
   def decode(decoder, payload) when is_binary(payload) do
     {:ok, Native.decode_packet(decoder, payload)}
   rescue
     _exception -> {:error, :invalid_packet}
   end
+
+  def offer(decoder) do
+    case Native.offer(decoder) do
+      {:ok, window, position} -> {window, position}
+      {:error, _} -> nil
+    end
+  end
+
+  def reuse(decoder, window, position, packet) do
+    case Native.reuse(decoder, window, position, packet) do
+      {:ok, pcm} -> {:ok, pcm}
+      {:error, _} -> :miss
+    end
+  end
+
+  def retire(window), do: Native.retire(window)
 end

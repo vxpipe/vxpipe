@@ -12,6 +12,8 @@ config :vxpipe_calls,
        :write_telephony_connection_types,
        config_env() == :test or nonempty_env.("VXPIPE_WRITE_TELEPHONY_CONNECTION_TYPES") == "true"
 
+config :vxpipe_gateway, :webrtc_pcm_reuse, nonempty_env.("VXPIPE_WEBRTC_PCM_REUSE") == "true"
+
 if rate = nonempty_env.("VXPIPE_ROOM_SAMPLE_RATE") do
   sample_rate =
     case rate do

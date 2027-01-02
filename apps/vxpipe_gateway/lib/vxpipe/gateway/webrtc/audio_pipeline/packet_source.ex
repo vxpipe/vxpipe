@@ -17,7 +17,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline.PacketSource do
   end
 
   @impl true
-  def handle_parent_notification({:push, %AudioFrame{} = frame}, _context, state) do
+  def handle_parent_notification({:push, %AudioFrame{} = frame, occurrence}, _context, state) do
     buffer = %Buffer{
       payload: frame.payload,
       metadata: %{
@@ -29,6 +29,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline.PacketSource do
       }
     }
 
+    buffer = if occurrence, do: put_in(buffer.metadata[:pcm_offer], occurrence), else: buffer
     {[buffer: {:output, buffer}], state}
   end
 end

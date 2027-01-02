@@ -34,7 +34,27 @@ defmodule Vxpipe.Gateway.Media.OpusMonoDecoder do
   end
 
   @impl true
-  def handle_buffer(:input, %Buffer{} = buffer, _context, state) do
+  def handle_buffer(
+        :input,
+        %Buffer{metadata: %{pcm_offer: {window, position}}} = buffer,
+        _context,
+        state
+      ) do
+    buffer = %{buffer | metadata: Map.delete(buffer.metadata, :pcm_offer)}
+
+    case OpusDecoder.reuse(state.decoder, window, position, buffer.payload) do
+      {:ok, pcm} ->
+        {[buffer: {:output, %{buffer | payload: pcm}}], state}
+
+      :miss ->
+        OpusDecoder.retire(window)
+        decode(buffer, state)
+    end
+  end
+
+  def handle_buffer(:input, %Buffer{} = buffer, _context, state), do: decode(buffer, state)
+
+  defp decode(buffer, state) do
     case OpusDecoder.decode(state.decoder, buffer.payload) do
       {:ok, payload} -> {[buffer: {:output, %{buffer | payload: payload}}], state}
       {:error, :invalid_packet} -> {[], state}
