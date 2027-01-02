@@ -53,7 +53,10 @@ defmodule Vxpipe.CallEngine.SpeechSessionProbe do
     end
 
     :ok = Channel.bind(channel)
-    :ok = Event.emit(channel, :ready, readiness: :initialized)
+
+    :ok =
+      Event.emit(channel, :ready, Keyword.get(private, :ready_fields, readiness: :initialized))
+
     send(observer, {:probe_initializing, self(), channel})
 
     if Keyword.get(private, :hold_start?, false) do
