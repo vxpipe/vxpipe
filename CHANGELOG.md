@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0-rc.5 - 2027-01-02
+
+### Added
+
+- Set `SIP_PENDING_CALL_LIMIT` to allow between 1 and 128 incoming invitations
+  to wait for a decision on each SIP listener. The default stays at 16.
+  [See how the two limits interact](docs/en/usage/flows/sip.md#listener-capacity).
+
 ## 0.9.0-rc.4 - 2027-01-01
 
 ### Fixed

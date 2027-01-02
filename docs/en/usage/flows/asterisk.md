@@ -67,6 +67,7 @@ back to PCMU only, drain calls, set `VXPIPE_ASTERISK_G722=false` and
 restart Gateway. Keep the updated report readers because older
 versions can reject mixed call histories.
 
-Each registered Asterisk listener retains up to 128 incoming invitations by
-default. See [listener capacity](sip.md#listener-capacity) to adjust
-`SIP_LISTENER_CALL_LIMIT` on Gateway.
+By default each registered Asterisk listener can retain 128 incoming
+invitations, including up to 16 awaiting a decision. See
+[listener capacity](sip.md#listener-capacity) to set
+`SIP_LISTENER_CALL_LIMIT` and `SIP_PENDING_CALL_LIMIT` on Gateway.

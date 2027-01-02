@@ -46,6 +46,7 @@ before replacing processes that share a database.
 | `MORSE_CODE_API_BASE_URL` | Optional trusted HTTPS origin for a self-hosted MorseCode API. |
 | `VXPIPE_SIP_TRUNKS`, `VXPIPE_ASTERISK_SERVERS` | Optional JSON arrays. See [SIP trunks](flows/sip.md) and [Asterisk servers](flows/asterisk.md) for examples. |
 | `SIP_LISTENER_CALL_LIMIT` | Maximum retained incoming invitations per SIP listener. Accepts an integer from 1 to 1024. Defaults to 128. See [listener capacity](flows/sip.md#listener-capacity). |
+| `SIP_PENDING_CALL_LIMIT` | Maximum incoming invitations awaiting a decision per SIP listener. Accepts an integer from 1 to 128. Defaults to 16. See [listener capacity](flows/sip.md#listener-capacity). |
 | `VXPIPE_TELNYX_SIP_G722`, `VXPIPE_ASTERISK_G722` | Both default to `true`. Set the relevant flag to `false` to disable G.722. |
 | `VXPIPE_MCP_ACCESS_TOKEN_TTL_SECONDS` | Integer from `1` to `86400` seconds, default `3600`. The remaining authorization grant lifetime caps the token lifetime. |
 | `VXPIPE_MCP_RESOURCE_URL` | Optional explicit resource audience for inbound platform MCP; defaults to the public origin plus `/mcp`. |

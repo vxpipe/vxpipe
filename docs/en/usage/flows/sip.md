@@ -153,6 +153,23 @@ the integer range 1 to 1024 prevents startup. Pending invitations, connected
 calls and entries retained for retransmissions all count. When the listener
 is full it replies to a new eligible INVITE with SIP 503.
 
-Raising the limit does not preallocate calls. The separate limit of 16
-pending decisions still applies. Check CPU use, memory, media ports and
-call completion under load before choosing a production limit.
+`SIP_PENDING_CALL_LIMIT` controls how many incoming invitations can wait
+for a decision at once. The default is 16 when omitted or blank. Gateway
+requires an integer from 1 to 128 and rejects invalid settings at startup.
+Pending invitations count toward both limits. Answering a call frees its
+pending slot while the connected call still counts toward the listener limit.
+
+For example, to allow up to 32 invitations to wait for a decision on each
+listener, set both values on Gateway and restart it after draining calls.
+
+```sh
+SIP_LISTENER_CALL_LIMIT=1000
+SIP_PENDING_CALL_LIMIT=32
+```
+
+With 32 invitations still pending, the listener replies to the next eligible
+INVITE with SIP 503 even if it has fewer than 1,000 entries. Raising the
+pending limit lets more setup work queue during a burst. Check decision
+latency, CPU use, memory, media ports and call completion under load
+before choosing production limits. Raising either limit does not
+preallocate calls.

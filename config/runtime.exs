@@ -728,13 +728,17 @@ config :vxpipe_gateway,
          do: provider
        )
 
-if limit = nonempty_env.("SIP_LISTENER_CALL_LIMIT") do
+for {variable, key, maximum} <- [
+      {"SIP_LISTENER_CALL_LIMIT", :sip_entry_limit, 1024},
+      {"SIP_PENDING_CALL_LIMIT", :sip_pending_limit, 128}
+    ],
+    limit = nonempty_env.(variable) do
   case Integer.parse(limit) do
-    {entries, ""} when entries in 1..1024 ->
-      config :vxpipe_gateway, :sip_entry_limit, entries
+    {value, ""} when value >= 1 and value <= maximum ->
+      config :vxpipe_gateway, key, value
 
     _ ->
-      raise "invalid SIP_LISTENER_CALL_LIMIT: expected an integer from 1 to 1024"
+      raise "invalid #{variable}: expected an integer from 1 to #{maximum}"
   end
 end
 
