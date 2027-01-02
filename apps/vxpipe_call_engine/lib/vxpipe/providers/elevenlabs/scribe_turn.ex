@@ -1,7 +1,7 @@
 defmodule Vxpipe.Providers.ElevenLabs.ScribeTurn do
   @moduledoc false
 
-  alias Vxpipe.Providers.ElevenLabs.Scribe
+  alias Vxpipe.Providers.ElevenLabs.STTProtocol
 
   @segment_bytes 20 * 32_000
   @text_bytes 65_536
@@ -30,7 +30,7 @@ defmodule Vxpipe.Providers.ElevenLabs.ScribeTurn do
   def push_audio(%__MODULE__{waiting?: true}, _audio), do: {:error, :busy}
 
   def push_audio(%__MODULE__{} = turn, audio) do
-    with {:ok, _payload} <- Scribe.encode_audio(audio) do
+    if STTProtocol.valid_audio?(audio) do
       size = min(byte_size(audio), @segment_bytes - turn.segment_bytes)
       <<submitted::binary-size(^size), remainder::binary>> = audio
       bytes = turn.segment_bytes + size
@@ -38,7 +38,7 @@ defmodule Vxpipe.Providers.ElevenLabs.ScribeTurn do
       actions = if waiting?, do: [{:audio, submitted}, :commit], else: [{:audio, submitted}]
       {:ok, %{turn | segment_bytes: bytes, waiting?: waiting?, remainder: remainder}, actions}
     else
-      {:error, _reason} -> {:error, :invalid_audio}
+      {:error, :invalid_audio}
     end
   end
 

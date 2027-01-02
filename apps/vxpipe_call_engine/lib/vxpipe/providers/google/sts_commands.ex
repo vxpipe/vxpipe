@@ -17,7 +17,7 @@ defmodule Vxpipe.Providers.Google.STSCommands do
       do: {:reply, {:error, :busy}, state}
 
   def execute({:push_audio, audio}, %{ready?: true} = state) do
-    with {:ok, _encoded} <- STS.encode_audio(audio),
+    with :ok <- STS.validate_audio(audio),
          :ok <- state.wire_module.send_audio(state.wire, audio) do
       {:reply, :ok, STSResumption.accept_audio(state, audio)}
     else
