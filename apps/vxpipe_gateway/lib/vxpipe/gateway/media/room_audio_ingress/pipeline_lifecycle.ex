@@ -1,7 +1,44 @@
 defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PipelineLifecycle do
   @moduledoc false
 
-  alias Vxpipe.Gateway.Media.RoomAudioIngress.State
+  alias Vxpipe.CallEngine.MediaPolicy.{Intervals, Snapshot}
+  alias Vxpipe.Gateway.Media.RoomAudioIngress.{Readiness, State}
+
+  def change(state, snapshot) do
+    participant = state.identity.participant_id
+
+    unchanged? =
+      is_nil(state.policy) or
+        Intervals.unchanged?(state.policy, snapshot, :audio_input, participant)
+
+    transition(
+      Snapshot.room_audio_required?(snapshot, participant),
+      is_pid(state.pipeline_pid),
+      unchanged?
+    )
+  end
+
+  # Demand can change without rotating the source's permission interval.
+  @doc false
+  def transition(false, _running?, _unchanged?), do: :disable
+  def transition(true, true, true), do: :retain
+  def transition(true, _running?, _unchanged?), do: :replace
+
+  def disable(%State{} = state, snapshot) do
+    with :ok <- stop(state) do
+      state =
+        if state.pipeline_pid,
+          do: %{clear(state) | reject_received_through_ms: state.clock.()},
+          else: state
+
+      {:ok, release_waiters(%{state | policy: snapshot})}
+    end
+  end
+
+  def release_waiters(state) do
+    Enum.each(state.ready_waiters, &GenServer.reply(&1, :ok))
+    %{state | ready_waiters: []}
+  end
 
   @spec launch(State.t()) :: {:ok, State.t()} | {:error, term()}
   def launch(%State{} = state) do
@@ -56,7 +93,16 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PipelineLifecycle do
   def replace(%State{} = state) do
     with :ok <- stop(state),
          {:ok, state} <- launch(clear(state)) do
-      {:ok, state}
+      # Ordinary membership changes have no candidate track preparation.
+      # Pin the negotiated format before a new packet can claim the decoder.
+      case Readiness.restore_track(state) do
+        :ok ->
+          {:ok, state}
+
+        {:error, reason} ->
+          _ = stop(state)
+          {:error, reason, clear(state)}
+      end
     else
       {:error, reason} -> {:error, reason, clear(state)}
     end

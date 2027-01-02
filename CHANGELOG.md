@@ -25,6 +25,10 @@
 
 ### Fixed
 
+- Callers can be heard again when the last listener leaves and rejoins.
+  VxPipe also stops decoding room input when nobody can hear it and no
+  individual recording needs it.
+  [#160](https://github.com/vxpipe/vxpipe/pull/160)
 - If a recognizer fails immediately after reporting that it is ready, VxPipe
   can still record that acknowledgement. Closing a stream with audio in
   flight no longer looks like a provider failure when the reply arrives late.

@@ -27,7 +27,7 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.State do
     :ready_waiters,
     :reject_received_through_ms
   ]
-  defstruct @enforce_keys ++ [pending_policy: nil, adopted_policy_token: nil]
+  defstruct @enforce_keys ++ [pending_policy: nil, adopted_policy_token: nil, prepared_track: nil]
 
   @type t :: %__MODULE__{
           attachment: term(),
@@ -48,6 +48,7 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.State do
           pipeline_ready?: boolean(),
           pipeline_supervisor: module(),
           policy: Snapshot.t() | nil,
+          prepared_track: map() | nil,
           ready_waiters: [GenServer.from()],
           reject_received_through_ms: integer() | nil
         }

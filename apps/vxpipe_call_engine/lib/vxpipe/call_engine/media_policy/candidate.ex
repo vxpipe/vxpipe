@@ -1,7 +1,7 @@
 defmodule Vxpipe.CallEngine.MediaPolicy.Candidate do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.MediaPolicy.{Effective, Snapshot}
+  alias Vxpipe.CallEngine.MediaPolicy.{Effective, RoomAudioDemand, Snapshot}
 
   @enforce_keys [:authority, :base_snapshot, :snapshot]
   defstruct @enforce_keys
@@ -16,7 +16,7 @@ defmodule Vxpipe.CallEngine.MediaPolicy.Candidate do
     with {:ok, contributions} <- contributions(present, state.participant_policies),
          {:ok, effective} <-
            Effective.compose(state.host_ceiling, state.normal_policy, contributions),
-         {:ok, snapshot} <- snapshot(present, effective, state.snapshot) do
+         {:ok, snapshot} <- snapshot(present, effective, state) do
       {:ok, %__MODULE__{authority: authority, base_snapshot: state.snapshot, snapshot: snapshot}}
     end
   end
@@ -56,14 +56,17 @@ defmodule Vxpipe.CallEngine.MediaPolicy.Candidate do
     end)
   end
 
-  defp snapshot(present, effective, current) do
+  defp snapshot(present, effective, %{snapshot: current} = state) do
     if present == current.present_participant_ids do
       {:ok, current}
     else
+      media = MapSet.intersection(present, state.media_ids)
+
       Snapshot.prepare(
         %Snapshot{
           revision: current.revision + 1,
           present_participant_ids: present,
+          room_audio_sources: RoomAudioDemand.sources(media, effective, state.recording_targets),
           effective: effective
         },
         current

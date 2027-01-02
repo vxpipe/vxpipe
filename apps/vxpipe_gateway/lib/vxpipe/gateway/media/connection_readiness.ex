@@ -125,18 +125,31 @@ defmodule Vxpipe.Gateway.Media.ConnectionReadiness do
     end)
   end
 
-  defp prepare_part(:room_input, binding, candidate, %{audio_input?: false}, _track, options) do
-    if is_pid(binding.room_input) and
-         not RoomAudioIngress.PolicyPreparation.required?(
-           candidate.snapshot,
-           binding.identity.participant_id
-         ),
-       do: prepare_room_input(binding.room_input, candidate, nil, options),
-       else: {:ok, [], []}
-  end
+  defp prepare_part(
+         :room_input,
+         %{room_input: nil},
+         _candidate,
+         %{audio_input?: false},
+         _track,
+         _options
+       ),
+       do: {:ok, [], []}
 
-  defp prepare_part(:room_input, %{room_input: input}, candidate, _demand, track, options)
-       when is_pid(input), do: prepare_room_input(input, candidate, track, options)
+  defp prepare_part(
+         :room_input,
+         %{room_input: input} = binding,
+         candidate,
+         demand,
+         track,
+         options
+       )
+       when is_pid(input) do
+    room_track = if demand.audio_input?, do: track
+    options = Keyword.put(options, :connection, {binding.instance, binding.identity})
+
+    with {:ok, prepared} <- RoomAudioIngress.prepare_policy(input, candidate, room_track, options),
+         do: prepared_part(RoomAudioIngress, input, prepared)
+  end
 
   defp prepare_part(
          :speech_input,
@@ -210,12 +223,22 @@ defmodule Vxpipe.Gateway.Media.ConnectionReadiness do
     do:
       {:ok, prepared.resources, [%{adapter: adapter, instance: instance, token: prepared.token}]}
 
-  defp prepare_room_input(input, candidate, track, options) do
-    with {:ok, prepared} <- RoomAudioIngress.prepare_policy(input, candidate, track, options),
-         do: prepared_part(RoomAudioIngress, input, prepared)
+  defp validate_candidate_admission(binding, candidate, demand, options) do
+    # A candidate prepares the whole graph. Installed startup probes can
+    # intentionally request just the output side of an active connection.
+    with :ok <- validate_admission(binding, candidate, demand, options) do
+      microphone? =
+        binding.attachment.room_audio_input_mode == :enabled or
+          binding.attachment.admission == :transfer_preparation
+
+      if microphone? and not demand.audio_input? and
+           Snapshot.room_audio_required?(candidate.snapshot, binding.identity.participant_id),
+         do: {:error, :room_input_required},
+         else: :ok
+    end
   end
 
-  defp validate_candidate_admission(binding, candidate, demand, options) do
+  defp validate_admission(binding, candidate, demand, options) do
     if binding.attachment.admission == :transfer_preparation do
       if binding.attachment.transfer_attempt_id == Keyword.fetch!(options, :attempt_id) and
            not MapSet.member?(
@@ -273,6 +296,7 @@ defmodule Vxpipe.Gateway.Media.ConnectionReadiness do
   defp collect(binding, demand) do
     with {:ok, base} <- base_resources(binding, demand),
          {:ok, room_input} <- resources(RoomAudioIngress, binding.room_input, demand.audio_input?),
+         :ok <- validate_room_input(room_input, binding),
          {:ok, room_output} <-
            resources(RoomAudioEgress, binding.room_output, demand.room_output?),
          {:ok, speech_input} <-
@@ -280,6 +304,15 @@ defmodule Vxpipe.Gateway.Media.ConnectionReadiness do
          {:ok, sts_input} <- sts_resources(binding, Map.get(demand, :speech_to_speech?, false)) do
       {:ok, base ++ room_input ++ room_output ++ speech_input ++ sts_input}
     end
+  end
+
+  defp validate_room_input([], _binding), do: :ok
+
+  defp validate_room_input([input | _dependencies], binding) do
+    if input.instance == binding.room_input and input.binding == binding.identity.connection_id and
+         input.scope == {:participant, binding.identity.participant_id},
+       do: :ok,
+       else: {:error, :wrong_connection}
   end
 
   defp base_resources(binding, demand) do
@@ -349,11 +382,15 @@ defmodule Vxpipe.Gateway.Media.ConnectionReadiness do
     end
   end
 
+  defp validate_policy_demand(_binding, %Snapshot{room_audio_sources: sources}, _demand)
+       when not is_struct(sources, MapSet),
+       do: {:error, :invalid_policy}
+
   defp validate_policy_demand(binding, policy, demand) do
     participant = binding.identity.participant_id
 
     cond do
-      demand.audio_input? and not audio_input_permitted?(policy, participant) ->
+      demand.audio_input? and not Snapshot.room_audio_required?(policy, participant) ->
         {:error, :input_not_permitted}
 
       demand.room_output? and not room_output_permitted?(policy, participant) ->
@@ -365,14 +402,6 @@ defmodule Vxpipe.Gateway.Media.ConnectionReadiness do
       true ->
         :ok
     end
-  end
-
-  defp audio_input_permitted?(policy, participant) do
-    policy.effective.record_audio or
-      Enum.any?(policy.present_participant_ids, fn recipient ->
-        recipient != participant and
-          Effective.audio_route_permitted?(policy.effective, participant, recipient)
-      end)
   end
 
   defp room_output_permitted?(policy, participant) do

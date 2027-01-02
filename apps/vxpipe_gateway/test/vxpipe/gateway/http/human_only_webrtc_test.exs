@@ -446,6 +446,60 @@ defmodule Vxpipe.Gateway.HTTP.HumanOnlyWebRTCTest do
 
     assert :ok = RoomAudioEgress.hold(receiver_binding.room_output, 1)
 
+    requested = %{
+      audio_input?: true,
+      room_output?: false,
+      speech_to_text?: false,
+      speech_to_speech?: false
+    }
+
+    assert {:error, :invalid_policy} =
+             Vxpipe.Gateway.Media.ConnectionReadiness.prepare_binding(
+               binding,
+               %{base | room_audio_sources: nil},
+               requested
+             )
+
+    assert {:error, :invalid_policy} =
+             Vxpipe.Gateway.Media.ConnectionReadiness.prepare_candidate(
+               binding,
+               put_in(candidate.snapshot.room_audio_sources, nil),
+               %{requested | audio_input?: false},
+               options
+             )
+
+    assert {:error, :wrong_connection} =
+             Vxpipe.Gateway.Media.ConnectionReadiness.prepare_binding(
+               %{binding | room_input: receiver_binding.room_input},
+               base,
+               requested
+             )
+
+    assert {:error, :wrong_connection} =
+             Vxpipe.Gateway.Media.ConnectionReadiness.prepare_candidate(
+               %{binding | room_input: receiver_binding.room_input},
+               candidate,
+               requested,
+               options
+             )
+
+    assert {:error, :room_input_required} =
+             Vxpipe.Gateway.Media.ConnectionReadiness.prepare_candidate(
+               %{binding | room_input: nil},
+               candidate,
+               %{requested | audio_input?: false},
+               options
+             )
+
+    assert {:error, :room_input_required} =
+             ConnectionReadiness.prepare_candidate(
+               transport.instance,
+               binding.identity,
+               candidate,
+               [],
+               options
+             )
+
     assert {:ok, removed_input} =
              ConnectionReadiness.prepare_candidate(
                receiver_transport.instance,

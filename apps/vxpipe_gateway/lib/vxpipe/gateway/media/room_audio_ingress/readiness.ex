@@ -23,14 +23,17 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.Readiness do
 
   def prepare_track(ingress, track, token \\ nil) do
     with {:ok, binding} <- call(ingress, token),
-         :ok <- prepare_pipeline(binding, track),
-         {:ok, current} <- call(ingress, token),
-         true <- same_binding?(binding, current) do
-      :ok
-    else
-      {:error, _reason} = error -> error
-      _changed -> {:error, :unavailable}
+         :ok <- prepare_pipeline(binding, track) do
+      GenServer.call(ingress, {:confirm_input_track, token, binding, track}, 1_000)
     end
+  catch
+    :exit, _reason -> {:error, :unavailable}
+  end
+
+  def restore_track(%{prepared_track: nil}), do: :ok
+
+  def restore_track(state) do
+    prepare_pipeline(state, state.prepared_track)
   catch
     :exit, _reason -> {:error, :unavailable}
   end

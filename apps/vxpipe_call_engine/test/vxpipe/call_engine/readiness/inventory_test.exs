@@ -191,6 +191,50 @@ defmodule Vxpipe.CallEngine.Readiness.InventoryTest do
     assert enabled.recording_participant_ids == MapSet.new([context.ids["two"]])
   end
 
+  test "the authority and inventory agree on mixer sources across Entry, recording and joins",
+       context do
+    caller = context.ids["one"]
+    receiver = context.ids["two"]
+    entry = context.ids["__entry__"]
+    plan = context.plan
+
+    for {settings, expected} <- [
+          {[enabled: false], []},
+          {[enabled: true, targets: [:room_track]], []},
+          {[enabled: true, targets: [{:individual_participants, ["two"]}]], []},
+          {[enabled: true, targets: [{:individual_tracks, [caller]}]], [caller]},
+          {[enabled: true, targets: [:individual_tracks]], [caller]}
+        ] do
+      authority =
+        [plan: plan, incarnation_id: "sources", register: false, recording: settings]
+        |> Authority.child_spec()
+        |> Map.merge(%{significant: false, id: make_ref()})
+        |> start_supervised!()
+
+      assert {:ok, _} = Authority.admit(authority, entry)
+      assert {:ok, alone} = Authority.admit(authority, caller)
+      assert alone.room_audio_sources == MapSet.new(expected)
+      assert {:ok, inventory} = build(%{context | plan: plan, policy: alone}, recording: settings)
+
+      for id <- ["one", "one-second"] do
+        assert Keyword.fetch!(inventory.connections[id].demand, :audio_input?) ==
+                 caller in expected
+      end
+
+      assert {:ok, candidate} =
+               Authority.preview_presence(authority, MapSet.new([entry, caller, receiver]))
+
+      assert candidate.snapshot.room_audio_sources == MapSet.new([caller, receiver])
+      assert Authority.snapshot(authority) == alone
+      forged = put_in(candidate.snapshot.room_audio_sources, MapSet.new())
+      assert {:error, :invalid_candidate} = Authority.validate_candidate(authority, forged)
+      assert {:ok, joined} = Authority.admit(authority, receiver)
+      assert joined == candidate.snapshot
+      assert {:ok, left} = Authority.leave(authority, receiver)
+      assert left.room_audio_sources == alone.room_audio_sources
+    end
+  end
+
   test "keeps required room handoffs and remaining/incoming agent capabilities when no PID exists",
        context do
     plan = Enum.reduce(["two", "joining", "departing"], context.plan, &agent/2)
