@@ -8,6 +8,29 @@ defmodule Vxpipe.CallEngine.Speech.InputContractTest do
 
   @observed_at ~U[2026-09-19 12:00:00Z]
 
+  test "a provider refusal before exit preserves the delivered session acknowledgement" do
+    {session, ready} = refusing_session()
+    assert {:error, :closed} = Session.push_audio(session, <<0, 0>>)
+    assert_receive {:probe_input, _}
+    assert {:error, :closed} = Session.push_audio(session, <<1, 0>>)
+    assert :ok = Session.ack(session, ready)
+    assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 500
+    refute_received {:probe_input, _}
+  end
+
+  test "usage queued behind readiness remains ordered through a provider refusal" do
+    {session, ready} = refusing_session()
+    provider = Session.provider(session)
+    assert :ok = GenServer.call(provider, {:emit, :recognition_window, [audio_duration_ms: 20]})
+    assert {:error, :closed} = Session.push_audio(session, <<0, 0>>)
+    refute_received {:vxpipe_speech, _}
+    assert :ok = Session.ack(session, ready)
+    assert_receive {:vxpipe_speech, %{kind: :recognition_window, audio_duration_ms: 20} = window}
+    refute_received {:vxpipe_speech_closed, ^session, _}
+    assert :ok = Session.ack(session, window)
+    assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 500
+  end
+
   test "provider acceptance precedes processing and a full input slot rejects without closing" do
     {allocation, provider} = deferred_session()
     assert :ok = Session.push_audio(allocation, <<0, 0>>)
@@ -167,6 +190,22 @@ defmodule Vxpipe.CallEngine.Speech.InputContractTest do
     assert {:error, :stale_event} = Session.ack(replacement, old_ready)
     assert :ok = Session.ack(replacement, ready)
     assert :ok = Session.push_audio(replacement, <<0, 0>>)
+  end
+
+  defp refusing_session do
+    tree = start_supervised!({CapabilityTree, owner: self()})
+    {:ok, descriptor} = SpeechSessionProbe.configure([])
+    fields = [readiness: :provider_acknowledged, provider_request_id: "early"]
+
+    {:ok, session, :starting} =
+      Session.start(CapabilityTree.scope(tree),
+        provider: SpeechSessionProbe,
+        options: [descriptor: %{descriptor | readiness: :provider_acknowledged}],
+        private: [observer: self(), ready_fields: fields, input_result: {:error, :session_failed}]
+      )
+
+    assert_receive {:vxpipe_speech, %{kind: :ready, provider_request_id: "early"} = ready}, 500
+    {session, ready}
   end
 
   defp probe_session do

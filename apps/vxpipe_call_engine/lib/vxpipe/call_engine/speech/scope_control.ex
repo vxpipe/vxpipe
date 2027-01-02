@@ -235,7 +235,7 @@ defmodule Vxpipe.CallEngine.Speech.ScopeControl do
   end
 
   defp retire(state, allocation, reason) do
-    Allocation.cancel(allocation)
+    Allocation.cancel(allocation, reason)
 
     case Map.get(state.entries, allocation.generation) do
       nil ->

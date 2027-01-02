@@ -110,11 +110,11 @@ defmodule Vxpipe.CallEngine.Speech.SessionTree do
   def init({allocation, public}) do
     # Only these two temporary children share the first STT dispatch reference.
     dispatch = make_ref()
-    input = {allocation, dispatch, Keyword.get(public, :clip_permit)}
+    clip_permit = Keyword.get(public, :clip_permit)
 
     children = [
-      {Channel, {allocation, dispatch}},
-      Supervisor.child_spec({Input, input}, shutdown: :brutal_kill),
+      {Channel, {allocation, dispatch, not is_nil(clip_permit)}},
+      Supervisor.child_spec({Input, {allocation, dispatch, clip_permit}}, shutdown: :brutal_kill),
       {Task.Supervisor, name: commands(allocation)},
       {DynamicSupervisor, name: providers(allocation), strategy: :one_for_one}
     ]

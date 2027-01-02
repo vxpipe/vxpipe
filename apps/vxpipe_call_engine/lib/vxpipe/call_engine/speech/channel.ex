@@ -8,6 +8,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     Cancellation,
     ChannelFailure,
     DiagnosticSubscription,
+    DirectInput,
     Event,
     EventDelivery,
     EventQueue,
@@ -28,11 +29,12 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
   @credit_timeout 15_000
   @maximum_pending 32
 
-  def start_link({allocation, _} = pair),
-    do: GenServer.start_link(__MODULE__, pair, name: address(allocation))
+  def start_link({allocation, _, _} = init),
+    do: GenServer.start_link(__MODULE__, init, name: address(allocation))
 
   def address(allocation), do: CapabilityTree.address({allocation.generation, :channel})
   def bind(channel), do: GenServer.call(channel, :bind, 5_000)
+  def bind(channel, :direct_stt), do: GenServer.call(channel, :bind_direct_stt, 5_000)
 
   @doc false
   def input_active?(channel), do: is_pid(input_consumer(channel))
@@ -86,7 +88,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     as: :request
 
   @impl true
-  def init({allocation, permit}) do
+  def init({allocation, permit, clip?}) do
     {:ok,
      %{
        allocation: allocation,
@@ -109,6 +111,8 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
        input: nil,
        finish: FiniteInput.new(allocation.finite_input_deadline),
        input_permit: permit,
+       clip?: clip?,
+       direct_permit: nil,
        input_worker: nil,
        control_from: nil,
        response_contexts: ResponseContexts.new(),
@@ -148,16 +152,19 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
      }}
   end
 
-  def handle_call(:bind, {producer, _tag}, %{producer: nil} = state) do
+  def handle_call(request, {producer, _tag}, %{producer: nil} = state)
+      when request in [:bind, :bind_direct_stt] do
     if Allocation.valid?(state.allocation) and
          ProviderName.whereis_name(state.allocation) == producer do
-      {:reply, :ok, %{state | producer: producer, producer_monitor: Process.monitor(producer)}}
+      state = %{state | producer: producer, producer_monitor: Process.monitor(producer)}
+      DirectInput.bind(request, state)
     else
       {:reply, {:error, :closed}, state}
     end
   end
 
-  def handle_call(:bind, _from, state), do: {:reply, {:error, :already_bound}, state}
+  def handle_call(request, _from, state) when request in [:bind, :bind_direct_stt],
+    do: {:reply, {:error, :already_bound}, state}
 
   def handle_call({:started, producer}, _from, %{producer: producer} = state),
     do: {:reply, :ok, activate(%{state | started?: true})}
@@ -267,14 +274,14 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
 
   def handle_call({:input, allocation, command, audio}, {caller, _tag} = from, state) do
     case Input.admit(state, allocation, caller, command) do
-      {:ok, contexts} ->
+      {:ok, contexts, stream?} ->
         timer = Process.send_after(self(), {:input_expired, command.ref}, remaining(command))
 
         input = %{
           command: command,
           from: from,
           timer: timer,
-          claimed?: false,
+          claimed?: stream?,
           unsafe_events?: false
         }
 
@@ -522,25 +529,27 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     {:noreply, state}
   end
 
+  def handle_cast(:retire, %{input: %{stream: _}} = state),
+    do: ChannelFailure.settle_stream(state, :retire)
+
   def handle_cast(:retire, state), do: {:stop, :normal, state}
 
   def handle_cast({:sts_control_result, from, result}, state),
     do: {:noreply, STSControl.complete(state, from, result)}
 
-  def handle_cast({:input_result, reference, worker, result}, state) do
+  def handle_cast({:input_result, reference, receiver, result}, state) do
     case state.input do
       %{command: command, claimed?: true} = input ->
         cond do
-          worker != state.input_worker or reference != Input.result_reference(state, command) ->
+          {receiver, reference} != Input.expected_result(state, input) ->
             {:noreply, state}
 
-          Allocation.valid?(state.allocation) and ChannelFailure.drainable_stt_failure?(state) and
-              (remaining(command) == 0 or result == {:error, :session_failed}) ->
-            {:noreply, ChannelFailure.begin_producer_failure_drain(state)}
+          is_map_key(input, :stream) ->
+            ChannelFailure.settle_stream(state, {:result, result})
 
           remaining(command) == 0 or not Allocation.valid?(state.allocation) or
               result == {:error, :session_failed} ->
-            ChannelFailure.input_failed(state)
+            ChannelFailure.fail_or_drain(state)
 
           true ->
             case finished_input(command, result, state) do
@@ -565,9 +574,10 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     do: {:noreply, DiagnosticSubscription.forward(request, state)}
 
   def handle_info({:input_expired, reference}, %{input: %{command: %{ref: reference}}} = state) do
-    if Allocation.valid?(state.allocation) and ChannelFailure.drainable_stt_failure?(state),
-      do: {:noreply, ChannelFailure.begin_producer_failure_drain(state)},
-      else: ChannelFailure.input_failed(state)
+    case state.input do
+      %{stream: _} -> ChannelFailure.settle_stream(state, :expired)
+      _ -> ChannelFailure.fail_or_drain(state)
+    end
   end
 
   def handle_info({:input_expired, _reference}, state), do: {:noreply, state}

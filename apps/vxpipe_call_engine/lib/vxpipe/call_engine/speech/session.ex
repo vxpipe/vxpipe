@@ -11,6 +11,7 @@ defmodule Vxpipe.CallEngine.Speech.Session do
     Allocation,
     Cancellation,
     Channel,
+    Input,
     OutputTurn,
     ProviderName,
     Request,
@@ -431,7 +432,7 @@ defmodule Vxpipe.CallEngine.Speech.Session do
         input_timeout(allocation, command)
 
       :exit, _reason ->
-        if(Allocation.valid?(allocation), do: {:error, :session_failed}, else: {:error, :closed})
+        Input.interrupted(allocation, command, :exit)
     end
   end
 
@@ -574,9 +575,9 @@ defmodule Vxpipe.CallEngine.Speech.Session do
       :ok ->
         {:error, :command_timeout}
 
-      1 ->
+      _admitted ->
         retire(allocation)
-        {:error, :session_failed}
+        Input.interrupted(allocation, command, :timeout)
     end
   end
 
