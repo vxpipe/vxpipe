@@ -112,6 +112,9 @@ each checkout.
   user-facing changes. Create a heading only when it has an entry.
 - Describe what users can now do or what they need to change. When refining
   an unreleased feature, update its existing bullet to describe the result.
+- End each changelog entry with a Markdown link to the pull request that
+  shipped the change. Keep earlier links when another PR refines the entry.
+  Verify the PR numbers before merging.
 - When a commit is requested, stage the changelog with the implementation,
   tests and docs. Review `git diff --cached -- CHANGELOG.md` and include the
   entry in the same commit.
