@@ -8,6 +8,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
     Cancellation,
     ChannelFailure,
     DiagnosticSubscription,
+    DirectInput,
     Event,
     EventDelivery,
     EventQueue,
@@ -33,6 +34,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
 
   def address(allocation), do: CapabilityTree.address({allocation.generation, :channel})
   def bind(channel), do: GenServer.call(channel, :bind, 5_000)
+  def bind(channel, :direct_stt), do: GenServer.call(channel, :bind_direct_stt, 5_000)
 
   @doc false
   def input_active?(channel), do: is_pid(input_consumer(channel))
@@ -110,6 +112,7 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
        finish: FiniteInput.new(allocation.finite_input_deadline),
        input_permit: permit,
        clip?: clip?,
+       direct_permit: nil,
        input_worker: nil,
        control_from: nil,
        response_contexts: ResponseContexts.new(),
@@ -149,16 +152,19 @@ defmodule Vxpipe.CallEngine.Speech.Channel do
      }}
   end
 
-  def handle_call(:bind, {producer, _tag}, %{producer: nil} = state) do
+  def handle_call(request, {producer, _tag}, %{producer: nil} = state)
+      when request in [:bind, :bind_direct_stt] do
     if Allocation.valid?(state.allocation) and
          ProviderName.whereis_name(state.allocation) == producer do
-      {:reply, :ok, %{state | producer: producer, producer_monitor: Process.monitor(producer)}}
+      state = %{state | producer: producer, producer_monitor: Process.monitor(producer)}
+      DirectInput.bind(request, state)
     else
       {:reply, {:error, :closed}, state}
     end
   end
 
-  def handle_call(:bind, _from, state), do: {:reply, {:error, :already_bound}, state}
+  def handle_call(request, _from, state) when request in [:bind, :bind_direct_stt],
+    do: {:reply, {:error, :already_bound}, state}
 
   def handle_call({:started, producer}, _from, %{producer: producer} = state),
     do: {:reply, :ok, activate(%{state | started?: true})}

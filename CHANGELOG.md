@@ -19,6 +19,9 @@
   ElevenLabs Scribe transcription and Google Gemini speech-to-text and
   speech-to-speech sessions. Providers receive the same audio.
   [#156](https://github.com/vxpipe/vxpipe/pull/156)
+- VxPipe sends microphone audio directly to the conversational recognizer,
+  saving two internal messages per frame while still waiting for acceptance.
+  [#157](https://github.com/vxpipe/vxpipe/pull/157)
 
 ### Fixed
 

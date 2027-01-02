@@ -58,7 +58,7 @@ defmodule Vxpipe.CallEngine.Speech.InputSettlementTest do
 
   # Hold the selected receiver so the channel has an admitted, unsettled
   # command. The real producer monitor and owner can now race the result.
-  for route <- [:worker] do
+  for route <- [:worker, :direct] do
     @route route
 
     test "#{route} reports a provider failure when DOWN wins without evidence" do

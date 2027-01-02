@@ -2,7 +2,7 @@ defmodule Vxpipe.CallEngine.Speech.InputLawsTest do
   use ExUnit.Case, async: true
   use Lynx.Case
 
-  alias Vxpipe.CallEngine.Speech.{ChannelFailure, Input}
+  alias Vxpipe.CallEngine.Speech.{ChannelFailure, DirectInput, Input}
 
   @moduletag :laws
 
@@ -92,12 +92,28 @@ defmodule Vxpipe.CallEngine.Speech.InputLawsTest do
     law(other_loss(), expects: Input.interruption(false, :cancelled, :exit) == {:error, :closed})
   end
 
-  laws "finite and clip inputs still require an explicit claim" do
+  # Binding has authenticated the producer and it has opted in. Runtime
+  # tests check PID and fresh reference correlation across the mailbox.
+  laws "only ordinary streaming recognition can negotiate direct delivery" do
     law(streaming(), expects: Input.streaming_stt?(:stt, nil, false))
     law(finite(), expects: not Input.streaming_stt?(:stt, 20, false))
     law(grant(), expects: not Input.streaming_stt?(:stt, nil, true))
     law(voice(), expects: not Input.streaming_stt?(:sts, nil, false))
     law(synthesis(), expects: not Input.streaming_stt?(:tts, nil, false))
+  end
+
+  # Distinct integers stand for fresh references and atoms for separate
+  # processes. The receiver advances on dequeue, before the busy decision.
+  laws "a direct permit is consumed once and completion belongs to its receiver" do
+    law(consume(), expects: DirectInput.advance(1, 1, 2) == {:ok, 2})
+    law(replay(), expects: DirectInput.advance(2, 1, 3) == :stale)
+    law(unchanged(), expects: DirectInput.advance(1, 1, 1) == :stale)
+
+    law(completion(),
+      expects:
+        Input.expected_result(%{input_worker: :worker}, %{stream: {:receiver, 2}}) ==
+          {:receiver, 2}
+    )
   end
 
   # Allocation validity is sampled by either receiver before delivery. The runtime

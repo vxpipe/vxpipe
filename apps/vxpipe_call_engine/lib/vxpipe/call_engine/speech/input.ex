@@ -7,6 +7,7 @@ defmodule Vxpipe.CallEngine.Speech.Input do
     CapabilityTree,
     Channel,
     ClipPermit,
+    DirectInput,
     EventQueue,
     FiniteInput,
     STSInput
@@ -90,6 +91,18 @@ defmodule Vxpipe.CallEngine.Speech.Input do
     submit(state.allocation, input.command, audio)
     %{state | input: input}
   end
+
+  def dispatch(%{direct_permit: permit} = state, %{command: command} = input, audio)
+      when is_reference(permit) and not is_map_key(command, :operation),
+      do: DirectInput.submit(state, input, {:audio, audio})
+
+  def dispatch(
+        %{direct_permit: permit} = state,
+        %{command: %{operation: {:stt_frame, frame}}} = input,
+        _audio
+      )
+      when is_reference(permit),
+      do: DirectInput.submit(state, input, {:frame, frame})
 
   def dispatch(state, input, audio) do
     next =

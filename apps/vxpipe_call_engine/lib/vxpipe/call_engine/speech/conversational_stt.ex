@@ -17,6 +17,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     ActivityBoundary,
     CapabilityTree,
     Channel,
+    DirectInput,
     Event,
     LocalTurnEnd,
     RecognitionEvidence,
@@ -92,13 +93,14 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
          true <- is_integer(boundary_timeout) and boundary_timeout in 1..@orphan_timeout_ms,
          true <- is_integer(hangover) and hangover in 1..5_000,
          true <- is_integer(final_wait) and final_wait in 1..10_000,
-         :ok <- Channel.bind(channel) do
+         {:ok, direct_input} <- Channel.bind(channel, :direct_stt) do
       {:ok,
        %{
          allocation: allocation,
          descriptor: descriptor,
          private: private,
          channel: channel,
+         direct_input: direct_input,
          inner: nil,
          inner_frame_input?: inner_descriptor.frame_input?,
          inner_monitor: nil,
@@ -168,10 +170,15 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
   @impl true
   def handle_call(:synchronize, _from, state), do: {:reply, :ok, state}
 
-  def handle_call({:frame, _frame}, _from, %{ready?: false} = state),
-    do: {:reply, {:error, :busy}, state}
+  def handle_call(operation, _from, state), do: accept(operation, state)
 
-  def handle_call({:frame, frame}, _from, state) do
+  @impl true
+  def handle_cast({:stt_input, _, _, _, _} = message, state),
+    do: DirectInput.receive_input(message, state, &accept/2)
+
+  defp accept(_operation, %{ready?: false} = state), do: {:reply, {:error, :busy}, state}
+
+  defp accept({:frame, frame}, state) do
     with {:ok, pcm, timestamp} <- frame_pcm(state, frame) do
       accept_input(state, frame.payload, pcm, timestamp, frame)
     else
@@ -179,10 +186,7 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     end
   end
 
-  def handle_call({:audio, _audio}, _from, %{ready?: false} = state),
-    do: {:reply, {:error, :busy}, state}
-
-  def handle_call({:audio, audio}, _from, state) do
+  defp accept({:audio, audio}, state) do
     case detector_pcm(state, audio) do
       {:ok, pcm, next} ->
         case accept_input(next, audio, pcm) do
@@ -556,14 +560,8 @@ defmodule Vxpipe.CallEngine.Speech.ConversationalSTT do
     end)
     |> Enum.uniq()
     |> Enum.reduce(state, fn canonical, current ->
-      with {:ok, native} <- STTTurnStart.native_reference(current.turns, canonical),
-           packet =
-             {:turn_link, current.inner.generation, native, current.allocation.generation,
-              canonical},
-           false <- packet == current.diagnostic_last_link,
-           :ok <- CaptureHandoff.offer(current.diagnostic_handoff, packet) do
-        %{current | diagnostic_last_link: packet}
-      else
+      case STTTurnStart.native_reference(current.turns, canonical) do
+        {:ok, native} -> offer_link(current, native, canonical)
         _ -> current
       end
     end)
