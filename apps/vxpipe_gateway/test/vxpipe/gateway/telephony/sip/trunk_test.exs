@@ -13,6 +13,7 @@ defmodule Vxpipe.Gateway.Telephony.SIP.TrunkTest do
 
   setup tags do
     if limit = tags[:entry_limit], do: put_gateway_env(:sip_entry_limit, limit)
+    if limit = tags[:pending_limit], do: put_gateway_env(:sip_pending_limit, limit)
     start_trunk(@tenant, "trunk", @from, Trunk)
   end
 
@@ -192,6 +193,15 @@ defmodule Vxpipe.Gateway.Telephony.SIP.TrunkTest do
 
   @tag entry_limit: 1
   test "a full listener refuses a second INVITE before dispatch", c do
+    assert_second_invite_refused(c)
+  end
+
+  @tag entry_limit: 1000, pending_limit: 1
+  test "one undecided call can fill the pending budget with entry slots still free", c do
+    assert_second_invite_refused(c)
+  end
+
+  defp assert_second_invite_refused(c) do
     port = Trunk.port(c.trunk)
     send_sip(c, port, invite(c, @from, "first"))
     response(c, 100)
