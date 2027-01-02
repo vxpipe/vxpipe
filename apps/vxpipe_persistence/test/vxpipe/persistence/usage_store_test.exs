@@ -339,6 +339,24 @@ defmodule Vxpipe.Persistence.UsageStoreTest do
     refute_received {:billing_lookup_started, _, _}
   end
 
+  test "a bound stream settles new usage exactly once across retries", %{
+    call: call,
+    options: options
+  } do
+    first = engine_fact(observation("first", "attempt", 10, 1, :final, mode: :delta), 1)
+    next = engine_fact(observation("next", "attempt", 15, 2, :final, mode: :delta), 2)
+    assert {:ok, stream} = EctoStorage.write_stream(options, first, nil)
+    before = Repo.get_by!(UsageAmount, call_id: call.id, attempt_id: "attempt")
+    assert before.quantity == Decimal.new(10)
+    assert {:ok, ^stream} = EctoStorage.write_stream(options, next, stream)
+    counts = write_counts()
+    assert {:ok, ^stream} = EctoStorage.write_stream(options, next, stream)
+    assert write_counts() == counts
+    updated = Repo.get!(UsageAmount, before.id)
+    assert updated.quantity == Decimal.new(25)
+    assert updated.observation_ids == ["first", "next"]
+  end
+
   test "a new delta and retry read only the affected attempt", %{call: call, options: options} do
     for i <- 1..24 do
       event = observation("usage-#{i}", "other-#{i}", i, 1, :final)

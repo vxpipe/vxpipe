@@ -5,8 +5,6 @@ defmodule Vxpipe.Persistence.EctoStorage do
   @behaviour Vxpipe.Artifacts.Metadata.Writer
 
   alias Vxpipe.Artifacts.Result, as: ArtifactResult
-  alias Vxpipe.CallEngine.CallVariables.{BaselineSnapshot, UpdateSnapshot}
-  alias Vxpipe.CallEngine.Archive.Fact, as: EngineFact
   alias Vxpipe.Calls
   alias Vxpipe.Calls.{CallFact, EngineArchiveProjection, UsageObservationProjection}
   alias Vxpipe.Persistence.ArtifactResultProjection
@@ -43,24 +41,6 @@ defmodule Vxpipe.Persistence.EctoStorage do
   ]
 
   @impl true
-  def write(options, %BaselineSnapshot{} = fact) when is_list(options) do
-    fact
-    |> EngineArchiveProjection.project()
-    |> store(options)
-  end
-
-  def write(options, %UpdateSnapshot{} = fact) when is_list(options) do
-    fact
-    |> EngineArchiveProjection.project()
-    |> store(options)
-  end
-
-  def write(options, %EngineFact{} = fact) when is_list(options) do
-    fact
-    |> EngineArchiveProjection.project()
-    |> store_call_fact(options)
-  end
-
   def write(options, %Vxpipe.CallEngine.AudioQuality{} = record) when is_list(options) do
     case Calls.archive_audio_quality(record, options) do
       :ok -> :ok
@@ -69,40 +49,33 @@ defmodule Vxpipe.Persistence.EctoStorage do
     end
   end
 
+  def write(options, record) when is_list(options) do
+    with {:ok, _stream} <- write_stream(options, record, nil), do: :ok
+  end
+
   def write(_options, _unsupported), do: {:discard, :unsupported_archive_fact}
+
+  @impl true
+  def write_stream(options, %Vxpipe.CallEngine.AudioQuality{} = record, _stream),
+    do: write(options, record)
+
+  def write_stream(options, record, stream) do
+    with {:ok, projected} <- EngineArchiveProjection.project(record),
+         {:ok, stored, next} <- Calls.append_archive_record(projected, stream, options),
+         :ok <- project_usage(stored, options) do
+      {:ok, next}
+    else
+      {:error, reason} when reason in @terminal_errors -> {:discard, reason}
+      {:error, :unsupported_engine_record} -> {:discard, :unsupported_archive_fact}
+      {:error, reason} -> {:retry, reason}
+    end
+  end
 
   @impl Vxpipe.Artifacts.Metadata.Writer
   def store_metadata(options, %ArtifactResult{} = result) when is_list(options) do
     result
     |> ArtifactResultProjection.project()
     |> store_call_artifact(options)
-  end
-
-  defp store({:ok, snapshot}, options) do
-    case Calls.archive_variable_snapshot(snapshot, options) do
-      {:ok, _stored} -> :ok
-      {:error, reason} when reason in @terminal_errors -> {:discard, reason}
-      {:error, reason} -> {:retry, reason}
-    end
-  end
-
-  defp store({:error, reason}, _options), do: {:discard, reason}
-
-  defp store_call_fact({:ok, fact}, options) do
-    case archive_and_project_usage(fact, options) do
-      :ok -> :ok
-      {:error, reason} when reason in @terminal_errors -> {:discard, reason}
-      {:error, reason} -> {:retry, reason}
-    end
-  end
-
-  defp store_call_fact({:error, reason}, _options), do: {:discard, reason}
-
-  defp archive_and_project_usage(fact, options) do
-    with {:ok, archived} <- Calls.archive_call_fact(fact, options),
-         :ok <- project_usage(archived, options) do
-      :ok
-    end
   end
 
   defp project_usage(%CallFact{kind: :usage_observed} = fact, options) do
@@ -112,7 +85,7 @@ defmodule Vxpipe.Persistence.EctoStorage do
     end
   end
 
-  defp project_usage(%CallFact{}, _options), do: :ok
+  defp project_usage(_record, _options), do: :ok
 
   defp store_call_artifact({:ok, artifact}, options) do
     case Calls.archive_call_artifact(artifact, options) do

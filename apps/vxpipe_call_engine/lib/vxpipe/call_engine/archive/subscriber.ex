@@ -7,7 +7,7 @@ defmodule Vxpipe.CallEngine.Archive.Subscriber do
 
   alias Vxpipe.CallEngine.Readiness.Resource
 
-  alias Vxpipe.CallEngine.Archive.{CompletionFact, Fact, Handoff, Subscriber.State}
+  alias Vxpipe.CallEngine.Archive.{CompletionFact, Fact, Handoff, Subscriber.State, Writer}
 
   def start_link(options), do: GenServer.start_link(__MODULE__, options)
 
@@ -112,8 +112,9 @@ defmodule Vxpipe.CallEngine.Archive.Subscriber do
     {_origin, value} = state.current
 
     writer = state.writer
+    stream = state.writer_stream
     supervisor = Vxpipe.CallEngine.ArchiveWriterTaskSupervisor
-    write = fn -> safe_write(writer, value) end
+    write = fn -> safe_write(writer, value, stream) end
 
     # A finite attempt's deadline is owned here. Link it so a queue crash
     # cannot leave a blocked writer behind without its deadline.
@@ -146,7 +147,7 @@ defmodule Vxpipe.CallEngine.Archive.Subscriber do
     state = clear_task(state)
 
     case outcome do
-      :ok -> state |> accepted() |> continue()
+      {:ok, stream} -> %{state | writer_stream: stream} |> accepted() |> continue()
       {:discard, _reason} -> state |> discarded() |> continue()
       {:retry, _reason} -> state |> retry() |> continue()
     end
@@ -341,13 +342,15 @@ defmodule Vxpipe.CallEngine.Archive.Subscriber do
     )
   end
 
-  defp safe_write({module, context}, fact) do
-    case apply(module, :write, [context, fact]) do
-      :ok -> :ok
-      {:retry, _reason} = retry -> retry
-      {:discard, _reason} = discard -> discard
-      _invalid -> {:discard, :invalid_writer_outcome}
-    end
+  defp safe_write({module, context}, fact, stream) do
+    streaming? = Code.ensure_loaded?(module) and function_exported?(module, :write_stream, 3)
+
+    result =
+      if streaming?,
+        do: module.write_stream(context, fact, stream),
+        else: module.write(context, fact)
+
+    Writer.outcome(result, stream, streaming?)
   rescue
     _error -> {:retry, :writer_exception}
   catch

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- VxPipe makes fewer PostgreSQL queries when saving call history. Once it
+  verifies the room, it can save new events such as playback progress with
+  a single insert. Hangup and usage accounting keep their existing checks.
+
 ## 0.9.0-rc.5 - 2027-01-02
 
 ### Added

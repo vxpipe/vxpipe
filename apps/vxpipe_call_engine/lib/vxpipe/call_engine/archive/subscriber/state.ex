@@ -24,6 +24,7 @@ defmodule Vxpipe.CallEngine.Archive.Subscriber.State do
   defstruct @enforce_keys ++
               [
                 readiness_resource: nil,
+                writer_stream: nil,
                 maximum_attempts: :infinity,
                 attempts: 0,
                 attempt_timeout_ms: :infinity,
@@ -34,6 +35,7 @@ defmodule Vxpipe.CallEngine.Archive.Subscriber.State do
           handoff: Handoff.t(),
           readiness_resource: Vxpipe.CallEngine.Readiness.Resource.t(),
           writer: {module(), term()},
+          writer_stream: term(),
           maximum_attempts: pos_integer() | :infinity,
           attempts: non_neg_integer(),
           attempt_timeout_ms: pos_integer() | :infinity,

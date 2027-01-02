@@ -446,6 +446,10 @@ defmodule Vxpipe.Calls do
   def archive_call_fact(fact, options \\ []),
     do: Archives.store_call_fact(fact, options)
 
+  @doc false
+  def append_archive_record(record, stream, options),
+    do: Archives.append_archive_record(record, stream, options)
+
   def archive_call_artifact(artifact, options \\ []),
     do: Artifacts.store(artifact, options)
 
