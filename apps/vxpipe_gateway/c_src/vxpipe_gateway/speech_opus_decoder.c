@@ -4,6 +4,9 @@
 
 static State *new_state(UnifexEnv *env, int sample_rate) {
   State *state = unifex_alloc_state(env);
+  if (!state)
+    return NULL;
+
   *state = (State){.sample_rate = sample_rate};
   atomic_init(&state->busy, false);
   return state;
@@ -11,6 +14,9 @@ static State *new_state(UnifexEnv *env, int sample_rate) {
 
 UNIFEX_TERM create(UnifexEnv *env, int sample_rate) {
   State *state = new_state(env, sample_rate);
+  if (!state)
+    return unifex_raise(env, "decoder allocation failed");
+
   int error = OPUS_OK;
 
   state->decoder = opus_decoder_create(sample_rate, 1, &error);
@@ -38,8 +44,9 @@ static UNIFEX_TERM decode(UnifexEnv *env, State *state, UnifexPayload *input) {
   }
 
   UnifexPayload output;
-  unifex_payload_alloc(env, UNIFEX_PAYLOAD_BINARY,
-                       samples * sizeof(opus_int16), &output);
+  if (!unifex_payload_alloc(env, UNIFEX_PAYLOAD_BINARY,
+                            samples * sizeof(opus_int16), &output))
+    return unifex_raise(env, "PCM allocation failed");
 
   int decoded = opus_decode(state->decoder, input->data, input->size,
                             (opus_int16 *)output.data, samples, 0);
@@ -82,6 +89,12 @@ UNIFEX_TERM snapshot(UnifexEnv *env, State *state) {
   }
 
   State *copy = new_state(env, state->sample_rate);
+  if (!copy) {
+    enif_free(bytes);
+    atomic_store(&state->busy, false);
+    return snapshot_result_error(env, "unavailable");
+  }
+
   copy->frozen = true;
   copy->decoder = memcpy(bytes, state->decoder, size);
   copy->position = state->position;

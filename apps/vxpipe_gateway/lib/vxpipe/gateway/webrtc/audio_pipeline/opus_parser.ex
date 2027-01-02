@@ -5,6 +5,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline.OpusParser do
 
   alias Membrane.{Buffer, Opus, RemoteStream}
   alias Membrane.Opus.Parser
+  alias Vxpipe.Gateway.WebRTC.PCMReuse
 
   def_input_pad(:input, accepted_format: %RemoteStream{content_format: Opus})
   def_output_pad(:output, accepted_format: Opus)
@@ -26,6 +27,10 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline.OpusParser do
       %{pcm_offer: offer} when state.queue == <<>> and next.queue == <<>> ->
         {preserve(actions, buffer.payload, offer), next}
 
+      %{pcm_offer: offer} ->
+        PCMReuse.stop(offer.window)
+        {actions, next}
+
       _ ->
         {actions, next}
     end
@@ -39,5 +44,8 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline.OpusParser do
     [buffer: {:output, [%{packet | metadata: metadata}]}]
   end
 
-  defp preserve(actions, _payload, _offer), do: actions
+  defp preserve(actions, _payload, offer) do
+    PCMReuse.stop(offer.window)
+    actions
+  end
 end

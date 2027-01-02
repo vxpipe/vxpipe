@@ -2,6 +2,7 @@ defmodule Vxpipe.Gateway.WebRTC.PCMReuseTest do
   use ExUnit.Case, async: true
 
   alias Vxpipe.Gateway.TestOpusPackets
+  alias Vxpipe.Gateway.WebRTC.AudioPipeline.OpusParser
   alias Vxpipe.Gateway.WebRTC.{OpusDecoder, PCMReuse}
 
   setup do
@@ -15,6 +16,16 @@ defmodule Vxpipe.Gateway.WebRTC.PCMReuseTest do
   test "a stalled room stops receiving snapshots after 24 offers", ctx do
     for n <- 1..24, do: assert(%{position: ^n} = offer(ctx))
     assert is_nil(offer(ctx))
+    assert is_nil(offer(ctx))
+  end
+
+  test "a queued fragment stops further copies before the room decoder sees a packet", ctx do
+    format = %Membrane.Opus{channels: 1, self_delimiting?: true}
+    context = %{pads: %{output: %{stream_format: format}}}
+    {[], initial} = OpusParser.handle_init(context, nil)
+    {[], state} = OpusParser.handle_stream_format(:input, format, context, initial)
+    buffer = %Membrane.Buffer{payload: <<0, 2, 42>>, metadata: %{pcm_offer: offer(ctx)}}
+    assert {[], _} = OpusParser.handle_buffer(:input, buffer, context, state)
     assert is_nil(offer(ctx))
   end
 

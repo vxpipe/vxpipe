@@ -3,6 +3,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline.OpusParserTest do
 
   alias Membrane.{Buffer, Opus}
   alias Vxpipe.Gateway.WebRTC.AudioPipeline.OpusParser
+  alias Vxpipe.Gateway.WebRTC.PCMReuse
 
   @format %Opus{channels: 1, self_delimiting?: true}
   @ctx %{pads: %{output: %{stream_format: @format}}}
@@ -15,7 +16,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline.OpusParserTest do
 
   test "only an unchanged single packet carries the occurrence with its duration", %{state: state} do
     {[buffer: {:output, [packet]}], _} = parse(state, <<0, 1, 42>>)
-    assert %{pcm_offer: :offer, duration: duration} = packet.metadata
+    assert %{pcm_offer: %{window: _}, duration: duration} = packet.metadata
     assert duration > 0
   end
 
@@ -32,7 +33,7 @@ defmodule Vxpipe.Gateway.WebRTC.AudioPipeline.OpusParserTest do
   end
 
   defp parse(state, payload) do
-    buffer = %Buffer{payload: payload, metadata: %{pcm_offer: :offer}}
+    buffer = %Buffer{payload: payload, metadata: %{pcm_offer: %{window: PCMReuse.new()}}}
     OpusParser.handle_buffer(:input, buffer, @ctx, state)
   end
 end
