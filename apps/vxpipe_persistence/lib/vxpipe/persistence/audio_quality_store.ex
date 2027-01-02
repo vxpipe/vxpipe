@@ -1,15 +1,43 @@
 defmodule Vxpipe.Persistence.AudioQualityStore do
   @moduledoc "One cumulative row per stream. Writes never take the call's history lock."
   import Ecto.Query
+  alias Vxpipe.Persistence.ArchiveBinding
   alias Vxpipe.Persistence.Schema.{AudioQuality, Call, Tenant}
 
   @snapshot_fields Vxpipe.CallEngine.AudioQuality.fields() -- [:sequence, :partial, :final]
 
   def store(repo, record) do
+    with {:ok, _binding} <- append(repo, record, nil), do: :ok
+  end
+
+  def append(repo, record, stream) do
+    with {:ok, binding} <- verify(repo, record, stream),
+         :ok <- upsert(repo, binding.row_id, record.snapshot, record.observed_at) do
+      {:ok, binding}
+    end
+  end
+
+  defp verify(repo, record, nil) do
     with {:ok, call} <- call(repo, record.tenant_key, record.call_id),
          :ok <- matches_call(call, record) do
-      upsert(repo, call.id, record.snapshot, record.observed_at)
+      {:ok, ArchiveBinding.new(repo, call, record.tenant_key)}
     end
+  end
+
+  defp verify(repo, record, %ArchiveBinding{} = binding) do
+    # The first lookup accepts equivalent UUID spellings. Keep that contract
+    # when checking a cached row, skipping the cast for the usual exact match.
+    record =
+      if binding.call_id == record.call_id do
+        record
+      else
+        case Ecto.UUID.cast(record.call_id) do
+          {:ok, id} -> %{record | call_id: id}
+          :error -> record
+        end
+      end
+
+    with :ok <- ArchiveBinding.check(binding, repo, record), do: {:ok, binding}
   end
 
   def fetch(repo, tenant_key, call_id, limit) when limit in 1..129 do
@@ -21,10 +49,14 @@ defmodule Vxpipe.Persistence.AudioQualityStore do
           limit: ^limit
         )
         |> repo.all()
-        |> Enum.sort_by(& &1.id)
         |> Enum.map(&decode/1)
 
-      {:ok, %{ended: call.state in [:ended, :failed], streams: streams}}
+      live_room =
+        if call.state in [:admitting, :running] and call.incarnation_binding_verified do
+          {call.public_id, call.room_id, call.incarnation_id}
+        end
+
+      {:ok, %{ended: call.state in [:ended, :failed], streams: streams, live_room: live_room}}
     end
   rescue
     _error in [DBConnection.ConnectionError, Postgrex.Error] -> {:error, :repository_unavailable}
@@ -39,7 +71,14 @@ defmodule Vxpipe.Persistence.AudioQualityStore do
                on: t.id == c.tenant_id,
                where: c.public_id == ^id and t.key == ^tenant_key,
                select:
-                 map(c, [:id, :state, :room_id, :incarnation_id, :incarnation_binding_verified])
+                 struct(c, [
+                   :id,
+                   :public_id,
+                   :state,
+                   :room_id,
+                   :incarnation_id,
+                   :incarnation_binding_verified
+                 ])
              )
            ) do
       {:ok, call}
@@ -70,7 +109,7 @@ defmodule Vxpipe.Persistence.AudioQualityStore do
   defp upsert(repo, call_id, snapshot, observed_at) do
     row = %{
       call_id: call_id,
-      stream_key: JSON.encode!(identity(snapshot)),
+      stream_key: JSON.encode!(Vxpipe.CallEngine.AudioQuality.stream_key(snapshot)),
       sequence: snapshot.sequence,
       final: snapshot.final,
       partial: snapshot.partial or snapshot.sequence > 1,
@@ -101,17 +140,6 @@ defmodule Vxpipe.Persistence.AudioQualityStore do
     )
 
     :ok
-  end
-
-  @doc false
-  def identity(%{
-        participant_id: participant,
-        leg_id: leg,
-        stream_epoch: epoch,
-        direction: direction,
-        observation: observation
-      }) do
-    [participant, leg, epoch, direction, observation]
   end
 
   defp decode(row) do

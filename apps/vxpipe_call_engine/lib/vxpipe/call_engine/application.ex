@@ -22,6 +22,8 @@ defmodule Vxpipe.CallEngine.Application do
 
     base_children = [
       Vxpipe.CallEngine.ProcessNames,
+      Vxpipe.CallEngine.AudioQuality.Live,
+      {Task.Supervisor, name: Vxpipe.CallEngine.AudioQuality.DiscoveryTasks},
       {Registry, keys: :unique, name: Vxpipe.CallEngine.Diagnostics.ProbeRegistry},
       {DynamicSupervisor,
        name: Vxpipe.CallEngine.Diagnostics.ProbeSupervisor,
