@@ -3,6 +3,7 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
 
   alias Vxpipe.CallEngine.Speech.{
     Allocation,
+    EventDelivery,
     EventQueue,
     FiniteInput,
     ProviderName,
@@ -77,6 +78,60 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
          (state.active? and EventQueue.pending_kind?(state.events, :recognition_acknowledged)))
   end
 
+  # Both delivery routes use this one transition for an admitted stream
+  # command. The message proves which slot to inspect. Authority, deadline
+  # and delivered evidence determine the outcome before teardown starts.
+  def settle_stream(%{input: input} = state, signal) do
+    evidence? = not EventQueue.idle?(state.events) and drainable_stt_failure?(state)
+    time_left = input.command.deadline - System.monotonic_time(:millisecond)
+    status = Allocation.status(state.allocation)
+
+    case stream_action(status, signal, time_left, state, evidence?) do
+      {:reply, result} ->
+        Process.cancel_timer(input.timer)
+        reply_input(input, result)
+        {:noreply, EventDelivery.dispatch(%{state | input: nil})}
+
+      :closed ->
+        reply_input(input, {:error, :closed})
+        {:stop, :normal, state}
+
+      :drain ->
+        {:noreply, begin_producer_failure_drain(state)}
+
+      :failure ->
+        input_failed(state)
+    end
+  end
+
+  @doc false
+  def stream_action(:closed, _, _, _, _), do: :closed
+  def stream_action(:cancelled, _, _, _, _), do: :failure
+
+  def stream_action(:live, {:result, result}, time_left, _state, _evidence?)
+      when time_left > 0 and result in [:ok, {:error, :busy}, {:error, :unsupported_operation}],
+      do: {:reply, result}
+
+  def stream_action(:live, _signal, _time_left, _state, true), do: :drain
+
+  def stream_action(:live, signal, time_left, state, false) do
+    if signal != :expired and drain_ready?(state, time_left), do: :drain, else: :failure
+  end
+
+  def fail_or_drain(state) do
+    if Allocation.valid?(state.allocation) and drainable_stt_failure?(state),
+      do: {:noreply, begin_producer_failure_drain(state)},
+      else: input_failed(state)
+  end
+
+  # A provider can report failure before its DOWN reaches the channel.
+  # Preserve the same delivered ready event without turning expiry into a drain.
+  @doc false
+  def drain_ready?(%{active?: true, finish: :raw} = state, time_left),
+    do: time_left > 0 and awaiting_stt_ack?(state)
+
+  def drain_ready?(_state, _time_left), do: false
+
   def drainable_sts_usage?(state) do
     state.descriptor.kind == :sts and EventQueue.pending_kind?(state.events, :provider_usage)
   end
@@ -89,6 +144,10 @@ defmodule Vxpipe.CallEngine.Speech.ChannelFailure do
         {:shutdown, reason}
       )
       when is_sts_shutdown(reason), do: provider_shutdown(state, reason)
+
+  def producer_down(%{input: %{stream: _}} = state, _reason) do
+    settle_stream(%{state | producer: nil, producer_monitor: nil, producer_down?: true}, :down)
+  end
 
   def producer_down(state, reason) do
     state = %{state | producer: nil, producer_monitor: nil, producer_down?: true}

@@ -17,7 +17,7 @@ defmodule Vxpipe.CallEngine.Speech.Input do
 
   def address(allocation), do: CapabilityTree.address({allocation.generation, :input})
 
-  # Admission runs in the channel before the worker gets a one-use permit.
+  # Admission runs in the channel before dispatch to either receiver.
   def admit(state, allocation, caller, command) do
     cond do
       allocation != state.allocation or caller != state.consumer -> {:error, :not_owner}
@@ -31,15 +31,46 @@ defmodule Vxpipe.CallEngine.Speech.Input do
     end
   end
 
+  # The API can lose its channel while blocked in a call. Record the kind
+  # of admission on the existing ticket, without another round trip.
+  @admitted 1
+  @stream 3
   defp reserve(state, command) do
+    stream? =
+      streaming_stt?(state.descriptor.kind, state.allocation.finite_input_deadline, state.clip?) and
+        Map.get(command, :operation) != :finish_input
+
+    ticket = if stream?, do: @stream, else: @admitted
+
     with :ok <- FiniteInput.admission(state.finish, command, EventQueue.idle?(state.events)),
-         :ok <- :atomics.compare_exchange(command.token, 1, 0, 1) do
-      STSInput.stage_context(state.descriptor, state.module, command, state.response_contexts)
+         :ok <- :atomics.compare_exchange(command.token, 1, 0, ticket),
+         {:ok, contexts} <-
+           STSInput.stage_context(
+             state.descriptor,
+             state.module,
+             command,
+             state.response_contexts
+           ) do
+      {:ok, contexts, stream?}
     else
       {:error, _} = error -> error
       _claimed -> {:error, :command_timeout}
     end
   end
+
+  def streaming_stt?(kind, deadline, clip?), do: kind == :stt and is_nil(deadline) and not clip?
+
+  def interrupted(allocation, command, cause) do
+    stream? = :atomics.get(command.token, 1) == @stream
+    interruption(stream?, Allocation.status(allocation), cause)
+  end
+
+  @doc false
+  def interruption(true, :closed, _), do: {:error, :closed}
+  def interruption(true, _, _), do: {:error, :session_failed}
+  def interruption(false, _, :timeout), do: {:error, :session_failed}
+  def interruption(false, :live, _), do: {:error, :session_failed}
+  def interruption(false, _, _), do: {:error, :closed}
 
   defp supported?(state, %{operation: :finish_input}) do
     state.descriptor.kind == :stt and state.descriptor.finite_input? and
@@ -54,14 +85,13 @@ defmodule Vxpipe.CallEngine.Speech.Input do
   def submit(allocation, command, audio),
     do: GenServer.cast(address(allocation), {:input, command, audio})
 
-  # Ordinary streaming STT keeps its single-use fast path. For a finite
-  # clip the worker must claim the command on the channel before a provider
-  # can produce evidence for it. A message in the worker queue is too early.
-  defguardp streaming_stt(state, command)
-            when state.descriptor.kind == :stt and is_nil(state.allocation.finite_input_deadline) and
-                   (not is_map_key(command, :operation) or command.operation != :finish_input)
+  # Finite and non-streaming commands require an explicit worker claim.
+  def dispatch(state, %{claimed?: false} = input, audio) do
+    submit(state.allocation, input.command, audio)
+    %{state | input: input}
+  end
 
-  def dispatch(state, input, audio) when streaming_stt(state, input.command) do
+  def dispatch(state, input, audio) do
     next =
       submit_stt(
         state.input_worker,
@@ -72,16 +102,12 @@ defmodule Vxpipe.CallEngine.Speech.Input do
         audio
       )
 
-    %{state | input: %{input | claimed?: true}, input_permit: next}
+    input = Map.put(input, :stream, {state.input_worker, next})
+    %{state | input: input, input_permit: next}
   end
 
-  def dispatch(state, input, audio) do
-    submit(state.allocation, input.command, audio)
-    %{state | input: input}
-  end
-
-  def result_reference(state, command) when streaming_stt(state, command), do: state.input_permit
-  def result_reference(_state, command), do: command.ref
+  def expected_result(_state, %{stream: target}), do: target
+  def expected_result(%{input_worker: worker}, %{command: %{ref: ref}}), do: {worker, ref}
 
   # One admitted command at a time. Both peers advance to the same fresh
   # reference, so a replay cannot reach the provider or settle a later slot.

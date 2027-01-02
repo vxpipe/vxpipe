@@ -9,16 +9,38 @@ defmodule Vxpipe.CallEngine.Speech.Allocation do
   def pending?(allocation), do: :atomics.get(allocation.token, 1) == 0
 
   @doc false
-  def valid?(allocation) do
+  def valid?(allocation), do: status(allocation) == :live
+
+  @doc false
+  def status(allocation) do
     case :atomics.get(allocation.token, 1) do
-      0 -> System.monotonic_time(:millisecond) < allocation.deadline
-      1 -> true
-      2 -> false
+      0 ->
+        if System.monotonic_time(:millisecond) < allocation.deadline, do: :live, else: :cancelled
+
+      1 ->
+        :live
+
+      2 ->
+        :cancelled
+
+      3 ->
+        :closed
     end
   end
 
+  # Preserve the first retirement reason. Scope shutdown can kill a provider
+  # before Channel sees :retire, and later cleanup must not overwrite close.
   @doc false
-  def cancel(allocation), do: :atomics.put(allocation.token, 1, 2)
+  def cancel(allocation, reason \\ :session_failed) do
+    terminal = if reason == :closed, do: 3, else: 2
+
+    case :atomics.compare_exchange(allocation.token, 1, 0, terminal) do
+      1 -> :atomics.compare_exchange(allocation.token, 1, 1, terminal)
+      _ -> :ok
+    end
+
+    :ok
+  end
 
   @doc false
   def activate(allocation) do

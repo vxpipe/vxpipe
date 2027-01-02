@@ -8,6 +8,16 @@ defmodule Vxpipe.CallEngine.Speech.InputContractTest do
 
   @observed_at ~U[2026-09-19 12:00:00Z]
 
+  test "a provider refusal before exit preserves the delivered session acknowledgement" do
+    {session, ready} = refusing_session()
+    assert {:error, :closed} = Session.push_audio(session, <<0, 0>>)
+    assert_receive {:probe_input, _}
+    assert {:error, :closed} = Session.push_audio(session, <<1, 0>>)
+    assert :ok = Session.ack(session, ready)
+    assert_receive {:vxpipe_speech_closed, ^session, :session_failed}, 500
+    refute_received {:probe_input, _}
+  end
+
   test "usage queued behind readiness remains ordered through a provider refusal" do
     {session, ready} = refusing_session()
     provider = Session.provider(session)

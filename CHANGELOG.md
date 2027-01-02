@@ -20,6 +20,13 @@
   speech-to-speech sessions. Providers receive the same audio.
   [#156](https://github.com/vxpipe/vxpipe/pull/156)
 
+### Fixed
+
+- If a recognizer fails immediately after reporting that it is ready, VxPipe
+  can still record that acknowledgement. Closing a stream with audio in
+  flight no longer looks like a provider failure when the reply arrives late.
+  [#157](https://github.com/vxpipe/vxpipe/pull/157)
+
 ## 0.9.0-rc.5 - 2027-01-02
 
 ### Added
