@@ -156,7 +156,6 @@ defmodule Vxpipe.Gateway.WebRTC.Connection do
          native_egress: native_egress,
          audio_tracks: %{},
          speech_input: nil,
-         reuse_pcm?: Application.get_env(:vxpipe_gateway, :webrtc_pcm_reuse, false),
          sts_input: nil,
          audio_jitter_latency_ms: Keyword.fetch!(options, :audio_jitter_latency_ms),
          connection_id: connection_id,
