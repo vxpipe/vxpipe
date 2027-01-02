@@ -16,6 +16,7 @@ defmodule Vxpipe.CallEngine.MediaPolicy.Authority do
 
   alias Vxpipe.CallEngine.ResolvedCallPlan
   alias Vxpipe.CallEngine.ResolvedCallPlan.{MediaPolicy, Participant}
+  alias Vxpipe.CallEngine.RoomRecording.Targets
 
   @call_timeout 5_000
   @default_enforcement_timeout_ms 1_000
@@ -153,6 +154,8 @@ defmodule Vxpipe.CallEngine.MediaPolicy.Authority do
     with {:ok, enforcement_timeout_ms} <- enforcement_timeout(options),
          %ResolvedCallPlan{} <- plan,
          {:ok, participant_policies} <- participant_policies(plan.participants),
+         media = ResolvedCallPlan.room_participants(plan),
+         {:ok, targets} <- Targets.resolve(media, Keyword.get(options, :recording, [])),
          {:ok, effective} <- Effective.compose(host_ceiling, plan.media_policy, %{}) do
       {:ok,
        %{
@@ -160,6 +163,8 @@ defmodule Vxpipe.CallEngine.MediaPolicy.Authority do
          host_ceiling: host_ceiling,
          normal_policy: plan.media_policy,
          participant_policies: participant_policies,
+         media_ids: MapSet.new(media, fn {_key, participant} -> participant.participant_id end),
+         recording_targets: targets,
          contributions: %{},
          enforcement_timeout_ms: enforcement_timeout_ms,
          enforcers: %{},
@@ -167,6 +172,7 @@ defmodule Vxpipe.CallEngine.MediaPolicy.Authority do
          snapshot: %Snapshot{
            revision: 0,
            present_participant_ids: MapSet.new(),
+           room_audio_sources: MapSet.new(),
            effective: effective
          }
        }}

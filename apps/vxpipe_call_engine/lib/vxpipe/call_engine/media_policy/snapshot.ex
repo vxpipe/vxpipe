@@ -4,11 +4,12 @@ defmodule Vxpipe.CallEngine.MediaPolicy.Snapshot do
   alias Vxpipe.CallEngine.MediaPolicy.{Effective, Intervals}
 
   @enforce_keys [:revision, :present_participant_ids, :effective]
-  defstruct @enforce_keys ++ [intervals: nil]
+  defstruct @enforce_keys ++ [intervals: nil, room_audio_sources: nil]
 
   @type t :: %__MODULE__{
           revision: non_neg_integer(),
           present_participant_ids: MapSet.t(String.t()),
+          room_audio_sources: MapSet.t(String.t()) | nil,
           effective: Effective.t(),
           intervals: map() | nil
         }
@@ -18,11 +19,20 @@ defmodule Vxpipe.CallEngine.MediaPolicy.Snapshot do
     is_integer(snapshot.revision) and snapshot.revision >= 0 and
       is_struct(snapshot.present_participant_ids, MapSet) and
       Enum.all?(snapshot.present_participant_ids, &is_binary/1) and
+      valid_sources?(snapshot.room_audio_sources, snapshot.present_participant_ids) and
       Effective.valid?(snapshot.effective) and
       Intervals.valid?(snapshot.intervals, snapshot.revision)
   end
 
   def valid?(_snapshot), do: false
+
+  defp valid_sources?(nil, _present), do: true
+  defp valid_sources?(%MapSet{} = sources, present), do: MapSet.subset?(sources, present)
+  defp valid_sources?(_sources, _present), do: false
+
+  @spec room_audio_required?(t(), String.t()) :: boolean()
+  def room_audio_required?(%__MODULE__{room_audio_sources: %MapSet{} = sources}, participant),
+    do: MapSet.member?(sources, participant)
 
   @spec prepare(t(), t() | nil) :: {:ok, t()} | {:error, atom()}
   def prepare(%__MODULE__{} = snapshot, previous) do

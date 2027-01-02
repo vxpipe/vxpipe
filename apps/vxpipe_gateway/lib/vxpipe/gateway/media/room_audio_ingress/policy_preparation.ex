@@ -1,7 +1,7 @@
 defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PolicyPreparation do
   @moduledoc false
 
-  alias Vxpipe.CallEngine.MediaPolicy.{Authority, Candidate, Effective, Intervals}
+  alias Vxpipe.CallEngine.MediaPolicy.{Authority, Candidate, Intervals, Snapshot}
   alias Vxpipe.Gateway.Media.RoomAudioIngress.{PipelineLifecycle, Readiness}
 
   def request(ingress, %Candidate{} = candidate, track, options) do
@@ -31,6 +31,7 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PolicyPreparation do
 
   def begin(state, candidate, options) do
     with :ok <- validate_options(options),
+         :ok <- validate_connection(state, Keyword.get(options, :connection)),
          true <- Authority.whereis(state.identity.incarnation_id) == candidate.authority,
          true <- state.policy == candidate.base_snapshot do
       begin_current(state, candidate, options)
@@ -40,8 +41,16 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PolicyPreparation do
     end
   end
 
+  defp validate_connection(%{owner: owner} = state, {owner, identity}) do
+    if Map.put(state.identity, :connection_id, state.connection_id) == identity,
+      do: :ok,
+      else: {:error, :wrong_connection}
+  end
+
+  defp validate_connection(_state, _connection), do: {:error, :wrong_connection}
+
   defp begin_current(%{pending_policy: nil} = state, candidate, options) do
-    change = change(state, candidate.snapshot)
+    change = PipelineLifecycle.change(state, candidate.snapshot)
 
     with {:ok, pipeline} <- prepare_pipeline(state, candidate.snapshot, change) do
       token = make_ref()
@@ -53,6 +62,7 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PolicyPreparation do
         candidate: candidate,
         owner: owner,
         attempt_id: Keyword.fetch!(options, :attempt_id),
+        generation: Keyword.get(options, :generation),
         deadline_ms: deadline,
         monitor: Process.monitor(owner),
         timer:
@@ -72,22 +82,41 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PolicyPreparation do
   defp begin_current(state, candidate, options) do
     pending = state.pending_policy
 
-    if pending.owner == Keyword.fetch!(options, :owner) and
-         pending.attempt_id == Keyword.fetch!(options, :attempt_id) and
-         pending.deadline_ms == Keyword.fetch!(options, :deadline_ms) and not pending.failed? and
-         pending.change == change(state, candidate.snapshot) and
-         Intervals.unchanged?(
-           pending.candidate.snapshot,
-           candidate.snapshot,
-           :audio_input,
-           state.identity.participant_id
-         ) do
-      pipeline = if pending.pipeline, do: %{pending.pipeline | policy: candidate.snapshot}
-      pending = %{pending | candidate: candidate, pipeline: pipeline}
-      {:ok, %{token: pending.token, change: pending.change}, %{state | pending_policy: pending}}
-    else
-      {:error, :preparation_conflict}
+    change = PipelineLifecycle.change(state, candidate.snapshot)
+
+    cond do
+      not same_attempt?(pending, options) or pending.failed? ->
+        {:error, :preparation_conflict}
+
+      pending.change == change and
+          unchanged_input?(
+            pending.candidate.snapshot,
+            candidate.snapshot,
+            state.identity.participant_id
+          ) ->
+        pipeline = if pending.pipeline, do: %{pending.pipeline | policy: candidate.snapshot}
+        pending = %{pending | candidate: candidate, pipeline: pipeline}
+        {:ok, %{token: pending.token, change: pending.change}, %{state | pending_policy: pending}}
+
+      pending.candidate.base_snapshot != candidate.base_snapshot ->
+        # A concurrent join or leave changed the prospective audience. Refresh
+        # only this attempt's lease, leaving the installed decoder untouched.
+        with {:ok, prepared, state} <-
+               begin_current(%{state | pending_policy: nil}, candidate, options) do
+          cleanup(pending)
+          {:ok, prepared, state}
+        end
+
+      true ->
+        {:error, :preparation_conflict}
     end
+  end
+
+  defp same_attempt?(pending, options) do
+    pending.owner == Keyword.fetch!(options, :owner) and
+      pending.attempt_id == Keyword.fetch!(options, :attempt_id) and
+      pending.generation == Keyword.get(options, :generation) and
+      pending.deadline_ms == Keyword.fetch!(options, :deadline_ms)
   end
 
   def binding(%{pending_policy: %{token: token} = pending} = state, token) do
@@ -158,13 +187,19 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PolicyPreparation do
       state.pending_policy.candidate.snapshot == snapshot ->
         commit(state, snapshot)
 
-      Intervals.unchanged?(state.policy, snapshot, :audio_input, state.identity.participant_id) ->
+      unchanged_input?(state.policy, snapshot, state.identity.participant_id) ->
         {:continue, state}
 
       true ->
         {:ok, state} = discard(state, state.pending_policy.token)
         {:continue, state}
     end
+  end
+
+  defp unchanged_input?(previous, snapshot, participant) do
+    Snapshot.room_audio_required?(previous, participant) ==
+      Snapshot.room_audio_required?(snapshot, participant) and
+      Intervals.unchanged?(previous, snapshot, :audio_input, participant)
   end
 
   defp commit(state, snapshot) do
@@ -179,17 +214,9 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PolicyPreparation do
         {:ok, %{state | pending_policy: nil, policy: snapshot}}
 
       pending.change == :disable ->
-        with :ok <- PipelineLifecycle.stop(state) do
+        with {:ok, state} <- PipelineLifecycle.disable(state, snapshot) do
           release_lease(pending)
-          state = PipelineLifecycle.clear(state)
-
-          {:ok,
-           %{
-             state
-             | pending_policy: nil,
-               policy: snapshot,
-               reject_received_through_ms: state.clock.()
-           }}
+          {:ok, %{state | pending_policy: nil}}
         else
           {:error, reason} -> {:error, reason, state}
         end
@@ -206,11 +233,13 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PolicyPreparation do
     with :ok <- PipelineLifecycle.stop(state) do
       release_lease(pending)
       pipeline = pending.pipeline
+      state = PipelineLifecycle.release_waiters(state)
 
       {:ok,
        %{
          state
          | policy: pending.candidate.snapshot,
+           prepared_track: pipeline.prepared_track,
            pipeline_id: pipeline.pipeline_id,
            pipeline_pid: pipeline.pipeline_pid,
            pipeline_monitor: pipeline.pipeline_monitor,
@@ -246,34 +275,6 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress.PolicyPreparation do
   end
 
   defp prepare_pipeline(_state, _snapshot, _change), do: {:ok, nil}
-
-  defp change(state, snapshot) do
-    cond do
-      not required?(snapshot, state.identity.participant_id) ->
-        :disable
-
-      state.pipeline_pid != nil and
-          Intervals.unchanged?(
-            state.policy,
-            snapshot,
-            :audio_input,
-            state.identity.participant_id
-          ) ->
-        :retain
-
-      true ->
-        :replace
-    end
-  end
-
-  def required?(snapshot, participant) do
-    MapSet.member?(snapshot.present_participant_ids, participant) and
-      (snapshot.effective.record_audio or
-         Enum.any?(snapshot.present_participant_ids, fn recipient ->
-           participant != recipient and
-             Effective.audio_route_permitted?(snapshot.effective, participant, recipient)
-         end))
-  end
 
   defp alias_binding(binding, token) do
     resource = %{binding.resource | binding: {binding.connection_id, :prepared_policy, token}}

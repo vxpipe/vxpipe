@@ -1,8 +1,9 @@
 defmodule Vxpipe.CallEngine.Readiness.Inventory do
   @moduledoc "Required room and participant paths derived from a pinned plan and prospective policy."
 
-  alias Vxpipe.CallEngine.MediaPolicy.{Effective, Snapshot, SpeechToTextDemand}
+  alias Vxpipe.CallEngine.MediaPolicy.{Effective, RoomAudioDemand, Snapshot, SpeechToTextDemand}
   alias Vxpipe.CallEngine.ResolvedCallPlan
+  alias Vxpipe.CallEngine.RoomRecording.Targets
   alias Vxpipe.CallEngine.SpeechToTextActivitySource
 
   @enforce_keys [
@@ -39,10 +40,18 @@ defmodule Vxpipe.CallEngine.Readiness.Inventory do
       end)
 
     with :ok <- validate_membership(plan.participants, policy),
-         {:ok, targets} <- recording_targets(media_participants, options) do
+         {:ok, targets} <-
+           Targets.resolve(media_participants, Keyword.get(options, :recording, [])) do
       present = Map.take(participants, MapSet.to_list(policy.present_participant_ids))
       # Entry contributes policy during startup. Only media participants supply or receive audio.
-      media_policy = %{policy | present_participant_ids: MapSet.new(Map.keys(present))}
+      media_ids = MapSet.new(Map.keys(present))
+      # Standalone inventories may start with a policy that has not passed through Authority.
+      sources =
+        policy.room_audio_sources || RoomAudioDemand.sources(media_ids, policy.effective, targets)
+
+      policy = %{policy | room_audio_sources: sources}
+      media_policy = %{policy | present_participant_ids: media_ids}
+
       connections = select_connections(connections, present, Keyword.get(options, :attempt_id))
       recorded = recording_participants(present, connections, targets, policy)
 
@@ -50,13 +59,13 @@ defmodule Vxpipe.CallEngine.Readiness.Inventory do
        %__MODULE__{
          policy: policy,
          participant_ids: policy.present_participant_ids,
-         connections: connection_demands(connections, present, media_policy, recorded, plan),
+         connections: connection_demands(connections, present, media_policy, plan),
          missing_participants:
            MapSet.delete(
              missing_participants(present, connections),
              options[:optional_participant_id]
            ),
-         participant_capabilities: participant_capabilities(present, media_policy, recorded),
+         participant_capabilities: participant_capabilities(present, policy),
          recording_participant_ids: recorded,
          recording_targets: targets,
          room: room_requirements(options)
@@ -94,7 +103,7 @@ defmodule Vxpipe.CallEngine.Readiness.Inventory do
 
   defp admitted?(_connection, _attempt_id), do: false
 
-  defp connection_demands(connections, participants, policy, recorded, plan) do
+  defp connection_demands(connections, participants, policy, plan) do
     connections
     |> Map.filter(fn {_id, connection} -> media_connection?(connection) end)
     |> Map.new(fn {id, connection} ->
@@ -102,7 +111,8 @@ defmodule Vxpipe.CallEngine.Readiness.Inventory do
       microphone? = connection.role == :human
 
       demand = [
-        audio_input?: microphone? and audio_source?(participant.participant_id, policy, recorded),
+        audio_input?:
+          microphone? and Snapshot.room_audio_required?(policy, participant.participant_id),
         room_output?: audio_recipient?(participant.participant_id, policy),
         speech_to_speech?:
           microphone? and
@@ -141,7 +151,7 @@ defmodule Vxpipe.CallEngine.Readiness.Inventory do
     |> MapSet.difference(connected)
   end
 
-  defp participant_capabilities(participants, policy, recorded) do
+  defp participant_capabilities(participants, policy) do
     participants
     |> Enum.filter(fn {_id, participant} -> participant.kind == :agent end)
     |> Map.new(fn {id, participant} ->
@@ -150,19 +160,13 @@ defmodule Vxpipe.CallEngine.Readiness.Inventory do
       capabilities = [
         llm: selected.llm != nil,
         speech_to_speech: selected.speech_to_speech != nil,
-        text_to_speech: selected.text_to_speech != nil and audio_source?(id, policy, recorded)
+        text_to_speech:
+          selected.text_to_speech != nil and Snapshot.room_audio_required?(policy, id)
       ]
 
       {id, MapSet.new(for {kind, true} <- capabilities, do: kind)}
     end)
     |> Map.reject(fn {_id, kinds} -> MapSet.size(kinds) == 0 end)
-  end
-
-  defp audio_source?(id, policy, recorded) do
-    MapSet.member?(recorded, id) or
-      Enum.any?(policy.present_participant_ids, fn recipient ->
-        id != recipient and Effective.audio_route_permitted?(policy.effective, id, recipient)
-      end)
   end
 
   defp audio_recipient?(id, policy) do
@@ -175,7 +179,7 @@ defmodule Vxpipe.CallEngine.Readiness.Inventory do
     if policy.effective.record_audio do
       participants
       |> Enum.filter(fn {id, participant} ->
-        recording_target?(targets, id) and recordable?(participant, connections)
+        Targets.selected?(targets, id) and recordable?(participant, connections)
       end)
       |> MapSet.new(fn {id, _participant} -> id end)
     else
@@ -200,80 +204,8 @@ defmodule Vxpipe.CallEngine.Readiness.Inventory do
       end)
   end
 
-  defp recording_target?(targets, id) do
-    Enum.any?(targets, fn
-      {:individual_tracks, ids} -> id in ids
-      _other -> false
-    end)
-  end
-
   @doc false
   def room_target?(targets), do: :room_track in targets
-
-  defp recording_targets(participants, options) do
-    settings = Keyword.get(options, :recording, [])
-
-    if Keyword.get(settings, :enabled, false) do
-      resolve_targets(Keyword.get(settings, :targets), participants)
-    else
-      {:ok, []}
-    end
-  end
-
-  defp resolve_targets(targets, participants) when is_list(targets) and targets != [] do
-    result =
-      Enum.reduce_while(targets, {:ok, []}, fn target, {:ok, targets} ->
-        case resolve_target(target, participants) do
-          {:ok, target} -> {:cont, {:ok, targets ++ [target]}}
-          :error -> {:halt, {:error, :invalid_recording_targets}}
-        end
-      end)
-
-    with {:ok, targets} <- result,
-         true <- length(targets) == length(Enum.uniq(targets)),
-         true <- Enum.count(targets, &match?({:individual_tracks, _ids}, &1)) <= 1 do
-      {:ok, targets}
-    else
-      _invalid -> {:error, :invalid_recording_targets}
-    end
-  end
-
-  defp resolve_targets(_targets, _participants), do: {:error, :invalid_recording_targets}
-
-  defp resolve_target(:room_track, _participants), do: {:ok, :room_track}
-
-  defp resolve_target(:individual_tracks, participants) do
-    {:ok,
-     {:individual_tracks,
-      participants
-      |> Map.values()
-      |> Enum.map(& &1.participant_id)
-      |> Enum.sort()}}
-  end
-
-  defp resolve_target({:individual_participants, keys}, participants) when is_list(keys) do
-    if unique_nonempty?(keys) and
-         Enum.all?(keys, &Map.has_key?(participants, &1)) do
-      {:ok, {:individual_tracks, Enum.map(keys, &Map.fetch!(participants, &1).participant_id)}}
-    else
-      :error
-    end
-  end
-
-  defp resolve_target({:individual_tracks, ids} = target, participants) when is_list(ids) do
-    pinned =
-      MapSet.new(participants, fn {_key, participant} ->
-        participant.participant_id
-      end)
-
-    if unique_nonempty?(ids) and Enum.all?(ids, &MapSet.member?(pinned, &1)),
-      do: {:ok, target},
-      else: :error
-  end
-
-  defp resolve_target(_target, _participants), do: :error
-
-  defp unique_nonempty?(values), do: values != [] and length(values) == length(Enum.uniq(values))
 
   defp room_requirements(options) do
     optional = [

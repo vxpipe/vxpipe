@@ -3,7 +3,7 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngressPolicyTest do
 
   alias Vxpipe.CallEngine.{Flow, CallInvocation, FlowCompiler}
   alias Vxpipe.CallEngine.Media.{AudioFrame, NormalizedFrame}
-  alias Vxpipe.CallEngine.MediaPolicy.{Authority, Enforcer}
+  alias Vxpipe.CallEngine.MediaPolicy.{Authority, Enforcer, Snapshot}
   alias Vxpipe.CallEngine.Readiness.Collector
   alias Vxpipe.Gateway.Media.{PCMFrame, RoomAudioIngress}
   alias Vxpipe.Gateway.TestPreparedAudioPipeline, as: Pipeline
@@ -155,6 +155,37 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngressPolicyTest do
     refute_receive {:prepared_pipeline_started, _, _}
   end
 
+  test "a listener joining or leaving during preparation changes only the pending decision" do
+    context = start_context()
+    alone = MapSet.new([context.caller])
+    assert {:ok, live, :ready} = RoomAudioIngress.readiness(context.ingress)
+    assert {:ok, candidate} = Authority.preview_presence(context.authority, alone)
+    assert {:ok, %{change: :disable} = first} = prepare(%{context | candidate: candidate})
+
+    assert {:ok, _} = Authority.admit(context.authority, context.observer)
+
+    assert {:ok, with_listener} =
+             Authority.preview_presence(context.authority, MapSet.put(alone, context.observer))
+
+    refreshed = %{context | candidate: with_listener}
+    other = Keyword.put(context.options, :attempt_id, "different")
+    assert {:error, :preparation_conflict} = prepare(%{refreshed | options: other})
+    assert {:ok, %{change: :retain} = second} = prepare(refreshed)
+
+    assert {:error, :stale_preparation} =
+             RoomAudioIngress.discard_policy(context.ingress, first.token)
+
+    assert {:ok, _} = Authority.leave(context.authority, context.observer)
+    assert {:ok, last} = Authority.preview_presence(context.authority, alone)
+    assert {:ok, %{change: :disable}} = prepare(%{context | candidate: last})
+
+    assert {:error, :stale_preparation} =
+             RoomAudioIngress.discard_policy(context.ingress, second.token)
+
+    assert {:ok, ^live, :ready} = RoomAudioIngress.readiness(context.ingress)
+    refute_received {:prepared_pipeline_started, _, _}
+  end
+
   test "membership demand removes and prepares a decoder without changing its permission interval" do
     context = start_context(media_policy: %{record_audio: false})
     base = Authority.snapshot(context.authority)
@@ -182,6 +213,114 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngressPolicyTest do
     assert {:ok, _snapshot} = Authority.admit(context.authority, context.receiver)
     assert {:ok, ^resource, :ready} = RoomAudioIngress.readiness_binding(resource)
     refute_receive {:prepared_pipeline_started, _, _}
+  end
+
+  test "ordinary readmission restarts a stopped decoder even in the same input interval" do
+    context = start_context(media_policy: %{record_audio: false})
+    base = Authority.snapshot(context.authority)
+
+    assert {:ok, alone} =
+             Authority.preview_presence(context.authority, MapSet.new([context.caller]))
+
+    assert {:ok, %{change: :disable}} = prepare(%{context | candidate: alone})
+    monitor = Process.monitor(context.pipeline)
+    assert {:ok, _} = Authority.leave(context.authority, context.receiver)
+    assert_receive {:DOWN, ^monitor, :process, _, _}
+
+    Agent.update(context.clock, fn _ -> 1_020 end)
+    tasks = start_supervised!({Task.Supervisor, name: {:global, {__MODULE__, make_ref()}}})
+
+    admission =
+      Task.Supervisor.async_nolink(tasks, fn ->
+        Authority.admit(context.authority, context.receiver)
+      end)
+
+    assert_receive {:prepared_pipeline_started, replacement, replacement_id}, 500
+    assert Task.yield(admission, 0) == nil
+    assert :ok = Pipeline.ready(replacement)
+    assert {:ok, joined} = Task.await(admission)
+
+    assert Snapshot.interval(joined, :audio_input, context.caller) ==
+             Snapshot.interval(base, :audio_input, context.caller)
+
+    assert {:error, :stale_policy_interval} =
+             RoomAudioIngress.push(context.ingress, audio_frame(context, 1))
+
+    frame = %{audio_frame(context, 2) | received_at: 1_021}
+    assert :ok = RoomAudioIngress.push(context.ingress, frame)
+    assert_receive {:prepared_pipeline_push, ^replacement, ^frame}
+    send(context.ingress, {:vxpipe_audio_pipeline, context.pipeline_id, pcm_frame(context, 0)})
+    send(context.ingress, {:vxpipe_audio_pipeline, replacement_id, pcm_frame(context, 960)})
+    assert_receive {:test_room_audio, %NormalizedFrame{sequence_number: 1, timestamp: 960}}
+    refute_received {:test_room_audio, _}
+  end
+
+  @tag :capture_log
+  test "ordinary readmission fails when the required decoder cannot restart" do
+    context =
+      start_context(media_policy: %{record_audio: false}, pipeline_options: [fail_generation: 2])
+
+    assert {:ok, alone} =
+             Authority.preview_presence(context.authority, MapSet.new([context.caller]))
+
+    assert {:ok, %{change: :disable}} = prepare(%{context | candidate: alone})
+    assert {:ok, _} = Authority.leave(context.authority, context.receiver)
+
+    assert {:error, :enforcement_failed} = Authority.admit(context.authority, context.receiver)
+    assert :ok = RoomAudioIngress.push(context.ingress, audio_frame(context, 1))
+    refute_received {:prepared_pipeline_push, _, _}
+  end
+
+  test "recording permission alone cannot keep an unrouted input open at commit" do
+    context = start_context(restriction: %{audio_routes: %{}})
+    assert context.candidate.snapshot.effective.record_audio
+    assert {:ok, %{change: :disable, resources: []}} = prepare(context)
+    assert :ok = RoomAudioIngress.push(context.ingress, audio_frame(context, 1))
+    assert_receive {:prepared_pipeline_push, _, _}
+    monitor = Process.monitor(context.pipeline)
+    assert {:ok, _} = Authority.admit(context.authority, context.destination)
+    assert_receive {:DOWN, ^monitor, :process, _, _}
+    assert :ok = RoomAudioIngress.push(context.ingress, audio_frame(context, 2))
+    refute_received {:prepared_pipeline_push, _, _}
+    refute_received {:prepared_pipeline_started, _, _}
+  end
+
+  test "a WebRTC restart still requires the negotiated track on the first new packet" do
+    context = start_context(pipeline: Vxpipe.Gateway.WebRTC.AudioPipeline)
+    assert {:ok, _} = Authority.leave(context.authority, context.receiver)
+    assert {:ok, _} = Authority.admit(context.authority, context.receiver)
+    frame = %{audio_frame(context, 1) | payload: transport_packet(@track)}
+
+    assert {:error, :wrong_track} =
+             RoomAudioIngress.push(context.ingress, %{frame | track_id: "different"})
+
+    assert :ok = RoomAudioIngress.push(context.ingress, frame)
+    assert_receive {:test_room_audio, %NormalizedFrame{track_id: "track-input"}}, 2_000
+  end
+
+  test "a selected caller track keeps receiving audio after the last listener leaves" do
+    context =
+      start_context(recording: [enabled: true, targets: [{:individual_participants, ["caller"]}]])
+
+    assert {:ok, live, :ready} = RoomAudioIngress.readiness(context.ingress)
+    assert {:ok, _} = Authority.leave(context.authority, context.receiver)
+    assert {:ok, ^live, :ready} = RoomAudioIngress.readiness(context.ingress)
+    assert :ok = RoomAudioIngress.push(context.ingress, audio_frame(context, 1))
+    assert_receive {:prepared_pipeline_push, pipeline, _}
+    assert pipeline == context.pipeline
+  end
+
+  test "ordinary leave cancels a pending retain and ignores queued output from the stopped input" do
+    context = start_context(media_policy: %{record_audio: false})
+    assert {:ok, %{change: :retain, token: token}} = prepare(context)
+    monitor = Process.monitor(context.pipeline)
+    assert {:ok, _} = Authority.leave(context.authority, context.receiver)
+    assert_receive {:DOWN, ^monitor, :process, _, _}
+    assert {:error, :stale_preparation} = RoomAudioIngress.discard_policy(context.ingress, token)
+    send(context.ingress, {:vxpipe_audio_pipeline, context.pipeline_id, pcm_frame(context, 0)})
+    assert :ok = RoomAudioIngress.push(context.ingress, audio_frame(context, 1))
+    refute_received {:test_room_audio, _}
+    refute_received {:prepared_pipeline_started, _, _}
   end
 
   test "a future denial closes the decoder only when the policy commits" do
@@ -405,7 +544,11 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngressPolicyTest do
 
     authority =
       start_supervised!(
-        Supervisor.child_spec({Authority, plan: plan, incarnation_id: incarnation},
+        Supervisor.child_spec(
+          {Authority,
+           plan: plan,
+           incarnation_id: incarnation,
+           recording: Keyword.get(options, :recording, [])},
           significant: false
         )
       )
@@ -494,6 +637,15 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngressPolicyTest do
       caller: caller,
       clock: clock,
       options: [
+        connection:
+          {self(),
+           %{
+             tenant_id: plan.tenant_id,
+             room_id: plan.room_id,
+             incarnation_id: incarnation,
+             participant_id: caller,
+             connection_id: connection
+           }},
         owner: self(),
         attempt_id: connection,
         deadline_ms: System.monotonic_time(:millisecond) + 5_000

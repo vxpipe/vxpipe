@@ -7,6 +7,46 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngressTest do
   alias Vxpipe.Gateway.Media.{PCMFrame, RoomAudioIngress}
   alias Vxpipe.Gateway.WebRTC.ConnectionPeerSupervisor
 
+  test "a shutdown during startup releases the waiter without a decoder acknowledgement" do
+    ingress = start_ingress(attachment(self(), snapshot(4)))
+    assert_receive {:test_room_audio_pipeline_started, _id, _pipeline}
+    request = :gen_server.send_request(ingress, :await_ready)
+    _ = :sys.get_state(ingress)
+    assert :timeout = :gen_server.wait_response(request, 0)
+
+    idle = %{snapshot(5) | room_audio_sources: MapSet.new()}
+    assert :ok = Vxpipe.CallEngine.MediaPolicy.Enforcer.apply(ingress, idle, 500)
+    assert {:reply, :ok} = :gen_server.receive_response(request, 500)
+  end
+
+  test "an idle initial policy completes startup and cannot forward late decoder output" do
+    idle = %{snapshot(4) | room_audio_sources: MapSet.new()}
+    ingress = start_ingress(attachment(self(), idle))
+    assert_receive {:test_room_audio_pipeline_started, id, _pipeline}
+    send(ingress, {:vxpipe_audio_pipeline_ready, id})
+    assert :ok = RoomAudioIngress.await_ready(ingress)
+    assert :ok = RoomAudioIngress.push(ingress, audio_frame(1, 1_000))
+    send(ingress, {:vxpipe_audio_pipeline, id, pcm_frame(0, <<1::16, 2::16>>)})
+    assert {:ok, [_actor]} = RoomAudioIngress.readiness_resources(ingress)
+    refute_received {:test_room_audio_pipeline_push, _, _}
+    refute_received {:test_room_audio, _}
+  end
+
+  test "a missing or invalid mixer decision cannot replace the installed policy" do
+    ingress = start_ingress(attachment(self(), snapshot(4)))
+    assert_receive {:test_room_audio_pipeline_started, _id, pipeline}
+
+    for sources <- [nil, MapSet.new(["absent"])] do
+      invalid = %{snapshot(5) | room_audio_sources: sources}
+
+      assert {:error, :invalid_policy} =
+               Vxpipe.CallEngine.MediaPolicy.Enforcer.apply(ingress, invalid, 500)
+    end
+
+    assert :ok = RoomAudioIngress.push(ingress, audio_frame(1, 1_000))
+    assert_receive {:test_room_audio_pipeline_push, ^pipeline, _}
+  end
+
   test "readiness pins the initialized normalizer and only its relevant policy interval" do
     ingress = start_ingress(attachment(self(), nil), register?: false)
     assert_receive {:test_room_audio_pipeline_started, first_id, first_pipeline}
@@ -337,6 +377,7 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngressTest do
     %Snapshot{
       revision: revision,
       present_participant_ids: MapSet.new(["part-human"]),
+      room_audio_sources: MapSet.new(["part-human"]),
       effective: %Effective{
         audio_routes: :unrestricted,
         transcript_routes: :unrestricted,

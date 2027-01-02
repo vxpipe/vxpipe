@@ -80,6 +80,23 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
   def handle_call({:policy_readiness_binding, token}, _from, state),
     do: {:reply, PolicyPreparation.binding(state, token), state}
 
+  def handle_call({:confirm_input_track, token, expected, track}, _from, state) do
+    current =
+      if token, do: PolicyPreparation.binding(state, token), else: {:ok, Readiness.binding(state)}
+
+    with {:ok, binding} <- current,
+         true <- Readiness.same_binding?(expected, binding) do
+      state =
+        if binding.pipeline_id == state.pipeline_id,
+          do: %{state | prepared_track: track},
+          else: put_in(state.pending_policy.pipeline.prepared_track, track)
+
+      {:reply, :ok, state}
+    else
+      _changed -> {:reply, {:error, :unavailable}, state}
+    end
+  end
+
   def handle_call({:confirm_policy_readiness, token, binding, status}, _from, state) do
     case PolicyPreparation.confirm(state, token, binding, status) do
       {:ok, state} -> {:reply, :ok, state}
@@ -87,7 +104,7 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
     end
   end
 
-  def handle_call(:start_pipeline, _from, %{pipeline_pid: nil} = state) do
+  def handle_call(:start_pipeline, _from, %{policy: nil, pipeline_pid: nil} = state) do
     case PipelineLifecycle.launch(state) do
       {:ok, state} -> {:reply, :ok, state}
       {:error, reason} -> {:reply, {:error, reason}, state}
@@ -100,6 +117,15 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
     {:reply, :ok, state}
   end
 
+  def handle_call(:await_ready, _from, %{policy: %Snapshot{} = policy, pipeline_pid: nil} = state) do
+    result =
+      if Snapshot.room_audio_required?(policy, state.identity.participant_id),
+        do: {:error, :pipeline_unavailable},
+        else: :ok
+
+    {:reply, result, state}
+  end
+
   def handle_call(:await_ready, from, state) do
     {:noreply, %{state | ready_waiters: [from | state.ready_waiters]}}
   end
@@ -110,7 +136,7 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
 
   def handle_call({:push, frame}, _from, state) do
     cond do
-      not PolicyPreparation.required?(state.policy, state.identity.participant_id) ->
+      not Snapshot.room_audio_required?(state.policy, state.identity.participant_id) ->
         {:reply, :ok, state}
 
       FrameProjection.stale_transport_frame?(frame, state) ->
@@ -124,7 +150,11 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
     end
   end
 
-  def handle_call({:vxpipe_apply_media_policy, %Snapshot{} = snapshot}, from, state) do
+  def handle_call(
+        {:vxpipe_apply_media_policy, %Snapshot{room_audio_sources: %MapSet{}} = snapshot},
+        from,
+        state
+      ) do
     case Snapshot.prepare(snapshot, state.policy) do
       {:ok, snapshot} ->
         case PolicyPreparation.install(state, snapshot) do
@@ -167,7 +197,8 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
   def handle_info(
         {:vxpipe_audio_pipeline, pipeline_id, %PCMFrame{} = pcm_frame},
         %{pipeline_id: pipeline_id, policy: %Snapshot{} = policy} = state
-      ) do
+      )
+      when not is_nil(pipeline_id) do
     sequence_number = state.next_sequence_number
     revision = Snapshot.interval(policy, :audio_input, state.identity.participant_id)
     frame = FrameProjection.normalized(pcm_frame, sequence_number, revision)
@@ -201,8 +232,7 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
         {:vxpipe_audio_pipeline_ready, pipeline_id},
         %{pipeline_id: pipeline_id} = state
       ) do
-    Enum.each(state.ready_waiters, &GenServer.reply(&1, :ok))
-    {:noreply, %{state | pipeline_ready?: true, ready_waiters: []}}
+    {:noreply, PipelineLifecycle.release_waiters(%{state | pipeline_ready?: true})}
   end
 
   def handle_info({:vxpipe_audio_pipeline_ready, _pipeline_id}, state), do: {:noreply, state}
@@ -217,21 +247,18 @@ defmodule Vxpipe.Gateway.Media.RoomAudioIngress do
 
   def handle_info(_message, state), do: {:noreply, state}
 
-  defp apply_policy(snapshot, _from, %{policy: nil} = state),
-    do: {:reply, :ok, %{state | policy: snapshot}}
-
   defp apply_policy(snapshot, from, state) do
-    participant = state.identity.participant_id
+    case PipelineLifecycle.change(state, snapshot) do
+      :disable ->
+        case PipelineLifecycle.disable(state, snapshot) do
+          {:ok, state} -> {:reply, :ok, state}
+          {:error, reason} -> {:reply, {:error, reason}, state}
+        end
 
-    cond do
-      is_nil(state.pipeline_pid) and not PolicyPreparation.required?(snapshot, participant) ->
+      :retain ->
         {:reply, :ok, %{state | policy: snapshot}}
 
-      Snapshot.interval(snapshot, :audio_input, participant) ==
-          Snapshot.interval(state.policy, :audio_input, participant) ->
-        {:reply, :ok, %{state | policy: snapshot}}
-
-      true ->
+      :replace ->
         replace_pipeline(snapshot, from, state)
     end
   end

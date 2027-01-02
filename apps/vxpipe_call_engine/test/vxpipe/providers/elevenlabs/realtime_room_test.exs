@@ -415,14 +415,11 @@ defmodule Vxpipe.Providers.ElevenLabs.RealtimeRoomTest do
           _ = STSCapability.apply_policy(capability, state.policy)
 
         :snapshot ->
-          snapshot = %{
-            state.input_policy
-            | revision: state.input_policy.revision + 1,
-              present_participant_ids:
-                MapSet.delete(state.input_policy.present_participant_ids, context.agent)
-          }
+          policy = :sys.get_state(context.authority).media_policy_authority
+          present = MapSet.delete(state.input_policy.present_participant_ids, context.agent)
+          assert {:ok, candidate} = MediaPolicyAuthority.preview_presence(policy, present)
 
-          _ = Enforcer.apply(capability, snapshot, 1_000)
+          _ = Enforcer.apply(capability, candidate.snapshot, 1_000)
       end
 
       turn = first.correlation_id
