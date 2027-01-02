@@ -25,6 +25,39 @@ defmodule Vxpipe.CallEngine.Archive.SubscriberTest do
     end
   end
 
+  test "only an acknowledged write advances the private stream context" do
+    handoff = open_archive(writer: {__MODULE__, self()})
+    assert :ok = Handoff.source_started(handoff, self())
+    assert :ok = Handoff.offer(handoff, :first)
+    assert :ok = Handoff.offer(handoff, :second)
+
+    assert_receive {:attempt, first, :first, nil}, 1_000
+    Process.exit(first, :kill)
+    assert_receive {:attempt, retry, :first, nil}, 1_000
+    binding = make_ref()
+    send(retry, {:result, {:ok, binding}})
+
+    assert_receive {:attempt, second, :second, ^binding}, 1_000
+    assert {:ok, options} = Subscriber.delivery_options(handoff.subscriber)
+    assert options[:writer] == {__MODULE__, self()}
+    send(second, {:result, {:retry, :temporary}})
+    assert_receive {:attempt, last, :second, ^binding}, 1_000
+
+    monitor = Process.monitor(handoff.subscriber)
+    send(last, {:result, :ok})
+    assert :ok = Handoff.source_stopped(handoff, :finished)
+    assert_receive {:DOWN, ^monitor, :process, _, :normal}, 1_000
+    assert %{pending: 0, discarded: 0, retries: 2} = Handoff.stats(handoff)
+  end
+
+  def write_stream(owner, record, context) do
+    send(owner, {:attempt, self(), record, context})
+
+    receive do
+      {:result, result} -> result
+    end
+  end
+
   test "readiness requires a bound open producer but does not wait for archival storage" do
     subscriber =
       start_supervised!(

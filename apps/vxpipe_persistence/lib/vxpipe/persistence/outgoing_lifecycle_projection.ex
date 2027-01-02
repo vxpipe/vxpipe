@@ -3,8 +3,10 @@ defmodule Vxpipe.Persistence.OutgoingLifecycleProjection do
   alias Vxpipe.Calls.OutgoingCallFact
   alias Vxpipe.Persistence.ResolvedPlanCodec
 
+  def required?(kind), do: OutgoingCallFact.kind?(kind) or kind == :archive_stream_closed
+
   def apply(repo, call, fact) do
-    if OutgoingCallFact.kind?(fact.kind) or fact.kind == :archive_stream_closed do
+    if required?(fact.kind) do
       case ResolvedPlanCodec.decode(call.resolved_plan) do
         {:ok, %{direction: :outgoing}} ->
           project(repo, call, fact)

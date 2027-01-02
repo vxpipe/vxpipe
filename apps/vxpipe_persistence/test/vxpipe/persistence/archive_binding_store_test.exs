@@ -138,6 +138,64 @@ defmodule Vxpipe.Persistence.ArchiveBindingStoreTest do
     end
   end
 
+  for first <- [:fact, :snapshot] do
+    test "a committed #{first} binds only its own stream across retries", %{call: call} do
+      first = record(unquote(first), call, "original")
+      assert {:ok, ^first, _lost} = ArchiveStore.append_archive_record(Repo, first, nil)
+      assert {:ok, ^first, binding} = ArchiveStore.append_archive_record(Repo, first, nil)
+      fact = %{record(:fact, call, "original") | id: "next", sequence: 2}
+
+      for {field, value, reason} <- [
+            {:tenant_key, "other-tenant", :call_not_found},
+            {:call_id, Ecto.UUID.generate(), :call_not_found},
+            {:room_id, Ecto.UUID.generate(), :call_room_mismatch},
+            {:incarnation_id, "stale", :call_incarnation_mismatch}
+          ] do
+        assert {:error, ^reason} =
+                 ArchiveStore.append_archive_record(Repo, Map.put(fact, field, value), binding)
+      end
+
+      assert {:ok, ^fact, ^binding} = ArchiveStore.append_archive_record(Repo, fact, binding)
+      assert {:ok, ^fact, ^binding} = ArchiveStore.append_archive_record(Repo, fact, binding)
+
+      assert {:error, :call_fact_conflict} =
+               ArchiveStore.append_archive_record(
+                 Repo,
+                 %{fact | payload: %{"changed" => true}},
+                 binding
+               )
+
+      assert {:error, :call_fact_sequence_conflict} =
+               ArchiveStore.append_archive_record(Repo, %{fact | id: "other"}, binding)
+    end
+  end
+
+  test "bound facts can drain after failed admission but lifecycle changes still check state",
+       context do
+    first = record(:fact, context.call, "original")
+    assert {:ok, ^first, binding} = ArchiveStore.append_archive_record(Repo, first, nil)
+
+    assert {:ok, failed} =
+             Calls.mark_call_failed(context.claim, :room_start_failed, context.options)
+
+    assert failed.state == :failed
+
+    queued = %{first | id: "queued", sequence: 2, kind: :participant_left}
+    assert {:ok, ^queued, ^binding} = ArchiveStore.append_archive_record(Repo, queued, binding)
+
+    for kind <- [:outgoing_dial_submitted, :archive_stream_closed] do
+      lifecycle = %{first | kind: kind, id: "lifecycle", sequence: 3}
+
+      assert {:error, :call_not_started} =
+               ArchiveStore.append_archive_record(Repo, lifecycle, binding)
+    end
+
+    assert {:ok, [^first, ^queued]} =
+             ArchiveStore.fetch_call_facts(Repo, first.tenant_key, first.call_id)
+
+    assert Repo.get_by!(Call, public_id: first.call_id).state == :failed
+  end
+
   test "a rejected first archive insert rolls back the binding", %{call: call} do
     invalid = %{record(:fact, call, "invalid") | sequence: 0}
     assert {:error, :call_fact_insert_failed} = store(invalid)

@@ -22,6 +22,28 @@ defmodule Vxpipe.Calls.Archives do
 
   def store_call_fact(_fact, _options), do: {:error, :invalid_call_fact}
 
+  @doc false
+  def append_archive_record(record, stream, options)
+      when is_struct(record, CallFact) or is_struct(record, VariableSnapshot) do
+    with {:ok, repository} <- Repositories.fetch(options, :archive_repository),
+         {:ok, stored, next} <- append(repository, record, stream) do
+      maybe_request_publication(stored, options)
+      {:ok, stored, next}
+    end
+  end
+
+  defp append({module, _} = repository, record, stream) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :append_archive_record, 3) do
+      Repositories.call(repository, :append_archive_record, [record, stream])
+    else
+      operation =
+        if is_struct(record, CallFact), do: :store_call_fact, else: :store_variable_snapshot
+
+      with {:ok, stored} <- Repositories.call(repository, operation, [record]),
+           do: {:ok, stored, nil}
+    end
+  end
+
   @spec store_variable_snapshot(VariableSnapshot.t(), keyword()) ::
           {:ok, VariableSnapshot.t()} | {:error, term()}
   def store_variable_snapshot(%VariableSnapshot{} = snapshot, options) when is_list(options) do

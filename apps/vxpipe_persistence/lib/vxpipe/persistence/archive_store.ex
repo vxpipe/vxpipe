@@ -6,7 +6,15 @@ defmodule Vxpipe.Persistence.ArchiveStore do
   import Ecto.Query
 
   alias Vxpipe.Calls.{CallFact, VariableSnapshot, VariableSnapshotHistory}
-  alias Vxpipe.Persistence.{ArchiveRecordCodec, CallEndProjection, CallIncarnationBinding}
+
+  alias Vxpipe.Persistence.{
+    ArchiveBinding,
+    ArchiveRecordCodec,
+    CallEndProjection,
+    CallIncarnationBinding,
+    OutgoingLifecycleProjection
+  }
+
   alias Vxpipe.Persistence.Schema.{Call, Tenant}
   alias Vxpipe.Persistence.Schema.CallFact, as: StoredFact
   alias Vxpipe.Persistence.Schema.VariableSnapshot, as: StoredSnapshot
@@ -23,22 +31,64 @@ defmodule Vxpipe.Persistence.ArchiveStore do
 
   @impl true
   def store_call_fact(repo, %CallFact{} = fact) do
-    repo.transaction(fn ->
-      with %Call{} = call <- fetch_call(repo, fact, lock: "FOR UPDATE"),
-           :ok <- archive_available(call, fact),
-           :ok <- matching_room(call, fact),
-           {:ok, call} <- CallIncarnationBinding.bind(repo, call, fact.incarnation_id),
-           {:ok, stored} <- insert_or_deduplicate_fact(repo, call, fact),
-           {:ok, call} <- Vxpipe.Persistence.OutgoingLifecycleProjection.apply(repo, call, fact),
-           {:ok, _call} <- CallEndProjection.apply(repo, call, fact),
-           {:ok, archived} <- to_call_fact(stored, fact.tenant_key, call.public_id) do
-        archived
+    with {:ok, archived, _binding} <- append_archive_record(repo, fact, nil), do: {:ok, archived}
+  end
+
+  @impl true
+  def append_archive_record(repo, record, nil), do: store_locked(repo, record)
+
+  def append_archive_record(repo, record, %ArchiveBinding{} = binding) do
+    with :ok <- ArchiveBinding.check(binding, repo, record) do
+      if is_struct(record, CallFact) and not OutgoingLifecycleProjection.required?(record.kind) do
+        with {:ok, archived} <- insert_fact(repo, binding.row_id, record),
+             do: {:ok, archived, binding}
       else
-        nil -> repo.rollback(:call_not_found)
-        {:error, %Ecto.Changeset{}} -> repo.rollback(:call_fact_insert_failed)
-        {:error, reason} -> repo.rollback(reason)
+        store_locked(repo, record)
       end
-    end)
+    end
+  end
+
+  # Only return a binding to the subscriber once the first record has committed.
+  defp store_locked(repo, record) do
+    result =
+      repo.transaction(fn ->
+        with %Call{} = call <- lock_call(repo, record),
+             :ok <- archive_available(call, record),
+             :ok <- matching_room(call, record),
+             {:ok, call} <- CallIncarnationBinding.bind(repo, call, record.incarnation_id),
+             {:ok, archived} <- store_record(repo, call, record) do
+          {archived, ArchiveBinding.new(repo, call, record.tenant_key)}
+        else
+          nil ->
+            repo.rollback(:call_not_found)
+
+          {:error, %Ecto.Changeset{}} when is_struct(record, VariableSnapshot) ->
+            repo.rollback(:variable_snapshot_insert_failed)
+
+          {:error, %Ecto.Changeset{}} ->
+            repo.rollback(:call_fact_insert_failed)
+
+          {:error, reason} ->
+            repo.rollback(reason)
+        end
+      end)
+
+    with {:ok, {archived, binding}} <- result, do: {:ok, archived, binding}
+  end
+
+  defp store_record(repo, call, %CallFact{} = fact) do
+    with {:ok, archived} <- insert_fact(repo, call.id, fact),
+         {:ok, call} <- OutgoingLifecycleProjection.apply(repo, call, fact),
+         {:ok, _call} <- CallEndProjection.apply(repo, call, fact) do
+      {:ok, archived}
+    end
+  end
+
+  defp store_record(repo, call, %VariableSnapshot{} = snapshot) do
+    with {:ok, stored} <- insert_or_deduplicate(repo, call, snapshot),
+         {:ok, _call} <- advance_latest(repo, call, stored) do
+      to_variable_snapshot(stored, snapshot.tenant_key, call.public_id)
+    end
   end
 
   @impl true
@@ -65,21 +115,8 @@ defmodule Vxpipe.Persistence.ArchiveStore do
 
   @impl true
   def store_variable_snapshot(repo, %VariableSnapshot{} = snapshot) do
-    repo.transaction(fn ->
-      with %Call{} = call <- fetch_call(repo, snapshot, lock: "FOR UPDATE"),
-           :ok <- archive_available(call, snapshot),
-           :ok <- matching_room(call, snapshot),
-           {:ok, call} <- CallIncarnationBinding.bind(repo, call, snapshot.incarnation_id),
-           {:ok, stored} <- insert_or_deduplicate(repo, call, snapshot),
-           {:ok, _call} <- advance_latest(repo, call, stored),
-           {:ok, archived} <- to_variable_snapshot(stored, snapshot.tenant_key, call.public_id) do
-        archived
-      else
-        nil -> repo.rollback(:call_not_found)
-        {:error, %Ecto.Changeset{}} -> repo.rollback(:variable_snapshot_insert_failed)
-        {:error, reason} -> repo.rollback(reason)
-      end
-    end)
+    with {:ok, archived, _binding} <- append_archive_record(repo, snapshot, nil),
+         do: {:ok, archived}
   end
 
   @impl true
@@ -116,16 +153,15 @@ defmodule Vxpipe.Persistence.ArchiveStore do
     end
   end
 
-  defp fetch_call(repo, snapshot, options) do
-    query =
+  defp lock_call(repo, record) do
+    repo.one(
       from(call in Call,
         join: tenant in Tenant,
         on: tenant.id == call.tenant_id,
-        where: tenant.key == ^snapshot.tenant_key and call.public_id == ^snapshot.call_id,
-        select: call
+        where: tenant.key == ^record.tenant_key and call.public_id == ^record.call_id,
+        lock: "FOR UPDATE OF c0"
       )
-
-    repo.one(with_lock(query, options))
+    )
   end
 
   defp fact_query(call_id) do
@@ -133,13 +169,6 @@ defmodule Vxpipe.Persistence.ArchiveStore do
       where: fact.call_id == ^call_id,
       order_by: [asc: fact.sequence, asc: fact.occurred_at, asc: fact.id]
     )
-  end
-
-  defp with_lock(query, options) do
-    case Keyword.get(options, :lock) do
-      nil -> query
-      "FOR UPDATE" -> lock(query, "FOR UPDATE OF c0")
-    end
   end
 
   defp archive_available(
@@ -169,45 +198,50 @@ defmodule Vxpipe.Persistence.ArchiveStore do
   defp matching_room(%Call{room_id: room_id}, %{room_id: room_id}), do: :ok
   defp matching_room(%Call{}, _record), do: {:error, :call_room_mismatch}
 
-  defp insert_or_deduplicate_fact(repo, call, fact) do
-    case repo.one(
-           from(stored in StoredFact,
-             where: stored.call_id == ^call.id and stored.public_id == ^fact.id
-           )
-         ) do
-      nil -> insert_fact(repo, call, fact)
-      stored -> deduplicate_fact(stored, fact, fact.tenant_key, call.public_id)
+  defp insert_fact(repo, call_id, fact) do
+    changeset = fact_changeset(call_id, fact)
+
+    # Validate the stored representation before a single-statement append commits.
+    with {:ok, stored} <- Ecto.Changeset.apply_action(changeset, :insert),
+         {:ok, archived} <- to_call_fact(stored, fact.tenant_key, fact.call_id) do
+      # Only a skipped insert has no generated ID. A reused sequence under
+      # another event ID still fails its own unique constraint.
+      case repo.insert(changeset, on_conflict: :nothing, conflict_target: [:call_id, :public_id]) do
+        {:ok, %StoredFact{id: nil}} ->
+          deduplicate_fact(repo, call_id, fact)
+
+        {:ok, _stored} ->
+          {:ok, archived}
+
+        {:error, changeset} ->
+          if sequence_conflict?(changeset),
+            do: {:error, :call_fact_sequence_conflict},
+            else: {:error, :call_fact_insert_failed}
+      end
+    else
+      {:error, %Ecto.Changeset{}} -> {:error, :call_fact_insert_failed}
+      {:error, reason} -> {:error, reason}
     end
   end
 
-  defp insert_fact(repo, call, fact) do
-    case repo.insert(fact_changeset(call, fact)) do
-      {:ok, stored} ->
-        {:ok, stored}
+  defp deduplicate_fact(repo, call_id, fact) do
+    stored = repo.get_by!(StoredFact, call_id: call_id, public_id: fact.id)
 
-      {:error, changeset} ->
-        if sequence_conflict?(changeset),
-          do: {:error, :call_fact_sequence_conflict},
-          else: {:error, changeset}
-    end
-  end
-
-  defp deduplicate_fact(stored, fact, tenant_key, call_id) do
-    with {:ok, archived} <- to_call_fact(stored, tenant_key, call_id) do
+    with {:ok, archived} <- to_call_fact(stored, fact.tenant_key, fact.call_id) do
       # PostgreSQL returns six fractional digits even when the producer used milliseconds.
       if DateTime.compare(archived.occurred_at, fact.occurred_at) == :eq and
            %{archived | occurred_at: fact.occurred_at} === fact do
-        {:ok, stored}
+        {:ok, archived}
       else
         {:error, :call_fact_conflict}
       end
     end
   end
 
-  defp fact_changeset(call, fact) do
+  defp fact_changeset(call_id, fact) do
     StoredFact.changeset(%StoredFact{}, %{
       public_id: fact.id,
-      call_id: call.id,
+      call_id: call_id,
       kind: Atom.to_string(fact.kind),
       sequence: fact.sequence,
       room_id: fact.room_id,

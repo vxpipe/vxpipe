@@ -1041,6 +1041,134 @@ defmodule Vxpipe.Persistence.CallStoreTest do
     assert {:error, :call_not_found} = Calls.inspect_call(other_tenant, call.id, context.options)
   end
 
+  test "queued events survive API hangup and a conflicting close still rolls back", context do
+    {call, incarnation} = running_call(context)
+    opening = engine_fact(call, incarnation, 1, "opening", :room_opened, %{})
+    queued = engine_fact(call, incarnation, 2, "progress", :agent_output_delivery_progressed, %{})
+
+    close =
+      engine_fact(call, incarnation, 3, "close", :archive_stream_closed, %{
+        "source_reason" => ["shutdown", "api_hangup"]
+      })
+
+    assert {:ok, stream} = EctoStorage.write_stream(context.options, opening, nil)
+
+    assert {:ok, intent} =
+             Calls.request_call_hangup(
+               context.principal,
+               call.tenant_key,
+               call.id,
+               Keyword.put(context.options, :now, queued.occurred_at)
+             )
+
+    assert intent.state == :running
+    assert {:ok, ^stream} = EctoStorage.write_stream(context.options, queued, stream)
+    assert {:ok, ^stream} = EctoStorage.write_stream(context.options, close, stream)
+
+    other = %{
+      close
+      | id: "other-close",
+        sequence: 4,
+        occurred_at: DateTime.add(close.occurred_at, 1)
+    }
+
+    assert {:discard, :call_end_conflict} =
+             EctoStorage.write_stream(context.options, other, stream)
+
+    assert {:ok, ended} = Calls.fetch_call(call.tenant_key, call.id, context.options)
+    assert ended.state == :ended
+    assert ended.terminal_reason == :api_hangup
+    assert ended.ended_at == close.occurred_at
+    assert ended.hangup_requested_at == intent.hangup_requested_at
+    assert {:ok, facts} = Calls.fetch_call_facts(context.principal, call.id, context.options)
+    assert Enum.map(facts, & &1.id) == ["opening", "progress", "close"]
+  end
+
+  test "a subscriber reads the call only to bind and close a stream of ordinary facts", context do
+    {call, incarnation} = running_call(context)
+    assert call.state == :running
+    assert {:ok, []} = ArchiveStore.fetch_call_facts(Repo, call.tenant_key, call.id)
+
+    assert {:ok, handoff} =
+             ArchiveSupervisor.open(
+               writer: {EctoStorage, context.options},
+               maximum_pending_facts: 8,
+               retry_delay_ms: 5,
+               drain_timeout_ms: 5_000,
+               now: fn -> DateTime.add(@now, 10) end
+             )
+
+    monitor = Process.monitor(handoff.subscriber)
+    assert :ok = Handoff.source_started(handoff, self())
+
+    facts =
+      for sequence <- 1..4 do
+        engine_fact(call, incarnation, sequence, "event-#{sequence}", :accepted_input, %{
+          "content" => "Message #{sequence}",
+          "modality" => "text"
+        })
+      end
+
+    ref = make_ref()
+    event = [:vxpipe, :persistence, :repo, :query]
+
+    :ok =
+      :telemetry.attach(
+        ref,
+        event,
+        &__MODULE__.observe_archive_query/4,
+        {self(), ref, handoff.subscriber}
+      )
+
+    try do
+      for fact <- facts, do: assert(:ok = Handoff.offer(handoff, fact))
+      assert :ok = Handoff.source_stopped(handoff, :finished)
+      assert_receive {:DOWN, ^monitor, :process, _, :normal}, 5_000
+    after
+      :telemetry.detach(ref)
+    end
+
+    assert %{pending: 0, discarded: 0, retries: 0} = Handoff.stats(handoff)
+    assert {:ok, history} = Calls.fetch_call_history(context.principal, call.id, context.options)
+    assert history.archive_status.complete?
+    {saved, [close]} = Enum.split(history.facts, 4)
+    assert close.kind == :archive_stream_closed
+
+    assert Enum.map(saved, &{&1.id, &1.sequence, &1.payload}) ==
+             Enum.map(facts, &{&1.id, &1.sequence, &1.payload})
+
+    assert {:ok, ended} = Calls.fetch_call(call.tenant_key, call.id, context.options)
+    assert ended.state == :ended
+    assert ended.ended_at == DateTime.add(@now, 10)
+
+    assert archive_queries(ref, %{}) == %{
+             {"calls", :select} => 2,
+             {"call_facts", :select} => 1,
+             {"call_facts", :insert} => 5
+           }
+  end
+
+  def observe_archive_query(
+        _event,
+        _measurements,
+        %{source: source, result: {:ok, %{command: command}}},
+        {owner, ref, subscriber}
+      )
+      when source in ["calls", "call_facts"] and command in [:select, :insert] do
+    if subscriber in Process.get(:"$callers", []), do: send(owner, {ref, source, command})
+  end
+
+  def observe_archive_query(_event, _measurements, _metadata, _context), do: :ok
+
+  defp archive_queries(ref, counts) do
+    receive do
+      {^ref, source, command} ->
+        archive_queries(ref, Map.update(counts, {source, command}, 1, &(&1 + 1)))
+    after
+      0 -> counts
+    end
+  end
+
   test "the bounded subscriber projects retained facts and snapshots before archive closure",
        context do
     {call, incarnation_id} = running_call(context)
