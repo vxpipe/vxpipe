@@ -41,14 +41,6 @@ defmodule Vxpipe.Persistence.EctoStorage do
   ]
 
   @impl true
-  def write(options, %Vxpipe.CallEngine.AudioQuality{} = record) when is_list(options) do
-    case Calls.archive_audio_quality(record, options) do
-      :ok -> :ok
-      {:error, reason} when reason in @terminal_errors -> {:discard, reason}
-      {:error, reason} -> {:retry, reason}
-    end
-  end
-
   def write(options, record) when is_list(options) do
     with {:ok, _stream} <- write_stream(options, record, nil), do: :ok
   end
@@ -56,8 +48,13 @@ defmodule Vxpipe.Persistence.EctoStorage do
   def write(_options, _unsupported), do: {:discard, :unsupported_archive_fact}
 
   @impl true
-  def write_stream(options, %Vxpipe.CallEngine.AudioQuality{} = record, _stream),
-    do: write(options, record)
+  def write_stream(options, %Vxpipe.CallEngine.AudioQuality{} = record, stream) do
+    case Calls.append_audio_quality(record, stream, options) do
+      {:ok, _binding} = success -> success
+      {:error, reason} when reason in @terminal_errors -> {:discard, reason}
+      {:error, reason} -> {:retry, reason}
+    end
+  end
 
   def write_stream(options, record, stream) do
     with {:ok, projected} <- EngineArchiveProjection.project(record),

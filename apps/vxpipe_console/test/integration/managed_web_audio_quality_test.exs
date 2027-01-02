@@ -42,6 +42,11 @@ defmodule Vxpipe.Console.Integration.ManagedWebAudioQualityTest do
     live = await_inbound(read, false, 3)
     assert %{participant_id: ^caller, expected: 3, missing: 0, partial: false} = live
 
+    assert {:ok, %{streams: streams}} =
+             Calls.fetch_audio_quality(reader, String.upcase(id), options)
+
+    assert Enum.any?(streams, &(&1.stream_epoch == live.stream_epoch))
+
     # Skip packet 103 on the wire while keeping archive delivery continuous.
     send_opus(peer, track.id, 104)
     impaired = await_inbound(read, false, 4)
@@ -54,7 +59,9 @@ defmodule Vxpipe.Console.Integration.ManagedWebAudioQualityTest do
     archived = await_inbound(read, true, 4)
     assert archived.stream_epoch == live.stream_epoch
     assert archived.leg_id == live.leg_id
-    assert archived.sequence > impaired.sequence
+    assert live.sequence == 1
+    assert impaired.sequence == 1
+    assert archived.sequence == 1
 
     assert %{expected: 5, missing: 1, partial: false, codec: "opus", clock_rate: 48_000} =
              archived

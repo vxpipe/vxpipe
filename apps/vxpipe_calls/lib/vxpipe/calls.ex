@@ -474,6 +474,10 @@ defmodule Vxpipe.Calls do
   def archive_audio_quality(record, options \\ []),
     do: AudioQualityReports.store(record, options)
 
+  @doc false
+  def append_audio_quality(record, stream, options),
+    do: AudioQualityReports.append(record, stream, options)
+
   def fetch_audio_quality(authority, call_id, options \\ []),
     do: AudioQualityReports.fetch(authority, call_id, options)
 

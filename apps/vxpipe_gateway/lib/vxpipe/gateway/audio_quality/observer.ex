@@ -14,7 +14,7 @@ defmodule Vxpipe.Gateway.AudioQuality.Observer do
   @supervisor Vxpipe.Gateway.AudioQuality.Supervisor
   @limit 128
   @max_restarts 16
-  @interval 1000
+  @interval AudioQuality.checkpoint_interval_ms()
 
   def start(identity, leg, profile, mode, options \\ [])
 
@@ -121,6 +121,7 @@ defmodule Vxpipe.Gateway.AudioQuality.Observer do
            next: next,
            timer: timer,
            port: port,
+           discovery: discover(port),
            publish: Keyword.get(options, :publish, &AudioQuality.publish/2),
            sender: Keyword.get(options, :sender),
            streams: Map.new(kinds, &{&1, Stream.new(&1, state.identity.clock_rate)}),
@@ -132,6 +133,18 @@ defmodule Vxpipe.Gateway.AudioQuality.Observer do
       {:error, _} ->
         {:stop, :normal, state}
     end
+  end
+
+  # A preview uses the next checkpoint number without consuming it. Polling
+  # must never create a gap in the sequence seen by the durable writer.
+  @impl true
+  def handle_call(:audio_quality_snapshot, _from, state) do
+    samples =
+      for {_, stream} <- state.streams,
+          visible?(state, stream),
+          do: snapshot(state, stream, false)
+
+    {:reply, samples, state}
   end
 
   @impl true
@@ -158,6 +171,24 @@ defmodule Vxpipe.Gateway.AudioQuality.Observer do
   def handle_info({:DOWN, ref, :process, _, reason}, %{monitor: ref} = state) do
     partial = state.partial or reason not in [:shutdown, :normal]
     {:stop, :normal, publish(%{state | partial: partial}, true)}
+  end
+
+  def handle_info({:DOWN, ref, :process, _, _}, %{discovery: ref} = state) do
+    Process.send_after(self(), :discover, :rand.uniform(200))
+    {:noreply, %{state | discovery: nil}}
+  end
+
+  def handle_info(:discover, state), do: {:noreply, %{state | discovery: discover(state.port)}}
+
+  defp discover(port) do
+    case AudioQuality.Live.watch(port) do
+      :retry ->
+        Process.send_after(self(), :discover, 500 + :rand.uniform(1_000))
+        nil
+
+      monitor ->
+        monitor
+    end
   end
 
   defp split(state, dropped) do
@@ -210,17 +241,23 @@ defmodule Vxpipe.Gateway.AudioQuality.Observer do
     end)
   end
 
-  defp emit(
-         %{identity: %{transport: transport}} = state,
-         %{kind: :playout, first: nil} = stream,
-         _
-       )
-       when transport != :websocket, do: {stream, state}
-
   defp emit(state, stream, final) do
-    partial = state.partial or :atomics.get(state.counters, 2) > 0
-    sample = Stream.snapshot(stream, state.identity, state.clock.(), final, partial)
-    result = state.publish.(state.port, sample)
-    {%{stream | sequence: sample.sequence}, %{state | partial: partial or result != :ok}}
+    if visible?(state, stream) do
+      sample = snapshot(state, stream, final)
+      result = state.publish.(state.port, sample)
+      {%{stream | sequence: sample.sequence}, %{state | partial: sample.partial or result != :ok}}
+    else
+      {stream, state}
+    end
+  end
+
+  defp visible?(state, %{kind: :playout, first: nil}), do: state.identity.transport == :websocket
+  defp visible?(_state, _stream), do: true
+
+  defp snapshot(state, stream, final) do
+    partial =
+      state.partial or :atomics.get(state.counters, 2) > 0 or AudioQuality.incomplete?(state.port)
+
+    Stream.snapshot(stream, state.identity, state.clock.(), final, partial)
   end
 end

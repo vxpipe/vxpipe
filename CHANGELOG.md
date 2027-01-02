@@ -4,6 +4,10 @@
 
 ### Changed
 
+- Live Audio Quality reports read current measurements from memory. VxPipe
+  saves a recovery copy every 30 seconds and sends final results when the
+  stream changes or the call ends, reducing PostgreSQL traffic.
+  [#155](https://github.com/vxpipe/vxpipe/pull/155)
 - VxPipe reads seven call fields instead of all 41 when saving or reporting
   usage. A retry no longer loads the entire flow plan again.
   [#151](https://github.com/vxpipe/vxpipe/pull/151)

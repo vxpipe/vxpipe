@@ -63,6 +63,15 @@ to the other end. The tab appears when the call has measurements. Use
 streams. Local observations and reports from the remote receiver have
 separate coverage intervals.
 
+During a call, VxPipe reads current measurements from memory when you open
+or refresh the report. It saves a recovery copy every 30 seconds and sends
+the final measurements as soon as the stream changes or the call ends.
+
+If a live stream is unreachable, the report shows its last saved measurements.
+After a crash, measurements since the last successful save can be lost. A
+short call may have no report if it ends before the first save and its final
+measurements never reach the database.
+
 - **Missing packets** counts gaps in the observed sequence. Late packets can
   reduce that count. Compare the loss percentage over similar coverage periods.
 - **Latest jitter** and **Peak jitter** describe variation in packet arrival

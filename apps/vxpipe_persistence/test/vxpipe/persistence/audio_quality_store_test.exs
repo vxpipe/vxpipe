@@ -10,6 +10,16 @@ defmodule Vxpipe.Persistence.AudioQualityStoreTest do
 
   def one(_query), do: raise(DBConnection.ConnectionError, message: "unavailable")
 
+  test "the first and final quality writes accept the same UUID spelling", c do
+    record = %{c.record | call_id: String.upcase(c.record.call_id)}
+    assert {:ok, binding} = EctoStorage.write_stream(c.options, record, nil)
+    final = %{record | snapshot: %{record.snapshot | final: true, sequence: 2}}
+    assert {:ok, ^binding} = EctoStorage.write_stream(c.options, final, binding)
+
+    assert {:ok, %{streams: [%{sequence: 2, final: true}]}} =
+             Calls.fetch_audio_quality(c.principal, c.call.id, c.options)
+  end
+
   test "a database failure is isolated to the optional quality result" do
     assert {:error, :repository_unavailable} =
              Vxpipe.Persistence.AudioQualityStore.fetch(
@@ -120,6 +130,53 @@ defmodule Vxpipe.Persistence.AudioQualityStoreTest do
     assert {:ok, %{streams: [%{final: true, expected: 50}]}} =
              Calls.fetch_audio_quality(c.principal, c.call.id, c.options)
   end
+
+  test "a quality queue verifies its owner once and rejects other calls and rooms", c do
+    ref = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        ref,
+        [:vxpipe, :persistence, :repo, :query],
+        &__MODULE__.observe_lookup/4,
+        {self(), ref}
+      )
+
+    try do
+      assert {:ok, binding} = EctoStorage.write_stream(c.options, c.record, nil)
+      assert_received ^ref
+
+      final = %{c.record | snapshot: %{c.record.snapshot | final: true, sequence: 2}}
+      assert {:ok, ^binding} = EctoStorage.write_stream(c.options, final, binding)
+      assert {:ok, ^binding} = EctoStorage.write_stream(c.options, c.record, binding)
+
+      for {field, reason} <- [
+            tenant_id: :call_not_found,
+            call_id: :call_not_found,
+            room_id: :call_room_mismatch,
+            incarnation_id: :call_incarnation_mismatch
+          ] do
+        assert {:discard, ^reason} =
+                 EctoStorage.write_stream(
+                   c.options,
+                   Map.replace!(c.record, field, "other"),
+                   binding
+                 )
+      end
+
+      refute_received ^ref
+    after
+      :telemetry.detach(ref)
+    end
+
+    assert {:ok, %{streams: [%{sequence: 2, partial: false, final: true}]}} =
+             Calls.fetch_audio_quality(c.principal, c.call.id, c.options)
+  end
+
+  def observe_lookup(_, _, %{source: "calls", result: {:ok, %{command: :select}}}, {owner, ref})
+      when owner == self(), do: send(owner, ref)
+
+  def observe_lookup(_, _, _, _), do: :ok
 
   test "retries and stale updates cannot replace a final snapshot or hide a gap", c do
     record = c.record

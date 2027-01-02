@@ -23,8 +23,17 @@ defmodule Vxpipe.Calls.ArchiveRepository do
               {:ok, [CallFact.t()]} | {:error, term()}
 
   @callback store_audio_quality(context(), map()) :: :ok | {:error, term()}
+  @callback append_audio_quality(context(), map(), term()) :: {:ok, term()} | {:error, term()}
   @callback fetch_audio_quality(context(), String.t(), String.t(), pos_integer()) ::
-              {:ok, %{ended: boolean(), streams: [%{observed_at: DateTime.t(), snapshot: map()}]}}
+              {:ok,
+               %{
+                 optional(:live_room) => {String.t(), String.t(), String.t()} | nil,
+                 ended: boolean(),
+                 streams: [%{observed_at: DateTime.t(), snapshot: map()}]
+               }}
               | {:error, term()}
-  @optional_callbacks append_archive_record: 3, store_audio_quality: 2, fetch_audio_quality: 4
+  @optional_callbacks append_archive_record: 3,
+                      store_audio_quality: 2,
+                      append_audio_quality: 3,
+                      fetch_audio_quality: 4
 end

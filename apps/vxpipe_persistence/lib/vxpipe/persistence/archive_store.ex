@@ -25,6 +25,11 @@ defmodule Vxpipe.Persistence.ArchiveStore do
     as: :store
 
   @impl true
+  defdelegate append_audio_quality(repo, record, stream),
+    to: Vxpipe.Persistence.AudioQualityStore,
+    as: :append
+
+  @impl true
   defdelegate fetch_audio_quality(repo, tenant_key, call_id, limit),
     to: Vxpipe.Persistence.AudioQualityStore,
     as: :fetch

@@ -53,6 +53,13 @@ defmodule Vxpipe.CallEngine.AudioQuality do
 
   def open(_room), do: {:error, :unavailable}
 
+  @doc false
+  def checkpoint_interval_ms, do: 30_000
+
+  @doc false
+  def incomplete?(%{handoff: %Handoff{} = handoff}), do: Handoff.stats(handoff).incomplete?
+  def incomplete?(_port), do: false
+
   defp key(room), do: {__MODULE__, room.tenant_id, room.room_id, room.incarnation_id}
 
   defp observer_options(options) do
@@ -90,6 +97,17 @@ defmodule Vxpipe.CallEngine.AudioQuality do
 
   defp compact(value) when is_binary(value), do: :binary.copy(value)
   defp compact(value), do: value
+
+  @doc false
+  def stream_key(%{
+        participant_id: participant,
+        leg_id: leg,
+        stream_epoch: epoch,
+        direction: direction,
+        observation: observation
+      }) do
+    [participant, leg, epoch, direction, observation]
+  end
 
   @doc false
   def fields, do: @fields

@@ -12,13 +12,23 @@ defmodule Vxpipe.Gateway.AudioQuality.ObserverTest do
   }
   @room Map.take(@identity, [:tenant_id, :room_id, :incarnation_id])
 
-  test "publishes cumulative snapshots at most once per second, then a final stale snapshot" do
+  test "live reads do not write or consume sequence numbers between 30 second checkpoints" do
     {observer, time} = start_observing()
     Observer.packet(observer, 12, 1, 0, 0)
     Observer.packet(observer, 12, 3, 320, 40_000)
-    tick(observer, time, 999)
-    refute_received {:sample, _}
     tick(observer, time, 1000)
+    refute_received {:sample, _}
+
+    for _ <- 1..2 do
+      samples = GenServer.call(observer.pid, :audio_quality_snapshot)
+
+      assert %{missing: 1, sequence: 1, final: false} =
+               Enum.find(samples, &(&1.direction == :inbound))
+    end
+
+    tick(observer, time, 29_999)
+    refute_received {:sample, _}
+    tick(observer, time, 30_000)
 
     assert_received {:sample,
                      %{
@@ -35,7 +45,7 @@ defmodule Vxpipe.Gateway.AudioQuality.ObserverTest do
                        start_ms: 0,
                        end_ms: 40,
                        partial: false,
-                       stale: false,
+                       stale: true,
                        final: false,
                        sequence: 1,
                        stream_epoch: epoch
@@ -54,20 +64,45 @@ defmodule Vxpipe.Gateway.AudioQuality.ObserverTest do
                        stale: false
                      }}
 
-    tick(observer, time, 1200)
+    tick(observer, time, 59_999)
     refute_received {:sample, _}
-    :atomics.put(time, 1, 12_000)
+    tick(observer, time, 60_000)
+    assert_received {:sample, %{direction: :inbound, sequence: 2, final: false}}
     Observer.finish(observer)
 
     assert_receive {:sample,
                     %{
                       direction: :inbound,
-                      sequence: 2,
+                      sequence: 3,
                       final: true,
                       stream_epoch: ^epoch,
                       stale: true,
                       end_ms: 40
                     }}
+  end
+
+  test "a discarded recovery write is visible on the next live read and on close" do
+    alias Vxpipe.CallEngine.Archive.Handoff
+    handoff = Handoff.new(self(), 4)
+    port = %{handoff: handoff, identity: Map.put(@room, :call_id, "quality-call")}
+    time = :atomics.new(1, [])
+
+    observer =
+      Observer.start(@identity, "leg", {:sip, :pcmu}, :network,
+        clock: fn -> :atomics.get(time, 1) end,
+        open: fn @room -> {:ok, port} end
+      )
+
+    _ = :sys.get_state(observer.pid)
+    tick(observer, time, 30_000)
+    assert Handoff.stats(handoff).pending == 2
+    Handoff.discard(handoff)
+    Handoff.acknowledge(handoff)
+
+    assert [_, _] = live = GenServer.call(observer.pid, :audio_quality_snapshot)
+    assert Enum.all?(live, & &1.partial)
+    Observer.finish(observer)
+    assert_receive {:vxpipe_archive, :fact, _, %{snapshot: %{final: true, partial: true}}}
   end
 
   test "an incomplete identity disables observation without failing the media owner" do
@@ -93,9 +128,10 @@ defmodule Vxpipe.Gateway.AudioQuality.ObserverTest do
       )
 
     assert_receive {:clock, 0}
-    :atomics.put(time, 1, 900)
-    assert_receive {:clock, 900}, 2000
-    :atomics.put(time, 1, 1000)
+    :atomics.put(time, 1, 29_900)
+    send(observer.pid, :publish)
+    assert_receive {:clock, 29_900}
+    :atomics.put(time, 1, 30_000)
     assert_receive {:sample, %{sequence: 1}}, 500
     Observer.finish(observer)
   end
