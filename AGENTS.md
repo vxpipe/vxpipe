@@ -125,10 +125,20 @@ each checkout.
 
 ### Pull request descriptions
 
-- Write PR descriptions like short changelog entries. Lead with what changes
-  for the user and include a concrete example showing the effect of the fix.
-- Use short bullets for distinct cases. Keep verification to a brief summary
-  and leave detailed logs and implementation history in labnotes.
+Write every PR description in plain language for someone unfamiliar with the
+code. Keep it short and use these three sections in order.
+
+1. **Problem** — Explain what went wrong or what was missing, who it affects
+   and why it matters. Give a concrete example of the previous behavior.
+   Distinguish what you reproduced from a suspected cause.
+2. **How this PR fixes it** — Use a numbered list of steps in the order the
+   solution works. Explain how each step addresses the problem and what
+   changes for the person in the example. Mention important behavior that
+   stays the same, especially for test-only changes.
+3. **Verification** — Summarize the checks and observed results. For a
+   performance change, include comparable before-and-after numbers, the
+   workload and the machine specs. Keep detailed logs and implementation
+   history in labnotes.
 
 ### Git and commit hygiene
 
