@@ -63,7 +63,16 @@ defmodule Vxpipe.Persistence.UsageStore do
         join: tenant in Tenant,
         on: tenant.id == call.tenant_id,
         where: tenant.key == ^tenant_key and call.public_id == ^call_id,
-        select: call
+        select:
+          struct(call, [
+            :id,
+            :public_id,
+            :state,
+            :gateway_cleanup_required,
+            :room_id,
+            :incarnation_id,
+            :incarnation_binding_verified
+          ])
       )
 
     # Keep settlement serial per call. Locking the joined tenant also blocks
